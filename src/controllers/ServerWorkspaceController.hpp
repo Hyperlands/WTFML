@@ -22,6 +22,7 @@ public:
     QStringList runningServerIds() const;
     void removeProcess(const QString &serverId);
     bool detach(const QString &serverId);
+    void restoreManaged(const QStringList &serverIds);
 
     static ServerInstall::Plan launchPlan(const QString &serverId, QString *problem = nullptr);
     static int countEnabledMods(const QString &serverDir);
@@ -31,6 +32,7 @@ signals:
     void message(const QString &text);
     void statusChanged(const QString &serverId, ServerModel::Status status);
     void lineAppended(const QString &serverId, const QString &line);
+    void logReset(const QString &serverId);
     void forceKillAvailable(const QString &serverId);
     void exited(const QString &serverId, int exitCode);
 

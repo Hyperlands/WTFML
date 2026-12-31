@@ -62,10 +62,6 @@ struct FileIdentity {
     DWORD indexLow;
 };
 
-QString translate(const char *text) {
-    return QCoreApplication::translate("AsciiPathAlias", text);
-}
-
 /// 删掉别名里那批 jar 的**硬链接**（只删目录项，真实 jar 一个字节都不动），然后把空目录删掉。
 void removeAliasJars(const QString &jarsDir) {
     const QStringList names =
@@ -97,7 +93,7 @@ QString lastErrorText() {
         LocalFree(buffer);
     }
     if (text.isEmpty()) {
-        text = translate("Windows 错误码 %1").arg(code);
+        text = QCoreApplication::translate("AsciiPathAlias", "Windows 错误码 %1").arg(code);
     }
     return text;
 }
@@ -124,7 +120,8 @@ bool createJunction(const QString &link, const QString &target, QString *errorOu
 
     if (targetPath.startsWith(QStringLiteral("\\\\"))) {
         if (errorOut != nullptr) {
-            *errorOut = translate("别名不支持网络路径（%1）。").arg(targetPath);
+            *errorOut = QCoreApplication::translate("AsciiPathAlias", "别名不支持网络路径（%1）。")
+                            .arg(targetPath);
         }
         return false;
     }
@@ -156,7 +153,8 @@ bool createJunction(const QString &link, const QString &target, QString *errorOu
     const std::wstring linkWide = linkPath.toStdWString();
     if (!CreateDirectoryW(linkWide.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS) {
         if (errorOut != nullptr) {
-            *errorOut = translate("建不出别名目录 %1：%2").arg(linkPath, lastErrorText());
+            *errorOut = QCoreApplication::translate("AsciiPathAlias", "无法创建别名目录 %1：%2")
+                            .arg(linkPath, lastErrorText());
         }
         return false;
     }
@@ -165,7 +163,8 @@ bool createJunction(const QString &link, const QString &target, QString *errorOu
                                 FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr);
     if (handle == INVALID_HANDLE_VALUE) {
         if (errorOut != nullptr) {
-            *errorOut = translate("打不开别名目录 %1：%2").arg(linkPath, lastErrorText());
+            *errorOut = QCoreApplication::translate("AsciiPathAlias", "无法打开别名目录 %1：%2")
+                            .arg(linkPath, lastErrorText());
         }
         return false;
     }
@@ -176,7 +175,8 @@ bool createJunction(const QString &link, const QString &target, QString *errorOu
     CloseHandle(handle);
     if (!ok) {
         if (errorOut != nullptr) {
-            *errorOut = translate("%1 变不成别名（%2）：%3").arg(linkPath, targetPath, failure);
+            *errorOut = QCoreApplication::translate("AsciiPathAlias", "无法将 %1 设为别名（指向 %2）：%3")
+                            .arg(linkPath, targetPath, failure);
         }
         return false;
     }
@@ -211,7 +211,7 @@ bool createHardlink(const QString &link, const QString &target, QString *errorOu
         return true;
     }
     if (errorOut != nullptr) {
-        *errorOut = translate("建不出别名文件 %1（→ %2）：%3")
+        *errorOut = QCoreApplication::translate("AsciiPathAlias", "无法创建别名文件 %1（指向 %2）：%3")
                         .arg(QDir::toNativeSeparators(link), QDir::toNativeSeparators(target),
                              lastErrorText());
     }
@@ -397,18 +397,19 @@ QString AsciiPathAlias::ensure(const Paths &paths, const QString &versionId,
     // 用没有**的别名（每条路径的前缀还是非 ASCII），症状和"根本没建"一模一样，所以宁可在
     // 这里拦住，也不要把一句 `找不到或无法加载主类` 丢给用户。
     if (hasNonAscii(rootDir)) {
-        return translate(
-                   "这个实例只能用 Java 8 启动，而它所在的路径里有非 ASCII 字符 —— "
-                   "Java 8 打不开这种路径（这台机器开着 Windows 的「Beta: 使用 Unicode UTF-8 "
-                   "提供全球语言支持」，Java 8 认不出它）。\n\n"
-                   "启动器本想换成一套纯 ASCII 的别名绕过去，但游戏目录自己的路径里也有"
-                   "非 ASCII 字符，别名救不了：\n%1\n\n"
-                   "把游戏目录挪到一个纯英文、数字的路径下（例如 E:\\MC\\.minecraft）就能正常"
-                   "启动。")
+        return QCoreApplication::translate(
+                   "AsciiPathAlias",
+                   "该实例需要使用 Java 8 启动，但所在路径包含非 ASCII 字符。"
+                   "系统已启用 Windows 的「Beta: 使用 Unicode UTF-8 提供全球语言支持」，"
+                   "Java 8 无法打开此类路径。\n\n"
+                   "启动器会改用纯 ASCII 的别名路径，但游戏目录自身的路径也包含非 ASCII 字符，"
+                   "无法使用别名：\n%1\n\n"
+                   "请将游戏目录移动到仅含英文字母和数字的路径"
+                   "（例如 E:\\MC\\.minecraft），然后重新启动实例。")
             .arg(rootDir);
     }
     if (!QDir().mkpath(rootDir)) {
-        return translate("建不出别名目录：%1").arg(rootDir);
+        return QCoreApplication::translate("AsciiPathAlias", "无法创建别名目录：%1").arg(rootDir);
     }
 
     // 先清掉过期的那几套（上一次改名/删实例留下的那些**兄弟目录**），再做自己这一套。
@@ -453,7 +454,8 @@ QString AsciiPathAlias::ensure(const Paths &paths, const QString &versionId,
     // 名字撞上的情况不重链（同名的两个 jar 是同一份的可能性远大于它们是两份不同的东西，
     // 而"链了哪一个"这种事**没有地方能看出来** —— 宁可留一条写在这里的说明）。
     if (!QDir().mkpath(paths.jarsDir)) {
-        return translate("建不出别名目录：%1").arg(QDir::toNativeSeparators(paths.jarsDir));
+        return QCoreApplication::translate("AsciiPathAlias", "无法创建别名目录：%1")
+            .arg(QDir::toNativeSeparators(paths.jarsDir));
     }
     QStringList linkedNames;  // 别名那一侧的名字（可能和真实文件名不一样，见 jarFileNameInAlias）
     for (const QString &ownerId : {InstanceFiles::jarOwnerId(versionId), versionId}) {
@@ -489,7 +491,8 @@ QString AsciiPathAlias::ensure(const Paths &paths, const QString &versionId,
         }
     }
     if (linkedNames.isEmpty()) {
-        return translate("这个实例的目录里一个 jar 都没有，没法准备别名路径：%1")
+        return QCoreApplication::translate("AsciiPathAlias",
+                                           "该实例的目录中没有 JAR 文件，无法准备别名路径：%1")
             .arg(QDir::toNativeSeparators(paths.jarsDir));
     }
 

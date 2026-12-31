@@ -4,6 +4,7 @@
 #include "MainWindowPageLayout.hpp"
 #include "Popups.hpp"
 #include "ResourceDetailPage.hpp"
+#include "support/RegionScope.hpp"
 #include <QVariantAnimation>
 #include "TaskCenterPanel.hpp"
 #include <QElapsedTimer>
@@ -73,6 +74,28 @@ int UiUiRefreshCheck(QApplication &app) {
                "game log window and process priority belong to launch settings");
         expect(downloadSettings && downloadSettings->isAncestorOf(preview.findChild<QWidget *>(MainWindowUI::warnMissingDependenciesCheckName())),
                "dependency warning belongs to download settings");
+        {
+            const QString creditButton = QStringLiteral("aboutModNameSource");
+            auto *link = preview.findChild<QPushButton *>(creditButton);
+            expect(link && link->isEnabled() && link->toolTip() == QStringLiteral("https://www.mcmod.cn/"),
+                   "大陆地区的模组名称来源仍可跳转到 MC 百科");
+            const RegionScope region(u"US");
+            QMainWindow restricted;
+            MainWindowUI restrictedUi(&restricted);
+            auto *license = restricted.findChild<QPushButton *>(QStringLiteral("aboutModNameLicense"));
+            bool hasCredit = false;
+            for (const auto *label : restricted.findChildren<QLabel *>()) {
+                if (label->text() == QStringLiteral("MC 百科") && !label->openExternalLinks()) hasCredit = true;
+            }
+            expect(hasCredit && !restricted.findChild<QWidget *>(creditButton) &&
+                       license && license->isEnabled() && license->text() == QStringLiteral("CC BY-NC-SA 3.0"),
+                   "受限地区保留 MC 百科文字署名和许可链接，移除百科跳转");
+            auto *source = restricted.findChild<QPushButton *>(MainWindowUI::downloadSourceButtonName());
+            auto *apiKey = restrictedUi.getCurseForgeApiKeyEdit();
+            expect(source && !source->isEnabled() && source->toolTip().contains(QStringLiteral("MCIM")) &&
+                       apiKey && apiKey->placeholderText() == MainWindowUI::curseForgeApiKeyPlaceholder(),
+                   "受限地区仍禁用游戏换源，资源可用 MCIM，CurseForge 密钥可留空");
+        }
         // 7a：实例带只剩「最近 / 收藏」两颗页签（28 高，字压在风景上），「当前」是上面那块启动区。
         for (const QString &name : {QStringLiteral("homeQuickRecentTab"), QStringLiteral("homeQuickFavoriteTab")}) {
             auto *tab = preview.findChild<QPushButton *>(name);

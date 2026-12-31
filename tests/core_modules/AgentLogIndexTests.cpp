@@ -228,6 +228,38 @@ void runAgentLogIndexTests() {
     check(after.totalLines == 41, "日志索引：文件变了缓存要失效",
           QString::number(after.totalLines));
 
+    // ---------------------------------------------------------------- 停在哪（truncatedBy）
+    // 工具层靠 `stop` 填 `truncatedBy`：模型分得清「预算不够」与「已经读完」。
+    AgentLogIndex::LineRange stopRange;
+    check(AgentLogIndex::readRange(path, 1, 5, AgentLogIndex::maxCharsLimit(), &stopRange,
+                                   &problem) &&
+              stopRange.stop == AgentLogIndex::LineRange::Stop::LineCount &&
+              stopRange.nextStartLine == 6,
+          "日志索引：读满请求行数且后面还有行时停在 line_count", problem);
+    check(AgentLogIndex::readRange(path, 30, 100, AgentLogIndex::maxCharsLimit(), &stopRange,
+                                   &problem) &&
+              stopRange.stop == AgentLogIndex::LineRange::Stop::EndOfFile &&
+              stopRange.nextStartLine == 0,
+          "日志索引：读到文件末尾时停在 eof", problem);
+    check(AgentLogIndex::readRange(path, 1000, 10, AgentLogIndex::maxCharsLimit(), &stopRange,
+                                   &problem) &&
+              stopRange.stop == AgentLogIndex::LineRange::Stop::EndOfFile,
+          "日志索引：起点越界时停在 eof", problem);
+    check(AgentLogIndex::readRange(longPath, 1, 100, 1000, &stopRange, &problem) &&
+              stopRange.stop == AgentLogIndex::LineRange::Stop::CharBudget &&
+              stopRange.nextStartLine == 6,
+          "日志索引：字符预算放不下时停在 char_budget", problem);
+
+    // countOnly：只数命中总数，不收正文与上下文（`logs.search countOnly`）。
+    AgentLogIndex::SearchOptions countOnly;
+    countOnly.query = QStringLiteral("tick");
+    countOnly.countOnly = true;
+    AgentLogIndex::SearchResult countResult;
+    check(AgentLogIndex::search(path, countOnly, &countResult, &problem) &&
+              countResult.matches.isEmpty() && countResult.totalMatches > 0 &&
+              !countResult.truncated && countResult.scannedLines == 41,
+          "日志索引：countOnly 只数命中总数、不收正文并扫完整份", problem);
+
     // ---------------------------------------------------------------- 超长单行
     const QString hugePath = dir.filePath(QStringLiteral("huge-line.log"));
     {

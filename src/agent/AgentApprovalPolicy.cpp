@@ -46,10 +46,6 @@ int launchCountOf(const Agent::ToolCall &call) {
     return 0;
 }
 
-QString translate(const char *text) {
-    return QCoreApplication::translate("AgentApprovalPolicy", text);
-}
-
 /// 给模型的拒绝原因 → 给玩家的那句。原因里带技能名、工具名的有几种变体，各记一条；
 /// 上限只防异常增长，正常用不到。
 // shortcut: 按原句文本匹配，旧会话里的老记录没有 cardReason；引擎统一改为携带 verdict 时升级
@@ -80,7 +76,7 @@ Tier tierOf(const QString &toolName, AgentRisk risk, const QString &workspaceId)
     // D2 资源安装单列一档：只决定卡上的档位键与撤销说明；审批仍按 5b/5c/6 的顺序判
     // （计划内、底线清单、权限档）。
     if (toolName == QStringLiteral("resources.install")) return Tier::ResourceInstall;
-    // 联网工具单独一档：它是唯一实现了"本会话允许此来源"的一档（`AgentWebTools`）。
+    // 联网工具单独一档：它是唯一实现了"本会话允许联网"的一档（`AgentWebTools`）。
     // 平台查询与外部 MCP 的卡上不给这个按钮，点了也没有对应的实现。
     if (toolName == QStringLiteral("web.search") || toolName == QStringLiteral("web.fetch")) {
         return Tier::WebSource;
@@ -113,7 +109,9 @@ TierInfo infoFor(Tier tier, bool strictEgress) {
     case Tier::PlatformQuery:
         info.key = QStringLiteral("platform_query");
         info.autoApprove = false;
-        info.sessionScoped = false;
+        // 平台查询只发 SHA-1 / 项目号这类标识，不发文件名与路径：非严格外发下可以「本会话允许」，
+        // 同一会话同一实例里后续的平台查询不再逐次弹卡（严格外发在函数末尾统一收掉）。
+        info.sessionScoped = true;
         info.batchForbidden = false;
         break;
     case Tier::WebSource:
@@ -207,7 +205,13 @@ void rememberPlayerReason(const QString &modelReason, const QString &playerText)
 
 QString rememberSystemTextReason(const QString &message) {
     const int cut = message.indexOf(QChar(0xFF1A));  // 全角冒号
-    if (cut > 0) rememberPlayerReason(message, message.left(cut) + QChar(0x3002));
+    if (cut > 0) {
+        rememberPlayerReason(message, message.left(cut) + QChar(0x3002));
+        return message;
+    }
+    // 英文界面下系统句子用的是半角冒号加空格：同样只留冒号前那一句，句末补半角句号。
+    const int asciiCut = message.indexOf(QStringLiteral(": "));
+    if (asciiCut > 0) rememberPlayerReason(message, message.left(asciiCut) + QLatin1Char('.'));
     return message;
 }
 
@@ -240,10 +244,6 @@ Verdict decide(const Agent::ToolCall &call, const Context &context) {
     verdict.tier = tier.tier;
     verdict.sessionAllowAvailable = tier.sessionScoped;
     verdict.batchForbidden = tier.batchForbidden;
-    // 平台查询只有 `resources.search` 做了会话级放行（同一个会话 + 实例内不再询问）。
-    if (name == QStringLiteral("resources.search") && !context.strictEgress) {
-        verdict.sessionAllowAvailable = true;
-    }
 
     // @p playerText 为空 = 这句原因本来就是人话，卡上照用。
     const auto block = [&verdict](BlockKind kind, const QString &reason, const QString &playerText = QString()) {
@@ -272,20 +272,13 @@ Verdict decide(const Agent::ToolCall &call, const Context &context) {
     //    逐次确认（决定 2），见第 5b、5c 段。
     if (context.checkWorkflowGate) {
         if (!context.skill.allows(name)) {
-            // #317 E3：只剩一种会话。白名单外的原因按工具给 —— 两个例外是设置没开，其余是真没有。
+            // #317 E3：只剩一种会话。白名单外的原因按工具给 —— 诊断命令是设置没开，其余是真没有。
             if (name == QStringLiteral("command.diagnose")) {
                 return block(BlockKind::WorkflowGate,
                              QCoreApplication::translate(
                                  "AgentCompositeToolEngine",
                                  "诊断命令未开启：需在智能体设置中打开「允许诊断命令」。"),
                              QCoreApplication::translate("AgentApprovalPolicy", "诊断命令未开启。"));
-            }
-            if (name.startsWith(QLatin1String("web."))) {
-                return block(BlockKind::WorkflowGate,
-                             QCoreApplication::translate(
-                                 "AgentCompositeToolEngine",
-                                 "未配置联网搜索端点（SearXNG），联网工具不可用。"),
-                             QCoreApplication::translate("AgentApprovalPolicy", "未配置联网搜索。"));
             }
             return block(BlockKind::WorkflowGate,
                          QCoreApplication::translate("AgentCompositeToolEngine",
@@ -298,13 +291,16 @@ Verdict decide(const Agent::ToolCall &call, const Context &context) {
                              QCoreApplication::translate("AgentCompositeToolEngine", "当前会话为只读，不能执行写操作。"),
                              QCoreApplication::translate("AgentApprovalPolicy", "当前会话只读，不能修改。"));
             }
-            // rollback 是失败后的收尾动作；commit 仍由工具自己要求和验证证据与逐次审批。
-            if (name != QStringLiteral("repair.finish")) {
+            // rollback 是失败后的收尾动作；`repair.recover` 是遗留事务的恢复入口；
+            // commit 仍由工具自己要求和验证证据与逐次审批。
+            if (name != QStringLiteral("repair.finish") &&
+                name != QStringLiteral("repair.recover")) {
                 // `play.*` 不碰修复文件与事务：计划停在失败阶段只该停住"继续改这个实例"，
                 // 不该连启动/装个新实例也拦（#317 E3）。
                 if (context.workflowStage == AgentWorkflowStage::Failed &&
                     name != QStringLiteral("workflow.finish") &&
-                    !name.startsWith(QLatin1String("play.")) && isWriteRisk(risk)) {
+                    !name.startsWith(QLatin1String("play.")) && isWriteRisk(risk) &&
+                    !context.stepRetryAvailable) {
                     // 只说“不能继续写入”模型只能重交整份计划（#304 那次会话交了 10 次）。
                     // 把失败的是哪一步、失败摘要、现在能做什么一起说清。
                     QString reason = QCoreApplication::translate(
@@ -317,8 +313,8 @@ Verdict decide(const Agent::ToolCall &call, const Context &context) {
                                                   : context.workflowFailure);
                     reason += QCoreApplication::translate(
                         "AgentCompositeToolEngine",
-                        "。现在能做的：用 workflow.amendPlan 交上剩下的步骤（已执行的不动、事务不重开），"
-                        "或者 repair.finish 收尾（回滚）。若要改整份计划，先回滚再重新提交。");
+                        "。可行的操作：用 workflow.amendPlan 提交剩余步骤（已执行的步骤不变，事务不重新开启），"
+                        "或用 repair.finish 结束（回滚）。若要修改整份计划，请先回滚再重新提交。");
                     return block(BlockKind::WorkflowGate, reason,
                                  QCoreApplication::translate("AgentApprovalPolicy", "前面的步骤已失败，暂时不能继续修改。"));
                 }
@@ -328,7 +324,9 @@ Verdict decide(const Agent::ToolCall &call, const Context &context) {
 
     // 1b. 不在注册表里的工具：白名单（上面那一关）放行之后才按未知工具拒绝。
     if (unregistered) {
-        return block(BlockKind::Precondition, translate("未知工具。"), QCoreApplication::translate("AgentApprovalPolicy", "暂不支持此操作。"));
+        return block(BlockKind::Precondition,
+                     QCoreApplication::translate("AgentApprovalPolicy", "未知工具。"),
+                     QCoreApplication::translate("AgentApprovalPolicy", "暂不支持此操作。"));
     }
 
     // 2. D11 的硬阻断由策略表达原因，检测仍留在文件/外发策略里。
@@ -345,7 +343,11 @@ Verdict decide(const Agent::ToolCall &call, const Context &context) {
     }
 
     // 3. 工作区与事务前置条件。控制器只传 workflowActive，子引擎再补活动事务事实。
-    if (context.workflowActive && isWorkspaceBoundTool(name) && workspaceId.isEmpty()) {
+    //    写类工具缺 workspaceId 只在**确有活动事务或已批准的修复计划**时硬拦：这两种情况下
+    //    直写原实例会和正在修的那份工作区分叉。没有事务也没有计划时，单步写按权限档走
+    //    逐次确认，不再逼模型为一次改文件去开一套多 GB 的 repair.begin → verify → finish。
+    if (context.workflowActive && isWorkspaceBoundTool(name) && workspaceId.isEmpty() &&
+        (context.hasActiveTransaction || context.planApproved)) {
         return block(BlockKind::Precondition,
                      QCoreApplication::translate("AgentExecutionController", "%1 必须带 workspaceId（写操作只能落到事务工作区）。").arg(name),
                      QCoreApplication::translate("AgentApprovalPolicy", "修复进行中，暂时不能直接修改原实例。"));
@@ -450,6 +452,14 @@ Verdict decide(const Agent::ToolCall &call, const Context &context) {
             verdict.autoSafeApplied = true;
             return allow();
         }
+        // 不带 workspaceId 的测试启动：工具自己新建一份临时工作区跑一次，原实例一个字节不改
+        // （与「开隔离副本」同一类），自动审批 / 完全访问档直接放行并计启动次数。
+        // `mods.bisect` 不算：它要改的就是活动事务的工作区，没工作区就不该跑。
+        if (platformAuto && name == QStringLiteral("instance.testLaunch") &&
+            workspaceId.isEmpty()) {
+            verdict.autoSafeLaunches = launchCountOf(call);
+            return allow();
+        }
     }
 
     // 7. 按权限档与工具类别判定；严格外发（D11）与权限档正交，开着时外发确认一律逐次。
@@ -461,6 +471,9 @@ Verdict decide(const Agent::ToolCall &call, const Context &context) {
                                            "严格外发模式已开启，此操作需逐次确认；可在智能体设置中关闭严格模式。")
                                      : QString();
     if (name == QStringLiteral("repair.verify")) return allow();
+    // 遗留事务的恢复：`adopt` 只把事务绑到当前会话；`rollback` 只关掉未提交、无备份、无设置待恢复的
+    // 草稿事务，原实例一个字节都不碰（不是草稿时由工具自己拒绝）。两步都不需要再弹一张卡。
+    if (name == QStringLiteral("repair.recover")) return allow();
     if (name == QStringLiteral("repair.finish")) {
         if (argumentText(call, "action") == QStringLiteral("rollback")) return allow();
         if (fullTier) {
@@ -497,9 +510,26 @@ Verdict decide(const Agent::ToolCall &call, const Context &context) {
         }
         return ask();
     }
+    // 启动器设置与 Java 选择（底线清单里的键已在第 5b 段转逐次确认）：完全访问档自动放行，
+    // 照旧产出「已自动执行」记录；逐项确认与自动审批档逐次确认。
+    if (name == QStringLiteral("settings.set") || name == QStringLiteral("java.select")) {
+        if (fullTier) {
+            verdict.fullAccessApplied = true;
+            return allow();
+        }
+        return ask();
+    }
     if (name == QStringLiteral("web.search") || name == QStringLiteral("web.fetch")) {
-        if (!context.strictEgress && (fullTier || context.webHostSessionAllowed)) return allow();
-        return ask(strictReason);
+        // 网页里的文字可能骗模型把信息拼进网址带出去：没出现过的网址，本会话放行与自动审批都不覆盖。
+        const bool unseen = name == QStringLiteral("web.fetch") && context.webUrlUnseen;
+        if (unseen) verdict.sessionAllowAvailable = false;
+        if (!context.strictEgress &&
+            (fullTier || (!unseen && (platformAuto || context.webSessionAllowed)))) {
+            return allow();
+        }
+        return ask(unseen ? QCoreApplication::translate("AgentApprovalPolicy",
+                                                        "此网址不是搜索结果，也未在对话中出现。")
+                          : strictReason);
     }
     if (name == QStringLiteral("resources.search")) {
         if (!context.strictEgress && (platformAuto || context.modPlatformSessionApproved)) {
@@ -520,12 +550,21 @@ Verdict decide(const Agent::ToolCall &call, const Context &context) {
         return ask(strictReason);
     }
     if (name == QStringLiteral("mods.listVersions") ||
+        name == QStringLiteral("mods.projectInfo") ||
         name == QStringLiteral("mods.resolveProject") ||
         name == QStringLiteral("mods.resolveCompatibleSet") ||
+        name == QStringLiteral("upgrade.preflight") ||
         name == QStringLiteral("play.searchModpacks") ||
         name == QStringLiteral("play.modpackVersions")) {
-        if (!context.strictEgress && platformAuto) return allow();
+        if (!context.strictEgress && (platformAuto || context.modPlatformSessionApproved)) {
+            return allow();
+        }
         return ask(strictReason);
+    }
+    // 平台查询档的其余工具：用户点过「本会话允许」之后，同一会话同一实例不再逐次确认。
+    if (verdict.tier == Tier::PlatformQuery && !context.strictEgress &&
+        context.modPlatformSessionApproved) {
+        return allow();
     }
     if (isWriteRisk(risk)) return ask();
     if (context.hasEgressDecision &&
@@ -568,7 +607,7 @@ QJsonObject requestForTool(const QString &toolName, const QString &workspaceId,
     // 审批卡上把档位摆出来：同一句"允许"在不同档上的后果不一样，用户有权知道。
     const TierInfo tier = infoFor(tierOf(toolName, AgentToolRegistry::find(toolName).risk, workspaceId),
                                   strictEgress);
-    return QJsonObject{
+    QJsonObject card{
         {QStringLiteral("schema"), 1},
         {QStringLiteral("tool"), toolName},
         {QStringLiteral("displayName"), displayName},
@@ -581,7 +620,19 @@ QJsonObject requestForTool(const QString &toolName, const QString &workspaceId,
         {QStringLiteral("approvalTier"), tier.key},
         {QStringLiteral("batchForbidden"), tier.batchForbidden},
         {QStringLiteral("sessionAllowAvailable"), tier.sessionScoped},
+        // 同一批 `tool_calls` 里的只读调用可以并成一张卡：严格外发与不可批量放行的档位不给。
+        {QStringLiteral("batchMergeable"),
+         !tier.batchForbidden && !strictEgress &&
+             (tier.tier == Tier::LocalRead || tier.tier == Tier::PlatformQuery ||
+              tier.tier == Tier::WebSource)},
     };
+    if (tier.tier == Tier::PlatformQuery && !strictEgress) {
+        // 平台查询卡上写清到底发出去了什么：只发标识，不发文件名与路径。
+        card.insert(QStringLiteral("platformNote"),
+                    QCoreApplication::translate("AgentApprovalPolicy",
+                                                "仅发送 SHA-1 / 项目号，不发送文件名与路径。"));
+    }
+    return card;
 }
 
 QString AutoExecutedRecord::undoKindKey(UndoKind kind) {

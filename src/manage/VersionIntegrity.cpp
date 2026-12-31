@@ -111,6 +111,12 @@ QString Report::summary() const {
                     .arg(profile.declarationMissing())
                     .arg(profile.fileMissing());
     }
+    if (truncated) {
+        // 超时截断：后面那几档一个都没比，不能把「没发现」说成「核对过」。
+        text += QCoreApplication::translate("VersionIntegrity",
+                                            "；超过时间预算，只核对了前 %1 个文件")
+                    .arg(checked);
+    }
     return text;
 }
 

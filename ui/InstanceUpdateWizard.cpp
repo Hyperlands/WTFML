@@ -60,7 +60,8 @@ namespace {
 constexpr int kPageMarginLeft = 24, kPageMarginTop = 16, kPageMarginRight = 24, kPageMarginBottom = 16, kFooterGap = 12;
 }
 InstanceUpdateWizard::InstanceUpdateWizard(QWidget *target, QWidget *mods, QWidget *confirmation,
-    QWidget *progress, QWidget *parent) : QWizard(parent) {
+    QWidget *progress, QWidget *parent, bool includeTargetStep) : QWizard(parent),
+    m_includeTargetStep(includeTargetStep) {
     setObjectName(QStringLiteral("instanceUpdateWizard"));
     setWindowTitle(tr("实例更新向导"));
     setWindowModality(Qt::WindowModal);
@@ -70,8 +71,12 @@ InstanceUpdateWizard::InstanceUpdateWizard(QWidget *target, QWidget *mods, QWidg
     setMinimumSize(640, 460); resize(720, 520);
     setOption(QWizard::NoBackButtonOnStartPage, true);
     setOption(QWizard::NoBackButtonOnLastPage, true);
-    const QStringList titles{tr("选择目标版本"), tr("检查并处理模组"), tr("确认更新方案"), tr("执行与结果")};
-    const QList<QWidget *> content{target, mods, confirmation, progress};
+    QStringList titles{tr("检查并处理模组"), tr("确认更新方案"), tr("执行与结果")};
+    QList<QWidget *> content{mods, confirmation, progress};
+    if (m_includeTargetStep) {
+        titles.prepend(tr("选择目标版本"));
+        content.prepend(target);
+    }
     const QByteArray textRole = Theme::textRolePropertyName().toUtf8();
     for (int i = 0; i < content.size(); ++i) {
         auto *step = new Step;
@@ -105,11 +110,11 @@ InstanceUpdateWizard::InstanceUpdateWizard(QWidget *target, QWidget *mods, QWidg
     setButtonText(QWizard::FinishButton, tr("完成"));
     setButtonText(QWizard::CancelButton, tr("取消"));
     Theme::markButton(button(QWizard::NextButton), Theme::ButtonKind::Primary);
-    Theme::markButton(button(QWizard::FinishButton), Theme::ButtonKind::Primary);
+    Theme::markButton(button(QWizard::FinishButton), Theme::ButtonKind::Neutral);
     Theme::markButton(button(QWizard::BackButton), Theme::ButtonKind::Neutral);
     Theme::markButton(button(QWizard::CancelButton), Theme::ButtonKind::Ghost);
     connect(this, &QWizard::currentIdChanged, this, [this](int id) {
-        setButtonText(QWizard::NextButton, id == 2 ? tr("开始更新") : tr("下一步"));
+        setButtonText(QWizard::NextButton, id == startStepIndex() ? tr("开始更新") : tr("下一步"));
     });
     for (auto *combo : findChildren<QComboBox *>()) combo->installEventFilter(this);
     for (auto *view : findChildren<QAbstractItemView *>()) view->viewport()->installEventFilter(this);

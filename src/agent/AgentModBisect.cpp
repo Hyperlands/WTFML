@@ -13,10 +13,6 @@
 
 namespace {
 
-QString tr(const char *text) {
-    return QCoreApplication::translate("AgentModBisect", text);
-}
-
 QStringList subtract(const QStringList &from, const QStringList &remove) {
     const QSet<QString> removed(remove.cbegin(), remove.cend());
     QStringList out;
@@ -180,7 +176,8 @@ void Bisect::beginReduce() {
     m_subsetIndex = 0;
     if (m_keep.isEmpty()) {
         finish(QStringLiteral("not_found"), {},
-               {tr("没有可停用的候选模组：问题不来自模组集合")});
+               {QCoreApplication::translate(
+                   "AgentModBisect", "没有可停用的候选模组：问题不来自模组集合")});
         return;
     }
     // 先试"只启用嫌疑模组"：命中就省掉大半缩减（S5.5 的优先步骤）。
@@ -201,7 +198,8 @@ bool Bisect::prepareNextReduction() {
     while (true) {
         if (m_keep.isEmpty()) {
             finish(QStringLiteral("not_found"), {},
-                   {tr("停用全部候选模组后仍能复现：问题在加载器/前置或非模组")});
+                   {QCoreApplication::translate(
+                       "AgentModBisect", "停用全部候选模组后仍能复现：问题在加载器/前置或非模组")});
             return false;
         }
         const int groups = qMin(m_granularity, int(m_keep.size()));
@@ -248,7 +246,8 @@ void Bisect::beginConfirm() {
 void Bisect::finishForBudget() {
     if (m_phase == Phase::Done) return;
     m_result.budgetExhausted = true;
-    note(tr("达到启动次数上限（%1），返回当前最小集合").arg(m_options.maxLaunches));
+    note(QCoreApplication::translate("AgentModBisect", "达到启动次数上限（%1），返回当前最小集合")
+             .arg(m_options.maxLaunches));
     if (m_phase == Phase::Baseline || m_keep.isEmpty()) {
         finish(m_phase == Phase::Baseline ? QStringLiteral("inconclusive")
                                           : QStringLiteral("not_found"),
@@ -326,7 +325,7 @@ void Bisect::report(const LaunchOutcome &outcome, qint64 elapsedMs) {
     ++m_result.launches;
     if (elapsedMs > qint64(m_options.maxMinutes) * 60 * 1000) {
         m_result.budgetExhausted = true;
-        note(tr("超过 %1 分钟的时间预算").arg(m_options.maxMinutes));
+        note(QCoreApplication::translate("AgentModBisect", "超过 %1 分钟的时间预算").arg(m_options.maxMinutes));
         if (m_phase == Phase::Baseline || m_keep.isEmpty()) {
             finish(m_phase == Phase::Baseline ? QStringLiteral("inconclusive")
                                               : QStringLiteral("not_found"),
@@ -341,10 +340,12 @@ void Bisect::report(const LaunchOutcome &outcome, qint64 elapsedMs) {
     }
     if (!outcome.completed) {
         ++m_consecutiveFailures;
-        note(outcome.detail.isEmpty() ? tr("本次启动未能完成") : outcome.detail);
+        note(outcome.detail.isEmpty()
+                 ? QCoreApplication::translate("AgentModBisect", "本次启动未能完成")
+                 : outcome.detail);
         if (m_consecutiveFailures >= 3) {
             finish(QStringLiteral("inconclusive"), {},
-                   {tr("连续 3 次启动失败，停止二分")});
+                   {QCoreApplication::translate("AgentModBisect", "连续 3 次启动失败，停止二分")});
         }
         return;  // 同一步重试
     }
@@ -353,7 +354,8 @@ void Bisect::report(const LaunchOutcome &outcome, qint64 elapsedMs) {
     if (m_phase == Phase::Baseline) {
         if (!outcome.crashed) {
             finish(QStringLiteral("not_reproducible"), {},
-                   {tr("完整启用集启动后没有崩溃：这个问题不能靠二分定位")});
+                   {QCoreApplication::translate(
+                       "AgentModBisect", "全部启用后启动未崩溃，该问题无法通过二分定位")});
             return;
         }
         beginReduce();
@@ -396,12 +398,13 @@ void Bisect::report(const LaunchOutcome &outcome, qint64 elapsedMs) {
                 m_extraRepeatUsed = true;
                 m_result.flaky = true;
                 m_confirmationLeft = 1;
-                note(tr("确认时有一次未能复现，追加一轮测试"));
+                note(QCoreApplication::translate("AgentModBisect", "确认时有一次未能复现，追加一轮测试"));
                 if (m_result.launches >= m_options.maxLaunches) finishForBudget();
                 return;
             }
             finish(QStringLiteral("inconclusive"), {},
-                   {tr("重复确认结果不一致（flaky），不给出责任模组")});
+                   {QCoreApplication::translate(
+                       "AgentModBisect", "重复确认结果不一致（flaky），不给出责任模组")});
             return;
         }
         if (m_confirmationLeft > 0) {
@@ -414,7 +417,9 @@ void Bisect::report(const LaunchOutcome &outcome, qint64 elapsedMs) {
                               : m_keep.size() == 2 ? QStringLiteral("pair")
                                                    : QStringLiteral("set");
         if (m_keep.size() > 2) {
-            note(tr("只在 %1 个模组同时启用时复现，没有缩到单个或两个").arg(m_keep.size()));
+            note(QCoreApplication::translate("AgentModBisect",
+                                             "仅在 %1 个模组同时启用时复现，未能缩小到一个或两个模组")
+                     .arg(m_keep.size()));
         }
         finish(result, configuration(m_keep));
         return;
@@ -425,11 +430,12 @@ void Bisect::report(const LaunchOutcome &outcome, qint64 elapsedMs) {
     if (!m_extraRepeatUsed) {
         m_extraRepeatUsed = true;
         m_confirmationLeft = 1;
-        note(tr("确认时未能复现，追加一轮测试"));
+        note(QCoreApplication::translate("AgentModBisect", "确认时未能复现，追加一轮测试"));
         return;
     }
     finish(QStringLiteral("inconclusive"), {},
-           {tr("重复确认结果不一致（flaky），不给出责任模组")});
+           {QCoreApplication::translate(
+               "AgentModBisect", "重复确认结果不一致（flaky），不给出责任模组")});
 }
 
 }  // namespace AgentModBisect

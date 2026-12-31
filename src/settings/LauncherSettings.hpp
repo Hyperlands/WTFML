@@ -9,15 +9,19 @@
 #include <QDate>
 #include <QObject>
 #include <QPoint>
+#include <QPointF>
 #include <QSize>
 #include <QString>
 #include <QStringList>
 #include <QVariantMap>
 
+#include <optional>
+
 #include "../download/DownloadConcurrency.hpp"
 #include "../download/DownloadProxy.hpp"
 #include "../download/DownloadSpeedLimit.hpp"
 #include "../launcher/ProcessPriority.hpp"
+#include "../util/GameHudPercent.hpp"
 #include "GameWindowSettings.hpp"
 
 /**
@@ -228,12 +232,20 @@ public:
     QPoint hudAnchor() const { return m_hudAnchor; }
     void setHudAnchor(const QPoint &anchor);
 
+    /// 游戏内提问的小方摆在游戏画面的哪里（`Launcher/GameAskTile`，横竖各一个比例，
+    /// 小于 0、大于 1 是放在画面外面）。没拖过是空值。
+    std::optional<QPointF> gameAskTile() const { return m_gameAskTile; }
+    void setGameAskTile(const QPointF &ratio);
+    /// 游戏里的 HUD 画多大（`Launcher/GameAskScale`，百分比，见 `GameHudPercent`）。
+    int gameAskScale() const { return m_gameAskScale; }
+    void setGameAskScale(int percent);
+
     // ------------------------------------------------------------------
     // 下载源
     // ------------------------------------------------------------------
 
     /// 当前下载源；盘上没有这一项、或者存的是不认识的值时是 Official。
-    DownloadSource downloadSource() const { return m_downloadSource; }
+    DownloadSource downloadSource() const;
 
     /// 设置下载源并立刻落盘。
     void setDownloadSource(DownloadSource source);
@@ -313,8 +325,8 @@ public:
     /// 用户自己填的 CurseForge API key。**空 = 走那台不要 key 的社区镜像**。
     QString curseForgeApiKey() const { return m_curseForgeApiKey; }
 
-    /// 设置 CurseForge 的 key 并立刻落盘。传空串 = 回到默认那条路（社区镜像）。
-    void setCurseForgeApiKey(const QString &apiKey);
+    /// 用当前用户的 DPAPI 单独保存密钥；空串清除。失败时保留内存里的旧值。
+    bool setCurseForgeApiKey(const QString &apiKey);
 
     /// 把 CurseForge 的接口指到别的地址上（如 `http://127.0.0.1:8080/v1`）。
     ///
@@ -467,6 +479,14 @@ public:
     /// 设置这一项并立刻落盘。
     void setWarnWorldLoss(bool warn);
 
+    /// 启动那趟缓存回收要不要带上**程序自己做的备份**（还原前、升级前、智能体写 / 修 / 装
+    /// 之前的那几份；用户自己点的「创建快照」和 `backup.create` 不算），落盘超过 7 天的删掉
+    /// （#519）。默认 **true**。判据见 `operations/LauncherCacheJanitor.hpp`。
+    bool autoCleanProgramBackups() const { return m_autoCleanProgramBackups; }
+
+    /// 设置这一项并立刻落盘。
+    void setAutoCleanProgramBackups(bool enabled);
+
     // ------------------------------------------------------------------
     // 枚举 <-> 存储值
     // ------------------------------------------------------------------
@@ -532,6 +552,8 @@ private:
     StartupView m_startupView = StartupView::Full;
     bool m_hasHudAnchor = false;
     QPoint m_hudAnchor;
+    std::optional<QPointF> m_gameAskTile;
+    int m_gameAskScale = GameHudPercent::kDefault;
     DownloadSource m_downloadSource = DownloadSource::Official;
     /// 同时最多几个下载（见上面那一节）。默认取判据层那个出厂值 —— 别在这儿另写一个 24。
     int m_downloadConcurrency = DownloadConcurrency::kDefault;
@@ -564,6 +586,8 @@ private:
     /// 两条启动提醒。**默认开**：它们是"挡一下手滑"的，默认关就等于没做。
     bool m_warnDuplicateLaunch = true;
     bool m_warnWorldLoss = true;
+    /// 「自动清理旧备份」默认开（见上面那个访问器）。
+    bool m_autoCleanProgramBackups = true;
     /// CurseForge 那两项（见上面那两个访问器）。**都是空串 = 默认档**：
     /// 走那台不要 key 的社区镜像。
     QString m_curseForgeApiKey;

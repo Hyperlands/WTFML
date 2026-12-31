@@ -16,10 +16,6 @@
 
 namespace {
 
-QString tr(const char *text) {
-    return QCoreApplication::translate("AgentAutoSafe", text);
-}
-
 QString argumentText(const Agent::ToolCall &call, const char *key) {
     return call.arguments.value(QLatin1String(key)).toString().trimmed();
 }
@@ -32,7 +28,17 @@ QString targetOf(const Agent::ToolCall &call) {
     if (name == QStringLiteral("mods.setEnabled") || name == QStringLiteral("mods.remove")) {
         return argumentText(call, "fileName");
     }
-    if (name == QStringLiteral("mods.installFix")) return argumentText(call, "projectId");
+    if (name == QStringLiteral("mods.installFix")) {
+        const QString projectId = argumentText(call, "projectId");
+        if (!projectId.isEmpty()) return projectId;
+        QStringList ids;
+        for (const QJsonValue &item : call.arguments.value(QStringLiteral("targets")).toArray()) {
+            const QString id = item.toObject().value(QStringLiteral("projectId")).toString().trimmed();
+            if (!id.isEmpty()) ids.append(id);
+            if (ids.size() >= 3) break;
+        }
+        return ids.join(QLatin1Char(','));
+    }
     if (name == QStringLiteral("instance.testLaunch") || name == QStringLiteral("repair.verify") ||
         name == QStringLiteral("mods.bisect")) {
         return QStringLiteral("launch");
@@ -138,7 +144,19 @@ void Authorizer::bindTransaction(const QString &transactionId, const QString &wo
 }
 
 void Authorizer::noteVerification(const QJsonObject &verification) {
-    m_verification = verification;
+    QJsonObject slim = verification;
+    slim.remove(QStringLiteral("logTail"));
+    slim.remove(QStringLiteral("evidence"));
+    if (slim.contains(QStringLiteral("runs"))) {
+        QJsonArray runs;
+        for (const QJsonValue &item : slim.value(QStringLiteral("runs")).toArray()) {
+            QJsonObject run = item.toObject();
+            run.remove(QStringLiteral("logTail"));
+            runs.append(run);
+        }
+        slim.insert(QStringLiteral("runs"), runs);
+    }
+    m_verification = slim;
 }
 
 Decision Authorizer::authorize(const Agent::ToolCall &call, const QDateTime &now,
@@ -153,14 +171,15 @@ Decision Authorizer::authorize(const Agent::ToolCall &call, const QDateTime &now
         if (reason != nullptr) *reason = text;
         return Decision::Deny;
     };
-    if (!m_enabled) return require(tr("Auto-safe 没有开启"));
+    if (!m_enabled) return require(QCoreApplication::translate("AgentAutoSafe", "Auto-safe 未开启"));
     const AgentToolSpec spec = AgentToolRegistry::find(call.name);
     // 只读 repair.*（repair.diff / repair.status）不进 Auto-safe：与 applyAutoSafe()
     // 只处理写/破坏/命令类工具一致。
     const bool eligible = spec.risk == AgentRisk::Write || spec.risk == AgentRisk::Destructive ||
                           spec.risk == AgentRisk::Command;
     if (!eligible) {
-        return require(tr("工具 %1 不在 Auto-safe 的授权类型里")
+        return require(QCoreApplication::translate("AgentAutoSafe",
+                                                   "工具 %1 不在 Auto-safe 的授权类型里")
                            .arg(AgentToolRegistry::internalName(call.name)));
     }
 
@@ -176,7 +195,8 @@ Decision Authorizer::authorize(const Agent::ToolCall &call, const QDateTime &now
     if (verdict.action == AgentApprovalPolicy::Action::Allow) return Decision::Allow;
     if (verdict.action == AgentApprovalPolicy::Action::Block) return deny(verdict.reason);
     if (!verdict.reason.isEmpty()) return require(verdict.reason);
-    return require(tr("工具 %1 不在 Auto-safe 的授权类型里")
+    return require(QCoreApplication::translate("AgentAutoSafe",
+                                               "工具 %1 不在 Auto-safe 的授权类型里")
                        .arg(AgentToolRegistry::internalName(call.name)));
 }
 

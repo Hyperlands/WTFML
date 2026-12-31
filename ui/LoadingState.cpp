@@ -108,6 +108,7 @@ class LoadingOverlay;
 void registerOverlay(LoadingOverlay *overlay);
 
 class LoadingOverlay : public QWidget {
+    Q_DECLARE_TR_FUNCTIONS(LoadingOverlay)
 public:
     explicit LoadingOverlay(QWidget *host) : QWidget(host) {
         setObjectName(QString::fromLatin1(kOverlayName));
@@ -303,8 +304,8 @@ private:
             const int left = startX(dotsW + textW);
             paintDots(painter, QPointF(left, cy + 0.5), dot, gap, clockMs());
             painter->setPen(t.secondary);
-            painter->drawText(QRect(left + dotsW, area.top(), textW, area.height()), Qt::AlignLeft | Qt::AlignVCenter,
-                              text);
+            const QRect textArea = area.adjusted(left + dotsW - area.left(), 0, 0, 0);
+            painter->drawText(textArea, Qt::AlignLeft | Qt::AlignVCenter, text);
             return;
         }
         constexpr int icon = 16, iconGap = 8, buttonPad = 8;

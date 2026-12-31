@@ -689,6 +689,18 @@ int MwFolderSwitchingChecks(const QDir &root, MainWindow &window) {
                     QApplication::processEvents();
                     return true;
                 };
+                // 把文件夹浮层开出来（已经开着就什么都不做），返回它。#483 那几段验的是
+                // "浮层开着时弹的提示没被列表盖住"，前提就是浮层得开着 —— 上面量形状那段
+                // 已经把它收起来了。
+                const auto showFolderPopup = [&w9]() -> QWidget * {
+                    auto *popup = w9.findChild<QWidget *>(MainWindowUI::instanceFolderPopupName());
+                    auto *pill = w9.findChild<QPushButton *>(MainWindowUI::instanceFolderPillName());
+                    if (popup != nullptr && pill != nullptr && !popup->isVisible()) {
+                        pill->click();
+                        QApplication::processEvents();
+                    }
+                    return popup;
+                };
                 // 一张图标里有没有「红」（要求「删除的垃圾桶也换成红色吧」）。
                 // 判据要**连饱和度一起看**：灰色像素的色相也是 0，只看色相的话把图标画成灰的
                 // 这条照样绿。量的是**按钮上挂着的那张图**，不是再调一次 folderActionIcon()
@@ -915,12 +927,17 @@ int MwFolderSwitchingChecks(const QDir &root, MainWindow &window) {
                 }
 
                 // ---- 「移除」：只动列表，盘上一个字节都不动 ----
+                QWidget *removePopup = showFolderPopup();
+                check(removePopup != nullptr && removePopup->isVisible(),
+                      "P2 移除前：游戏目录列表浮层是展开的（这条才有得收）");
                 answerNextPrompt(0);
                 QWidget *removeMenu = openMenuOf(gearOf(otherTitle));
                 clickAction(removeMenu, MainWindowUI::FolderActionRemove);
                 check(g_modalTitle == QStringLiteral("从列表中移除文件夹"),
                       "P2 齿轮里那一项弹的就是「移除」那个确认框（不是悄悄就动了列表）",
                       g_modalTitle);
+                check(removePopup != nullptr && !removePopup->isVisible(),
+                      "P2 点「移除」先收起游戏目录列表（确认框不压在列表底下，#483）");
                 check(folderListView->count() == 3, "P2 那一行从列表里没了",
                       QString::number(folderListView->count()));
                 check(gearOf(otherTitle) == nullptr, "P2 按名字也再找不着那一行了");
@@ -951,6 +968,7 @@ int MwFolderSwitchingChecks(const QDir &root, MainWindow &window) {
                       "P2 那一行下面缀上了「（目录不在了）」（光看路径看不出这一份扫不出东西）",
                       vanishedSubtitle != nullptr ? vanishedSubtitle->text() : QString());
 
+                QWidget *openGonePopup = showFolderPopup();
                 answerNextPrompt(0);
                 QWidget *openGoneMenu = openMenuOf(gearOf(vanishedTitle));
                 clickAction(openGoneMenu, MainWindowUI::FolderActionOpen);
@@ -958,8 +976,11 @@ int MwFolderSwitchingChecks(const QDir &root, MainWindow &window) {
                           g_modalText.contains(QStringLiteral("未找到")),
                       "P2 对着一个不在盘上的目录按「打开」：弹一句照实的，不静默什么都不做",
                       g_modalTitle + QStringLiteral(" / ") + g_modalText);
+                check(openGonePopup != nullptr && !openGonePopup->isVisible(),
+                      "P2 点「打开」弹这句之前先收起游戏目录列表（#483）");
 
                 // ---- 「删除」：这一次是真的删盘 ----
+                QWidget *deletePopup = showFolderPopup();
                 answerNextPrompt(0);
                 QWidget *deleteMenu = openMenuOf(gearOf(vanishedTitle));
                 clickAction(deleteMenu, MainWindowUI::FolderActionDelete);
@@ -969,6 +990,8 @@ int MwFolderSwitchingChecks(const QDir &root, MainWindow &window) {
                       "P2 确认框把「会进回收站」和「想留着就用移除」都写死了",
                       g_modalTitle + QStringLiteral(" / ") + g_modalText);
                 check(g_modalWasWarning == false, "P2 它不是警告框（要答的那一下才是重点）");
+                check(deletePopup != nullptr && !deletePopup->isVisible(),
+                      "P2 点「删除」先收起游戏目录列表（确认框不压在列表底下，#483）");
                 check(folderListView->count() == 2,
                       "P2 目录本来就不在盘上，那一条也照样清掉了（不算失败）",
                       QString::number(folderListView->count()));

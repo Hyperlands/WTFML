@@ -40,6 +40,7 @@
 #include "AgentViewTypes.hpp"
 
 #include <QHash>
+#include <QImage>
 #include <QJsonObject>
 #include <QObject>
 #include <QPair>
@@ -51,13 +52,17 @@
 #include <optional>
 
 class AgentMcpPage;
+class AgentWebPictures;
 class AgentLaunchHost;
 class AgentTestLaunchToolEngine;
 class AgentRepairToolEngine;
 class AgentModToolEngine;
 class AgentPlayHost;
 class AgentPlayToolEngine;
+class AgentGameHost;
+class AgentGameToolEngine;
 class AgentSkillToolEngine;
+class AgentOperationReportTools;
 class AgentPage;
 class AgentSettingsPage;
 class AgentModelClient;
@@ -92,10 +97,16 @@ public:
     McpManager *mcpManager() { return m_mcpManager; }
     /// 打开 MCP 服务器页（API 设置里的「MCP 服务器…」和测试入口都走它）。
     void openMcpSettings();
+    /// 设置页「搜索服务」的选项（界面不依赖 `src/`，由这里转成界面类型）。选中的那家用
+    /// `AgentSettings::setWebSearchProvider()` 存，密钥用 `AgentSecretStore` 按
+    /// `AgentSettings::webSearchSecretId()` 存。
+    static QList<AgentView::WebSearchService> webSearchServices();
     /// 主窗口建好的启动器能力宿主（不转移所有权）。没有宿主时启动器工具一律拒绝。
     void setLauncherHost(AgentLauncherHost *host);
     /// 主窗口建好的「启动游戏」宿主（不转移所有权）。没接上时 play.* 一律报错。
     void setPlayHost(AgentPlayHost *host);
+    /// 主窗口建好的游戏内提问宿主（不转移所有权）。没接上时 game.* 一律报「宿主未接入」。
+    void setGameHost(AgentGameHost *host);
 
     /// 主窗口提供“当前主页选中的实例 + 游戏根身份”；首次实例工具调用时锁定。
     using InstanceProvider = std::function<AgentInstanceInfo()>;
@@ -128,10 +139,13 @@ public:
 
     /// 文件缺失提示上的「询问智能体」：另起一条会话、锁住出问题的实例，把**全部**缺失文件
     /// 信息（`MissingFilesContext::build()` 拼的那一份，一条都不截断）带进去直接开工；
-    /// 首条用户消息附上 mod-maintenance + repair-plan。
+    /// 首条用户消息附上 mod-maintenance + upgrade + repair-plan。
     /// 没配置模型时走正常的设置页提示，不在这里偷偷替用户配一个。
     /// @param instanceId 出问题的实例（可为空：空则按主页当前实例、第一次实例工具调用时锁定）。
     bool askAboutMissingFiles(const QString &context, const QString &instanceId = QString());
+
+    /// 实例升级失败提示上的「询问智能体」：锁定实例，带上升级阶段和失败原因开工。
+    bool askAboutUpgradeFailure(const QString &context, const QString &instanceId = QString());
 
     /// 测试专用：不经过设置页直接摆一份可用的 profile/key。
     void applyProfileForTest(const AgentProviderProfile &profile, const QString &apiKey);
@@ -176,6 +190,9 @@ public:
 
     /// API 配好没有（`refreshApiState()` 算的那一份）。HUD 据此在本地实例搜索和智能体输入之间切换。
     bool isConfigured() const { return m_configured; }
+    /// 模型接口现在能不能用：空串 = 可用，非空 = 原因（没选模型、地址不合法、没有 API Key）。
+    /// 与发送前那道闸是同一个判据；启动游戏时据此决定带不带游戏内提问的模组。
+    QString configurationProblem() const;
     /// 打开 API 设置（测试与验收脚本直接用）。就是 `openSettings()`，覆盖层被占着时它自己会让位后排到下一轮。
     void openSettingsFromHud() { openSettings(); }
 
@@ -189,6 +206,37 @@ public:
     void approveSessionFromHud() { onSessionApproval(); }
     /// HUD 的「停止」：和智能体页的停止同一条路（`onStop()`）。
     void stopFromHud() { onStop(); }
+
+    // ---------- 游戏内提问（#204）：模组把问题发上来 ----------
+    /// 玩家在游戏里问的一句。每个游戏会话第一次提问时新建一条对话并锁到这个实例
+    /// （@p instanceId，由调用方从运行中的那份游戏会话取），同一次游戏后面的提问接着用它；
+    /// 玩家中途在启动器里切去别的对话时切回来再发，那条已不可用（归档、损坏、加密未解锁）
+    /// 就另起一条。@p context（游戏报的版本、加载器、维度、手持物品，界面加的正在看的那一步）写进这条用户消息的
+    /// `modelContext`，并自动附上 `in-game` 手册。
+    /// @param gameSessionKey 游戏会话键（`GameBridge::sessionKey()`）。
+    /// @return 空串 = 这一句已交给模型；非空 = 没能发出去的原因（给游戏聊天栏显示），
+    ///         此时不建会话、不发消息、不打开设置页。
+    QString sendFromGame(const QString &gameSessionKey, const QString &instanceId,
+                         const QString &text, const QJsonObject &context);
+    /// 游戏会话结束：忘掉「哪次游戏用哪条对话」的对应关系（对话本身留着）。会话账上那一栏不清 ——
+    /// 游戏结束时那条记录自己也跟着没了（见 LauncherManager 的会话账）。
+    void forgetGameSession(const QString &gameSessionKey);
+    /// 接回来的一局（重开启动器后 `LauncherManager` 接回来的那份）：把当初用的那条对话 id 装回
+    /// 「这一局用哪条对话」的对应关系里（主窗口从会话账的 `agentConversation` 一栏读出来交给这里）。
+    /// 那条对话已经删了、归档了、打不开时不用在这里判：下一次 `sendFromGame()` 自己另起一条。
+    /// 这个 id 本来就是账上读出来的，所以这里不再发 `gameSessionMapped`。
+    void rememberGameSession(const QString &gameSessionKey, const QString &conversationId);
+    /// 这一局现在记着用哪条对话（验证工程读它）。没有对应关系时是空串。
+    QString gameConversationForTest(const QString &gameSessionKey) const {
+        return m_gameSessions.value(gameSessionKey);
+    }
+    /// 游戏卡片上的一张教程图片（#204）：编号是模型写出的 6 位十六进制，挑图时已登记。回调保证调一次，
+    /// 失败时给空图。走一条独立的网络传输：取消一轮提问会对联网工具那条调 `abortAll()`，不会把它掐掉。
+    void loadWebPicture(const QString &id,
+                        std::function<void(const QImage &image, const QString &site)> done);
+    /// 测试专用：卡片图片走的那条网络传输与联网工具那条（确认不是同一条，取消一轮提问不会掐掉取图）。
+    QtAgentWebTransport *pictureTransportForTest() const { return m_pictureTransport; }
+    QtAgentWebTransport *webTransportForTest() const { return m_webTransport; }
 
     // ---------- 装完之后（HUD 修复单 B） ----------
     /// 装完就启动那一段的结果写进对话（#1）：本地助手消息，落盘，下一轮随历史发给模型。
@@ -210,16 +258,28 @@ signals:
     void hudMessage(AgentView::Message message);
     /// 一行工具状态（「正在查看实例…」）；结束时发空串，表示这一行收起。
     /// @p mutating 为真表示该工具的风险不是 ReadOnly / NetworkRead（含 ExternalMcp）。
-    void hudToolStatus(const QString &text, bool mutating = false);
+    /// @p spelledOut：这句写清了在做什么（正在搜索「…」），HUD 要写出来，不只放进悬停提示。
+    void hudToolStatus(const QString &text, bool mutating = false, bool spelledOut = false);
     void hudApproval(const QJsonObject &request);
     void hudApprovalHidden();
     void hudStreaming(bool streaming);
     /// 这一句没能发出去（提示词不可用、线路没配好）：HUD 收尾成失败，原因就是这句话。
     void hudFailed(const QString &reason);
-    /// 一行提示（停止后「已停止生成，已保留收到的部分。」、不可用会话回退「已新建对话。」等）。
+    /// 一行提示（停止后「已停止生成，已保留收到的部分。」、不可用会话回退「已新建会话。」等）。
     void hudNotice(const QString &text);
     /// 智能体页切换会话、新建对话或删空会话时发出：通知 HUD 清空浮层，不回放旧消息。
     void hudConversationReset();
+    /// 游戏里问的一句这就要发给模型了：从这一发起，后面的 hud* 信号都属于这次游戏
+    /// （@p gameSessionKey），直到启动器里另发了一句。没能发出去的不发这个信号。
+    void gameTurnStarting(const QString &gameSessionKey);
+    /// 这一局换了用的对话（`sendFromGame()` 新起一条时发）。主窗口据此把它记进会话账
+    /// （`LauncherManager::rememberAgentConversation()`），重开启动器后接着用同一条对话。
+    /// 一次游戏里可能换几次（那条对话不可用时另起一条），每次换都发。
+    /// NOTE: 从账上把 id 装回来的那条路（`rememberGameSession()`）**不发**这个信号 ——
+    /// 那只是把同一个值原样再写一遍盘。
+    void gameSessionMapped(const QString &gameSessionKey, const QString &conversationId);
+    /// 设置页把「游戏内提问」由关改开并保存了：主窗口当场在后台取一次模组清单（步 148）。
+    void bridgeModRequested();
 
 public slots:
     /// 切到别的选项卡时调用（#317 E6：不再打断进行中的回合）。
@@ -246,12 +306,14 @@ private:
     // 下面五个：界面那一份调用 + HUD 那一发信号，一处发完。
     void upsertPageMessage(const AgentView::Message &message);
     void upsertPageToolCard(const AgentView::ToolCard &card);
+    /// 重算 @p callId 所在那一轮的联网卡；不是联网调用、或会话里找不到它时返回 false。
+    bool refreshWebCard(const QString &callId, const QString &toolName);
+    QString m_webCallId;  ///< 还没有结果的那次联网：审批卡出现、放行时靠它更新那句话
     void showPageApproval(const QJsonObject &request);
     void hidePageApproval();
     void setPageStreaming(bool streaming);
     void removeTrailingFailedAssistant();
     QString currentApiKey() const;
-    QString configurationProblem() const;
     void openSettings();
     void onSettingsSave();
     void onSettingsTest();
@@ -280,18 +342,24 @@ private:
     void onSend(const QString &text, const QList<AgentView::PendingAttachment> &attachments);
     /// 图片能力已有结论（或不需要图片）之后接着发：预检、建会话、落盘、起回合。
     void proceedSend(const QString &trimmed, const QList<EncodedAttachment> &encoded, bool fromHud,
-                     const QStringList &attachSkills);
+                     const QStringList &attachSkills, const QString &gameContext);
     /// 这批附件里有没有图片、且图片输入是「自动」且还没结论 —— 那样发送前要先向接口实测一次。
     bool needsImageProbe(const QList<EncodedAttachment> &encoded) const;
     /// 实测没测出结论时的那张弹窗：附件留在输入框，说明原因与出路。
     void showImageProbeBlocked(const QString &reason) const;
     void onStop();
     void onRetry(const QString &messageId);
+    /// 流中断后点「继续」：已收到的正文留在历史里当断点，再发一轮要模型接着写。
+    void onContinue(const QString &messageId);
+    /// 轮次收尾时把「还开着事务」落盘：恢复说明留给下一条消息，会话列表标「未收尾」。
+    void noteUnfinishedIncident();
     void onRename(const QString &sessionId, const QString &title);
     void onPin(const QString &sessionId, bool pinned);
     void onDelete(const QString &sessionId);
     void onEncryptToggled(bool encrypted);
+    void onStorageHistoryRequested();
     void onInstanceMenuRequested();
+    void onInstanceSummaryRequested();
     void onInstanceChosen(const QString &instanceId);
     void onExport(const QString &sessionId);
     AgentInstanceInfo homeInstance() const;
@@ -361,6 +429,9 @@ private:
     void requestImageProbe(const QString &baseUrl, const QString &model, const QString &authMode,
                            const QString &apiKey, int timeoutSec,
                            std::function<void(bool ok, bool supported, const QString &summary)> done);
+    /// 取消挂起的那一次图片实测（#498）：断开连接、停看门狗、清状态，`done` 不再被调。
+    /// 停止、切会话、新建会话、删会话与关窗都要走它，否则旧会话的附件会自己发进新会话。
+    void cancelImageProbe();
     /// 「图片输入」旁边那句判定说明：用户声明 > 实测 > 接口声明 > 内置清单的正面标注 > 发送前实测。
     QString imageSupportNote(const QString &imageInput, const QString &providerId,
                              const QString &baseUrl, const QString &model,
@@ -402,18 +473,28 @@ private:
     QString resumeBriefing() const;
     /// 已经在办的事务 id 与它登记的工作区，从 `AgentRepairTransactionStore` 现查（不用状态副本）。
     QPair<QString, QString> liveTransaction() const;
+    /// 孤儿事务给模型的一行提示（别的会话留下的活动事务，或工作区登记已失效的那一个）；
+    /// 固定英文，只进用户消息的 `modelContext`。没有就回空串。
+    QString orphanTransactionNotice() const;
+    /// 锁定实例的一行概况（名称、MC 版本、加载器、Xmx、模组数），只进首条用户消息的
+    /// `modelContext`：省掉首轮那次只为拿版本与加载器的 `instance.context`（#499 第 4 项）。
+    /// 未锁实例、锁的是服务端、或读不到实例事实时回空串。
+    QString lockedInstanceSummary() const;
     /// 本处置的事务 {transactionId, workspaceId}：任务状态里那个 id，active 且实例对得上才回值。
     QPair<QString, QString> incidentTransaction() const;
     /// 压缩时刻注入摘要前缀的程序状态块（#300）：实例、事务、计划、写入流水、证据与封口签名。
-    QString stateBlockForCompaction() const;
+    /// @param maxTokens 给这份状态块的 token 上限（0 = 不限）；超了就对半砍各段条数。
+    QString stateBlockForCompaction(int maxTokens = 0) const;
     /// 状态落盘：加密会话去掉证据摘要原文。
     void saveRepairState(const AgentRepairState::State &state);
-    void refreshChipBar();
+    void refreshComposerChips();
     /// 把执行控制器的状态行（阶段 · 证据条数 · 预算）刷到界面。
     void refreshExecutionUi();
     /// 「思考强度」那颗胶囊：当前模型支持推理时才给 low/medium/high 三档。
     void refreshReasoningUi();
     AgentToolContext toolContext(QString *problem);
+    /// 本会话的工具可用性：无副作用（不触发自动锁定），只读会话锁。工具表下发与派发前都现算。
+    AgentToolAvailability toolAvailability() const;
     void updateInstanceChip();
     void showToolCardsFromHistory();
     QList<AgentView::ToolCard> toolCardsFromHistory() const;
@@ -431,6 +512,8 @@ private:
     AgentWorkflowEngine *m_workflowEngine = nullptr;
     /// #317 E1：按需加载的内置 skill（`skill.load`）。
     AgentSkillToolEngine *m_skillTools = nullptr;
+    /// 操作报告只读工具（`operations.list` / `operations.report`）：不需要实例锁。
+    AgentOperationReportTools *m_operationReportTools = nullptr;
     AgentLauncherTools *m_launcherTools = nullptr;
     AgentTestLaunchToolEngine *m_testLaunchTools = nullptr;
     AgentRepairToolEngine *m_repairTools = nullptr;
@@ -451,6 +534,11 @@ private:
     QStringList m_pendingAttachSkills;
     /// 下一条消息来自 HUD：`modelContext` 加一行 Surface 提示（#317 E3）。
     bool m_pendingHudMessage = false;
+    /// 下一条消息来自游戏内提问（#204）：这一行（`AgentGameAsk` 拼的那份现场）并进它的
+    /// `modelContext`，发一次就清。
+    QString m_pendingGameContext;
+    /// 游戏会话键 → 这次游戏用的对话 id（一次游戏一条对话；游戏结束后由 `forgetGameSession()` 清）。
+    QHash<QString, QString> m_gameSessions;
     /// 本轮已经为「附件读不到」提示过一次（解析 lambda 会对每条带附件的消息都跑）。
     bool m_attachmentReadNotified = false;
     McpTrustStore m_mcpStore;
@@ -458,9 +546,14 @@ private:
     AgentMcpToolEngine *m_mcpTools = nullptr;
     QtAgentWebTransport *m_webTransport = nullptr;
     AgentWebTools *m_webTools = nullptr;
+    /// 游戏内卡片的教程图片（#204）：挑图、下载、解码；单独一条传输，和联网工具那条互不牵连。
+    AgentWebPictures *m_pictures = nullptr;
+    QtAgentWebTransport *m_pictureTransport = nullptr;
     AgentCommandTools *m_commandTools = nullptr;
     /// 「启动游戏」的 7 个工具（宿主由主窗口事后接上）。
     AgentPlayToolEngine *m_playTools = nullptr;
+    /// 游戏内提问的 3 个只读工具（宿主由主窗口事后接上，NULL 时一律报「宿主未接入」）。
+    AgentGameToolEngine *m_gameTools = nullptr;
     QPointer<AgentMcpPage> m_mcpPage;
     AgentSession m_session;
     InstanceProvider m_instanceProvider;

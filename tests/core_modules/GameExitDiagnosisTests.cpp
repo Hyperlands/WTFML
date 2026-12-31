@@ -247,7 +247,7 @@ void runGameExitDiagnosisTests() {
     missing.logCaptured = true;
     const QStringList missingHints = GameExitDiagnosis::hints(missing);
     check(missingHints.size() == 1
-              && missingHints.first().contains(QStringLiteral("缺少模组依赖"))
+              && missingHints.first().contains(QStringLiteral("缺少前置模组"))
               && missingHints.first().contains(QStringLiteral("检查更新")),
           "★ ZP5 ④缺前置那一条 (指向「检查更新」)",
           missingHints.join(QStringLiteral(" | ")));

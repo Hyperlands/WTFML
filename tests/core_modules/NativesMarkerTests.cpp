@@ -75,6 +75,22 @@ void runNativesMarkerTests() {
     check(launcher.prepareNatives(versionJson, versionId, &errors) == nativesDir,
           "ZNat1 第二趟走的是复用那条路（标记 + DLL 都在）");
 
+    // 标记仍在时，大小写混合的后缀应命中，目录名和子目录里的文件不应命中。
+    const QString mixedCase = nativesDir + QStringLiteral("/lwjgl64.DlL");
+    const QString originalDll = nativesDir + QStringLiteral("/lwjgl64.dll");
+    check(QFile::remove(originalDll), "ZNat1 移除初始 DLL");
+    writeFileAt(mixedCase, QByteArray("dll"));
+    bool extractedAgain = false;
+    const auto recordExtraction = [&](int, int) { extractedAgain = true; };
+    check(launcher.prepareNatives(versionJson, versionId, &errors, recordExtraction) == nativesDir &&
+              !extractedAgain && QFileInfo(mixedCase).isFile(),
+          "ZNat1 混合大小写的 DLL 可用");
+    check(QFile::remove(mixedCase), "ZNat1 清理混合大小写的 DLL");
+    writeFileAt(nativesDir + QStringLiteral("/other.dll/nested.dll"), QByteArray("dll"));
+    check(launcher.prepareNatives(versionJson, versionId, &errors) == nativesDir &&
+              QFileInfo(originalDll).isFile(),
+          "ZNat1 只有同名目录及其子文件时，标记不能代替顶层 DLL");
+
     // ---------- ZNat2. ★ 半套目录（DLL 在、标记不在）必须重解，不许复用 ----------
     // 这就是"第一组成功、第二组失败"留下的形状：目录里有 DLL，但没有完成标记。
     // 旧判据（只看有没有 .dll）会在这里直接返回 —— 换一份**多了个 DLL** 的压缩包，

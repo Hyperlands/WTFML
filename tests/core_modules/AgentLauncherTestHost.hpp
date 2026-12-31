@@ -7,9 +7,11 @@
 
 #include "agent/AgentLauncherHost.hpp"
 
+#include <QCoreApplication>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
+#include <QMetaObject>
 
 #include <utility>
 
@@ -28,6 +30,10 @@ public:
     QString modsPath;
     bool useIntegrityReport = false;
     VersionIntegrity::Report integrityReport;
+    /// `instance.classpath` 的夹具：默认支持、默认空清单；置 false 就是「宿主不支持」。
+    bool classpathSupported = true;
+    QString classpathProblem;
+    QList<AgentHostClasspathEntry> classpathItems;
     bool loaderVersionsStarts = true;
     QString loaderVersionsProblem;
     QString loaderVersionsErrorCode;
@@ -46,6 +52,8 @@ public:
     QString lastSettingKey;
     QJsonValue lastSettingValue;
     QString lastPage;
+    /// `upgrade.inspect` 的候选目标夹具（默认空）。
+    QJsonArray upgradeTargets;
 
     bool instanceList(QList<AgentDiagnosticProjection::InstanceFacts> *items,
                       QString *problem) override {
@@ -162,6 +170,16 @@ public:
         }
         *report = VersionIntegrity::Report{};
         report->checked = 100;
+        return true;
+    }
+    bool classpathEntries(const QString &instanceId, QList<AgentHostClasspathEntry> *items,
+                          QString *problem) override {
+        Q_UNUSED(instanceId);
+        if (!classpathSupported) {
+            if (problem != nullptr) *problem = classpathProblem;
+            return false;
+        }
+        *items = classpathItems;
         return true;
     }
     bool mods(const QString &instanceId, QList<AgentHostModEntry> *items,
@@ -411,7 +429,7 @@ public:
         lastInstallToken = token;
         // 丢掉 plan 之后同一个 token 不再认（产品宿主的行为，这里照着挡）。
         if (discardedResourceTokens.contains(token)) {
-            if (problem != nullptr) *problem = QStringLiteral("这次安装的内容已经失效，请重新发起安装。");
+            if (problem != nullptr) *problem = QStringLiteral("本次安装的内容已失效，请重新发起安装。");
             if (errorCode != nullptr) *errorCode = QStringLiteral("not_found");
             return false;
         }
@@ -430,7 +448,43 @@ public:
     bool upgradeInspect(const QString &instanceId, QJsonObject *data, QString *problem) override {
         Q_UNUSED(instanceId);
         Q_UNUSED(problem);
-        *data = QJsonObject{{QStringLiteral("targets"), QJsonArray{}}};
+        *data = QJsonObject{{QStringLiteral("targets"), upgradeTargets}};
+        return true;
+    }
+
+    // ---------- 升级预检（upgrade.preflight）----------
+    QJsonObject preflightData{{QStringLiteral("solvable"), true},
+                              {QStringLiteral("summary"), QStringLiteral("可解")}};
+    QString preflightProblem;
+    bool preflightStarts = true;
+    QString preflightStartProblem;
+    QString preflightStartErrorCode = QStringLiteral("unsupported_operation");
+    int preflightCalls = 0;
+    QString lastPreflightInstance;
+    QString lastPreflightTarget;
+    /// 真宿主在工作线程里算完再回主线程：默认排队一轮，测试自己推进事件循环。
+    bool preflightSynchronous = false;
+    bool upgradePreflight(const QString &instanceId, const QString &targetId,
+                          const UpgradePreflightCompletion &done, QString *problem,
+                          QString *errorCode = nullptr) override {
+        ++preflightCalls;
+        lastPreflightInstance = instanceId;
+        lastPreflightTarget = targetId;
+        if (!preflightStarts) {
+            if (problem != nullptr) *problem = preflightStartProblem;
+            if (errorCode != nullptr) *errorCode = preflightStartErrorCode;
+            return false;
+        }
+        const QJsonObject data = preflightData;
+        const QString failure = preflightProblem;
+        QObject *context = QCoreApplication::instance();
+        if (context != nullptr && !preflightSynchronous) {
+            QMetaObject::invokeMethod(
+                context, [done, data, failure] { if (done) done(data, failure); },
+                Qt::QueuedConnection);
+        } else if (done) {
+            done(data, failure);
+        }
         return true;
     }
     bool openPage(const QString &page, const QString &instanceId, QString *problem) override {

@@ -43,6 +43,7 @@ public:
     void onServerStateChanged(const QString &serverId, ServerModel::Status status);
     void refresh();
     void clearLog(const QString &serverId);
+    void reloadLog(const QString &serverId);
     void appendLine(const QString &serverId, const QString &line);
     void announceForceKill(const QString &serverId, int seconds);
     void forget(const QString &serverId);

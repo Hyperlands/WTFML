@@ -41,13 +41,21 @@ struct RequiredDependency {
 /// （字符串、字符串数组或空），怎么比交给 `ModVersionDeclaration`。
 struct Declaration {
     Loader loader = Loader::Unknown;
+    QString entryName;    ///< 声明条目名（`META-INF/mods.toml` / `fabric.mod.json` / `mcmod.info`）
     QString basis;        ///< 来自哪个条目、哪个字段
+    /// 版本区间按 Maven 语法判（`mods.toml` / `neoforge.mods.toml`）：裸版本号是「推荐版本」，
+    /// 不限制版本。其余条目按 semver 习惯判。
+    bool mavenRanges = false;
     QJsonValue game;
     QString loaderBasis;  ///< `loaderRange` 是从哪个字段读的（报告里写依据）
     QJsonValue loaderRange;
     QString javaBasis;
     QJsonValue javaRange;
     QJsonValue breaks;
+    /// `breaks` 里的**全部**条目（id 小写 → 区间原文，空 = 没声明或只针对 Minecraft）。
+    /// `breaks` 那一格只留 Minecraft 的范围；模组之间的冲突（`{"sodium":"<=0.9.3"}`）在这里，
+    /// 依赖图要按已装模组逐条判，不该在声明解析这一层就丢掉。
+    QHash<QString, QString> breaksById;
     /// Fabric 的 `provides`：这个模组还**声明提供**哪些 id（别名，不等于依赖）。
     QStringList providedIds;
     /// Fabric 的 `jars[].file`：声明的嵌套 JAR 条目名（`META-INF/jars/x.jar` 这种）。
@@ -55,7 +63,18 @@ struct Declaration {
     QStringList nestedJarEntries;
     /// 这一条声明里的必需模组依赖与版本区间（不含游戏/加载器/Java）。
     QList<RequiredDependency> requiredDependencies;
+    /// Fabric/Quilt 的运行环境声明（`client` / `server` / `*`；未声明为空）。
+    QString environment;
     QString problem;      ///< 非空 = 这条声明不可用
+};
+
+/// 嵌套 JAR（Jar-in-Jar）的元数据摘要：除了提供 id 之外，也保留版本、游戏范围、前置与冲突。
+struct EmbeddedMod {
+    QString id;
+    QString version;
+    QJsonValue game;
+    QList<RequiredDependency> requiredDependencies;
+    QHash<QString, QString> breaks;
 };
 
 struct Mod {
@@ -71,8 +90,18 @@ struct Mod {
     /// 这个文件**提供**哪些 mod id：自己的 id + 声明里的 `provides` + 嵌套 JAR 里的 id。
     /// 依赖判定按这一份算 —— 只看顶层 id 会把 fabric-api 那些模块判成"缺前置"。
     QStringList providedIds;
+    /// 每个提供的 id（小写）对应的版本号（用于模组间依赖版本范围核对）。
+    QHash<QString, QString> providedVersions;
     /// 嵌套 JAR 里认出来的 id（`providedIds` 已包含，单独留一份给依赖图标注 `nested`）。
     QStringList embeddedIds;
+    /// 嵌套 JAR 的声明明细（游戏版本范围、前置依赖与 breaks），供兼容分析与依赖图建边。
+    QList<EmbeddedMod> embeddedMods;
+    /// 运行环境声明（`client` / `server` / `*`；未声明为空）。
+    QString environment;
+    /// Forge/NeoForge `META-INF/jarjar/metadata.json` 声明的嵌套 JAR 条目路径。
+    QStringList nestedJarEntries;
+    /// `META-INF/MANIFEST.MF` 的 `FMLModType`（如 `LANGPROVIDER`、`LIBRARY`、`GAMELIBRARY`）。
+    QString fmlModType;
     QString problem;            ///< 读不到/读不懂声明
 
     bool hasUsableDeclaration() const;

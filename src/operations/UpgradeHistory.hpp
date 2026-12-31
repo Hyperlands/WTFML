@@ -41,7 +41,7 @@ struct Entry {
     int copiedFiles = 0;
     int skippedFiles = 0;
     int failedFiles = 0;
-    /// 这次事务的完整快照（文件名；空 = 没有快照，例如副本模式拿源实例当回滚材料）。
+    /// 这次事务的完整快照（文件名；空 = 没有快照，例如副本模式拿源实例当回滚数据）。
     QString snapshotName;
     /// 能不能按这份快照恢复（U7 的"恢复对象"）。
     bool rollbackAvailable = false;

@@ -88,6 +88,7 @@ void ServerRunController::start(const QString &serverId, bool automatic) {
                                entry.launchJarProblem.isEmpty() ? ServerRun::notInstalledMessage() : entry.launchJarProblem);
         return;
     }
+    m_owner.m_serverWorkspace->restoreManaged({serverId});
     ServerRun::ServerProcess *process = m_owner.m_serverWorkspace->ensureProcess(serverId);
     if (process == nullptr) {
         return;
@@ -133,12 +134,14 @@ void ServerRunController::start(const QString &serverId, bool automatic) {
     const int requiredJavaMajor = runtime.javaMajor > 0 ? runtime.javaMajor
         : m_owner.serverJavaMajor(runtime.gameVersion);
     const ServerModel::Info info = ServerRegistry::readMeta(serverId);
+    // 脚本里的路径只供概览展示，连版本探测也会执行所指程序。手动启动与自动重启都只走 Java 设置。
     const bool autoJava = info.javaPath.isEmpty() && m_owner.m_javaSettings->autoSelectJava();
     const QString configuredJava = info.javaPath.isEmpty() ? m_owner.m_javaSettings->javaPath() : info.javaPath;
     QString javaReason;
     QString java;
-    if (QDir(entry.dirPath) != QDir(AppPaths::serverDir(serverId)) || !QFileInfo(entry.dirPath).isDir() ||
-        m_fileBusy.contains(serverId)) {
+    const bool directoryBlocked = QDir(entry.dirPath) != QDir(AppPaths::serverDir(serverId)) ||
+        !QFileInfo(entry.dirPath).isDir() || m_fileBusy.contains(serverId);
+    if (directoryBlocked) {
         javaReason = MainWindow::tr("服务端目录已变化或有文件操作在进行。请稍后重新启动。");
     } else if (autoJava && requiredJavaMajor == 0) {
         javaReason = runtime.gameVersion.isEmpty()
@@ -193,7 +196,7 @@ void ServerRunController::start(const QString &serverId, bool automatic) {
     m_startedAt.insert(serverId, startedAt);
     QSettings().setValue(lastLaunchKey(serverId), startedAt.toMSecsSinceEpoch());
     tasks->setDetail(task, MainWindow::tr("正在等待服务端就绪…"));
-    process->start(serverId, entry.dirPath, java, arguments, gracefulMs, nativeConsole);
+    process->startManaged(serverId, entry.dirPath, java, arguments, gracefulMs, nativeConsole);
 }
 
 void ServerRunController::stop(const QString &serverId) {
@@ -281,6 +284,9 @@ void ServerRunController::onExited(const QString &serverId, int exitCode) {
     m_owner.updateServerRow(serverId);
     m_owner.updateServerConsole();
     m_owner.m_serverSettings->refreshRunStateIfShowing(serverId);
+    // 退出帧到的时候状态多半已经翻成"已停止"了（`setStatus` 同值早退、不发信号），
+    // 底栏那份进程数不能指望那次状态变化去重算 —— 这里补一发。
+    m_owner.updateBottomBarRunState();
     if (exitCode == 0 && !zeroStartupFailure) {
         m_owner.appendLog(MainWindow::tr("%1 已退出。").arg(shown));
         return;
@@ -306,11 +312,13 @@ void ServerRunController::onExited(const QString &serverId, int exitCode) {
     const ServerRestart::Decision decision = ServerRestart::decide(policy, why, used);
     if (decision.restart) {
         m_restartAttempts.insert(serverId, used + 1);
+        m_restartPending.insert(serverId);
         m_owner.appendLog(MainWindow::tr("%1：%2").arg(shown, decision.note));
         // 这一步**不弹**那张阻塞的预警卡：用户多半不在跟前，弹了他不点，重启就一直等着
         // 那层嵌套事件循环（"自动重启"变成"等用户回来才重启"）。日志里有原话，控制台里
         // 也有它退出前最后那几行。
         QTimer::singleShot(decision.delaySeconds * 1000, this, [this, serverId, shown] {
+            m_restartPending.remove(serverId);
             const ServerRun::ServerProcess *fresh = m_owner.m_serverWorkspace->process(serverId);
             if (fresh != nullptr && fresh->isRunning()) {
                 return;  // 用户在这几秒里自己又起来了
@@ -344,7 +352,11 @@ void ServerRunController::onExited(const QString &serverId, int exitCode) {
         "服务端：%1\n类型：%2\nMinecraft 版本：%3\n退出信息：%4\n\n%5")
         .arg(shown, ServerInstall::flavorName(entry.flavor), entry.gameVersion, exitReason, details));
     const QString root = AgentInstanceLocks::gameRootId(AppPaths::minecraftDir());
-    showExitPrompt(serverId, root, QUuid::createUuid().toString(QUuid::WithoutBraces), message, question);
+    const QString crashKey = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    // 后台控制台可能在套接字的就绪回调里报告退出。先让回调返回，再进入弹窗的事件循环。
+    QTimer::singleShot(0, this, [this, serverId, root, crashKey, message, question] {
+        showExitPrompt(serverId, root, crashKey, message, question);
+    });
 }
 
 void ServerRunController::showExitPrompt(const QString &serverId, const QString &gameRootId,

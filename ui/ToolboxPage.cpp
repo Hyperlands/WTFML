@@ -72,7 +72,7 @@ const ToolInfo kToolInfos[] = {
     {ToolboxPage::Tool::Beacon, "beacon", QT_TRANSLATE_NOOP("ToolboxPage", "信标计算"), QT_TRANSLATE_NOOP("ToolboxPage", "底座方块与效果范围")},
     {ToolboxPage::Tool::Brewing, "brewing", QT_TRANSLATE_NOOP("ToolboxPage", "酿造助手"), QT_TRANSLATE_NOOP("ToolboxPage", "从水瓶起的配方与效果")},
     {ToolboxPage::Tool::Text, "text", QT_TRANSLATE_NOOP("ToolboxPage", "彩色文本"), QT_TRANSLATE_NOOP("ToolboxPage", "§ 文本与 JSON 互转")},
-    {ToolboxPage::Tool::Banner, "banner", QT_TRANSLATE_NOOP("ToolboxPage", "旗帜设计"), QT_TRANSLATE_NOOP("ToolboxPage", "叠加图案，计算织布机步骤")},
+    {ToolboxPage::Tool::Banner, "banner", QT_TRANSLATE_NOOP("ToolboxPage", "旗帜设计"), QT_TRANSLATE_NOOP("ToolboxPage", "叠加图案，生成旗帜指令")},
     {ToolboxPage::Tool::Trim, "trim", QT_TRANSLATE_NOOP("ToolboxPage", "纹饰搭配"), QT_TRANSLATE_NOOP("ToolboxPage", "盔甲纹饰与材料搭配")},
     {ToolboxPage::Tool::Download, "download", QT_TRANSLATE_NOOP("ToolboxPage", "高速下载"), QT_TRANSLATE_NOOP("ToolboxPage", "直链下载，可断点续传")},
     {ToolboxPage::Tool::Server, "server", QT_TRANSLATE_NOOP("ToolboxPage", "延迟测试"), QT_TRANSLATE_NOOP("ToolboxPage", "服务器状态与延迟")},
@@ -1214,6 +1214,9 @@ public:
             for (const auto &item : itemTypes) {
                 type->addItem(item.name, item.id);
             }
+            if (!material.itemType.isEmpty() && type->findData(material.itemType) < 0) {
+                type->addItem(material.itemType, material.itemType);
+            }
             type->setCurrentIndex(qMax(0, type->findData(material.itemType)));
             head->addWidget(type, 1);
         }
@@ -1599,9 +1602,21 @@ QWidget *ToolboxPage::buildAnvilPanel() {
     auto *form = new QVBoxLayout(m_anvilForm);
     form->setContentsMargins(0, 0, 0, 0);
     form->setSpacing(8);
+    auto *baseLabel = new QLabel(tr("基底"), m_anvilForm);
+    m_anvilBase = new QComboBox(m_anvilForm);
+    m_anvilBase->setObjectName(QStringLiteral("anvilBase"));
+    m_anvilBase->setFixedHeight(Theme::inputHeight());
+    m_anvilBase->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    m_anvilBase->setMinimumContentsLength(14);
+    populateAnvilBase();
+    baseLabel->setBuddy(m_anvilBase);
+    auto *baseRow = new QHBoxLayout;
+    baseRow->addWidget(baseLabel);
+    baseRow->addWidget(m_anvilBase, 1);
+    form->addLayout(baseRow);
     form->addWidget(new QLabel(tr("材料"), m_anvilForm));
     auto *hint = makeMutedLabel(m_anvilForm);
-    hint->setText(tr("第一件物品作为底子。合并两件物品时须同种同材质，按满耐久计算。"));
+    hint->setText(tr("物品材料须与基底同种同材质，按满耐久计算。"));
     form->addWidget(hint);
 
     m_anvilMaterialsHost = new QWidget(m_anvilForm);
@@ -1616,23 +1631,49 @@ QWidget *ToolboxPage::buildAnvilPanel() {
     addButtons->addWidget(m_anvilAddBook);
     addButtons->addStretch();
     form->addLayout(addButtons);
-    connect(m_anvilAddItem, &QPushButton::clicked, this, [this]() { appendAnvilMaterial({false, 0, {}, {}}); });
+    connect(m_anvilBase, &QComboBox::currentIndexChanged, this, [this](int index) {
+        if (index <= 0) return;
+        const QString id = m_anvilBase->currentData().toString();
+        if (m_anvilMaterialWidgets.isEmpty()) {
+            const bool book = id == QLatin1String("enchanted_book");
+            appendAnvilMaterial({book, 0, {}, book ? QString() : id});
+            return;
+        }
+        // 旧记录可能只有装备类别。选定实际基底后保留原有附魔和铁砧次数。
+        auto *base = static_cast<AnvilMaterialWidget *>(m_anvilMaterialWidgets.first());
+        if (!base->type || id == QLatin1String("enchanted_book")) return;
+        const QSignalBlocker blocker(base->type);
+        base->type->setCurrentIndex(base->type->findData(id));
+        refreshAnvilMaterials();
+        anvilInputEdited();
+    });
+    connect(m_anvilAddItem, &QPushButton::clicked, this, [this]() {
+        appendAnvilMaterial({false, 0, {}, m_anvilBase->currentData().toString()});
+    });
     connect(m_anvilAddBook, &QPushButton::clicked, this, [this]() { appendAnvilMaterial({}); });
 
     form->addSpacing(8);
     form->addWidget(new QLabel(tr("目标附魔"), m_anvilForm));
     auto *goalHint = makeMutedLabel(m_anvilForm);
-    goalHint->setText(tr("选择成品至少要达到的附魔和等级。铁砧会跳过不适用于底子的附魔。"));
+    goalHint->setText(tr("勾选成品需要的附魔，计算时会尽量合到材料能达到的最高等级。"));
     form->addWidget(goalHint);
     m_anvilGoalHost = new QWidget(m_anvilForm);
     m_anvilGoalHost->setObjectName(QStringLiteral("anvilGoal"));
     auto *goals = new QVBoxLayout(m_anvilGoalHost);
     goals->setContentsMargins(0, 0, 0, 0);
     form->addWidget(m_anvilGoalHost);
-    auto *addGoal = makeGlyphButton(m_anvilForm, QStringLiteral("anvilAddGoal"), Glyph::Plus,
-                                   tr("添加目标附魔"), tr("添加目标附魔"));
-    form->addWidget(addGoal, 0, Qt::AlignLeft);
-    connect(addGoal, &QPushButton::clicked, this, [this]() { appendAnvilEnchant(m_anvilGoalHost); });
+    m_anvilSelectAll = new QPushButton(tr("全选"), m_anvilForm);
+    m_anvilSelectAll->setObjectName(QStringLiteral("anvilSelectAllGoals"));
+    form->addWidget(m_anvilSelectAll, 0, Qt::AlignLeft);
+    connect(m_anvilSelectAll, &QPushButton::clicked, this, [this]() {
+        const auto boxes = m_anvilGoalHost->findChildren<QCheckBox *>();
+        for (auto *box : boxes) {
+            const QSignalBlocker blocker(box);
+            box->setChecked(true);
+        }
+        setAnvilViews({});
+        emit anvilInputsChanged();
+    });
 
     auto *controls = new QHBoxLayout;
     m_anvilObjective = new QComboBox(m_anvilForm);
@@ -1671,6 +1712,8 @@ QWidget *ToolboxPage::buildAnvilPanel() {
     m_anvilResultBox->hide();
     layout->addWidget(m_anvilResultBox);
     layout->addStretch(1);
+    refreshAnvilMaterials();
+    refreshAnvilGoalChoices({});
     return panel;
 }
 
@@ -1680,7 +1723,13 @@ void ToolboxPage::appendAnvilMaterial(const AnvilMaterial &material) {
     m_anvilMaterialsHost->layout()->addWidget(card);
     m_anvilMaterialWidgets.append(card);
     connect(card->uses, &QSpinBox::valueChanged, this, &ToolboxPage::anvilInputEdited);
-    if (card->type) connect(card->type, &QComboBox::currentIndexChanged, this, &ToolboxPage::anvilInputEdited);
+    if (card->type) {
+        card->type->setEnabled(false);
+        connect(card->type, &QComboBox::currentIndexChanged, this, [this, card]() {
+            card->type->setEnabled(false);
+            anvilInputEdited();
+        });
+    }
     connect(card->add, &QPushButton::clicked, this, [this, card]() { appendAnvilEnchant(card->enchantments); });
     connect(card->remove, &QPushButton::clicked, this, [this, card]() {
         m_anvilMaterialWidgets.removeOne(card);
@@ -1716,18 +1765,36 @@ void ToolboxPage::appendAnvilEnchant(QWidget *host, const QString &id, int level
 }
 
 void ToolboxPage::refreshAnvilMaterials() {
-    int index = 0;
-    bool hasBase = false;
-    for (QWidget *widget : std::as_const(m_anvilMaterialWidgets)) {
-        auto *card = static_cast<AnvilMaterialWidget *>(widget);
-        ++index;
-        card->title->setText(card->isBook ? tr("附魔书 %1").arg(index)
-                            : hasBase ? tr("物品 %1").arg(index) : tr("物品 %1（底子）").arg(index));
-        hasBase |= !card->isBook;
-    }
+    const bool hasBase = !m_anvilMaterialWidgets.isEmpty();
     const bool room = m_anvilMaterialWidgets.size() < 10;
-    m_anvilAddItem->setEnabled(room);
-    m_anvilAddBook->setEnabled(room);
+    const QSignalBlocker blocker(m_anvilBase);
+    if (!hasBase) m_anvilBase->setCurrentIndex(0);
+    const auto baseId = m_anvilBase->currentData().toString();
+    const bool ready = hasBase && !baseId.isEmpty();
+    m_anvilBase->setEnabled(!ready);
+    auto *baseModel = qobject_cast<QStandardItemModel *>(m_anvilBase->model());
+    baseModel->item(1)->setEnabled(!hasBase);
+    const bool canCombine = ready && m_anvilBase->currentData(Qt::UserRole + 1).toBool();
+    m_anvilAddItem->setEnabled(room && canCombine);
+    m_anvilAddBook->setEnabled(ready && room);
+    m_anvilPlanButton->setEnabled(ready);
+    for (int index = 0; index < m_anvilMaterialWidgets.size(); ++index) {
+        auto *card = static_cast<AnvilMaterialWidget *>(m_anvilMaterialWidgets.at(index));
+        card->title->setText(index == 0 ? tr("基底")
+                             : card->isBook ? tr("附魔书 %1").arg(index + 1) : tr("物品 %1").arg(index + 1));
+        card->remove->setEnabled(index != 0 || m_anvilMaterialWidgets.size() == 1);
+        if (index == 0 || !card->type) continue;
+        const auto legacyId = card->type->currentData().toString();
+        const bool canConfirm = canCombine && (legacyId.isEmpty()
+            || baseId.endsWith(QLatin1Char('_') + legacyId));
+        if (canConfirm && legacyId != baseId) {
+            auto *model = qobject_cast<QStandardItemModel *>(card->type->model());
+            for (int i = 0; i < card->type->count(); ++i) {
+                model->item(i)->setEnabled(card->type->itemData(i) == baseId);
+            }
+            card->type->setEnabled(true);
+        }
+    }
 }
 
 void ToolboxPage::setEnchantmentChoices(const QList<AnvilChoice> &choices,
@@ -1736,53 +1803,73 @@ void ToolboxPage::setEnchantmentChoices(const QList<AnvilChoice> &choices,
     const auto goal = anvilGoal();
     m_anvilChoices = choices;
     m_anvilItemTypes = itemTypes;
-    if (m_anvilForm) setAnvilInputs(materials, goal);
+    if (!m_anvilForm) return;
+    populateAnvilBase();
+    setAnvilInputs(materials, goal);
 }
 
-void ToolboxPage::refreshAnvilGoalChoices() {
-    QString baseType;
-    for (QWidget *widget : m_anvilMaterialWidgets) {
-        const auto *card = static_cast<const AnvilMaterialWidget *>(widget);
-        if (!card->isBook) {
-            baseType = card->type->currentData().toString();
-            break;
-        }
+void ToolboxPage::populateAnvilBase() {
+    const QSignalBlocker blocker(m_anvilBase);
+    m_anvilBase->clear();
+    m_anvilBase->addItem(tr("选择基底"));
+    m_anvilBase->addItem(tr("附魔书"), QStringLiteral("enchanted_book"));
+    for (const auto &item : m_anvilItemTypes) {
+        m_anvilBase->addItem(item.name, item.id);
+        m_anvilBase->setItemData(m_anvilBase->count() - 1, item.canCombineItems, Qt::UserRole + 1);
     }
+}
+
+void ToolboxPage::refreshAnvilGoalChoices(const QMap<QString, int> &checked) {
+    const auto baseType = m_anvilBase->currentData().toString();
     const auto found = std::find_if(m_anvilItemTypes.cbegin(), m_anvilItemTypes.cend(),
                                     [&baseType](const AnvilItemChoice &choice) { return choice.id == baseType; });
-    auto *layout = m_anvilGoalHost->layout();
-    for (int row = 0; row < layout->count(); ++row) {
-        auto *combo = static_cast<AnvilEnchantRow *>(layout->itemAt(row)->widget())->enchant;
-        auto *model = qobject_cast<QStandardItemModel *>(combo->model());
-        for (int i = 1; i < combo->count(); ++i) {
-            const bool supported = found == m_anvilItemTypes.cend()
-                || found->supportedEnchantments.contains(combo->itemData(i).toString());
-            // 先保留用户已填写的目标。类型改变导致目标不适用时，由计算结果解释。
-            model->item(i)->setEnabled(supported || i == combo->currentIndex());
+    QSet<QString> present;
+    for (const auto &material : anvilMaterials()) {
+        for (auto it = material.enchantments.keyBegin(); it != material.enchantments.keyEnd(); ++it) {
+            present.insert(*it);
         }
     }
+    auto *layout = m_anvilGoalHost->layout();
+    while (auto *entry = layout->takeAt(0)) {
+        delete entry->widget();
+        delete entry;
+    }
+    for (const auto &choice : m_anvilChoices) {
+        if (!present.contains(choice.id) ||
+            (found != m_anvilItemTypes.cend() && !found->supportedEnchantments.contains(choice.id))) {
+            continue;
+        }
+        auto *box = new QCheckBox(choice.name, m_anvilGoalHost);
+        box->setProperty("enchantmentId", choice.id);
+        box->setChecked(checked.contains(choice.id));
+        connect(box, &QCheckBox::toggled, this, [this]() {
+            setAnvilViews({});
+            emit anvilInputsChanged();
+        });
+        layout->addWidget(box);
+    }
+    m_anvilSelectAll->setEnabled(layout->count() > 0);
 }
 
 void ToolboxPage::setAnvilInputs(const QList<AnvilMaterial> &materials, const QMap<QString, int> &goal) {
     if (!m_anvilForm) return;
     const QSignalBlocker blocker(this);
-    for (QWidget *widget : std::as_const(m_anvilMaterialWidgets)) {
-        delete widget;
-    }
+    const QSignalBlocker baseBlocker(m_anvilBase);
+    for (QWidget *widget : std::as_const(m_anvilMaterialWidgets)) delete widget;
     m_anvilMaterialWidgets.clear();
-    auto *goalLayout = m_anvilGoalHost->layout();
-    while (auto *entry = goalLayout->takeAt(0)) {
-        delete entry->widget();
-        delete entry;
-    }
-    for (const auto &material : materials.mid(0, 10)) {
-        appendAnvilMaterial(material);
-    }
-    for (auto it = goal.cbegin(); it != goal.cend(); ++it) {
-        appendAnvilEnchant(m_anvilGoalHost, it.key(), it.value());
-    }
-    if (goal.isEmpty()) appendAnvilEnchant(m_anvilGoalHost);
+
+    auto ordered = materials.mid(0, 10);
+    // 旧记录可能把书放在首位。恢复时沿用旧计算选中的第一件装备。
+    const auto firstItem = std::find_if(ordered.begin(), ordered.end(), [](const AnvilMaterial &material) {
+        return !material.isBook;
+    });
+    if (firstItem != ordered.end()) std::rotate(ordered.begin(), firstItem, firstItem + 1);
+    const QString baseId = ordered.isEmpty() ? QString()
+        : ordered.first().isBook ? QStringLiteral("enchanted_book") : ordered.first().itemType;
+    m_anvilBase->setCurrentIndex(qMax(0, m_anvilBase->findData(baseId)));
+    for (const auto &material : std::as_const(ordered)) appendAnvilMaterial(material);
     refreshAnvilMaterials();
+    refreshAnvilGoalChoices(goal);
     setAnvilViews({});
 }
 
@@ -1797,7 +1884,12 @@ QList<ToolboxPage::AnvilMaterial> ToolboxPage::anvilMaterials() const {
 }
 
 QMap<QString, int> ToolboxPage::anvilGoal() const {
-    return anvilEnchantments(m_anvilGoalHost);
+    QMap<QString, int> selected;
+    if (!m_anvilGoalHost) return selected;
+    for (auto *box : m_anvilGoalHost->findChildren<QCheckBox *>()) {
+        if (box->isChecked()) selected.insert(box->property("enchantmentId").toString(), 1);
+    }
+    return selected;
 }
 
 bool ToolboxPage::anvilMinimizeOperations() const {
@@ -1809,7 +1901,7 @@ bool ToolboxPage::anvilRename() const {
 }
 
 void ToolboxPage::anvilInputEdited() {
-    refreshAnvilGoalChoices();
+    refreshAnvilGoalChoices(anvilGoal());
     setAnvilViews({});
     emit anvilInputsChanged();
 }

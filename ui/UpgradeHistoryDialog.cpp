@@ -88,7 +88,7 @@ UpgradeHistoryDialog::UpgradeHistoryDialog(QWidget *parent) : ChromeDialog(paren
                     .arg(entry.skippedFiles)
                     .arg(entry.failedFiles);
         if (entry.snapshotName.isEmpty()) {
-            text += QCoreApplication::translate("UpgradeHistoryDialog", "快照：无（副本模式以源实例为回滚材料）\n");
+            text += QCoreApplication::translate("UpgradeHistoryDialog", "快照：无（副本模式以源实例为回滚来源）\n");
         } else {
             text += entry.rollbackAvailable
                 ? QCoreApplication::translate("UpgradeHistoryDialog", "快照：%1（可恢复）\n").arg(entry.snapshotName)

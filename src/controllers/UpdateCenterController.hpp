@@ -31,6 +31,7 @@
 #include "manage/UpdatePolicy.hpp"
 #include "UpdateCenterPage.hpp"
 
+#include <QCoreApplication>
 #include <QObject>
 #include <QString>
 #include <QStringList>
@@ -38,6 +39,7 @@
 class MainWindow;
 
 class UpdateCenterController final : public QObject {
+    Q_DECLARE_TR_FUNCTIONS(UpdateCenterController)
 public:
     explicit UpdateCenterController(MainWindow *owner);
 

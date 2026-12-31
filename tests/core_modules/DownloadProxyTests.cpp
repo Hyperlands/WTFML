@@ -1,6 +1,140 @@
 #include "Support.hpp"
 #include "support/SettingsIsolation.hpp"
 
+#include "net/LauncherProxyFactory.hpp"
+#include "server/ServerPortCheck.hpp"
+#include "util/ServerPing.hpp"
+
+#include <QElapsedTimer>
+#include <QNetworkProxyFactory>
+#include <QSemaphore>
+
+namespace {
+
+/// 哪些请求跟随代理：规则、系统设置的解析、慢检测不卡调用方。
+void runProxyRuleTests() {
+    using Mode = DownloadProxy::Mode;
+    const auto text = [](const QList<QNetworkProxy> &proxies) {
+        if (proxies.isEmpty()) return QStringLiteral("(空)");
+        const QNetworkProxy &proxy = proxies.constFirst();
+        if (proxy.type() == QNetworkProxy::NoProxy) return QStringLiteral("direct");
+        return QStringLiteral("%1 %2:%3")
+            .arg(proxy.type() == QNetworkProxy::Socks5Proxy ? QStringLiteral("socks5") : QStringLiteral("http"),
+                 proxy.hostName())
+            .arg(proxy.port());
+    };
+    const auto route = [&text](LauncherProxyFactory &factory, const QString &url) {
+        return text(factory.queryProxy(QNetworkProxyQuery(QUrl(url))));
+    };
+    const LauncherProxyFactory::Lookup system = [](const QUrl &) {
+        return QList<QNetworkProxy>{QNetworkProxy(QNetworkProxy::HttpProxy, QStringLiteral("system"), 1)};
+    };
+    const QString web = QStringLiteral("https://api.modrinth.com/v2");
+
+    LauncherProxyFactory manual(Mode::Manual, QStringLiteral("socks5://10.0.0.1:1080"));
+    LauncherProxyFactory follow(Mode::System, QString(), system);
+    LauncherProxyFactory direct(Mode::Direct, QStringLiteral("10.0.0.1:1080"), system);
+    LauncherProxyFactory unparsed(Mode::Manual, QStringLiteral("没填好"), system);
+    LauncherProxyFactory none(Mode::System, QString(), [](const QUrl &) { return QList<QNetworkProxy>{}; });
+    check(route(manual, web) == QStringLiteral("socks5 10.0.0.1:1080"), "★★ ZPG5 手动：网页请求走填的那个地址");
+    check(route(follow, web) == QStringLiteral("http system:1"), "★★ ZPG5 跟随系统：网页请求走系统代理");
+    check(route(direct, web) == QStringLiteral("direct"), "★★ ZPG5 直连：不走代理");
+    check(route(unparsed, web) == QStringLiteral("http system:1"), "ZPG5 手动地址认不出来：退回系统代理");
+    check(route(none, web) == QStringLiteral("direct"), "ZPG5 系统没配代理：直连");
+
+    for (LauncherProxyFactory *factory : {&manual, &follow}) {
+        QStringList proxied;
+        for (const char *host :
+             {"127.0.0.1", "127.8.8.8", "[::1]", "localhost", "LOCALHOST.", "nas", "a.local", "a.lan", "a.internal",
+              "10.1.2.3", "172.16.0.1", "172.31.255.1", "192.168.1.5", "169.254.1.1", "[::ffff:192.168.1.5]"}) {
+            if (route(*factory, QStringLiteral("http://%1:11434/v1").arg(QLatin1String(host))) !=
+                QStringLiteral("direct")) {
+                proxied.append(QLatin1String(host));
+            }
+        }
+        check(proxied.isEmpty(), "★★ ZPG5 本机与局域网的主机一律直连", proxied.join(QStringLiteral("、")));
+        check(route(*factory, QStringLiteral("http://172.32.0.1/")) != QStringLiteral("direct") &&
+                  route(*factory, QStringLiteral("http://8.8.8.8/")) != QStringLiteral("direct") &&
+                  route(*factory, QStringLiteral("http://notlocal.com/")) != QStringLiteral("direct"),
+              "ZPG5 公网地址照样走代理");
+        const QString outside = QStringLiteral("play.example.com");
+        check(text(factory->queryProxy(QNetworkProxyQuery(outside, 25565))) == QStringLiteral("direct") &&
+                  text(factory->queryProxy(QNetworkProxyQuery(25565))) == QStringLiteral("direct") &&
+                  text(factory->queryProxy(QNetworkProxyQuery(outside, 1, QString(), QNetworkProxyQuery::UdpSocket))) ==
+                      QStringLiteral("direct") &&
+                  text(factory->queryProxy()) == QStringLiteral("direct"),
+              "★★ ZPG5 不是网页请求的套接字（连游戏服务器、监听端口）一律直连");
+    }
+
+    // Windows 固定代理的几种写法与例外名单。
+    const QUrl https(QStringLiteral("https://a.example.com/x"));
+    const QUrl http(QStringLiteral("http://a.example.com/x"));
+    const auto parsed = [&text](const QString &servers, const QUrl &url, const QString &bypass = QString()) {
+        return text(SystemProxy::fromText(servers, bypass, url));
+    };
+    const QString split = QStringLiteral("http=h:1;https=s:2;socks=k:3");
+    check(parsed(QStringLiteral("127.0.0.1:7890"), https) == QStringLiteral("http 127.0.0.1:7890") &&
+              parsed(split, https) == QStringLiteral("http s:2") && parsed(split, http) == QStringLiteral("http h:1") &&
+              parsed(QStringLiteral("socks=k:3"), https) == QStringLiteral("socks5 k:3") &&
+              parsed(QStringLiteral("http=http://h:1"), http) == QStringLiteral("http h:1") &&
+              parsed(QStringLiteral("proxy.corp"), https) == QStringLiteral("http proxy.corp:8080"),
+          "★ ZPG6 系统代理：统一地址、分协议、SOCKS、没写端口都认得");
+    check(parsed(QString(), https) == QStringLiteral("(空)") &&
+              parsed(QStringLiteral("http=h:1"), https) == QStringLiteral("(空)") &&
+              parsed(split, https, QStringLiteral("<local>;*.example.com")) == QStringLiteral("(空)") &&
+              parsed(split, https, QStringLiteral("*.other.com")) == QStringLiteral("http s:2"),
+          "★ ZPG6 系统代理：没配、别的协议、例外名单都直连");
+
+    // 检测很慢时：调用方只等到时限，期间再问立刻回；查完之后拿得到结果。
+    QSemaphore gate;
+    std::atomic<int> runs = 0;
+    SystemProxy::BoundedLookup slow(
+        [&](const QUrl &) {
+            if (runs++ == 0) gate.acquire();
+            return QList<QNetworkProxy>{QNetworkProxy(QNetworkProxy::HttpProxy, QStringLiteral("late"), 1)};
+        },
+        100);
+    QElapsedTimer clock;
+    clock.start();
+    const bool timedOut = !slow(https).has_value();
+    const qint64 first = clock.restart();
+    bool stillOut = true;
+    for (int i = 0; i < 20; ++i) stillOut = stillOut && !slow(https).has_value();
+    const qint64 rest = clock.elapsed();
+    check(timedOut && first < 1000, "★★ ZPG7 系统代理检测卡住：调用方只等到时限", QStringLiteral("%1 ms").arg(first));
+    check(stillOut && rest < 100, "★★ ZPG7 卡住期间再问 20 次都立刻返回", QStringLiteral("%1 ms").arg(rest));
+    check(runs == 1, "ZPG7 卡住期间不重复开查");
+    gate.release();
+    std::optional<QList<QNetworkProxy>> late;
+    for (int i = 0; i < 100 && !late; ++i) {
+        QThread::msleep(10);
+        late = slow(https);
+    }
+    check(late && text(*late) == QStringLiteral("http late:1"), "★ ZPG7 查完之后拿得到结果");
+
+    // 装到进程上：端口检查与测速不受影响。代理指向没人接的本机端口。
+    QNetworkProxyFactory::setApplicationProxyFactory(
+        new LauncherProxyFactory(Mode::Manual, QStringLiteral("127.0.0.1:1")));
+    QTcpServer holder;
+    const bool bound = holder.listen(QHostAddress::Any, 0);
+    const int port = holder.serverPort();
+    check(bound && ServerPortCheck::stateOf(port) == ServerPortCheck::State::InUse,
+          "★★ ZPG8 装了 HTTP 代理：端口检查仍查得出占用", holder.errorString());
+    holder.close();
+    QString problem;
+    check(ServerPortCheck::stateOf(port, &problem) == ServerPortCheck::State::Free,
+          "★★ ZPG8 装了 HTTP 代理：端口检查仍查得出空闲", problem);
+    FakeStatusServer answer(FakeStatusServer::Answer);
+    answer.json = R"({"description":"ok","version":{"name":"1.21","protocol":767},"players":{"online":1,"max":2}})";
+    answer.startAndWait();
+    const ServerPing::Status status = ServerPing::ping(QStringLiteral("127.0.0.1:%1").arg(answer.port));
+    answer.wait(5000);
+    check(status.ok, "★★ ZPG8 装了 HTTP 代理：测速仍直接连上服务器", status.error);
+    QNetworkProxyFactory::setApplicationProxyFactory(new LauncherProxyFactory(Mode::Direct, QString()));
+}
+
+}  // namespace
+
 void runDownloadProxyTests() {
     section("ZPG. 代理：三档与手动地址");
 
@@ -178,5 +312,6 @@ void runDownloadProxyTests() {
         QDir(settingsDir).removeRecursively();
         (void)settingsScope;  // 析构时还原成入口那一套
     }
-}
 
+    runProxyRuleTests();
+}

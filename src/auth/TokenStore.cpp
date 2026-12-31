@@ -85,26 +85,77 @@ QByteArray TokenStore::unprotect(const QByteArray &stored) {
     return legacyXor(stored);
 }
 
-bool TokenStore::writeJson(const QString &key, const QJsonObject &json, QString *errorOut) {
-    if (!DirectorySessionLock::acquire(AppPaths::defaultMinecraftDir(), errorOut)) return false;
+namespace {
+QByteArray protectJson(const QJsonObject &json, QString *errorOut) {
     SecretRedactor::rememberCredentialFields(json);
     const QByteArray rawData = QJsonDocument(json).toJson(QJsonDocument::Compact);
-    const QByteArray stored = protect(rawData.toBase64());
+    const QByteArray stored = TokenStore::protect(rawData.toBase64());
     if (stored.isEmpty()) {
         if (errorOut) *errorOut = QCoreApplication::translate("TokenStore", "无法保护登录凭据，未写入，原数据保留。");
-        return false;
     }
+    return stored;
+}
+}  // namespace
+
+bool TokenStore::writeJson(const QString &key, const QJsonObject &json, QString *errorOut) {
+    if (!DirectorySessionLock::acquire(AppPaths::defaultMinecraftDir(), errorOut)) return false;
+    const QByteArray stored = protectJson(json, errorOut);
+    if (stored.isEmpty()) return false;
     QString fileName;
     int attempts = 0;
     if (!SettingsSyncRetry::write([&](QSettings &s) { s.setValue(key, stored); }, &fileName, &attempts)) {
         if (errorOut != nullptr) {
-            *errorOut = QStringLiteral("凭据写盘失败（%1，已试 %2 次）：%3")
+            *errorOut = QCoreApplication::translate("TokenStore",
+                                                    "凭据写入磁盘失败（%1，已尝试 %2 次）：%3")
                             .arg(key).arg(attempts).arg(fileName);
         }
         qWarning() << "凭据写盘失败：" << key << fileName << "尝试" << attempts << "次";
         return false;
     }
     return true;
+}
+
+bool TokenStore::writeAccountState(const QJsonObject &microsoft, const QJsonObject &minecraft,
+                                   const QString &uuid, QString *errorOut, const QJsonObject &accounts) {
+    if (!DirectorySessionLock::acquire(AppPaths::defaultMinecraftDir(), errorOut)) return false;
+    // 所有密文都备齐再动设置。写入失败时整组还原，包含原来不存在的键。
+    QVariantMap next;
+    const auto stage = [&](const QString &key, const QJsonObject &value) {
+        if (value.isEmpty()) {
+            next.insert(key, QVariant());
+            return true;
+        }
+        const QByteArray bytes = protectJson(value, errorOut);
+        if (bytes.isEmpty()) return false;
+        next.insert(key, bytes);
+        return true;
+    };
+    if (!stage(microsoftKey(), microsoft) || !stage(minecraftKey(), minecraft) ||
+        (!accounts.isEmpty() && !stage(accountsKey(), accounts))) return false;
+    next.insert(currentUuidKey(), uuid.isEmpty() ? QVariant() : QVariant(uuid));
+    QVariantMap previous;
+    const QSettings settings;
+    for (auto it = next.cbegin(); it != next.cend(); ++it) {
+        previous.insert(it.key(), settings.value(it.key()));
+    }
+    QString fileName;
+    int attempts = 0;
+    const auto write = [&](const QVariantMap &values) {
+        return SettingsSyncRetry::write([&](QSettings &s) {
+            for (auto it = values.cbegin(); it != values.cend(); ++it) {
+                if (it.value().isValid()) s.setValue(it.key(), it.value());
+                else s.remove(it.key());
+            }
+        }, &fileName, &attempts);
+    };
+    if (write(next)) return true;
+    const bool restored = write(previous);
+    const QString problem = restored
+        ? QCoreApplication::translate("AccountStore", "未能保存当前账号设置（%1）。").arg(fileName)
+        : QCoreApplication::translate("AccountStore", "切换账号时无法保存新凭据，也未能恢复原账号的凭据（%1）。\n\n请在此设备上重新登录。").arg(fileName);
+    qWarning().noquote() << problem;
+    if (errorOut) *errorOut = problem;
+    return false;
 }
 
 QJsonObject TokenStore::readJson(const QString &key) {
@@ -197,7 +248,9 @@ bool TokenStore::writeRaw(const QString &key, const QByteArray &stored, QString 
     if (!SettingsSyncRetry::write([&](QSettings &s) { s.setValue(key, stored); }, &fileName, &attempts)) {
         qWarning() << "凭据回滚写盘失败：" << key << fileName << "尝试" << attempts << "次";
         if (errorOut != nullptr) {
-            *errorOut = QStringLiteral("凭据回滚写盘失败（%1，已试 %2 次）：%3").arg(key).arg(attempts).arg(fileName);
+            *errorOut = QCoreApplication::translate("TokenStore",
+                                                    "凭据回滚写入失败（%1，已尝试 %2 次）：%3")
+                            .arg(key).arg(attempts).arg(fileName);
         }
         return false;
     }

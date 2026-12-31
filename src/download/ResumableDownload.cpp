@@ -1,4 +1,5 @@
 #include "ResumableDownload.hpp"
+#include "../net/DownloadRequest.hpp"
 
 #include "../util/AppPaths.hpp"
 #include <QCoreApplication>
@@ -126,6 +127,11 @@ void ResumableDownload::start(const QUrl &url, const QString &target, const QStr
     m_urlHash = hashText(url.toEncoded()); m_cache = cacheDirectory(url, target, cacheRoot);
     if (!url.isValid() || (url.scheme() != QStringLiteral("http") && url.scheme() != QStringLiteral("https")) || !QDir::isAbsolutePath(target)) {
         finish(false, tr("下载地址或保存路径无效。")); return;
+    }
+    if (RegionPolicy::blocksMirror(m_fallbackUrl)) m_fallbackUrl.clear();
+    if (RegionPolicy::blocksMirror(url)) {
+        finish(false, RegionPolicy::mirrorUnavailable());
+        return;
     }
     const QFileInfo cacheInfo(m_cache);
     if (cacheInfo.isSymLink() || cacheInfo.isJunction() || !QDir().mkpath(m_cache)) {
@@ -257,7 +263,7 @@ void ResumableDownload::probe(int attempt) {
     QNetworkRequest request(m_url);
     request.setRawHeader("Range", "bytes=0-0"); request.setRawHeader("Accept-Encoding", "identity");
     request.setTransferTimeout(15000);
-    auto *reply = m_files->networkAccess()->get(request);
+    auto *reply = DownloadRequest::send(m_files->networkAccess(), request);
     RequestBudget::attach(reply, lease);
     m_probe = reply;
     if (DownloadDiag::enabled()) {
@@ -304,7 +310,10 @@ void ResumableDownload::probe(int attempt) {
         auto data = reply->property("probeBytes").toByteArray();
         if (data.isEmpty()) data = reply->read(2);
         const bool guardAbort = reply->property("wtfmlProbeGuardAbort").toBool();
-        const auto reason = guardAbort ? tr("探测源站超时。") : DownloadRetryPolicy::displayError(reply->error(), reply->errorString());
+        const bool blockedMirror = reply->property(DownloadRequest::kBlockedMirrorProperty).toBool();
+        const auto reason = blockedMirror ? RegionPolicy::mirrorUnavailable()
+                            : guardAbort ? tr("探测源站超时。")
+                                         : DownloadRetryPolicy::displayError(code, reply->errorString());
         const auto retryAfter = reply->rawHeader("Retry-After");
         const auto effectiveUrl = reply->url();
         reply->deleteLater();
@@ -573,7 +582,7 @@ void ResumableDownload::maybeCompareSources() {
     request.setRawHeader("Range", "bytes=0-65535");
     request.setRawHeader("Accept-Encoding", "identity");
     request.setTransferTimeout(6000);
-    auto *reply = m_files->networkAccess()->get(request);
+    auto *reply = DownloadRequest::send(m_files->networkAccess(), request);
     RequestBudget::attach(reply, lease);
     m_sample = reply;
     reply->setReadBufferSize(64 * 1024);

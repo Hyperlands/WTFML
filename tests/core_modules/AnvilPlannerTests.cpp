@@ -88,6 +88,48 @@ void runAnvilPlannerTests() {
               "合并恰好 39 级时安排提前单独改名，按底子的初始惩罚计费");
     }
 
+    {
+        using namespace Anvil;
+        const auto sharpness = QStringLiteral("sharpness");
+        const auto mending = QStringLiteral("mending");
+        const auto sword = QStringLiteral("diamond_sword");
+        const Unit base{{}, {{sharpness, 3}}, 0, false, sword};
+        const Unit sameSword{{}, {{sharpness, 3}}, 0, false, sword};
+        const Unit ironSword{{}, {{sharpness, 3}}, 0, false, QStringLiteral("iron_sword")};
+        const Unit mixedBook{{}, {{sharpness, 3}, {mending, 1}}, 0, true, {}};
+        const Unit plainBook{{}, {{sharpness, 3}}, 0, true, {}};
+        Goal goal{{{sharpness, 1}}};
+        goal.maximizeSelected = true;
+
+        const auto single = planForGoal({base}, goal).direct;
+        check(single.ok && single.finalEnchantments.value(sharpness) == 3 && single.steps.isEmpty(),
+              "anvil keeps the highest available level when there are no further materials");
+        const auto pair = planForGoal({base, sameSword}, goal).direct;
+        check(pair.ok && pair.finalEnchantments.value(sharpness) == 4 && pair.finalItemType == sword,
+              "two same-level swords of the same material raise the selected enchantment");
+        const auto mixed = planForGoal({base, mixedBook}, goal).direct;
+        check(mixed.ok && mixed.finalEnchantments.value(sharpness) == 4 && mixed.finalEnchantments.contains(mending),
+              "an extra enchantment may be required to reach the highest selected level");
+        const Unit strongerBook{{}, {{sharpness, 4}, {mending, 1}}, 0, true, {}};
+        const Unit maxBook{{}, {{sharpness, 5}}, 0, true, {}};
+        const auto clean = planForGoal({base, strongerBook, maxBook}, goal).direct;
+        check(clean.ok && clean.finalEnchantments.value(sharpness) == 5 && !clean.finalEnchantments.contains(mending),
+              "solutions at the same selected level prefer the one without extra enchantments");
+        const auto bookPair = planForGoal({plainBook, mixedBook}, goal).direct;
+        check(bookPair.ok && bookPair.finalIsBook && bookPair.finalEnchantments.value(sharpness) == 4
+                  && bookPair.steps.size() == 1 && bookPair.steps.first().targetIndex == 0,
+              "an enchanted book selected as the base stays in the left slot");
+        check(!planForGoal({base, ironSword}, goal).direct.ok && !planForGoal({plainBook, base}, goal).direct.ok,
+              "alternate equipment materials and equipment added to a book base are rejected");
+        const Unit emptySword{{}, {}, 0, false, sword};
+        const Unit mendingBook{{}, {{mending, 1}, {QStringLiteral("smite"), 1}}, 0, true, {}};
+        const Unit densityBook{{}, {{QStringLiteral("density"), 1}}, 0, true, {}};
+        goal.minimumLevels = {{mending, 1}};
+        const auto filtered = planForGoal({emptySword, mendingBook, densityBook}, goal).direct;
+        check(filtered.ok && filtered.finalEnchantments == goal.minimumLevels && filtered.steps.size() == 2,
+              "combining books can block an unselected enchantment before applying the book to the base");
+    }
+
     // ---------- ZAD1. 那张表 ----------
     {
         check(Anvil::normalizeId(QStringLiteral("  MineCraft:Sharpness  "))

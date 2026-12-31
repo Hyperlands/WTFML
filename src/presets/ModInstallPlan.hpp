@@ -72,6 +72,12 @@ struct ModInstallRequest {
     QHash<QString, QList<ResourceCatalog::VersionEntry>> dependencyAnswers;
     /// 前置的名字（键同上；取不到就空）。
     QHash<QString, QString> dependencyTitles;
+    /// 前置**项目自己声明的加载器**（键同上；空表 = 不知道）。
+    ///
+    /// 多加载器（universal）发行版把两套加载器的前置合进一份清单，只有知道前置项目自己
+    /// 声明的加载器，才分得清哪一条属于另一侧。判据在
+    /// `ModDependencies::scopeDependenciesForLoader()`；这里只管把数据递进去。
+    QHash<QString, QStringList> dependencyProjectLoaders;
 
     /// 目标实例里已经认出来的资源（键同上）。
     QSet<QString> installedKeys;
@@ -135,6 +141,16 @@ struct ModInstallRow {
     }
 };
 
+/// 一条被按目标加载器筛掉的必要前置（留在计划里，报告要看得见）。
+struct ModInstallFilteredDependency {
+    QString parentKey;    ///< 哪一行（父发行版）声明的
+    QString parentTitle;
+    QString key;          ///< 被筛掉的那一条（`平台:项目号`）
+    QString projectId;
+    QString title;        ///< 名字（取不到就是项目号）
+    QString reason;       ///< 一句人话（**原样能显示**）
+};
+
 struct ModInstallPlan {
     /// 可以继续吗：**没有「必要项」失败**。可选失败不影响这个值。
     bool ok = true;
@@ -142,6 +158,8 @@ struct ModInstallPlan {
     QList<ModInstallRow> rows;
     /// 平台声明为 optional 的前置（没有自动下）。
     QStringList optionalDependencyKeys;
+    /// 按目标加载器筛掉的前置（哪一条、为什么筛）。**不许静默消失**：报告里要看得见。
+    QList<ModInstallFilteredDependency> filteredDependencies;
     /// 冲突的一句话（每一条都点名：谁和谁）。
     QStringList conflicts;
 

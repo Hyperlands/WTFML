@@ -33,6 +33,7 @@
 #include "manage/ModpackImport.hpp"
 #include "manage/VersionManager.hpp"
 #include "presets/InstalledModInventory.hpp"
+#include "server/ServerRegistry.hpp"
 #include "settings/LauncherSettings.hpp"
 #include "tasks/TaskManager.hpp"
 #include "InlineMessage.hpp"
@@ -142,6 +143,10 @@ struct ResourceInstallController::QueuedDownload {
     bool dependenciesOnly = false;  // 只补前置：提示换一句
     bool preserveExisting = false;
     QStringList otherModFileNames;
+    // 服务端包那一单（serverPackPath 空 = 不是）。下完解压成一台服务端，不进实例目录。
+    QString serverPackPath;
+    QString serverPackName;
+    QString serverPackTitle;
 };
 
 ResourceInstallController::ResourceInstallController(MainWindow *owner) : QObject(owner), m_owner(*owner) {
@@ -273,6 +278,21 @@ void ResourceInstallController::install(ResourceCatalog::Kind kind, QString disp
         // 它的判断和话术一个字都不变（关掉 = 只下他点的那一版）。
     }
     installNow(kind, displayTitle, version, {}, *destination, projectIconId);
+}
+
+void ResourceInstallController::completeInstanceDependencies(
+    const QString &instanceId, const QList<ModDependencies::Lookup> &missing,
+    ResourceCatalog::Source source) {
+    if (instanceId.isEmpty() || missing.isEmpty()) return;
+    const QString instanceDir = AppPaths::versionDir(instanceId);
+    const InstallTarget destination{QDir(instanceDir).filePath(QStringLiteral("mods")), instanceId,
+                                    instanceDir};
+    if (!targetStillAvailable(destination)) return;
+    const ModDependencies::Target target = m_owner.dependencyTargetFor(instanceId, source);
+    startDependencyCheck(ResourceCatalog::Kind::Mod, m_owner.instanceDisplayName(instanceId),
+                         ResourceCatalog::VersionEntry{}, destination, target, missing,
+                         /*installedKnown=*/true, /*dependenciesOnly=*/false,
+                         /*reviewInstalled=*/true);
 }
 
 void ResourceInstallController::checkMissingDependenciesForUpdates(
@@ -736,7 +756,7 @@ void ResourceInstallController::presentDependencyPlan(DependencyCheck check,
         }
         InlineMessageBox prompt(MessageKind::Question, ModDependencies::dependencyPromptTitle(), text,
                                 {ModDependencies::dependencyOnlyThisButtonText(),
-                                 plan.unresolved.isEmpty() ? ModDependencies::dependencyAllButtonText()
+                                plan.unresolved.isEmpty() ? ModDependencies::dependencyCompleteButtonText()
                                                            : MainWindow::tr("下载可用前置")},
                                 0, -1);
         prompt.setNote(ModDependencies::dependencyPromptNoteText());
@@ -925,8 +945,8 @@ void ResourceInstallController::installNow(ResourceCatalog::Kind kind, const QSt
                     : ResourceCatalog::projectPageUrl(source, kind, known->slug),
                 known == owner.m_resourceHits.cend() ? displayTitle : known->title);
             if (match.entry && !match.entry->chinese.isEmpty()) {
-                const QString format = QSettings().value(QStringLiteral("Resource/ModFileNameFormat")).toString();
-                const QString chosen = ModNameIndex::formatJarName(file->filename, match.entry->chinese, format);
+                const QString chosen = ModNameIndex::downloadFileName(
+                    file->filename, source, projectIconId.mid(separator + 1));
                 if (InstanceFiles::validateFileName(chosen).isEmpty()) resourceFile.filename = chosen;
                 for (const auto &style : ModNameIndex::fileNameFormats()) {
                     const QString name = ModNameIndex::formatJarName(file->filename, match.entry->chinese, style);
@@ -1171,6 +1191,122 @@ Tasks::TaskId ResourceInstallController::installModpackConfirmed(
     return taskId;
 }
 
+void ResourceInstallController::installServerPack(const QString &displayTitle,
+                                                  const ResourceCatalog::VersionEntry &version,
+                                                  const ResourceCatalog::FileEntry &file) {
+    MainWindow &owner = m_owner;
+    // 「接口没给地址」有两种，**不是同一句话**（同 installNow() 那一段）：平台明确标记不可用
+    // 时 `unavailableNote` 里那句话才是对的。
+    if (file.url.isEmpty()) {
+        InlineMessage::warning(owner.m_ui->overlay(), MainWindow::tr("下载失败"),
+                               file.unavailableNote.isEmpty()
+                                   ? MainWindow::tr("此版本无可下载的文件。")
+                                   : file.unavailableNote);
+        return;
+    }
+    const QString fileNameProblem = InstanceFiles::validateFileName(file.filename);
+    if (!fileNameProblem.isEmpty()) {
+        InlineMessage::warning(owner.m_ui->overlay(), MainWindow::tr("下载失败"),
+                               MainWindow::tr("版本文件名无效，已取消下载（%1）：%2")
+                                   .arg(file.filename, fileNameProblem));
+        return;
+    }
+    // 名字：默认就是整合包名（洗成能当目录名的）。**重名不在这儿拦** —— 解压那一刻
+    // `ServerRegistry::uniqueServerId()` 自己加后缀（和「新建服务端」那一页同一条规矩）。
+    const QString suggested = ServerRegistry::sanitizeId(displayTitle);
+    if (suggested.isEmpty()) {
+        InlineMessage::warning(owner.m_ui->overlay(), MainWindow::tr("此名称不能用作目录名"),
+                               MainWindow::tr("请更换名称后重试（名称不能仅含标点或空白）。"));
+        return;
+    }
+    bool ok = false;
+    const QString input = InlineMessage::getText(
+        owner.m_ui->overlay(), MainWindow::tr("安装服务端包"),
+        MainWindow::tr("服务端包「%1」将下载并解压为当前游戏目录下的一台服务端，请确认名称。")
+            .arg(displayTitle),
+        suggested, &ok);
+    if (!ok) {
+        return;
+    }
+    const QString confirmedName = input.trimmed();
+    if (ServerRegistry::sanitizeId(confirmedName).isEmpty()) {
+        InlineMessage::warning(owner.m_ui->overlay(), MainWindow::tr("此名称不能用作目录名"),
+                               MainWindow::tr("请更换名称后重试（名称不能仅含标点或空白）。"));
+        return;
+    }
+    QString problem;
+    if (installServerPackConfirmed(displayTitle, version, file, confirmedName, &problem)
+        == Tasks::invalidTaskId()) {
+        InlineMessage::information(owner.m_ui->overlay(), MainWindow::tr("无法加入任务队列"), problem);
+    }
+}
+
+Tasks::TaskId ResourceInstallController::installServerPackConfirmed(
+    const QString &displayTitle, const ResourceCatalog::VersionEntry &version,
+    const ResourceCatalog::FileEntry &file, const QString &confirmedServerName, QString *problem) {
+    // 全程不问、不弹框：问名字那一段全在 `installServerPack()` 里。
+    MainWindow &owner = m_owner;
+    const auto fail = [problem](const QString &why) {
+        if (problem != nullptr) *problem = why;
+        return Tasks::invalidTaskId();
+    };
+    if (problem != nullptr) problem->clear();
+
+    // 服务端包一律先下到缓存目录，下完再解压成服务端（同整合包那一单的形状）。
+    const QString destinationDir = AppPaths::serverPackCacheDir();
+    QDir().mkpath(destinationDir);
+
+    if (file.url.isEmpty()) {
+        return fail(file.unavailableNote.isEmpty() ? MainWindow::tr("此版本无可下载的文件。")
+                                                   : file.unavailableNote);
+    }
+    const QString fileNameProblem = InstanceFiles::validateFileName(file.filename);
+    if (!fileNameProblem.isEmpty()) {
+        return fail(MainWindow::tr("版本文件名无效，已取消下载（%1）：%2")
+                        .arg(file.filename, fileNameProblem));
+    }
+    if (ServerRegistry::sanitizeId(confirmedServerName).isEmpty()) {
+        return fail(MainWindow::tr("此名称不能用作目录名，请更换名称后重试。"));
+    }
+
+    const QString label = MainWindow::tr("%1 %2 服务端包").arg(displayTitle, version.versionNumber);
+    // 同一个 label 只能有一单（`m_pendingServerPackInstalls` 按 label 记）。
+    const QString labelClash = owner.m_downloadQueue->reservationProblem(QString(), label);
+    if (!labelClash.isEmpty()) {
+        return fail(labelClash);
+    }
+
+    QList<VersionManager::ResourceFile> files;
+    VersionManager::ResourceFile resourceFile;
+    resourceFile.url = file.url;
+    resourceFile.filename = file.filename;
+    resourceFile.sha1 = file.sha1;
+    resourceFile.size = file.size;
+    files.append(resourceFile);
+
+    QueuedDownload request;
+    request.destinationDir = destinationDir;
+    request.label = label;
+    request.files = files;
+    // instanceId 传空：服务端包下到缓存里，盘上没有任何实例在被写，不该锁住谁。
+    request.target = InstallTarget{destinationDir, {}, {}};
+    request.gameRoot = AppPaths::minecraftDir();
+    // 路径按**接口给的文件名**算 —— 落盘用的就是它（见 downloadResourceFiles）。
+    request.serverPackPath = destinationDir + QLatin1Char('/') + file.filename;
+    request.serverPackName = confirmedServerName;
+    request.serverPackTitle = displayTitle;
+
+    Tasks::TaskId taskId = Tasks::invalidTaskId();
+    QString why;
+    // 一定把 `&why` 递进去（传空问题的那个重载会弹窗，而这条路已经弹过了）。
+    if (!enqueueDownload(Tasks::TaskKind::Install,
+                         MainWindow::tr("安装服务端包 %1").arg(confirmedServerName), confirmedServerName,
+                         MainWindowViewData::serverPackSteps(), std::move(request), &taskId, &why)) {
+        return fail(why);
+    }
+    return taskId;
+}
+
 bool ResourceInstallController::installDependenciesForTest(const QString &instanceId,
                                                           const QList<ModDependencies::Resolved> &extras) {
     const QString directory = AppPaths::versionDir(instanceId);
@@ -1211,11 +1347,17 @@ bool ResourceInstallController::enqueueDownload(Tasks::TaskKind kind, const QStr
     if (!request.modpackPath.isEmpty()) {
         job.reservedName = request.confirmedName;
         job.reservedLabel = request.label;
+    } else if (!request.serverPackPath.isEmpty()) {
+        // 服务端包那一单只占 label：名字不占（解压那一刻 `uniqueServerId()` 自己加后缀，
+        // 而占名字的那句话写的是「同名实例」，对服务端不成立）。
+        job.reservedLabel = request.label;
     }
     // 提示要用的几样在 request 被移走之前取出来。
     const bool isModpack = !request.modpackPath.isEmpty();
+    const bool isServerPack = !request.serverPackPath.isEmpty();
     const bool dependenciesOnly = request.dependenciesOnly;
     const QString subject = isModpack          ? request.confirmedName
+                            : isServerPack     ? request.serverPackName
                             : dependenciesOnly ? owner.instanceDisplayName(request.instanceId)
                                                : request.label;
     const QPointer<ResourceInstallController> guard(this);
@@ -1240,6 +1382,11 @@ bool ResourceInstallController::enqueueDownload(Tasks::TaskKind kind, const QStr
         notice = waiting ? MainWindow::tr("「%1」已加入队列，轮到后开始安装。")
                          : MainWindow::tr("已开始安装「%1」，可在任务中心查看进度。");
         // 整合包装成一个新实例，详情页的事办完了：收掉它回列表。模组等常要连着下几个，不收。
+        if (owner.m_resourcePage->state().open) owner.m_ui->overlay()->dismiss();
+    } else if (isServerPack) {
+        notice = waiting ? MainWindow::tr("「%1」的服务端包已加入队列，轮到后开始下载。")
+                         : MainWindow::tr("已开始下载「%1」的服务端包，可在任务中心查看进度。");
+        // 和整合包同一个理由：这一单装完就是一台服务端，详情页上没事了。
         if (owner.m_resourcePage->state().open) owner.m_ui->overlay()->dismiss();
     } else if (dependenciesOnly) {
         notice = waiting ? MainWindow::tr("「%1」的前置模组已加入队列，轮到后开始下载。")
@@ -1319,6 +1466,11 @@ void ResourceInstallController::startQueuedDownload(Tasks::TaskId task, const Qu
             label, {modpackPath, request.confirmedName, task, request.gameRoot, request.projectIconId,
                     request.displayTitle});
     }
+    if (!request.serverPackPath.isEmpty()) {
+        owner.m_pendingServerPackInstalls.insert(
+            label, {request.serverPackPath, request.serverPackName, task, request.gameRoot,
+                    request.serverPackTitle});
+    }
     auto files = request.files;
     if (request.preserveExisting) {
         QSet<QString> paths{QDir(destinationDir).filePath(files.first().filename).toCaseFolded()};
@@ -1347,6 +1499,9 @@ void ResourceInstallController::startQueuedDownload(Tasks::TaskId task, const Qu
     if (!modpackPath.isEmpty()) {
         // 没开起来：刚登记的那一单作废，留着就是一条永远等不到下载的记录。
         owner.m_pendingModpackImports.remove(label);
+    }
+    if (!request.serverPackPath.isEmpty()) {
+        owner.m_pendingServerPackInstalls.remove(label);
     }
     if (owner.m_downloadTaskLedger->task() == task) {
         owner.m_downloadTaskLedger->clearTask();

@@ -23,6 +23,9 @@ public:
         std::function<QMap<int, QString>(const QString &)> scanJava = {};
         /// 下拉框末尾的「Java 管理…」入口；走主窗口的「等覆盖层空闲再开」路径。
         std::function<void()> openManage = {};
+        /// 主页「已安装版本」里选中的那个实例的显示名（没选 = 空串）。设置页的内存那一行
+        /// 管的就是它，句末要写清这一点。
+        std::function<QString()> boundInstanceName = {};
     };
 
     JavaSettingsController(MainWindowUI *ui, GlobalJavaSettings *settings,

@@ -18,19 +18,23 @@
 #include "AgentApprovalCard.hpp"
 #include "AgentSettingsPage.hpp"
 #include "AgentToolCard.hpp"
+#include "Animations.hpp"
 #include "agent/AgentProviderAdapters.hpp"
 #include "UiLanguage.hpp"
 #include "agent/AgentToolDetailText.hpp"
+#include "InkProbe.hpp"
 #include "SettingsPageParts.hpp"
 #include "Theme.hpp"
 #include "ToggleSwitch.hpp"
 
 #include <QCheckBox>
+#include <QBuffer>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QEnterEvent>
 #include <QFontDatabase>
 #include <QComboBox>
+#include <QDesktopServices>
 #include <QGroupBox>
 #include <QHoverEvent>
 #include <QImage>
@@ -45,6 +49,7 @@
 #include <QPushButton>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QSet>
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QTextBlock>
@@ -53,6 +58,7 @@
 #include <QTest>
 #include <QToolButton>
 #include <QUrl>
+#include <QWheelEvent>
 
 namespace {
 AgentView::Message messageFor(bool user, const QString &text, AgentView::MessageStatus status) {
@@ -64,9 +70,19 @@ AgentView::Message messageFor(bool user, const QString &text, AgentView::Message
     return message;
 }
 
-/// `insertFromMimeData` 是 protected：验证工程经派生类取它，不碰 Qt 私有头。
+/// `canInsertFromMimeData` / `insertFromMimeData` 是 protected：验证工程经派生类取它，不碰 Qt 私有头。
 struct ComposerProbe : AgentComposer {
+    using AgentComposer::canInsertFromMimeData;
     using AgentComposer::insertFromMimeData;
+};
+
+/// 接管外链：记下要打开的网址，测试里不真的打开浏览器。
+class LinkProbe : public QObject {
+    Q_OBJECT
+public:
+    QStringList opened;
+public slots:
+    void open(const QUrl &url) { opened.append(url.toString()); }
 };
 }  // namespace
 
@@ -84,11 +100,11 @@ int UiAgentCheck() {
     QApplication::processEvents();
 
     QTabWidget *tabs = ui.getTabWidget();
-    check(tabs != nullptr && tabs->count() == 6, "智能体 UI：六个选项卡（含工具箱）",
+    check(tabs != nullptr && tabs->count() == 7, "智能体 UI：七个选项卡（含工具箱）",
           QString::number(tabs != nullptr ? tabs->count() : -1));
-    check(tabs != nullptr && tabs->tabText(4) == QStringLiteral("智能体") &&
-              MainWindowUI::agentTabIndex() == 4,
-          "智能体 UI：智能体是第五颗（最后）");
+    check(tabs != nullptr && tabs->tabText(5) == QStringLiteral("智能体") &&
+              MainWindowUI::agentTabIndex() == 5,
+          "智能体 UI：智能体是第六颗（最后）");
     check(tabs != nullptr && tabs->currentIndex() == MainWindowUI::homeTabIndex(),
           "智能体 UI：启动仍停在主页");
 
@@ -288,6 +304,8 @@ int UiAgentCheck() {
         pasted.fill(QColor(20, 120, 200));
         QMimeData imageMime;
         imageMime.setImageData(pasted);
+        check(probe.canInsertFromMimeData(&imageMime),
+              "#389 输入框：只含图片的剪贴板允许粘贴");
         probe.insertFromMimeData(&imageMime);
         check(provided == 1 && !got.isEmpty() && !got.constFirst().image.isNull() &&
                   probe.toPlainText().isEmpty(),
@@ -315,6 +333,134 @@ int UiAgentCheck() {
                   probe.toPlainText().isEmpty(),
               "#389 输入框：本地文件只发路径，不读盘");
 
+        // 多张图片的剪贴板给的是 HTML：`hasImage()` 一张都拿不到，图在 <img src> 里。
+        int htmlAttachments = 0;
+        int htmlImageCount = 0;
+        QStringList htmlPaths;
+        QStringList htmlNotices;
+        QObject::connect(&probe, &AgentComposer::attachmentsProvided, &probe,
+                         [&](const QList<AgentView::PendingAttachment> &list) {
+                             htmlAttachments += list.size();
+                             for (const AgentView::PendingAttachment &item : list) {
+                                 if (!item.image.isNull()) ++htmlImageCount;
+                             }
+                         });
+        QObject::connect(&probe, &AgentComposer::filesProvided, &probe,
+                         [&](const QStringList &paths) { htmlPaths = paths; });
+        QObject::connect(&probe, &AgentComposer::noticeRequested, &probe,
+                         [&](const QString &text) { htmlNotices.append(text); });
+        const auto resetHtml = [&] {
+            htmlAttachments = 0;
+            htmlImageCount = 0;
+            htmlPaths.clear();
+            htmlNotices.clear();
+            probe.clear();
+        };
+
+        QByteArray pngBytes;
+        {
+            QBuffer buffer(&pngBytes);
+            buffer.open(QIODevice::WriteOnly);
+            pasted.save(&buffer, "PNG");
+        }
+        const QString dataUri =
+            QStringLiteral("data:image/png;base64,") + QString::fromLatin1(pngBytes.toBase64());
+
+        resetHtml();
+        QMimeData htmlMime;
+        htmlMime.setHtml(QStringLiteral("<img src=\"%1\"><img src=\"%2\">").arg(dataUri, dataUri));
+        // 多图剪贴板常带一段纯文本：不该再被收成文本附件，也不该插进输入框。
+        htmlMime.setText(QString(AgentComposer::pasteAttachmentChars(), QLatin1Char('c')));
+        probe.insertFromMimeData(&htmlMime);
+        check(htmlAttachments == 2 && htmlImageCount == 2 && htmlPaths.isEmpty() &&
+                  htmlNotices.isEmpty() && probe.toPlainText().isEmpty(),
+              "#389 输入框：HTML 里两张 data: 图变成两个附件，长文本不再被收成文本附件");
+
+        resetHtml();
+        QMimeData localHtml;
+        localHtml.setHtml(QStringLiteral("<img width=\"10\" src=\"file:///C:/tmp/a.png\">"
+                                         "<img src='file:///C:/tmp/b.png'>"));
+        localHtml.setText(QStringLiteral("\r\n"));
+        probe.insertFromMimeData(&localHtml);
+        check(htmlAttachments == 0 && htmlPaths.size() == 2 &&
+                  htmlPaths.constFirst().endsWith(QStringLiteral("a.png")) &&
+                  htmlPaths.constLast().endsWith(QStringLiteral("b.png")) &&
+                  probe.toPlainText().isEmpty(),
+              "#389 输入框：HTML 里的本地图片只发路径，不读盘");
+
+        resetHtml();
+        QMimeData remoteHtml;
+        remoteHtml.setHtml(QStringLiteral("<img src=\"https://example.com/a.png\">"));
+        remoteHtml.setText(QString(AgentComposer::pasteAttachmentChars(), QLatin1Char('d')));
+        probe.insertFromMimeData(&remoteHtml);
+        check(htmlNotices.size() == 1 && htmlAttachments == 1 && htmlImageCount == 0 &&
+                  probe.toPlainText().isEmpty(),
+              "#389 输入框：HTML 里只有远程图时给一条提示，文本照旧收成文本附件");
+
+        resetHtml();
+        QMimeData mixedHtml;
+        mixedHtml.setHtml(
+            QStringLiteral("<img src=\"%1\"><img src=\"https://example.com/b.png\">").arg(dataUri));
+        probe.insertFromMimeData(&mixedHtml);
+        check(htmlAttachments == 1 && htmlImageCount == 1 && htmlNotices.size() == 1 &&
+                  probe.toPlainText().isEmpty(),
+              "#389 输入框：HTML 里一半读得到一半读不到时，读得到的收下并给提示");
+
+        resetHtml();
+        QMimeData blankText;
+        blankText.setText(QStringLiteral("\r\n\r\n"));
+        probe.insertFromMimeData(&blankText);
+        check(htmlAttachments == 0 && htmlNotices.isEmpty() && probe.toPlainText().isEmpty(),
+              "#389 输入框：只带空白的文本不插进输入框");
+
+        resetHtml();
+        QMimeData winLocalHtml;
+        winLocalHtml.setHtml(QStringLiteral(
+            "<img src=\"file:///C:\\tmp\\a.png\">"
+            "<img src=\"file://C:/tmp/b.png\">"
+            "<img src=\"C:\\tmp\\c.png\">"
+            "<img src=\"file:///C:/tmp/a&amp;b.png\">"));
+        probe.insertFromMimeData(&winLocalHtml);
+        check(htmlAttachments == 0 && htmlNotices.isEmpty() && htmlPaths.size() == 4 &&
+                  htmlPaths.at(0) == QStringLiteral("C:/tmp/a.png") &&
+                  htmlPaths.at(1) == QStringLiteral("C:/tmp/b.png") &&
+                  htmlPaths.at(2) == QStringLiteral("C:/tmp/c.png") &&
+                  htmlPaths.at(3) == QStringLiteral("C:/tmp/a&b.png"),
+              "#389 输入框：HTML 里的反斜杠、双斜杠盘符、裸路径与 HTML 实体本地图片全部识别",
+              htmlPaths.join(QStringLiteral(" | ")));
+
+        resetHtml();
+        QMimeData imageAndMultiHtml;
+        imageAndMultiHtml.setImageData(pasted);
+        imageAndMultiHtml.setHtml(
+            QStringLiteral("<img src=\"%1\"><img src=\"%2\">").arg(dataUri, dataUri));
+        probe.insertFromMimeData(&imageAndMultiHtml);
+        check(htmlAttachments == 2 && htmlImageCount == 2 && htmlNotices.isEmpty() &&
+                  probe.toPlainText().isEmpty(),
+              "#389 输入框：同时带单张位图与多张 data: HTML 图时收下全部 HTML 图");
+
+        resetHtml();
+        QMimeData imageAndMultiFiles;
+        imageAndMultiFiles.setImageData(pasted);
+        imageAndMultiFiles.setUrls(
+            {QUrl::fromLocalFile(QDir::temp().filePath(QStringLiteral("one.png"))),
+             QUrl::fromLocalFile(QDir::temp().filePath(QStringLiteral("two.png")))});
+        probe.insertFromMimeData(&imageAndMultiFiles);
+        check(htmlAttachments == 0 && htmlPaths.size() == 2 &&
+                  htmlPaths.constFirst().endsWith(QStringLiteral("one.png")) &&
+                  htmlPaths.constLast().endsWith(QStringLiteral("two.png")) &&
+                  probe.toPlainText().isEmpty(),
+              "#389 输入框：同时带单张位图与多个本地文件时发出全部路径");
+
+        resetHtml();
+        QMimeData imageAndRemoteHtml;
+        imageAndRemoteHtml.setImageData(pasted);
+        imageAndRemoteHtml.setHtml(QStringLiteral("<img src=\"https://example.com/single.png\">"));
+        probe.insertFromMimeData(&imageAndRemoteHtml);
+        check(htmlAttachments == 1 && htmlImageCount == 1 && htmlNotices.isEmpty() &&
+                  probe.toPlainText().isEmpty(),
+              "#389 输入框：同时带单张位图与单个远程 HTML 图时收下位图且不误报提示");
+
         // 页面那一侧：附件条、发送按钮与删除。
         page->composer()->clear();
         page->clearPendingAttachments();
@@ -338,6 +484,129 @@ int UiAgentCheck() {
         check(strip != nullptr && !strip->isVisible() && page->pendingAttachments().isEmpty() &&
                   send != nullptr && !send->isEnabled(),
               "#389 附件条：删掉最后一份后条子收起、发送灰");
+
+        // 文本附件的卡片必须画出图标：图标名写错时 `VersionIcons::line()` 什么都不画，卡片只剩一块
+        // 底色（看着像空白）。量卡片内圈（避开圆角）的不重复颜色数，只有一色就是没画。
+        AgentView::PendingAttachment textPending;
+        textPending.name = QStringLiteral("pasted-text-1.txt");
+        textPending.text = QString(120, QLatin1Char('x'));
+        page->addPendingAttachments({textPending});
+        QApplication::processEvents();
+        QLabel *card = nullptr;
+        if (strip != nullptr) {
+            const auto previews = strip->findChildren<QLabel *>(QStringLiteral("agentAttachmentPreview"));
+            for (QLabel *candidate : previews) {
+                if (candidate->isVisible()) {
+                    card = candidate;
+                    break;
+                }
+            }
+        }
+        int distinctColors = 0;
+        if (card != nullptr && !card->pixmap().isNull()) {
+            const QImage image = card->pixmap().toImage().convertToFormat(QImage::Format_ARGB32);
+            QSet<QRgb> seen;
+            for (int y = 12; y < image.height() - 12; ++y) {
+                for (int x = 12; x < image.width() - 12; ++x) seen.insert(image.pixel(x, y));
+            }
+            distinctColors = seen.size();
+        }
+        check(card != nullptr && distinctColors >= 2, "#389 附件条：文本附件的卡片画出图标",
+              QStringLiteral("卡片内圈颜色数 %1").arg(distinctColors));
+        page->clearPendingAttachments();
+        QApplication::processEvents();
+
+        // 附件条已经可见时再追加第二张图、以及删掉多张里的第一张：`m_host` 不能塌成 0×0 变空白。
+        QImage blue(320, 240, QImage::Format_RGB32);
+        blue.fill(QColor(20, 120, 200));
+        QImage orange(320, 240, QImage::Format_RGB32);
+        orange.fill(QColor(220, 120, 20));
+        AgentView::PendingAttachment pendingBlue;
+        pendingBlue.name = QStringLiteral("blue.png");
+        pendingBlue.image = blue;
+        AgentView::PendingAttachment pendingOrange;
+        pendingOrange.name = QStringLiteral("orange.png");
+        pendingOrange.image = orange;
+
+        const auto closeColor = [](const QColor &actual, const QColor &expected) {
+            return qAbs(actual.red() - expected.red()) <= 20 &&
+                   qAbs(actual.green() - expected.green()) <= 20 &&
+                   qAbs(actual.blue() - expected.blue()) <= 20;
+        };
+        const auto visiblePreviews = [strip] {
+            QList<QLabel *> result;
+            if (strip == nullptr) return result;
+            for (QLabel *label :
+                 strip->findChildren<QLabel *>(QStringLiteral("agentAttachmentPreview"))) {
+                if (label->isVisible()) result.append(label);
+            }
+            return result;
+        };
+        const auto sampleCenter = [strip](QLabel *label) {
+            if (strip == nullptr || label == nullptr) return QColor();
+            const QImage shot = strip->grab().toImage();
+            const QPoint center = label->mapTo(strip, label->rect().center());
+            const QPoint px = (center.toPointF() * shot.devicePixelRatio()).toPoint();
+            return shot.rect().contains(px) ? shot.pixelColor(px) : QColor();
+        };
+
+        page->addPendingAttachments({pendingBlue});
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QApplication::processEvents();
+        check(strip != nullptr && strip->isVisible() && strip->count() == 1,
+              "#389 附件条：先加入第一张图片后附件条可见");
+
+        page->addPendingAttachments({pendingOrange});
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QApplication::processEvents();
+        QWidget *stripHost =
+            strip != nullptr ? strip->findChild<QWidget *>(QStringLiteral("agentAttachmentHost"))
+                             : nullptr;
+        QList<QLabel *> twoPreviews = visiblePreviews();
+        const QColor firstSample = twoPreviews.size() >= 1 ? sampleCenter(twoPreviews.at(0)) : QColor();
+        const QColor secondSample = twoPreviews.size() >= 2 ? sampleCenter(twoPreviews.at(1)) : QColor();
+        check(strip != nullptr && strip->isVisible() && strip->count() == 2 &&
+                  stripHost != nullptr && stripHost->width() >= 120 && stripHost->height() >= 64 &&
+                  twoPreviews.size() == 2 &&
+                  closeColor(firstSample, QColor(20, 120, 200)) &&
+                  closeColor(secondSample, QColor(220, 120, 20)),
+              "#389 附件条：可见状态下追加第二张图片，宿主不塌缩且两张缩略图都画出来",
+              QStringLiteral("host=%1x%2 previews=%3 c1=%4 c2=%5")
+                  .arg(stripHost != nullptr ? stripHost->width() : -1)
+                  .arg(stripHost != nullptr ? stripHost->height() : -1)
+                  .arg(twoPreviews.size())
+                  .arg(firstSample.name(), secondSample.name()));
+
+        const auto removeButtons =
+            strip != nullptr ? strip->findChildren<QPushButton *>(QStringLiteral("agentAttachmentRemove"))
+                             : QList<QPushButton *>{};
+        QPushButton *firstRemove = nullptr;
+        for (QPushButton *button : removeButtons) {
+            if (button->isVisible()) {
+                firstRemove = button;
+                break;
+            }
+        }
+        if (firstRemove != nullptr) firstRemove->click();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QApplication::processEvents();
+        stripHost = strip != nullptr ? strip->findChild<QWidget *>(QStringLiteral("agentAttachmentHost"))
+                                     : nullptr;
+        QList<QLabel *> onePreview = visiblePreviews();
+        const QColor remainingSample =
+            onePreview.size() == 1 ? sampleCenter(onePreview.at(0)) : QColor();
+        check(strip != nullptr && strip->isVisible() && strip->count() == 1 &&
+                  stripHost != nullptr && stripHost->width() >= 60 && stripHost->height() >= 64 &&
+                  onePreview.size() == 1 && closeColor(remainingSample, QColor(220, 120, 20)),
+              "#389 附件条：删掉第一张后仍剩一张，宿主不塌缩且剩余缩略图可见",
+              QStringLiteral("host=%1x%2 previews=%3 c=%4")
+                  .arg(stripHost != nullptr ? stripHost->width() : -1)
+                  .arg(stripHost != nullptr ? stripHost->height() : -1)
+                  .arg(onePreview.size())
+                  .arg(remainingSample.name()));
+
+        page->clearPendingAttachments();
+        QApplication::processEvents();
     }
 
     QList<AgentView::SessionMeta> sessions;
@@ -569,6 +838,9 @@ int UiAgentCheck() {
     }
     check(scriptEscaped, "智能体 UI：消息里的原始 script 被转义");
     check(codeRendered, "智能体 UI：围栏代码块渲染成 pre/code");
+    check(AgentMarkdown::toHtml(QStringLiteral("放好材料。\n[[recipe:minecraft:beacon]]\n再取出。\n[[recipe:mine")) ==
+              QStringLiteral("<p>放好材料。</p><p>再取出。</p>"),
+          "智能体 UI：游戏内回答里的合成表标记不显示出来");
     check(!AgentMarkdown::toHtml(QStringLiteral("<img src=x onerror=1>"))
                .contains(QStringLiteral("<img")),
           "智能体 UI：不生成远程 img");
@@ -758,6 +1030,41 @@ int UiAgentCheck() {
                 QApplication::processEvents();
             }
 
+            // 折叠态思考过程字数按渲染后的纯文本计算：去掉 Markdown 标记、换行及 UTF-16 代理对重复计数。
+            {
+                AgentView::Message mdReasoning;
+                mdReasoning.id = QStringLiteral("reasoning-count-msg");
+                mdReasoning.reasoning = QStringLiteral(
+                    "**先看** `a & b`\n\n- 第一<项>\n- 🔍\n");
+                mdReasoning.content = QStringLiteral("答复");
+                AgentMessageView view(mdReasoning);
+                auto *toggle =
+                    view.findChild<QToolButton *>(QStringLiteral("agentReasoningToggle"));
+                // 渲染后纯文本为：先看 a & b / 第一<项> / 🔍（去掉换行后共 8+5+1 = 14 字）
+                const int expected = 14;
+                check(AgentMessageView::reasoningCharCount(mdReasoning.reasoning) == expected,
+                      "智能体 UI：思考字数 helper 按渲染纯文本计数（排除标记、换行，emoji 计 1）",
+                      QString::number(
+                          AgentMessageView::reasoningCharCount(mdReasoning.reasoning)));
+                check(toggle != nullptr &&
+                          toggle->text() ==
+                              QStringLiteral("思考过程（已折叠 · %1 字）").arg(expected),
+                      "智能体 UI：折叠按钮显示渲染纯文本字数",
+                      toggle != nullptr ? toggle->text() : QStringLiteral("<null>"));
+                mdReasoning.reasoning = QStringLiteral("你好\n\n世界");
+                view.setMessage(mdReasoning);
+                check(toggle != nullptr &&
+                          toggle->text() == QStringLiteral("思考过程（已折叠 · 4 字）"),
+                      "智能体 UI：更新思考内容后折叠字数同步刷新（空行分段不计入）",
+                      toggle != nullptr ? toggle->text() : QStringLiteral("<null>"));
+                mdReasoning.reasoning = QStringLiteral("你好\n世界");
+                view.setMessage(mdReasoning);
+                check(toggle != nullptr &&
+                          toggle->text() == QStringLiteral("思考过程（已折叠 · 5 字）"),
+                      "智能体 UI：单换行在 HTML 段落内折为空格时与渲染纯文本一致",
+                      toggle != nullptr ? toggle->text() : QStringLiteral("<null>"));
+            }
+
             // Ctrl+End 回到底部，之后的新内容继续跟随。
             QKeyEvent endKey(QEvent::KeyPress, Qt::Key_End, Qt::ControlModifier);
             QApplication::sendEvent(scroll->viewport(), &endKey);
@@ -770,6 +1077,98 @@ int UiAgentCheck() {
             QApplication::processEvents();
             check(bar->value() == bar->maximum(), "智能体 UI：贴底后更新继续跟随",
                   QStringLiteral("%1/%2").arg(bar->value()).arg(bar->maximum()));
+
+            // 回归：开启 SmoothWheel 后，流式更新叠加向上滚轮不回弹、不中断缓动，且 8 px 内微小上滚同样脱粘。
+            {
+                const bool prevAnim = Anim::enabled();
+                Anim::setEnabled(true);
+                QWidget *viewport = scroll->viewport();
+                const QPointF center(viewport->width() / 2.0, viewport->height() / 2.0);
+                const auto sendWheel = [viewport, &center](const QPoint &pixelDelta,
+                                                           const QPoint &angleDelta) {
+                    QWheelEvent wheel(center, viewport->mapToGlobal(center), pixelDelta,
+                                      angleDelta, Qt::NoButton, Qt::NoModifier,
+                                      Qt::NoScrollPhase, false);
+                    QApplication::sendEvent(viewport, &wheel);
+                };
+                const auto pumpUntilGrown = [bar](int prevMax) {
+                    for (int i = 0; i < 40 && bar->maximum() <= prevMax; ++i) {
+                        QApplication::processEvents();
+                        QThread::msleep(5);
+                    }
+                    QApplication::processEvents();
+                };
+
+                // 1) 向上一格滚轮（SmoothWheel 异步缓动）+ 立即及缓动期间连续流式追加新段落。
+                const int startBottom = bar->maximum();
+                int lastValue = bar->value();
+                bool rebounded = false;
+                AgentView::Message streamingTail = follow;
+                sendWheel(QPoint(), QPoint(0, 120));
+                for (int step = 0; step < 10; ++step) {
+                    streamingTail.status = AgentView::MessageStatus::Streaming;
+                    streamingTail.content +=
+                        QStringLiteral("\n\n第 %1 段流式追加正文用来持续撑高对话流。").arg(step);
+                    page->upsertMessageBatched(streamingTail);
+                    QElapsedTimer wait;
+                    wait.start();
+                    while (wait.elapsed() < 25) {
+                        QApplication::processEvents(QEventLoop::AllEvents, 5);
+                        const int v = bar->value();
+                        if (v > lastValue) rebounded = true;
+                        lastValue = v;
+                    }
+                }
+                const int finalUp = bar->value();
+                check(!rebounded && finalUp < startBottom,
+                      "智能体 UI：流式更新时向上滚轮单调上移不回弹",
+                      QStringLiteral("start=%1 final=%2 max=%3 rebounded=%4")
+                          .arg(startBottom)
+                          .arg(finalUp)
+                          .arg(bar->maximum())
+                          .arg(rebounded ? 1 : 0));
+
+                // 2) 回到最底后，高分辨率小步进上滚（落在旧 8 px 容差内），流式长高也不拉回底部。
+                QApplication::sendEvent(viewport, &endKey);
+                QApplication::processEvents();
+                Anim::setEnabled(false);
+                const int beforeTiny = bar->value();
+                const int beforeTinyMax = bar->maximum();
+                sendWheel(QPoint(), QPoint(0, 8));
+                QApplication::processEvents();
+                const int afterTiny = bar->value();
+                streamingTail.status = AgentView::MessageStatus::Streaming;
+                streamingTail.content +=
+                    QStringLiteral("\n\n微小上滚后的追加段落 1\n\n微小上滚后的追加段落 2");
+                page->upsertMessage(streamingTail);
+                pumpUntilGrown(beforeTinyMax);
+                check(afterTiny < beforeTiny && afterTiny >= beforeTiny - 8 &&
+                          bar->maximum() > beforeTinyMax && bar->value() == afterTiny,
+                      "智能体 UI：8 px 容差内微小上滚也脱粘不被拉回底部",
+                      QStringLiteral("before=%1 afterTiny=%2 now=%3 max=%4/%5")
+                          .arg(beforeTiny)
+                          .arg(afterTiny)
+                          .arg(bar->value())
+                          .arg(beforeTinyMax)
+                          .arg(bar->maximum()));
+
+                // 3) 向下滚回底部后恢复贴底跟随。
+                sendWheel(QPoint(), QPoint(0, -120));
+                QApplication::processEvents();
+                const int beforeResumeMax = bar->maximum();
+                streamingTail.content +=
+                    QStringLiteral("\n\n滚回底部后的追加段落 1\n\n滚回底部后的追加段落 2");
+                page->upsertMessage(streamingTail);
+                pumpUntilGrown(beforeResumeMax);
+                check(bar->maximum() > beforeResumeMax && bar->value() == bar->maximum(),
+                      "智能体 UI：滚回底部后恢复贴底跟随",
+                      QStringLiteral("value=%1 max=%2/%3")
+                          .arg(bar->value())
+                          .arg(beforeResumeMax)
+                          .arg(bar->maximum()));
+
+                Anim::setEnabled(prevAnim);
+            }
             page->clearMessages();
             QApplication::processEvents();
         }
@@ -892,6 +1291,95 @@ int UiAgentCheck() {
     check(toolView != nullptr &&
               toolView->findChild<QLabel *>(QStringLiteral("agentToolTitle")) != nullptr,
           "智能体 UI：工具卡有标题");
+    // 联网卡：收起一句话；展开逐行列搜索词与网页，标题转义，点网页交给系统浏览器。
+    {
+        AgentView::ToolCard web;
+        web.id = QStringLiteral("web:m1");
+        web.title = QStringLiteral("搜索 1 次，读取 1 个网页");
+        web.status = AgentView::ToolCardStatus::Done;
+        web.web = {{true, QStringLiteral("机械动力 刷铁机"), {}, {}},
+                   {false, QStringLiteral("mcmod.cn · <b>刷铁机</b>"), QStringLiteral("https://mcmod.cn/post/1.html"), {}},
+                   {false, QStringLiteral("a.example"), QStringLiteral("https://a.example/"), QStringLiteral("目标返回 HTTP 404。")}};
+        AgentToolCard view(web);
+        view.resize(600, 200);
+        view.show();
+        auto *title = view.findChild<QLabel *>(QStringLiteral("agentToolTitle"));
+        auto *detail = view.findChild<QLabel *>(QStringLiteral("agentToolDetail"));
+        auto *toggle = view.findChild<QToolButton *>(QStringLiteral("agentToolToggle"));
+        check(title->text() == web.title && !detail->isVisible() &&
+                  !view.findChild<QLabel *>(QStringLiteral("agentToolSummary"))->isVisible(),
+              "联网卡：收起时只有一句话", title->text());
+        toggle->click();
+        check(detail->isVisible() && detail->text().contains(QStringLiteral("机械动力 刷铁机")) &&
+                  detail->text().contains(QStringLiteral("&lt;b&gt;刷铁机")) &&
+                  detail->text().contains(QStringLiteral("href=\"https://mcmod.cn/post/1.html\"")) &&
+                  detail->text().contains(QStringLiteral("HTTP 404")) && detail->openExternalLinks(),
+              "联网卡：展开后有搜索词、可点的网页和没读到的原因", detail->text());
+    }
+    // 确认卡只占自己要的高度，不去分对话列的空余；去向写在「外发」一行，不再写一遍目标。
+    {
+        QWidget host;
+        auto *hostLayout = new QVBoxLayout(&host);
+        auto *card = new AgentApprovalCard(&host);
+        hostLayout->addWidget(card);
+        hostLayout->addStretch(0);
+        card->setRequest(QJsonObject{
+            {QStringLiteral("approvalId"), QStringLiteral("web")},
+            {QStringLiteral("target"), QStringLiteral("files.example.org")},
+            {QStringLiteral("preview"), QStringLiteral("https://files.example.org/")},
+            {QStringLiteral("webUrlUnseen"), true},
+            {QStringLiteral("autoSafeReason"), QStringLiteral("此网址不是搜索结果，也未在对话中出现。")},
+            {QStringLiteral("egress"), QJsonObject{{QStringLiteral("kind"), QStringLiteral("web")},
+                                                   {QStringLiteral("reason"), QStringLiteral("网址将发送至 Exa。")}}}});
+        host.resize(700, 700);
+        host.show();
+        QTest::qWait(50);
+        check(card->height() == card->heightForWidth(card->width()) &&
+                  !card->findChild<QLabel *>(QStringLiteral("agentApprovalTarget"))->isVisible() &&
+                  card->findChild<QLabel *>(QStringLiteral("agentApprovalReason"))->isVisible(),
+              "联网确认卡：不被拉高，写明没出现过的网址", QString::number(card->height()));
+    }
+    // 只调了工具、没说话的助手消息不占位；开始出字就回来。
+    {
+        QWidget host;
+        auto *hostLayout = new QVBoxLayout(&host);
+        AgentView::Message silent;
+        silent.id = QStringLiteral("silent");
+        auto *view = new AgentMessageView(silent, &host);
+        hostLayout->addWidget(view);
+        host.show();
+        QApplication::processEvents();
+        const bool collapsed = !view->isVisible();
+        silent.content = QStringLiteral("查到了");
+        view->setMessage(silent);
+        check(collapsed && view->isVisible(), "智能体 UI：没有内容的助手消息不占位，出字后显示");
+    }
+    // 回答里的链接：真点一下，交给系统浏览器的就是那个网址。测试里接管 https，不打开浏览器。
+    {
+        LinkProbe probe;
+        QDesktopServices::setUrlHandler(QStringLiteral("https"), &probe, "open");
+        QDesktopServices::setUrlHandler(QStringLiteral("file"), &probe, "open");
+        const auto clickBody = [&probe](const QString &content) {
+            probe.opened.clear();
+            AgentView::Message message;
+            message.id = QStringLiteral("link");
+            message.content = content;
+            AgentMessageView view(message);
+            view.resize(600, 120);
+            view.show();
+            QApplication::processEvents();
+            auto *body = view.findChild<QLabel *>(QStringLiteral("agentMessageBody"));
+            QTest::mouseMove(body, QPoint(24, body->height() / 2));
+            QTest::mouseClick(body, Qt::LeftButton, Qt::NoModifier, QPoint(24, body->height() / 2));
+            return probe.opened;
+        };
+        const QStringList web = clickBody(QStringLiteral("https://a.example/p"));
+        check(web == QStringList{QStringLiteral("https://a.example/p")}, "回答里的网址点了会去打开", web.join(QLatin1Char(' ')));
+        const QStringList local = clickBody(QStringLiteral("[打开文件](file:///C:/Windows/notepad.exe)"));
+        check(local.isEmpty(), "回答里非 http/https 的链接点了不打开", local.join(QLatin1Char(' ')));
+        QDesktopServices::unsetUrlHandler(QStringLiteral("https"));
+        QDesktopServices::unsetUrlHandler(QStringLiteral("file"));
+    }
     // #563 N8：用户取消的卡写「已取消」，失败的卡仍写「失败」；已取消不带字段罗列。
     {
         AgentView::ToolCard cancelled;
@@ -944,15 +1432,13 @@ int UiAgentCheck() {
                          {QStringLiteral("egress"),
                           QJsonObject{{QStringLiteral("kind"), QStringLiteral("config-file")},
                                       {QStringLiteral("reason"), QStringLiteral("逐次确认")}}}};
-    // 胶囊行：没有技能胶囊与旧 Auto-safe 胶囊，只剩思考强度；不显示时整行收起。
+    // 没有技能胶囊与旧 Auto-safe 胶囊；单独的胶囊行已删，思考胶囊在输入框底栏。
     check(page->findChildren<QPushButton *>(QRegularExpression(QStringLiteral("^agentSkill_"))).isEmpty(),
           "智能体 UI：没有模式胶囊（agentSkill_*）");
     check(page->findChild<QPushButton *>(QStringLiteral("agentAutoSafeButton")) == nullptr,
           "智能体 UI：旧 Auto-safe 胶囊已移除");
-    auto *chipBar = page->findChild<QWidget *>(QStringLiteral("agentChipBar"));
-    check(chipBar != nullptr, "智能体 UI：胶囊行 agentChipBar 存在");
-    QApplication::processEvents();
-    check(chipBar != nullptr && !chipBar->isVisible(), "智能体 UI：思考胶囊不显示时整行收起");
+    check(page->findChild<QWidget *>(QStringLiteral("agentChipBar")) == nullptr,
+          "智能体 UI：输入框上方的胶囊行已删除");
 
     // 权限档下拉选择器（#317 E5）：位于输入框工具条里，默认「自动审批」，支持点击与键盘选档。
     auto *permComposerRow = page->findChild<QWidget *>(QStringLiteral("agentComposerRow"));
@@ -1065,13 +1551,6 @@ int UiAgentCheck() {
         page->clearAutoExecutedCards();
     }
 
-    page->setReasoningLevels({{QString(), QStringLiteral("不发送")}, {QStringLiteral("low"), QStringLiteral("低")}},
-                             QString());
-    QApplication::processEvents();
-    check(chipBar != nullptr && chipBar->isVisible(), "智能体 UI：只有思考胶囊时胶囊行也展开");
-    page->setReasoningLevels({}, QString());
-    QApplication::processEvents();
-    check(chipBar != nullptr && !chipBar->isVisible(), "智能体 UI：思考胶囊收起后整行收起");
     page->setWorkflowStatus(QStringLiteral("模式：实例诊断 · 阶段：collect"));
     QApplication::processEvents();
     auto *statusLabel = page->findChild<QLabel *>(QStringLiteral("agentWorkflowStatus"));
@@ -1125,7 +1604,17 @@ int UiAgentCheck() {
     }
     {
         AgentSettingsPage settingsPage;
-        settingsPage.setWebSearchEndpoint(QStringLiteral("https://searx.example.com"));
+        const AgentView::WebSearchService automatic{QStringLiteral("auto"), QStringLiteral("自动"), {}, false, false, {}};
+        const AgentView::WebSearchService exa{QStringLiteral("exa"), QStringLiteral("Exa"),
+                                              QStringLiteral("https://exa.example/keys"), false, false, {}};
+        const AgentView::WebSearchService tavily{QStringLiteral("tavily"), QStringLiteral("Tavily"),
+                                                 QStringLiteral("https://tavily.example/keys"), true, false, {}};
+        const AgentView::WebSearchService brave{QStringLiteral("brave"), QStringLiteral("Brave"),
+                                                QStringLiteral("https://brave.example/keys"), true, true,
+                                                QStringLiteral("credential-manager")};
+        const AgentView::WebSearchService own{QStringLiteral("searxng"), QStringLiteral("SearXNG"), {}, false, false, {}};
+        settingsPage.setWebSearch({automatic, exa, tavily, brave, own}, QStringLiteral("searxng"),
+                                  QStringLiteral("https://searx.example.com"));
         settingsPage.setDiagnoseCommands(true);
         settingsPage.show();
         QApplication::processEvents();
@@ -1133,10 +1622,54 @@ int UiAgentCheck() {
         check(searxng != nullptr &&
                   searxng->text() == QStringLiteral("https://searx.example.com"),
               "智能体 UI：设置页有 SearXNG 地址并回填");
+        {
+            auto *service = settingsPage.findChild<QComboBox *>(QStringLiteral("agentWebServiceCombo"));
+            auto *key = settingsPage.findChild<QLineEdit *>(QStringLiteral("agentWebKeyEdit"));
+            auto *clear = settingsPage.findChild<QPushButton *>(QStringLiteral("agentWebClearKeyButton"));
+            auto *note = settingsPage.findChild<QLabel *>(QStringLiteral("agentWebKeyNote"));
+            const auto pick = [service](const char *id) {
+                service->setCurrentIndex(service->findData(QString::fromLatin1(id)));
+                QApplication::processEvents();
+            };
+            check(searxng->isVisibleTo(&settingsPage) && !key->isVisibleTo(&settingsPage),
+                  "搜索服务：选中 SearXNG 只出地址，没有密钥");
+            pick("auto");
+            check(!searxng->isVisibleTo(&settingsPage) && !key->isVisibleTo(&settingsPage) &&
+                      !settingsPage.webSearchKeyMissing(),
+                  "搜索服务：自动不需要密钥和地址");
+            pick("exa");
+            check(key->isVisibleTo(&settingsPage) && note->text().contains(QStringLiteral("可不填写")) &&
+                      !settingsPage.webSearchKeyMissing(),
+                  "搜索服务：Exa 的密钥可以不填", note->text());
+            pick("tavily");
+            check(settingsPage.webSearchKeyMissing(), "搜索服务：要密钥的服务没填时算缺");
+            QTest::keyClicks(key, QStringLiteral("tvly-new"));
+            check(!settingsPage.webSearchKeyMissing(), "搜索服务：填上就不缺");
+            pick("brave");
+            check(key->text().isEmpty() && key->placeholderText().contains(QStringLiteral("已保存")) &&
+                      clear->isVisibleTo(&settingsPage) && !settingsPage.webSearchKeyMissing(),
+                  "搜索服务：已存的密钥不回显，只写「已保存」", key->text());
+            pick("tavily");
+            check(key->text() == QStringLiteral("tvly-new") &&
+                      settingsPage.webSearchKeyChanges() ==
+                          QHash<QString, QString>{{QStringLiteral("tavily"), QStringLiteral("tvly-new")}},
+                  "搜索服务：来回切换，这次填的密钥还在，也没有串到别家", key->text());
+            pick("brave");
+            clear->click();
+            check(settingsPage.webSearchKeyMissing() && !clear->isVisibleTo(&settingsPage) &&
+                      settingsPage.webSearchKeyChanges().value(QStringLiteral("brave"), QStringLiteral("-")).isEmpty(),
+                  "搜索服务：清除后算缺，保存时才真的删");
+        }
         auto *diagnose = settingsPage.findChild<QWidget *>(
             QStringLiteral("agentDiagnoseCommandsToggle"));
         check(diagnose != nullptr, "智能体 UI：设置页有诊断命令开关");
         check(settingsPage.diagnoseCommands(), "智能体 UI：诊断命令开关状态能读回");
+        settingsPage.setGameAsk(false);
+        auto *gameAsk = settingsPage.findChild<ToggleSwitch *>(QStringLiteral("agentGameAskToggle"));
+        check(gameAsk != nullptr && !gameAsk->isChecked() && !settingsPage.gameAsk(),
+              "智能体 UI：设置页有「游戏内提问」开关，按存着的值回填");
+        if (gameAsk != nullptr) gameAsk->setChecked(true);
+        check(settingsPage.gameAsk(), "智能体 UI：「游戏内提问」开关状态能读回");
         settingsPage.close();
     }
     {
@@ -1621,6 +2154,40 @@ int UiAgentCheck() {
                       settingsPage.profile().model.isEmpty(),
                   "#456 回到列表：手填的 id 不在列表里就是未选");
             modelCombo->setCurrentIndex(0);
+            {
+                // 「获取失败」变「获取到」：说明那一行一帧都不许变矮，下面的密钥框不跳（A7）。
+                class Track final : public QObject {
+                public:
+                    QSet<int> heights;
+                protected:
+                    bool eventFilter(QObject *watched, QEvent *event) override {
+                        if (event->type() == QEvent::Resize) heights.insert(static_cast<QWidget *>(watched)->height());
+                        return false;
+                    }
+                } track;
+                settingsPage.show();
+                settingsPage.setModelsError(QStringLiteral("无法连接到服务器，请检查接口地址与网络后重试；也可以手动填写模型 ID。"));
+                settle();
+                const int tall = note->height(), keyAt = keyEdit->mapTo(&settingsPage, QPoint()).y();
+                note->installEventFilter(&track);
+                QSet<int> keys;
+                settingsPage.setAvailableModels({AgentView::ModelInfo{QStringLiteral("group/ds")},
+                                                 AgentView::ModelInfo{QStringLiteral("gpt-test")}});
+                for (int i = 0; i < 30; ++i) {
+                    settingsPage.grab();
+                    keys.insert(keyEdit->mapTo(&settingsPage, QPoint()).y());
+                    QApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
+                    QApplication::processEvents(QEventLoop::AllEvents, 5);
+                }
+                note->removeEventFilter(&track);
+                QStringList seen;
+                for (const int h : std::as_const(track.heights)) seen << QString::number(h);
+                for (const int y : std::as_const(keys)) seen << QStringLiteral("y%1").arg(y);
+                check(note->height() == tall && (track.heights - QSet<int>{tall}).isEmpty() && keys == QSet<int>{keyAt},
+                      "设置页：获取失败变获取到，说明那一行的高度不变、密钥框不跳",
+                      QStringLiteral("%1 / %2：%3").arg(tall).arg(keyAt).arg(seen.join(QLatin1Char(' '))));
+                modelCombo->setCurrentIndex(0);
+            }
             settingsPage.setModelsError(QStringLiteral("接口返回 401：密钥无效或未填写。"));
             check(note->text() == QStringLiteral("未能获取模型列表。接口返回 401：密钥无效或未填写。"),
                   "#456 失败时按错误写明原因", note->text());
@@ -1735,7 +2302,7 @@ int UiAgentCheck() {
         settingsPage.close();
     }
     {
-        // 聊天页那颗「思考强度」胶囊：支持推理的模型给多档，不支持就只有"不发送"（收起）。
+        // 输入框底栏的「思考」胶囊：支持推理的模型给多档，不支持就只有"不发送"（收起）。
         page->setReasoningLevels({{QString(), QStringLiteral("不发送")},
                                   {QStringLiteral("low"), QStringLiteral("低")},
                                   {QStringLiteral("medium"), QStringLiteral("中")},
@@ -1743,16 +2310,79 @@ int UiAgentCheck() {
                                  QStringLiteral("medium"));
         QApplication::processEvents();
         auto *chip = page->findChild<QPushButton *>(QStringLiteral("agentReasoningChip"));
-        check(chip != nullptr && !chip->isHidden() && page->reasoningLevel() == QStringLiteral("medium"),
-              "智能体 UI：思考强度胶囊显示当前档位",
-              chip != nullptr ? chip->text() : QString());
+        auto *value = page->findChild<QLabel *>(QStringLiteral("agentReasoningValue"));
+        check(chip != nullptr && !chip->isHidden() && value != nullptr &&
+                  value->text() == QStringLiteral("思考：中") &&
+                  page->reasoningLevel() == QStringLiteral("medium"),
+              "智能体 UI：思考胶囊显示当前档位", value != nullptr ? value->text() : QString());
         QString chosen;
         QObject::connect(page, &AgentPage::reasoningLevelChosen, page,
                          [&chosen](const QString &level) { chosen = level; });
         if (chip != nullptr) chip->click();
         QApplication::processEvents();
-        check(chosen == QStringLiteral("high") && page->reasoningLevel() == QStringLiteral("high"),
-              "智能体 UI：点一下换下一档", chosen);
+        QWidget *menu = page->reasoningMenu();
+        const auto row = [&menu](const char *name) {
+            return menu != nullptr ? menu->findChild<QPushButton *>(QString::fromLatin1(name)) : nullptr;
+        };
+        check(menu != nullptr && menu->isVisible() && row("agentReasoningOption_") != nullptr &&
+                  row("agentReasoningOption_low") != nullptr && row("agentReasoningOption_high") != nullptr &&
+                  row("agentReasoningOption_medium") != nullptr &&
+                  row("agentReasoningOption_medium")->property("on").toBool() && chosen.isEmpty(),
+              "智能体 UI：点思考胶囊展开全部档位、当前档高亮，不直接换档");
+        if (auto *high = row("agentReasoningOption_high")) high->click();
+        QApplication::processEvents();
+        check(chosen == QStringLiteral("high") && page->reasoningLevel() == QStringLiteral("high") &&
+                  value != nullptr && value->text() == QStringLiteral("思考：高"),
+              "智能体 UI：选中档位后更新胶囊并发出信号", chosen);
+        if (chip != nullptr) {
+            QKeyEvent enterKey(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+            QApplication::sendEvent(chip, &enterKey);
+            QApplication::processEvents();
+        }
+        check(page->reasoningMenu() != nullptr && page->reasoningMenu()->isVisible(),
+              "智能体 UI：思考胶囊按回车打开菜单");
+        if (page->reasoningMenu() != nullptr) page->reasoningMenu()->close();
+        QApplication::processEvents();
+
+        // 底栏排布：权限档右边同高；放不下时先收按键提示，胶囊不压缩。
+        // 宿主不带布局：AgentPage 自己当顶层窗口时，最小宽度会被顶到含提示的宽度，缩不下去。
+        {
+            QWidget host;
+            host.resize(1100, 600);
+            AgentPage bar(&host);
+            bar.setConfigured(true);
+            bar.setReasoningLevels({{QString(), QStringLiteral("不发送")}, {QStringLiteral("high"), QStringLiteral("高")}},
+                                   QStringLiteral("high"));
+            bar.setStrictEgressHint(true);
+            bar.resize(1100, 600);
+            host.show();
+            QApplication::processEvents();
+            auto *thinking = bar.findChild<QPushButton *>(QStringLiteral("agentReasoningChip"));
+            auto *permission = bar.findChild<QPushButton *>(QStringLiteral("agentPermissionButton"));
+            auto *hint = bar.findChild<QLabel *>(QStringLiteral("agentComposerHint"));
+            const bool found = thinking != nullptr && permission != nullptr && hint != nullptr;
+            check(found && thinking->parentWidget() == permission->parentWidget() &&
+                      thinking->x() >= permission->x() + permission->width() &&
+                      thinking->height() == permission->height(),
+                  "智能体 UI：思考胶囊在输入框底栏、权限档右边、同高");
+            check(found && !hint->isHidden(), "智能体 UI：底栏放得下时露出按键提示");
+            bar.resize(560, 600);
+            QApplication::processEvents();
+            check(found && hint->isHidden(), "智能体 UI：底栏放不下时先收按键提示");
+            check(found && thinking->width() >= thinking->layout()->sizeHint().width() &&
+                      permission->width() >= permission->layout()->sizeHint().width(),
+                  "智能体 UI：放不下时两颗胶囊不压缩、文字完整",
+                  found ? QStringLiteral("perm=%1 reasoning=%2").arg(permission->width()).arg(thinking->width())
+                        : QString());
+            auto *strict = bar.findChild<QPushButton *>(QStringLiteral("agentStrictEgressChip"));
+            const int thinkingX = found ? thinking->x() : -1;
+            bar.setReasoningLevels({{QString(), QStringLiteral("不发送")}}, QString());
+            QApplication::processEvents();
+            check(found && strict != nullptr && strict->x() == thinkingX,
+                  "智能体 UI：思考胶囊收起时它的间距一起收起",
+                  strict != nullptr ? QStringLiteral("strict=%1 thinking=%2").arg(strict->x()).arg(thinkingX)
+                                    : QString());
+        }
         page->setReasoningLevels({{QString(), QStringLiteral("不发送")}}, QString());
         QApplication::processEvents();
         check(chip != nullptr && chip->isHidden(),
@@ -2401,6 +3031,52 @@ int UiAgentCheck() {
         }
         darkHost.hide();
 
+        // 设置页三行提示：出错是危险色、测通是成功色、平常是次级墨色；一开始就露着，换主题后各自跟着变。
+        {
+            AgentSettingsPage inkPage;
+            inkPage.show();
+            const auto theme = [](const char *id) {
+                Theme::setSpec(Theme::presetSpec(QString::fromLatin1(id)));
+                Theme::apply(*qApp);
+                QApplication::processEvents();
+            };
+            const auto ink = [&inkPage](const char *name, const QColor &want, const QString &what) {
+                QApplication::processEvents();
+                auto *label = inkPage.findChild<QLabel *>(QString::fromLatin1(name));
+                const QColor got = inkOf(label);
+                check(label->isVisible() && sameColor(got, want), QStringLiteral("提示字色：") + what,
+                      rgbText(got) + QStringLiteral(" 应为 ") + rgbText(want));
+            };
+            const char *notes[] = {"agentSettingsStatus", "agentModelListNote", "agentTestResultLabel"};
+            const QString text = QStringLiteral("尚未填写搜索服务密钥。");
+            for (const auto &[from, to] : {std::pair{"dark", "emerald"}, std::pair{"emerald", "dark"}}) {
+                const QString tag = QStringLiteral("（%1）").arg(QLatin1String(from));
+                theme(from);
+                inkPage.setStatus(text);
+                inkPage.setModelsNote(text);
+                ink(notes[0], Theme::tokens().secondary, QStringLiteral("状态平常是次级墨色") + tag);
+                ink(notes[1], Theme::tokens().secondary, QStringLiteral("模型列表平常是次级墨色") + tag);
+                inkPage.setStatus(text, true);
+                inkPage.setModelsNote(text, true);
+                inkPage.setTestResult(text, false);
+                for (const char *name : notes)
+                    ink(name, Theme::dangerColor(qApp->palette()), QLatin1String(name) + QStringLiteral(" 出错是危险色") + tag);
+                theme(to);
+                for (const char *name : notes)
+                    ink(name, Theme::dangerColor(qApp->palette()),
+                        QLatin1String(name) + QStringLiteral(" 换主题后仍是危险色") + tag);
+                inkPage.setTestResult(text, true);
+                ink(notes[2], Theme::okColor(qApp->palette()), QStringLiteral("测通是成功色") + tag);
+                inkPage.setStatus(text);
+                inkPage.setModelsNote(text);
+                ink(notes[0], Theme::tokens().secondary, QStringLiteral("状态恢复成次级墨色") + tag);
+                ink(notes[1], Theme::tokens().secondary, QStringLiteral("模型列表恢复成次级墨色") + tag);
+                theme(from);
+                ink(notes[0], Theme::tokens().secondary, QStringLiteral("恢复后再换主题，仍是次级墨色") + tag);
+                ink(notes[2], Theme::okColor(qApp->palette()), QStringLiteral("成功色换主题后仍对") + tag);
+            }
+        }
+
         Theme::setSpec(previousSpec);
         Theme::apply(*qApp);
     }
@@ -2427,3 +3103,5 @@ int UiAgentCheck() {
           "设置页：Stage 1A 不显示 MCP 一栏");
     return 0;
 }
+
+#include "UiAgentCheck.moc"

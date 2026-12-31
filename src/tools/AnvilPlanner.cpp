@@ -102,23 +102,24 @@ struct ItemRule {
     const char *name;
     int traits;
     const char *extra;
+    bool hasMaterialVariants = false;
 };
 
 constexpr ItemRule kItemRules[] = {
-    {"helmet", QT_TRANSLATE_NOOP("AnvilPlanner", "头盔"), kArmor, "respiration,aqua_affinity"},
+    {"helmet", QT_TRANSLATE_NOOP("AnvilPlanner", "头盔"), kArmor, "respiration,aqua_affinity", true},
     {"turtle_shell", QT_TRANSLATE_NOOP("AnvilPlanner", "海龟壳"), kArmor, "respiration,aqua_affinity"},
-    {"chestplate", QT_TRANSLATE_NOOP("AnvilPlanner", "胸甲"), kArmor, ""},
-    {"leggings", QT_TRANSLATE_NOOP("AnvilPlanner", "护腿"), kArmor, "swift_sneak"},
-    {"boots", QT_TRANSLATE_NOOP("AnvilPlanner", "靴子"), kArmor, "feather_falling,depth_strider,frost_walker,soul_speed"},
+    {"chestplate", QT_TRANSLATE_NOOP("AnvilPlanner", "胸甲"), kArmor, "", true},
+    {"leggings", QT_TRANSLATE_NOOP("AnvilPlanner", "护腿"), kArmor, "swift_sneak", true},
+    {"boots", QT_TRANSLATE_NOOP("AnvilPlanner", "靴子"), kArmor, "feather_falling,depth_strider,frost_walker,soul_speed", true},
     {"sword", QT_TRANSLATE_NOOP("AnvilPlanner", "剑"), Durable,
-     "sharpness,smite,bane_of_arthropods,knockback,fire_aspect,looting,sweeping_edge"},
+     "sharpness,smite,bane_of_arthropods,knockback,fire_aspect,looting,sweeping_edge", true},
     {"spear", QT_TRANSLATE_NOOP("AnvilPlanner", "矛"), Durable,
-     "sharpness,smite,bane_of_arthropods,knockback,fire_aspect,looting,lunge"},
+     "sharpness,smite,bane_of_arthropods,knockback,fire_aspect,looting,lunge", true},
     {"axe", QT_TRANSLATE_NOOP("AnvilPlanner", "斧"), Durable,
-     "sharpness,smite,bane_of_arthropods,efficiency,fortune,silk_touch"},
-    {"pickaxe", QT_TRANSLATE_NOOP("AnvilPlanner", "镐"), Durable, "efficiency,fortune,silk_touch"},
-    {"shovel", QT_TRANSLATE_NOOP("AnvilPlanner", "锹"), Durable, "efficiency,fortune,silk_touch"},
-    {"hoe", QT_TRANSLATE_NOOP("AnvilPlanner", "锄"), Durable, "efficiency,fortune,silk_touch"},
+     "sharpness,smite,bane_of_arthropods,efficiency,fortune,silk_touch", true},
+    {"pickaxe", QT_TRANSLATE_NOOP("AnvilPlanner", "镐"), Durable, "efficiency,fortune,silk_touch", true},
+    {"shovel", QT_TRANSLATE_NOOP("AnvilPlanner", "锹"), Durable, "efficiency,fortune,silk_touch", true},
+    {"hoe", QT_TRANSLATE_NOOP("AnvilPlanner", "锄"), Durable, "efficiency,fortune,silk_touch", true},
     {"mace", QT_TRANSLATE_NOOP("AnvilPlanner", "重锤"), Durable, "smite,bane_of_arthropods,fire_aspect,wind_burst,density,breach"},
     {"bow", QT_TRANSLATE_NOOP("AnvilPlanner", "弓"), Durable, "power,punch,flame,infinity"},
     {"crossbow", QT_TRANSLATE_NOOP("AnvilPlanner", "弩"), Durable, "multishot,piercing,quick_charge"},
@@ -134,6 +135,25 @@ constexpr ItemRule kItemRules[] = {
     {"compass", QT_TRANSLATE_NOOP("AnvilPlanner", "指南针"), 0, ""},
     {"carved_pumpkin", QT_TRANSLATE_NOOP("AnvilPlanner", "雕刻南瓜"), Wearable, ""},
     {"head", QT_TRANSLATE_NOOP("AnvilPlanner", "生物头颅"), Wearable, ""},
+};
+
+// Minecraft Wiki 的装备与工具材质表。保留通用类型 ID 供旧记录与旧调用识别。
+enum MaterialGroup { ToolMaterial = 1, ArmorMaterial = 2 };
+struct MaterialVariant {
+    const char *id;
+    const char *name;
+    int groups;
+};
+constexpr MaterialVariant kMaterialVariants[] = {
+    {"wooden", QT_TRANSLATE_NOOP("AnvilPlanner", "木制"), ToolMaterial},
+    {"stone", QT_TRANSLATE_NOOP("AnvilPlanner", "石制"), ToolMaterial},
+    {"leather", QT_TRANSLATE_NOOP("AnvilPlanner", "皮革"), ArmorMaterial},
+    {"chainmail", QT_TRANSLATE_NOOP("AnvilPlanner", "锁链"), ArmorMaterial},
+    {"copper", QT_TRANSLATE_NOOP("AnvilPlanner", "铜制"), ToolMaterial | ArmorMaterial},
+    {"iron", QT_TRANSLATE_NOOP("AnvilPlanner", "铁制"), ToolMaterial | ArmorMaterial},
+    {"golden", QT_TRANSLATE_NOOP("AnvilPlanner", "金制"), ToolMaterial | ArmorMaterial},
+    {"diamond", QT_TRANSLATE_NOOP("AnvilPlanner", "钻石"), ToolMaterial | ArmorMaterial},
+    {"netherite", QT_TRANSLATE_NOOP("AnvilPlanner", "下界合金"), ToolMaterial | ArmorMaterial},
 };
 
 QList<EnchantInfo> buildTable() {
@@ -285,8 +305,19 @@ const QList<ItemType> &itemTypes() {
                                QStringLiteral("blast_protection"), QStringLiteral("projectile_protection"),
                                QStringLiteral("thorns")});
             }
-            result.append({QString::fromLatin1(rule.id), QCoreApplication::translate("AnvilPlanner", rule.name),
-                           std::move(allowed)});
+            const auto id = QString::fromLatin1(rule.id);
+            const auto name = QCoreApplication::translate("AnvilPlanner", rule.name);
+            const bool durable = (rule.traits & Durable) != 0;
+            result.append({id, name, allowed, durable, rule.hasMaterialVariants});
+            if (!rule.hasMaterialVariants) continue;
+            const int group = rule.traits & Armor ? ArmorMaterial : ToolMaterial;
+            for (const auto &material : kMaterialVariants) {
+                if (!(material.groups & group)) continue;
+                const auto materialName = QCoreApplication::translate("AnvilPlanner", material.name);
+                result.append({QString::fromLatin1(material.id) + QLatin1Char('_') + id,
+                               QCoreApplication::translate("AnvilPlanner", "%1%2").arg(materialName, name),
+                               allowed, durable, false});
+            }
         }
         return result;
     }();
@@ -369,6 +400,18 @@ MergeCost mergeCost(const Unit &target, const Unit &sacrifice) {
     return makeMergeCost(target, sacrifice, target.isBook ? nullptr : findItemType(target.itemType));
 }
 
+// 等级合计用于比较同一组目标。第二项优先减少成品上额外的附魔种类。
+static std::pair<int, int> goalQuality(const QMap<QString, int> &enchantments, const Goal &goal) {
+    int levels = 0;
+    int matched = 0;
+    for (auto id = goal.minimumLevels.keyBegin(); id != goal.minimumLevels.keyEnd(); ++id) {
+        const int level = enchantments.value(*id);
+        levels += level;
+        matched += level > 0 ? 1 : 0;
+    }
+    return {levels, matched - int(enchantments.size())};
+}
+
 static Plan findPlan(const QList<Unit> &units, bool includeRename, const Goal *goal,
                      int baseMask, bool booksOnly) {
     Plan plan;
@@ -392,6 +435,18 @@ static Plan findPlan(const QList<Unit> &units, bool includeRename, const Goal *g
     if (!unknown.isEmpty()) {
         plan.error = QCoreApplication::translate("AnvilPlanner", "以下附魔不在表内，无法计算：%1。").arg(unknown.join(QCoreApplication::translate("AnvilPlanner", "、")));
         return plan;
+    }
+
+    if (goal && goal->maximizeSelected) {
+        const Unit &base = units.first();
+        const auto *type = base.isBook ? nullptr : findItemType(base.itemType);
+        if (std::any_of(units.cbegin() + 1, units.cend(), [&base, type](const Unit &unit) {
+                return !unit.isBook && (!type || !type->canCombineItems || type->needsMaterial
+                                        || unit.itemType != base.itemType);
+            })) {
+            plan.error = QCoreApplication::translate("AnvilPlanner", "材料物品必须与基底同种同材质。");
+            return plan;
+        }
     }
 
     const int total = 1 << units.size();
@@ -418,7 +473,8 @@ static Plan findPlan(const QList<Unit> &units, bool includeRename, const Goal *g
         if (!unit.isBook && (1 << index) != baseMask && (booksOnly || (baseType && itemType != baseType))) {
             continue;
         }
-        if (baseType && unit.isBook
+        // 新模式也要考虑先合书。铁砧互斥规则可在这一步排除不需要的附魔。
+        if (baseType && unit.isBook && (!goal || !goal->maximizeSelected)
             && std::none_of(unit.enchantments.keyBegin(), unit.enchantments.keyEnd(),
                             [baseType](const QString &id) { return baseType->supportedEnchantments.contains(id); })) {
             continue;
@@ -507,9 +563,14 @@ static Plan findPlan(const QList<Unit> &units, bool includeRename, const Goal *g
         }
 
         // ---------- 剪枝 ----------
-        std::sort(bucket.begin(), bucket.end(), [goal](const State &a, const State &b) {
+        std::sort(bucket.begin(), bucket.end(), [goal, mask, baseMask](const State &a, const State &b) {
             if (goal && (a.maxStep <= 39) != (b.maxStep <= 39)) {
                 return a.maxStep <= 39;
+            }
+            if (goal && goal->maximizeSelected && (mask & baseMask)) {
+                const auto aQuality = goalQuality(a.enchantments, *goal);
+                const auto bQuality = goalQuality(b.enchantments, *goal);
+                if (aQuality != bQuality) return aQuality > bQuality;
             }
             if (a.cost != b.cost) {
                 return a.cost < b.cost;
@@ -590,6 +651,11 @@ static Plan findPlan(const QList<Unit> &units, bool includeRename, const Goal *g
         const bool chosenFeasible = chosen.maxStep <= 39;
         if (candidateFeasible != chosenFeasible) {
             return candidateFeasible;
+        }
+        if (goal && goal->maximizeSelected) {
+            const auto candidateQuality = goalQuality(candidate.enchantments, *goal);
+            const auto chosenQuality = goalQuality(chosen.enchantments, *goal);
+            if (candidateQuality != chosenQuality) return candidateQuality > chosenQuality;
         }
         if (goal && goal->objective == Objective::Operations) {
             const auto operations = [includeRename](const State &state, int mask) {
@@ -776,15 +842,17 @@ Routes planForGoal(const QList<Unit> &units, const Goal &goal) {
             break;
         }
     }
-    const int baseMask = routes.baseIndex < 0 ? 0 : 1 << routes.baseIndex;
+    if (goal.maximizeSelected && !units.isEmpty() && units.first().isBook) routes.baseIndex = -1;
+    int baseMask = routes.baseIndex < 0 ? 0 : 1 << routes.baseIndex;
+    if (goal.maximizeSelected && !units.isEmpty()) baseMask = 1;
     routes.direct = findPlan(units, goal.rename, &goal, baseMask, false);
     if (routes.baseIndex < 0 || goal.minimumLevels.isEmpty()
-        || (routes.direct.withinSurvival && routes.direct.totalCost == 0)) {
+        || (!goal.maximizeSelected && routes.direct.withinSurvival && routes.direct.totalCost == 0)) {
         return routes;
     }
     QList<Unit> reset = units;
     Unit &base = reset[routes.baseIndex];
-    if (base.penalty == 0 || base.enchantments.isEmpty()) {
+    if ((!goal.maximizeSelected && base.penalty == 0) || base.enchantments.isEmpty()) {
         return routes;
     }
     QMap<QString, int> removed = base.enchantments;
@@ -792,7 +860,7 @@ Routes planForGoal(const QList<Unit> &units, const Goal &goal) {
     removed.remove(QStringLiteral("vanishing_curse"));
     // 砂轮保留的每条诅咒都会给成品增加一次先前工作惩罚。
     const int resetPenalty = penaltyForUses(int(base.enchantments.size() - removed.size()));
-    if (resetPenalty >= base.penalty) {
+    if (resetPenalty >= base.penalty && (!goal.maximizeSelected || removed.isEmpty())) {
         return routes;
     }
     for (auto it = removed.cbegin(); it != removed.cend(); ++it) {
@@ -806,10 +874,14 @@ Routes planForGoal(const QList<Unit> &units, const Goal &goal) {
     const Plan &direct = routes.direct;
     const bool cheaper = alternative.totalCost < direct.totalCost;
     const bool fewer = alternative.operationCount() < direct.operationCount();
-    if (!direct.withinSurvival
-        || (goal.objective == Objective::Levels && (cheaper || (alternative.totalCost == direct.totalCost && fewer)))
-        || (goal.objective == Objective::Operations
-            && (fewer || (alternative.operationCount() == direct.operationCount() && cheaper)))) {
+    const auto alternativeQuality = goalQuality(alternative.finalEnchantments, goal);
+    const auto directQuality = goalQuality(direct.finalEnchantments, goal);
+    const bool betterCost =
+        goal.objective == Objective::Levels ? cheaper || (alternative.totalCost == direct.totalCost && fewer)
+                                           : fewer || (alternative.operationCount() == direct.operationCount() && cheaper);
+    const bool betterPlan = goal.maximizeSelected && alternativeQuality != directQuality
+        ? alternativeQuality > directQuality : betterCost;
+    if (!direct.withinSurvival || betterPlan) {
         routes.grindstone = std::move(alternative);
         routes.removedEnchantments = std::move(removed);
     }

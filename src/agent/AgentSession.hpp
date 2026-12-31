@@ -64,6 +64,8 @@ struct AgentSessionMeta {
     QString bodySha256;
     int policyVersion = 1;
     QString lastTurnState = QStringLiteral("complete");
+    /// 这一轮收尾时还留着没提交也没回滚的事务：会话列表标「未收尾」，下一条消息带恢复说明。
+    bool unfinished = false;
     /// none / pending / deleting
     QString deletionState = QStringLiteral("none");
     /// 载入时发现元数据损坏（列表里显示“损坏，已隔离”，不当作空会话）。

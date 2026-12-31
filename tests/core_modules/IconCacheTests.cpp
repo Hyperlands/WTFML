@@ -240,7 +240,14 @@ void runIconCacheTests() {
         const QNetworkRequest withExtra =
             ResourceStore::resourceRequest(kUrl, extraHeaders, QByteArrayLiteral("application/json"));
         check(headerOf(withExtra, "x-api-key") == QStringLiteral("$2a$10$pretend"),
-              "ZB3b 自定义头原样带上");
+              "ZB3b 官方 HTTPS 地址携带个人密钥");
+        for (const QString &url : {QStringLiteral("https://mod.mcimirror.top/curseforge/v1/mods"),
+                                   QStringLiteral("http://api.curseforge.com/v1/mods"),
+                                   QStringLiteral("https://api.curseforge.com:8443/v1/mods"),
+                                   QStringLiteral("https://api.curseforge.com.example.org/v1/mods")}) {
+            const auto request = ResourceStore::resourceRequest(url, extraHeaders);
+            check(headerOf(request, "x-api-key").isEmpty(), "ZB3b 非官方来源不带个人密钥", url);
+        }
 
         // 超时走 Qt 自己那条（不再另搭 QTimer），值是 HttpClient 那一份 —— 两处必须一样，
         // 不然"这一发到底几秒算超时"就有两个答案。

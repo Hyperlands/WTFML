@@ -127,10 +127,8 @@ void runResourceSourceTests() {
         store.search(key, ResourceCatalog::Kind::Mod, ResourceCatalog::Source::CurseForge,
                      QString(), QString(), QString(), QString());
         check(waitForSearch(store, key, &found), "ZH2 填了 key 的那一发回来了");
-        check(api.apiKeys.size() == 1 &&
-                  api.apiKeys.first() == QStringLiteral("一份自己填的 key"),
-              "ZH2 填了 key 就带上（两头的空白去掉，和 VersionManager 那边同一个规矩）",
-              api.apiKeys.join(QStringLiteral("|")));
+        check(api.apiKeys.size() == 1 && api.apiKeys.first().isEmpty(),
+              "ZH2 自定义地址不带用户密钥");
         check(!api.lastRequest().contains(QStringLiteral("key")),
               "ZH2 key 只走请求头，**地址里一个字都不许出现**（地址会进日志、进历史）",
               api.lastRequest());
@@ -226,6 +224,88 @@ void runResourceSourceTests() {
               QStringLiteral("新=%1 老=%2")
                   .arg(other.requests.join(QStringLiteral("|")),
                        api.requests.join(QStringLiteral("|"))));
+    }
+
+    // ---- ZH6. 服务端包：按文件号问**单文件**接口 -----------------------------
+    //
+    // 服务端包在 CurseForge 上是**另一个文件**：客户端文件上只有 `serverPackFileId`，
+    // 而服务端包本身常常不在 `/mods/{id}/files` 那张清单里（实测 DeceasedCraft：
+    // 126 个客户端文件条条带号，清单里一条服务端包都没有）。所以点一下才问这一发。
+    {
+        struct ServerPackAnswer {
+            bool done = false;
+            QString projectId;
+            QString fileId;
+            QString problem;
+            ResourceCatalog::FileEntry file;
+        };
+        // 先接信号再发（号无效那一档是**同步**回一发的）。
+        const auto ask = [&store](const QString &projectId, const QString &fileId) {
+            ServerPackAnswer answer;
+            const QMetaObject::Connection conn = QObject::connect(
+                &store, &ResourceStore::curseForgeServerPackFinished, &store,
+                [&answer](const QString &, const QString &project, const QString &id,
+                          const ResourceCatalog::FileEntry &file, const QString &problem) {
+                    answer.done = true;
+                    answer.projectId = project;
+                    answer.fileId = id;
+                    answer.file = file;
+                    answer.problem = problem;
+                });
+            store.fetchCurseForgeServerPack(ResourceCatalog::serverPackRequestKey(projectId, fileId),
+                                            projectId, fileId);
+            pumpUntil([&answer] { return answer.done; }, 10000);
+            QObject::disconnect(conn);
+            return answer;
+        };
+
+        api.requests.clear();
+        api.singleFileHits = 0;
+        api.singleFileStatus = 200;
+        // ZH4 把接口根地址换到了第二台假接口上：这一节要回到第一台（否则量的是空气）。
+        store.setCurseForgeApiBaseOverride(api.baseUrl());
+        api.singleFileBody = QByteArrayLiteral(
+            "{\"data\":{\"id\":10565893,\"modId\":490660,\"isServerPack\":true,"
+            "\"displayName\":\"DeceasedCraft Server 5.11.23\","
+            "\"fileName\":\"DeceasedCraft_Server_5.11.23.zip\",\"fileLength\":711593766,"
+            "\"isAvailable\":true,"
+            "\"downloadUrl\":\"https://edge.forgecdn.net/files/10565/893/DeceasedCraft_Server_5.11.23.zip\","
+            "\"hashes\":[{\"value\":\"4d3bd60957b8f2c0959fe7073cd807c8f2472ad3\",\"algo\":1}]}}");
+        const ServerPackAnswer found = ask(QStringLiteral("490660"), QStringLiteral("10565893"));
+        check(found.done && found.problem.isEmpty() && api.singleFileHits == 1 &&
+                  api.lastRequest().startsWith(QStringLiteral("GET /v1/mods/490660/files/10565893")),
+              "ZH6 服务端包打的是**单文件**接口（清单里没有它）", api.lastRequest());
+        check(found.file.filename == QStringLiteral("DeceasedCraft_Server_5.11.23.zip") &&
+                  found.file.size == 711593766 &&
+                  found.file.sha1 == QStringLiteral("4d3bd60957b8f2c0959fe7073cd807c8f2472ad3") &&
+                  found.file.url.startsWith(QStringLiteral("https://edge.forgecdn.net/")) &&
+                  found.file.unavailableNote.isEmpty(),
+              "ZH6 文件名 / 字节数 / sha1（algo==1 那条）/ 地址都读到了",
+              found.file.filename + QStringLiteral(" / ") + found.file.sha1);
+
+        // 号不是正整数的十进制串：当场回失败，**一个字节都不发**（那是要拼进地址里的）。
+        api.requests.clear();
+        const ServerPackAnswer invalid = ask(QStringLiteral("490660"), QStringLiteral("../etc/passwd"));
+        check(invalid.done && !invalid.problem.isEmpty() && api.requests.isEmpty(),
+              "ZH6 文件号不是正整数时当场回失败，一个请求都不发",
+              invalid.problem + QStringLiteral(" / 发了几发：") + QString::number(api.requests.size()));
+
+        // 接口上没有这个文件（社区镜像不同步服务端包时就是这一档）：如实报错，不编一个文件出来。
+        api.singleFileStatus = 404;
+        api.singleFileBody = QByteArrayLiteral(
+            "{\"error\":\"Not Found\",\"code\":404,\"detail\":\"File not found\"}");
+        const ServerPackAnswer missing = ask(QStringLiteral("490660"), QStringLiteral("10565893"));
+        check(missing.done && !missing.problem.isEmpty() && missing.file.filename.isEmpty(),
+              "ZH6 接口回 404 时如实报错（不拿半个文件去解压）", missing.problem);
+
+        // 回信里的身份和问的对不上：按失败算。
+        api.singleFileStatus = 200;
+        api.singleFileBody = QByteArrayLiteral(
+            "{\"data\":{\"id\":999,\"modId\":123,\"fileName\":\"other.zip\","
+            "\"downloadUrl\":\"https://edge.forgecdn.net/files/0/999/other.zip\"}}");
+        const ServerPackAnswer mismatch = ask(QStringLiteral("490660"), QStringLiteral("10565893"));
+        check(mismatch.done && !mismatch.problem.isEmpty(),
+              "ZH6 回信里的项目号 / 文件号和问的对不上时按失败算", mismatch.problem);
     }
 
     // ---- ZH5. 图标那一格的**身份**带来源前缀 ---------------------------------

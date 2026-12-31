@@ -93,6 +93,8 @@ ${REPO_ROOT}/ui/InstanceSettingsSignature.cpp
                                 ${REPO_ROOT}/ui/AgentComposer.cpp
                                 ${REPO_ROOT}/ui/AgentAttachmentStrip.cpp
                                 ${REPO_ROOT}/ui/AgentPage.cpp
+                                # 联机页只用其中的值类型与错误码键名，不带后端。
+                                ${REPO_ROOT}/src/network/MultiplayerSession.cpp
                                 # 智能体页的另外四份：少了任一份，链接期报的是
                                 # `undefined reference to AgentPage::buildHeader/…`。
                                 ${REPO_ROOT}/ui/AgentPageParts.cpp
@@ -237,7 +239,26 @@ target_link_libraries(wtfml_ui_runtime PRIVATE dwmapi Qt6::GuiPrivate)
 wtfml_exclude_shared_sources(wtfml_ui_runtime wtfml_core_runtime)
 target_link_libraries(wtfml_ui_runtime PUBLIC wtfml_core_runtime Qt6::Widgets)
 target_include_directories(wtfml_ui_runtime PUBLIC ${REPO_ROOT}/src ${REPO_ROOT}/ui ${REPO_ROOT}/tests ${CMAKE_CURRENT_SOURCE_DIR})
+# 工具箱控制器：官网截图（--site）的工具三张图接真 ToolboxController 算结果，不再是手写假数据。
+# 单独一个静态库、只挂在 ui_check 这一层（wtfml_ui_fixture 上），因为它的 Q_OBJECT 类
+# 在 mw_check 那一层也编了一份，塞进 wtfml_ui_runtime 会和 wtfml_mw_runtime 的 moc 撞符号。
+add_library(wtfml_toolbox_runtime STATIC
+    ${REPO_ROOT}/src/controllers/ToolboxController.cpp
+    ${REPO_ROOT}/src/controllers/ActivityCenterController.cpp
+    ${REPO_ROOT}/src/controllers/DirectDownloadController.cpp
+    ${REPO_ROOT}/src/controllers/DirectDownloadRecovery.cpp
+    ${REPO_ROOT}/src/controllers/DownloadBatchController.cpp
+    ${REPO_ROOT}/src/controllers/DownloadQueueController.cpp
+    ${REPO_ROOT}/src/controllers/DownloadInstallContinuation.cpp
+    ${REPO_ROOT}/src/controllers/ArmorTrimPreviewController.cpp)
+target_include_directories(wtfml_toolbox_runtime PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/ui)
+target_link_libraries(wtfml_toolbox_runtime PRIVATE wtfml_ui_runtime Qt6::Widgets Qt6::Concurrent)
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(wtfml_toolbox_runtime PRIVATE -O0)
+endif()
 add_library(wtfml_ui_fixture STATIC modules/Support.cpp modules/Support.hpp chrome_messages.cpp chrome_native.cpp)
+# 模组代码里只有 ui_check_review_shots（--site）用到工具箱控制器；静态库按用到的成员链接。
+target_link_libraries(wtfml_ui_fixture PUBLIC wtfml_toolbox_runtime)
 # ccache 的 `CCACHE_BASEDIR` 会把 `__FILE__` 改写成相对路径 —— 那几个"扫源码"的断言
 # 靠 `__FILE__` 推仓库根会算到构建目录上去。这里把真路径直接传进来（正斜杠，免转义）。
 file(TO_CMAKE_PATH "${REPO_ROOT}" WTFML_REPO_ROOT_POSIX)
@@ -313,6 +334,7 @@ if(COMMAND wtfml_embed_translations)
  endif()
 endif()
 add_ui_module(ui_check_hud modules/UiHudChecks.cpp UiHudChecks)
+add_ui_module(ui_check_multiplayer modules/UiMultiplayerCheck.cpp UiMultiplayerCheck)
 # 兼容性报告弹窗专项（#253）：组头整行单次翻转、快速点击、过滤刷新与销毁回归，独立非 visual 入口。
 add_ui_module(ui_check_upgrade_report modules/UiUpgradeReportChecks.cpp UiUpgradeReportChecks)
 add_ui_module(ui_check_toolbox_polish modules/UiToolboxPolishCheck.cpp UiToolboxPolishCheck)
@@ -333,6 +355,8 @@ add_ui_module(ui_check_fold_motion modules/UiFoldMotionChecks.cpp UiFoldMotionCh
 add_ui_module(ui_check_loading_state modules/UiLoadingStateChecks.cpp UiLoadingStateChecks)
 add_ui_module(ui_check_design_defaults modules/UiDesignDefaultsChecks.cpp UiDesignDefaultsChecks)
 add_ui_module(ui_check_group_editor modules/UiGroupEditorChecks.cpp UiGroupEditorChecks)
+# 设置「启动器数据」那一组（#519）：清理缓存按类别分堆、一堆问一次；「自动清理旧备份」开关。
+add_ui_module(ui_check_cache_clean modules/UiCacheCleanCheck.cpp UiCacheCleanCheck)
 add_ui_module(ui_check_daily_quote modules/UiDailyQuoteCheck.cpp UiDailyQuoteCheck)
 add_ui_module(ui_check_daily_quote_shots modules/UiDailyQuoteShots.cpp UiDailyQuoteShots)  # 样张，不进 ctest
 add_ui_module(ui_check_long_instance_name modules/UiLongInstanceNameChecks.cpp UiLongInstanceNameChecks)
@@ -363,6 +387,13 @@ endif()
 wtfml_add_test(NAME wtfml.ui-agent COMMAND ui_check_agent)
 set_tests_properties(wtfml.ui-agent PROPERTIES
     LABELS "ui;agent"
+    TIMEOUT 60
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;${WTFML_TEST_RUNTIME_ENVIRONMENT}"
+)
+# 联机页本身：各状态显示什么、按钮发什么命令，不立主窗口、不带后端。
+wtfml_add_test(NAME wtfml.ui-multiplayer COMMAND ui_check_multiplayer)
+set_tests_properties(wtfml.ui-multiplayer PROPERTIES
+    LABELS "ui"
     TIMEOUT 60
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;${WTFML_TEST_RUNTIME_ENVIRONMENT}"
 )
@@ -521,6 +552,12 @@ set_tests_properties(wtfml.design-defaults PROPERTIES
 )
 wtfml_add_test(NAME wtfml.group-editor COMMAND ui_check_group_editor)
 set_tests_properties(wtfml.group-editor PROPERTIES
+    LABELS "ui"
+    TIMEOUT 60
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;${WTFML_TEST_RUNTIME_ENVIRONMENT}"
+)
+wtfml_add_test(NAME wtfml.ui-cache-clean COMMAND ui_check_cache_clean)
+set_tests_properties(wtfml.ui-cache-clean PROPERTIES
     LABELS "ui"
     TIMEOUT 60
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;${WTFML_TEST_RUNTIME_ENVIRONMENT}"

@@ -705,7 +705,9 @@ int MwInstanceOverviewChecks(const QDir &root, const QDir &versionsDir) {
         auto *snapshots = upgrade ? upgrade->findChild<QAbstractButton *>(QStringLiteral("upgradeShowSnapshots")) : nullptr;
         const auto preview = QStringLiteral("client-preview-fixture");
         check(versions && manifestReady && game && snapshots &&
-                  pumpUntil([&] { return versions->availableVersions().contains(preview); }, 4000),
+                  // CI 上那一发版本清单是慢的（4 秒在本地够，在共享 runner 上偶发不够 ——
+                  // 这一格红了会连带后面三条快照断言一起红）。放宽到 15 秒，只影响这一处。
+                  pumpUntil([&] { return versions->availableVersions().contains(preview); }, 15000),
               "Client upgrade receives a fixture catalog with a snapshot");
         if (game && snapshots) {
             check(!snapshots->isChecked() && game->findText(preview) == -1,

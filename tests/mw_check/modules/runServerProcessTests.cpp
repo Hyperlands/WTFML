@@ -7,6 +7,28 @@ void runServerProcessTests() {
     QTemporaryDir dir;
     check(dir.isValid(), "T41.0 一个临时工作目录建出来了");
     {
+        QTemporaryDir hostedDir(QDir(dir.path()).filePath(QStringLiteral("控制台-XXXXXX")));
+        const QString path = hostedDir.path();
+        const QString id = QStringLiteral("hosted-console");
+        QProcess formerLauncher;
+        formerLauncher.start(exe, {QStringLiteral("--fake-server-session-owner"), path});
+        check(formerLauncher.waitForFinished(10000) && formerLauncher.exitCode() == 0,
+              "The process that started the server exits while its separate console host stays alive");
+        ServerRun::ServerProcess reopened;
+        check(reopened.attachManaged(id, path) &&
+                  pumpUntil([&] { return reopened.status() == ServerModel::Status::Running; }, 8000) &&
+                  reopened.logLines().join(QLatin1Char('\n')).contains(QStringLiteral("Preparing level")),
+              "A fresh launcher connection restores running state and previous console output");
+        check(reopened.sendCommand(QStringLiteral("say after reconnect")) &&
+                  pumpUntil([&] {
+                      return reopened.logLines().join(QLatin1Char('\n')).contains(QStringLiteral("[echo] say after reconnect"));
+                  }, 5000),
+              "Reconnected server accepts commands and streams fresh output");
+        check(reopened.isRunning() && reopened.stopAndWait() && !reopened.isRunning() &&
+                  pumpUntil([&] { return !ServerRun::ServerProcess::managedSessionExists(path); }, 4000),
+              "Reconnected server stops cleanly and releases its directory lease");
+    }
+    {
         ServerRun::ServerProcess process;
         int exits = 0, code = -1;
         QObject::connect(&process, &ServerRun::ServerProcess::exited, &process,
@@ -287,3 +309,17 @@ void runServerProcessTests() {
     }
 }
 
+int runServerSessionOwnerFixture(int argc, char *argv[]) {
+    QCoreApplication app(argc, argv);
+    ServerRun::ServerProcess process;
+    QObject::connect(&process, &ServerRun::ServerProcess::statusChanged, &app,
+                     [&](const QString &, ServerModel::Status status) {
+        if (status == ServerModel::Status::Running) app.exit(0);
+    });
+    QObject::connect(&process, &ServerRun::ServerProcess::exited, &app, [&] { app.exit(1); });
+    QTimer::singleShot(7000, &app, [&] { app.exit(2); });
+    process.startManaged(QStringLiteral("hosted-console"), app.arguments().at(2),
+                         app.applicationFilePath(),
+                         {QStringLiteral("--fake-server"), QStringLiteral("normal")}, 4000);
+    return app.exec();
+}

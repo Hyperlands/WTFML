@@ -227,7 +227,7 @@ void runGameCrashTests() {
         if (crashTasks().size() == baseline + 5) {
             const Tasks::TaskSnapshot added = newCrash(beforeForgeFail);
             check(added.errorSummary.contains(QStringLiteral("模组加载失败并退出（退出码 0）"))
-                      && added.errorSummary.contains(QStringLiteral("缺少模组依赖")),
+                      && added.errorSummary.contains(QStringLiteral("缺少前置模组")),
                   "★ T34.7 摘要写明模组加载失败且退出码 0，并保留缺前置提示",
                   added.errorSummary);
         }

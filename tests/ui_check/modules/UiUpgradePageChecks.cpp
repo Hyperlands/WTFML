@@ -62,10 +62,9 @@ int UiUpgradePageChecks(QApplication &app) {
     state.target.gameVersion = QStringLiteral("1.21.4");
     state.target.instanceName = QStringLiteral("新实例");
     state.selection.state.set(QStringLiteral("saves"), true);
-    UpgradePageState::markReportChecked(state);
     page.setState(state);
     check(preview != nullptr && preview->isEnabled(),
-          "UG3 目标 + 名字 + 选择 + 报告都齐了之后可以点确认",
+          "UG3 目标、名字和迁移内容就绪后可以打开预览",
           blocker != nullptr ? blocker->text() : QString());
 
     auto *summary = page.findChild<QLabel *>(InstanceUpgradePage::summaryLabelName());
@@ -104,16 +103,18 @@ int UiUpgradePageChecks(QApplication &app) {
           summary != nullptr ? summary->text() : QString());
     check(blocker != nullptr, "UG6 状态没被这一轮数字打乱");
 
-    // UG10：改目标之后，页面必须回到"需要重新检查"（不能拿旧报告确认）。
-    UpgradePageState::State stale = state;
-    page.setState(stale);
-    check(preview != nullptr && preview->isEnabled(), "UG10 先摆一份可确认的状态");
-    stale.target.gameVersion = QStringLiteral("1.21.5");
-    page.setState(stale);
-    check(preview != nullptr && !preview->isEnabled(),
-          "★★ UG10 目标一改，确认按钮立刻不可点");
-    check(blocker != nullptr && blocker->text().contains(QStringLiteral("重新检查")),
-          "UG10 而且说得出要重新检查", blocker != nullptr ? blocker->text() : QString());
+    // UG10：换目标后等待新报告，预览继续可用。
+    auto *report = page.findChild<QPushButton *>(InstanceUpgradePage::reportButtonName());
+    state.target.gameVersion = QStringLiteral("1.21.5");
+    page.setState(state);
+    page.setCheckPending(true);
+    check(preview && preview->isEnabled() && report && !report->isEnabled(),
+          "★★ UG10 检查中仍可打开预览，报告按钮暂不可用");
+    check(summary && summary->text().contains(QStringLiteral("正在检查兼容性")),
+          "UG10 底部显示检查进度", summary ? summary->text() : QString());
+    page.setCheckPending(false);
+    check(report && report->isEnabled() && !summary->text().contains(QStringLiteral("正在检查兼容性")),
+          "UG10 检查结束后可打开报告，清除检查提示");
 
     // UG11：某一类里有链接时，那一行明说"不会跟随"（复制链路遇到链接会拒绝）。
     page.setCategoryLinks({{QStringLiteral("saves"), 2}});
@@ -145,11 +146,11 @@ int UiUpgradePageChecks(QApplication &app) {
         const QStringList labels{
             QStringLiteral("0.120.0-beta.1 ") + MainWindowUI::loaderVersionBetaSubText(),
             QStringLiteral("0.119.4"), QStringLiteral("0.119.3")};
-        stale.target.loaderKey = QStringLiteral("fabric");
-        stale.target.loaderVersion = QStringLiteral("0.16.0");
-        page.setState(stale);
-        page.setLoaderVersions({{stale.target.loaderVersion, stale.target.loaderVersion}},
-                               stale.target.loaderVersion);
+        state.target.loaderKey = QStringLiteral("fabric");
+        state.target.loaderVersion = QStringLiteral("0.16.0");
+        page.setState(state);
+        page.setLoaderVersions({{state.target.loaderVersion, state.target.loaderVersion}},
+                               state.target.loaderVersion);
         page.setFabricApiChoices(true, labels, 1, QString());
         page.resize(1024, 680);
         page.show();

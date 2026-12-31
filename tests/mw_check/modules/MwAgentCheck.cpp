@@ -4,6 +4,7 @@
  */
 
 #include "Support.hpp"
+#include "SignalWiring.hpp"
 
 #include "AgentApprovalCard.hpp"
 #include "AgentComposer.hpp"
@@ -16,6 +17,7 @@
 #include <QRegularExpression>
 #include "OverlayHost.hpp"
 #include "agent/AgentCrashSnapshot.hpp"
+#include "agent/GameBridge.hpp"
 #include "agent/AgentLoaderTransaction.hpp"
 #include "agent/AgentPaths.hpp"
 #include "agent/AgentProviderAdapters.hpp"
@@ -25,8 +27,11 @@
 #include "util/AppPaths.hpp"
 #include "agent/AgentSessionStore.hpp"
 #include "agent/AgentSessionLog.hpp"
+#include "agent/AgentSecretStore.hpp"
 #include "agent/AgentSettings.hpp"
+#include "agent/AgentWebTools.hpp"
 #include "controllers/AgentController.hpp"
+#include "controllers/AgentWebCard.hpp"
 #include "controllers/BackupController.hpp"
 #include "controllers/ActivityCenterController.hpp"
 #include "controllers/TaskDetailController.hpp"
@@ -35,7 +40,9 @@
 #include "controllers/AgentLauncherHostImpl.hpp"
 #include "controllers/AgentPlayHostImpl.hpp"
 #include "controllers/AgentRepairRunner.hpp"
+#include "controllers/AgentTestLaunchRunner.hpp"
 #include "controllers/CrashReportController.hpp"
+#include "support/RegionScope.hpp"
 #include "agent/AgentLauncherTools.hpp"
 #include "controllers/TaskDetailController.hpp"
 #include "agent/AgentBackupIndex.hpp"
@@ -195,6 +202,7 @@ public:
         emit failed(requestId, error);
     }
     void testConnection(const Agent::ModelRequest &request) override {
+        connectionRequests.append(request);
         emit connectionTested(request.requestId, true, 200, QStringLiteral("连接成功（假）。"));
     }
     // 列模型只记下请求，回包由用例手动发（好测「只认最新一次请求」）。
@@ -204,6 +212,7 @@ public:
         probeRequests.append(request);
     }
 
+    QList<Agent::ModelRequest> connectionRequests;
     int starts = 0;
     int toolRounds = 0;
     bool holdNext = false;
@@ -236,52 +245,33 @@ QStringList filesUnder(const QString &root) {
     return files;
 }
 
-// isSignalConnected 是 protected：经派生类的 using 取成员指针，不碰 Qt 私有头。
-struct SignalPeek : QObject {
-    using QObject::isSignalConnected;
-};
-
-// obj 本类（不含基类）声明的信号里，没有任何接收方的那些。
-QStringList unconnectedSignals(const QObject *obj) {
-    QStringList out;
-    const QMetaObject *mo = obj->metaObject();
-    bool (QObject::*connected)(const QMetaMethod &) const = &SignalPeek::isSignalConnected;
-    for (int i = mo->methodOffset(); i < mo->methodCount(); ++i) {
-        const QMetaMethod m = mo->method(i);
-        if (m.methodType() != QMetaMethod::Signal || (m.attributes() & QMetaMethod::Cloned)) continue;
-        if (!(obj->*connected)(m))
-            out << QString::fromLatin1(mo->className()) + QStringLiteral("::") +
-                       QString::fromLatin1(m.methodSignature());
-    }
-    return out;
-}
-
-// root 本身，加上它名下类名以 Agent 或 Hud 开头的子对象（我们自己的控件），逐个查。
-QStringList unconnectedSignalsUnder(const QObject *root) {
-    QStringList out = unconnectedSignals(root);
-    for (const QObject *child : root->findChildren<QObject *>()) {
-        const QString cls = QString::fromLatin1(child->metaObject()->className());
-        if (cls.startsWith(QStringLiteral("Agent")) || cls.startsWith(QStringLiteral("Hud")))
-            out << unconnectedSignals(child);
-    }
-    out.removeDuplicates();
-    return out;
-}
-
 }  // namespace
 
 int MwAgentChecks(QApplication &app) {
-    Q_UNUSED(app);
+    app.setProperty("wtfml.testAgentDisableCredentialManager", true);
     AgentProviderProfile startupProfile;
     startupProfile.id = QStringLiteral("startup-limits");
     startupProfile.baseUrl = QStringLiteral("https://api.deepseek.com");
     startupProfile.model = QStringLiteral("deepseek-flash");
     startupProfile.contextWindow = 65536;
     startupProfile.maxOutput = 4098;
+    startupProfile.endpointBoundSecret = false;
+    const QString legacyKey = QStringLiteral("startup-test-secret");
+    check(AgentSecretStore::write(startupProfile.id, legacyKey), "模型密钥：隔离档案保存旧凭据");
     check(AgentSettings::saveProfile(startupProfile), "模型上限：旧配置写入测试目录");
     AgentSettings::setActiveProfileId(startupProfile.id);
+    // MainWindow 构造时会获取游戏版本清单。给测试窗口接上本机接口，关闭每日一言。
+    FakeNetwork startupNetwork;
+    if (!startupNetwork.start()) return 2;
+    installFakeNetworkSettings(startupNetwork);
+    QSettings().setValue(QStringLiteral("Launcher/DailyQuote"), false);
     MainWindow window;
     const auto migrated = AgentSettings::profile(startupProfile.id);
+    const QString startupSlot = AgentProviderAdapters::modelSecretId(migrated);
+    check(migrated.endpointBoundSecret && AgentSecretStore::read(startupSlot).secret == legacyKey &&
+              !AgentSecretStore::hasSecret(startupProfile.id),
+          "模型密钥：只向已保存的服务迁移，并清理旧凭据");
+    AgentSecretStore::clear(startupSlot);
     check(migrated.contextWindow == 1048576 && migrated.maxOutput == 384000,
           "模型上限：主窗口初始化时自动更新现有配置");
     AgentSettings::removeProfile(startupProfile.id);
@@ -290,7 +280,7 @@ int MwAgentChecks(QApplication &app) {
     QCoreApplication::processEvents();
 
     QTabWidget *tabs = window.findChild<QTabWidget *>(MainWindowUI::tabWidgetName());
-    check(tabs != nullptr && tabs->count() == 6, "真窗口：六个选项卡（含工具箱）");
+    check(tabs != nullptr && tabs->count() == 7, "真窗口：七个选项卡（含工具箱）");
     AgentPage *page = window.findChild<AgentPage *>(QStringLiteral("agentPage"));
     check(page != nullptr && window.ui()->getAgentPage() == page,
           "真窗口：智能体页由 MainWindowUI 持有");
@@ -868,7 +858,7 @@ int MwAgentChecks(QApplication &app) {
         }
     }
 
-    // Stage 3：联网与诊断命令都接上了；诊断命令默认关闭，联网工具每次都要审批。
+    // Stage 3：联网与诊断命令都接上了；诊断命令默认关闭，联网默认可用。
     {
         Agent::ToolCall commandCall;
         commandCall.id = QStringLiteral("mw-cmd-1");
@@ -881,12 +871,19 @@ int MwAgentChecks(QApplication &app) {
         Agent::ToolCall fetchCall;
         fetchCall.id = QStringLiteral("mw-web-1");
         fetchCall.name = QStringLiteral("web.fetch");
-        fetchCall.arguments = QJsonObject{{QStringLiteral("url"),
-                                           QStringLiteral("https://example.com/")}};
+        fetchCall.arguments = QJsonObject{{QStringLiteral("urls"),
+                                           QJsonArray{QStringLiteral("https://example.com/")}}};
         const AgentToolResult fetchResult = controller->compositeEngine()->invoke(fetchCall);
-        // #317 E3：`web.*` 只在配了 SearXNG 时下发；默认没配，这一发在白名单外被拒。
-        check(fetchResult.status != AgentToolResult::Status::Ok,
-              "真窗口：没配 SearXNG 时联网工具不下发", fetchResult.summary);
+        // 联网默认可用；这个网址在会话里没出现过，自动审批档不问也不读：直接记成这一个读取失败。
+        check(fetchResult.status == AgentToolResult::Status::Error &&
+                  fetchResult.summary ==
+                      QStringLiteral("此网址不是搜索结果，也未在对话中出现，未读取。"),
+              "真窗口：自动审批档下没出现过的网址不问也不读", fetchResult.summary);
+        // 设置页「搜索服务」的数据来源：第一项是自动，不需要密钥。
+        const auto services = AgentController::webSearchServices();
+        check(services.size() > 3 && services.constFirst().id == QStringLiteral("auto") &&
+                  !services.constFirst().keyRequired,
+              "真窗口：搜索服务清单以自动开头", QString::number(services.size()));
         controller->compositeEngine()->cancelPending();
     }
 
@@ -931,12 +928,26 @@ int MwAgentChecks(QApplication &app) {
             if (provider != nullptr && baseUrl != nullptr && modelCombo != nullptr && modelEdit != nullptr &&
                 note != nullptr && refresh != nullptr) {
                 provider->setCurrentIndex(provider->findData(QStringLiteral("custom")));
+                auto *keyEdit = settings->findChild<QLineEdit *>(QStringLiteral("agentApiKeyEdit"));
+                baseUrl->setText(profile.baseUrl);
+                modelEdit->setText(profile.model);
+                fake.connectionRequests.clear();
+                emit settings->testRequested();
+                check(fake.connectionRequests.size() == 1 && fake.connectionRequests.first().apiKey == secret,
+                      "同一接口测试连接可使用已保存的密钥");
+                if (keyEdit != nullptr) keyEdit->setText(QStringLiteral("draft-key"));
+                baseUrl->setText(QStringLiteral("https://api.example.com/V1"));
+                emit settings->testRequested();
+                check(keyEdit && keyEdit->text().isEmpty() && fake.connectionRequests.size() == 1,
+                      "接口路径变化后丢弃草稿密钥，测试连接也不复用原密钥");
+                modelEdit->clear();  // 下一项测首次选模型，不能留下前一项手填的 id。
                 waitFor([] { return false; }, 800);  // 等掉换厂商排上的那次防抖
                 fake.listRequests.clear();
                 baseUrl->setText(QStringLiteral("http://127.0.0.1:3425/v1"));
                 check(fake.listRequests.isEmpty(), "#456 改地址后不立即发请求（防抖）");
                 check(waitFor([&] { return fake.listRequests.size() == 1; }, 2000) &&
-                          fake.listRequests.first().baseUrl == QStringLiteral("http://127.0.0.1:3425/v1"),
+                          fake.listRequests.first().baseUrl == QStringLiteral("http://127.0.0.1:3425/v1") &&
+                          fake.listRequests.first().apiKey.isEmpty(),
                       "#456 本机地址停手后自动拉一次模型列表",
                       QString::number(fake.listRequests.size()));
                 check(note->text().contains(QStringLiteral("正在获取")), "#456 拉取中有状态字", note->text());
@@ -1021,6 +1032,227 @@ int MwAgentChecks(QApplication &app) {
             overlay->evict();
             QCoreApplication::processEvents();
         }
+    }
+
+    // 联网卡（#204）：一轮里的联网调用合成一张；搜索走本机的假 SearXNG，不出本机。
+    {
+        const QString previousSession = controller->currentSessionId();
+        QTcpServer searx;
+        check(searx.listen(QHostAddress::LocalHost, 0), "联网卡：假 SearXNG 启动");
+        QObject::connect(&searx, &QTcpServer::newConnection, &searx, [&searx] {
+            QTcpSocket *socket = searx.nextPendingConnection();
+            QObject::connect(socket, &QTcpSocket::readyRead, socket, [socket] {
+                if (!socket->readAll().contains("\r\n\r\n")) return;
+                const QByteArray body =
+                    R"({"results":[{"title":"Iron","url":"https://a.example/iron","content":"iron farm"}]})";
+                socket->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n"
+                              "Content-Length: " + QByteArray::number(body.size()) + "\r\n\r\n" + body);
+                socket->disconnectFromHost();
+            });
+        });
+        AgentSettings::setWebSearchProvider(QStringLiteral("searxng"));
+        AgentSettings::setWebSearchEndpoint(QStringLiteral("http://127.0.0.1:%1").arg(searx.serverPort()));
+        emit page->newSessionRequested();
+        QCoreApplication::processEvents();
+        const auto webCall = [](const char *id, const char *name, const char *key, const QStringList &inputs) {
+            Agent::ToolCall call;
+            call.id = QString::fromLatin1(id);
+            call.name = QString::fromLatin1(name);
+            call.arguments = {{QString::fromLatin1(key), QJsonArray::fromStringList(inputs)},
+                              {QStringLiteral("goal"), QStringLiteral("刷铁机")}};
+            return call;
+        };
+        QStringList statuses;
+        const auto connection = QObject::connect(controller, &AgentController::hudToolStatus, page,
+                                                 [&statuses](const QString &text, bool, bool spelledOut) {
+                                                     if (spelledOut) statuses.append(text);
+                                                 });
+        // 本机地址一律不读：这一发当场失败，不会真的联网。
+        fake.script = {webCall("mw-web-a", "web.search", "queries", {QStringLiteral("机械动力 刷铁机")}),
+                       webCall("mw-web-b", "web.search", "queries",
+                               {QStringLiteral("create iron farm"), QStringLiteral("iron farm 1.20.1")}),
+                       webCall("mw-web-c", "web.fetch", "urls", {QStringLiteral("http://127.0.0.1/secret")})};
+        controller->sendForTest(QStringLiteral("怎么造刷铁机"));
+        check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }, 8000),
+              "联网卡：脚本化的三次联网跑完");
+        QObject::disconnect(connection);
+        check(statuses.contains(QStringLiteral("正在搜索「机械动力 刷铁机」")) &&
+                  statuses.contains(QStringLiteral("正在读取 127.0.0.1")),
+              "联网卡：状态行写出搜索词与站点名", statuses.join(QStringLiteral(" | ")));
+        const auto liveCards = [page] {
+            QStringList list;
+            for (AgentToolCard *view : page->findChildren<AgentToolCard *>()) {
+                const AgentView::ToolCard card = view->card();
+                QString line = card.title + QLatin1Char('#') + QString::number(int(card.status));
+                for (const AgentView::WebStep &step : card.web) line += QLatin1Char('|') + step.text + step.note;
+                list.append(line);
+            }
+            return list;
+        };
+        const QStringList live = liveCards();
+        check(live.size() == 1 && live.constFirst().startsWith(QStringLiteral("搜索 3 次，1 个网页读取失败#")) &&
+                  live.constFirst().contains(QStringLiteral("127.0.0.1 · secret")),
+              "联网卡：多次联网合成一张卡，写明次数与没读到的网页", live.join(QLatin1Char('\n')));
+        const QString webSession = controller->currentSessionId();
+        emit page->newSessionRequested();
+        QCoreApplication::processEvents();
+        controller->selectSessionForTest(webSession);
+        QCoreApplication::processEvents();
+        check(liveCards() == live, "联网卡：重开会话后和当时一样", liveCards().join(QLatin1Char('\n')));
+
+        // 读到的网页：标题对不上号时不乱配；整份结果落成 artifact 的，照关键字段数；上一轮的不混进来。
+        const auto toolMessage = [](const char *id, const char *name, const QJsonObject &data) {
+            Agent::Message message;
+            message.role = Agent::Role::Tool;
+            message.toolCallId = QString::fromLatin1(id);
+            message.toolName = QString::fromLatin1(name);
+            message.content = QString::fromUtf8(QJsonDocument(QJsonObject{
+                {QStringLiteral("ok"), true}, {QStringLiteral("data"), data}}).toJson(QJsonDocument::Compact));
+            return message;
+        };
+        const auto asking = [](const char *id, const QList<Agent::ToolCall> &calls) {
+            Agent::Message message;
+            message.id = QString::fromLatin1(id);
+            message.role = Agent::Role::Assistant;
+            message.toolCalls = calls;
+            return message;
+        };
+        Agent::Message player;
+        player.role = Agent::Role::User;
+        const QJsonObject page1{{QStringLiteral("url"), QStringLiteral("https://www.mcmod.cn/post/1.html")},
+                                {QStringLiteral("title"), QStringLiteral("刷铁机")}};
+        const QJsonObject spilled{
+            {QStringLiteral("artifactId"), QStringLiteral("x")},
+            {QStringLiteral("keyFields"),
+             QJsonObject{{QStringLiteral("pages[].url"),
+                          QJsonArray{QStringLiteral("https://b.example/1"), QStringLiteral("https://b.example/2")}},
+                         {QStringLiteral("pages[].title"), QJsonArray{QStringLiteral("只有一个标题")}},
+                         {QStringLiteral("failed[].url"), QJsonArray{QStringLiteral("https://c.example/")}},
+                         {QStringLiteral("failed[].reason"), QJsonArray{QStringLiteral("目标返回 HTTP 404。")}}}}};
+        const QList<Agent::Message> history{
+            player, asking("m1", {webCall("old", "web.search", "queries", {QStringLiteral("上一轮")})}),
+            toolMessage("old", "web.search", {}), player,
+            asking("m2", {webCall("r1", "web.fetch", "urls", {QStringLiteral("https://www.mcmod.cn/post/1.html")})}),
+            toolMessage("r1", "web.fetch", {{QStringLiteral("pages"), QJsonArray{page1}}}),
+            asking("m3", {webCall("r2", "web.fetch", "urls", {QStringLiteral("https://b.example/1")}),
+                          webCall("r3", "web.search", "queries", {QStringLiteral("还在搜")})}),
+            toolMessage("r2", "web.fetch", spilled)};
+        const AgentView::ToolCard done = AgentWebCard::build(history, QStringLiteral("r2"), false, false);
+        check(done.title == QStringLiteral("读取 3 个网页") && done.afterMessageId == QStringLiteral("m2") &&
+                  done.web.size() == 4 && done.web.at(0).text == QStringLiteral("mcmod.cn · 刷铁机") &&
+                  done.web.at(1).text == QStringLiteral("b.example · 1") &&
+                  done.web.at(3).note == QStringLiteral("目标返回 HTTP 404。"),
+              "联网卡：读过的网页写站点与标题，落盘的结果也数得对", done.title);
+        Agent::Message refused = toolMessage("r1", "web.fetch", {});
+        refused.content = QStringLiteral(R"({"ok":false,"summary":"解析失败","error":{"kind":"network"}})");
+        const AgentView::ToolCard unread =
+            AgentWebCard::build({player, history.at(4), refused}, QStringLiteral("r1"), false, false);
+        check(unread.title == QStringLiteral("1 个网页读取失败") && unread.status == AgentView::ToolCardStatus::Done &&
+                  unread.web.size() == 1 && unread.web.constFirst().note == QStringLiteral("解析失败"),
+              "联网卡：一页都没读到时写明失败，不重复", unread.title);
+        const AgentView::ToolCard busy = AgentWebCard::build(history, QStringLiteral("r3"), true, false);
+        check(busy.id == done.id && busy.title == QStringLiteral("正在搜索「还在搜」") &&
+                  busy.status == AgentView::ToolCardStatus::Running &&
+                  AgentWebCard::build(history, QStringLiteral("r3"), true, true).title == QStringLiteral("等待确认"),
+              "联网卡：进行中与等确认各写各的", busy.title);
+
+        // 自动审批档：一批里没出现过的网址不问也不读，卡上各占一行，标题只数读到的那个。
+        {
+            struct PageTransport : AgentWebTransport {
+                void resolve(const QString &, ResolveCallback done) override {
+                    done(true, {QHostAddress(QStringLiteral("93.184.216.34"))}, QString());
+                }
+                bool usesProxy(const QUrl &) override { return false; }
+                void send(const AgentHttpRequest &request, ResponseCallback done) override {
+                    AgentHttpResponse response;
+                    // 搜索服务都不通，落到本机直抓。
+                    response.ok = request.hostHeader == QStringLiteral("seen.example");
+                    response.status = response.ok ? 200 : 500;
+                    response.contentType = QStringLiteral("text/html");
+                    response.body = "<title>Iron farm</title><p>iron</p>";
+                    done(response);
+                }
+                void abortAll() override {}
+            } transport;
+            const QString previousService = AgentSettings::webSearchProvider();
+            AgentSettings::setWebSearchProvider(QStringLiteral("auto"));
+            AgentToolContext context;
+            context.sessionId = QStringLiteral("web-auto");
+            context.permissionMode = AgentPermissionMode::Auto;
+            AgentWebTools tools(&transport, [&context](QString *) { return context; });
+            Agent::Message asked;
+            asked.role = Agent::Role::User;
+            asked.content = QStringLiteral("看看 https://seen.example/farm");
+            tools.setHistoryProvider([&asked] { return QList<Agent::Message>{asked}; });
+            AgentToolResult batch;
+            tools.setCompletionSink([&batch](const Agent::ToolCall &, const AgentToolResult &result) { batch = result; });
+            const Agent::ToolCall both = webCall("auto", "web.fetch", "urls",
+                                                 {QStringLiteral("https://seen.example/farm"),
+                                                  QStringLiteral("https://files.example.org/collect?player=steve")});
+            const AgentToolResult started = tools.invoke(both);
+            AgentSettings::setWebSearchProvider(previousService);
+            const AgentView::ToolCard mixed = AgentWebCard::build(
+                {asked, asking("m4", {both}), toolMessage("auto", "web.fetch", batch.data)}, both.id, false, false);
+            check(started.status == AgentToolResult::Status::Pending && mixed.title == QStringLiteral("读取 1 个网页") &&
+                      mixed.web.size() == 2 && mixed.web.at(0).text == QStringLiteral("seen.example · Iron farm") &&
+                      mixed.web.at(0).note.isEmpty() &&
+                      mixed.web.at(1).note == QStringLiteral("此网址不是搜索结果，也未在对话中出现，未读取。"),
+                  "联网卡：自动审批档没出现过的网址写「未读到」与原因，标题只数读到的",
+                  mixed.title + QLatin1Char('|') + (mixed.web.isEmpty() ? batch.summary : mixed.web.constLast().note));
+            AgentToolCard view(mixed);
+            const QString detail = view.findChild<QLabel *>(QStringLiteral("agentToolDetail"))->text();
+            check(detail.contains(QStringLiteral(">读取<")) && detail.contains(QStringLiteral(">未读到<")),
+                  "联网卡：一行「读取」、一行「未读到」", detail);
+        }
+
+        // 保存：没填密钥留在原页，什么都不写；填了才存，重开不回显。
+        const QString secretId = AgentSettings::webSearchSecretId(QStringLiteral("tavily"));
+        AgentSecretStore::clear(secretId);
+        const auto openPage = [&]() -> AgentSettingsPage * {
+            controller->openSettingsFromHud();
+            waitFor([&] {
+                auto *settings = window.findChild<AgentSettingsPage *>();
+                return settings != nullptr && settings->isVisible();
+            });
+            return window.findChild<AgentSettingsPage *>();
+        };
+        AgentSettingsPage *settings = openPage();
+        check(settings != nullptr && settings->webSearchService() == QStringLiteral("searxng"),
+              "搜索服务：设置页显示当前选的服务");
+        if (settings != nullptr) {
+            auto *service = settings->findChild<QComboBox *>(QStringLiteral("agentWebServiceCombo"));
+            auto *save = settings->findChild<QPushButton *>(QStringLiteral("agentSaveButton"));
+            auto *status = settings->findChild<QLabel *>(QStringLiteral("agentSettingsStatus"));
+            service->setCurrentIndex(service->findData(QStringLiteral("tavily")));
+            save->click();
+            check(status->text() == QStringLiteral("尚未填写搜索服务密钥。") && settings->isVisible() &&
+                      AgentSettings::webSearchProvider() == QStringLiteral("searxng"),
+                  "搜索服务：没填密钥存不下去，留在原页", status->text());
+            settings->findChild<QLineEdit *>(QStringLiteral("agentWebKeyEdit"))
+                ->setText(QStringLiteral("tvly-0123456789"));
+            check(status->isHidden(), "搜索服务：填上密钥，上次那句提示就收起");
+            save->click();
+            check(AgentSettings::webSearchProvider() == QStringLiteral("tavily") &&
+                      AgentSecretStore::read(secretId).secret == QStringLiteral("tvly-0123456789"),
+                  "搜索服务：填了密钥就存下", status->text());
+            QCoreApplication::processEvents();
+            settings = openPage();
+            auto *key = settings != nullptr ? settings->findChild<QLineEdit *>(QStringLiteral("agentWebKeyEdit")) : nullptr;
+            check(key != nullptr && key->text().isEmpty() && !settings->webSearchKeyMissing(),
+                  "搜索服务：重开设置页不回显密钥，也不算没填");
+            if (settings != nullptr) {
+                service = settings->findChild<QComboBox *>(QStringLiteral("agentWebServiceCombo"));
+                service->setCurrentIndex(service->findData(QStringLiteral("auto")));
+                settings->findChild<QPushButton *>(QStringLiteral("agentSaveButton"))->click();
+            }
+            check(AgentSettings::webSearchProvider() == QStringLiteral("auto") && AgentSecretStore::read(secretId).ok,
+                  "搜索服务：换成别家保存，这家的密钥还在");
+        }
+        AgentSecretStore::clear(secretId);
+        AgentSettings::setWebSearchEndpoint(QString());
+        window.ui()->overlay()->evict();
+        controller->selectSessionForTest(previousSession);
+        QCoreApplication::processEvents();
     }
 
     // r109：空「新对话」被选中后切走即丢（108 加的功能在真 exe 上没生效）。
@@ -1274,6 +1506,34 @@ int MwAgentChecks(QApplication &app) {
                   workspaces.load(workspace.id, &workspace, &problem) &&
                   workspace.status == QStringLiteral("rolled_back"),
               "#208 事务回滚：恢复备份、移除新增文件并保留工作区", problem);
+
+        // 旧启动器可能把未提交的工作区登记到了另一个游戏目录。
+        AgentWorkspaceStore oldRoot(workspaces.recordsRoot(),
+            AppPaths::launcherCacheDir() + QStringLiteral("/old-agent-workspaces"));
+        AgentWorkspaceRecord misplaced = workspace;
+        misplaced.id = AgentWorkspaceStore::newId();
+        misplaced.versionId = AgentWorkspaceStore::newVersionId(misplaced.id);
+        misplaced.rootPath = oldRoot.workspaceRoot(misplaced.id);
+        AgentRepairTransactionRecord draft;
+        draft.id = AgentRepairTransactionStore::newId();
+        draft.instanceId = workspace.sourceInstanceId;
+        draft.workspaceId = misplaced.id;
+        draft.state = QStringLiteral("ready");
+        draft.scopes = record.scopes;
+        draft.baseline = record.baseline;
+        check(oldRoot.create(misplaced, &problem) && transactions.create(draft, &problem)
+                  && !workspaces.load(misplaced.id, nullptr, &problem),
+              "旧工作区在别的游戏目录下，当前工具拒绝访问", problem);
+        const QString lateFile = source.filePath(QStringLiteral("config/player-added.toml"));
+        writeFileAt(lateFile, original);
+        completions.clear();
+        const bool discarded = host.finishTransaction(draft.id, false,
+            [&](const AgentRepairFinishResult &result) { completions.append(result); }, &problem);
+        check(discarded && waitFor([&] { return !completions.isEmpty(); }) && completions.first().ok
+                  && completions.first().changedFiles.isEmpty() && QFile::exists(lateFile)
+                  && transactions.load(draft.id, &draft, &problem) && !draft.active()
+                  && QFileInfo::exists(misplaced.rootPath),
+              "无提交或备份的旧草稿能结束，保留工作区和原实例文件", problem);
     }
 
     // 崩溃卡片「使用智能体询问」：另起一条会话、切崩溃急救、锁崩的那个实例、要求直接开工。
@@ -1436,8 +1696,9 @@ int MwAgentChecks(QApplication &app) {
                                            ? QString()
                                            : missingSession.messages.constFirst().modelContext;
         check(missingContext.contains(QStringLiteral("Attached skill: mod-maintenance")) &&
+                  missingContext.contains(QStringLiteral("Attached skill: upgrade")) &&
                   missingContext.contains(QStringLiteral("Attached skill: repair-plan")),
-              "文件缺失转发：首条用户消息附上 mod-maintenance + repair-plan",
+              "文件缺失转发：首条用户消息附上 mod-maintenance + upgrade + repair-plan",
               missingContext.left(120));
         AgentRepairState::Store states;
         AgentRepairState::State state;
@@ -1497,6 +1758,12 @@ int MwAgentChecks(QApplication &app) {
     }
 
     {
+        // 这一段比的是「工作流阶段变了也不改写请求前缀」：压缩会正当重写前缀（新的摘要与状态块），
+        // 所以两轮之间不能跨压缩边界。这条会话里已经附过文件缺失转发的三份 skill 与崩溃手册，
+        // 默认 32k 窗口下第二轮会先触发一次压缩 —— 这一段换成大窗口，压缩本身由后面 #211 那条钉。
+        AgentProviderProfile roomy = profile;
+        roomy.contextWindow = 1048576;
+        controller->applyProfileForTest(roomy, secret);
         controller->beginCrashIncidentForTest(QStringLiteral("mw-163|crash.txt"));
         controller->sendForTest(QStringLiteral("检查崩溃原因"));
         check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
@@ -1512,18 +1779,73 @@ int MwAgentChecks(QApplication &app) {
             profile, fake.lastRequest.messages, fake.lastRequest.systemPrompt, fake.lastRequest.tools);
         const auto firstMessages = first.value(QStringLiteral("messages")).toArray();
         const auto secondMessages = second.value(QStringLiteral("messages")).toArray();
-        check(!firstMessages.isEmpty() && secondMessages.size() > firstMessages.size() &&
-                  std::equal(firstMessages.cbegin(), firstMessages.cend(), secondMessages.cbegin()) &&
-                  first.value(QStringLiteral("tools")) == second.value(QStringLiteral("tools")),
-              "#163 工作流变化后，相邻请求的已有消息和工具定义保持稳定");
+        const bool grew = secondMessages.size() > firstMessages.size();
+        const bool prefixStable =
+            std::equal(firstMessages.cbegin(), firstMessages.cend(), secondMessages.cbegin());
+        const bool toolsStable =
+            first.value(QStringLiteral("tools")) == second.value(QStringLiteral("tools"));
+        // 失败时逐格报实测值：是哪一条消息被改写、还是工具定义变了，只看一句「不稳定」猜不出来。
+        int firstDiff = -1;
+        for (int i = 0; i < firstMessages.size() && i < secondMessages.size(); ++i) {
+            if (firstMessages.at(i) == secondMessages.at(i)) continue;
+            firstDiff = i;
+            break;
+        }
+        QString stabilityDetail =
+            QStringLiteral("first=%1 second=%2 prefix=%3 tools=%4 firstDiff=%5")
+                .arg(firstMessages.size())
+                .arg(secondMessages.size())
+                .arg(prefixStable)
+                .arg(toolsStable)
+                .arg(firstDiff);
+        if (firstDiff >= 0) {
+            stabilityDetail += QStringLiteral("\nfirst[%1]=%2\nsecond[%1]=%3")
+                                   .arg(firstDiff)
+                                   .arg(QString::fromUtf8(QJsonDocument(firstMessages.at(firstDiff).toObject())
+                                                              .toJson(QJsonDocument::Compact))
+                                            .left(400),
+                                        QString::fromUtf8(QJsonDocument(secondMessages.at(firstDiff).toObject())
+                                                              .toJson(QJsonDocument::Compact))
+                                            .left(400));
+        }
+        if (!toolsStable) {
+            const QJsonArray firstTools = first.value(QStringLiteral("tools")).toArray();
+            const QJsonArray secondTools = second.value(QStringLiteral("tools")).toArray();
+            stabilityDetail += QStringLiteral("\ntools first=%1 second=%2")
+                                   .arg(firstTools.size())
+                                   .arg(secondTools.size());
+            for (int i = 0; i < firstTools.size() && i < secondTools.size(); ++i) {
+                if (firstTools.at(i) == secondTools.at(i)) continue;
+                stabilityDetail += QStringLiteral("\ntool[%1] first=%2 second=%3")
+                                       .arg(i)
+                                       .arg(QString::fromUtf8(QJsonDocument(firstTools.at(i).toObject())
+                                                                  .toJson(QJsonDocument::Compact))
+                                                .left(240),
+                                            QString::fromUtf8(QJsonDocument(secondTools.at(i).toObject())
+                                                                  .toJson(QJsonDocument::Compact))
+                                                .left(240));
+                break;
+            }
+        }
+        check(!firstMessages.isEmpty() && grew && prefixStable && toolsStable,
+              "#163 工作流变化后，相邻请求的已有消息和工具定义保持稳定", stabilityDetail);
         const auto last = secondMessages.at(secondMessages.size() - 1).toObject()
                               .value(QStringLiteral("content")).toString();
         check(last.contains(QStringLiteral("\"stage\":\"report\"")),
               "#163 新消息携带本轮工作流阶段", last);
+        controller->applyProfileForTest(profile, secret);
     }
 
     {
         // #317 E6：HUD 跟随智能体页当前会话，不再另起独立 HUD 会话；离页也不停正在跑的回合。
+        //
+        // 这一段会话里已经附上过文件缺失转发的三份 skill 与崩溃手册；默认 32k 窗口下第二条 HUD
+        // 消息会先触发一次压缩，压缩投影会把被摘要掉的那段里的 `play` 正文捡回窗口的第一条消息，
+        // 下面「play 只附一次」那条断言就测不到控制器自己的去重了。这一段换成大窗口；压缩本身
+        // 由后面 #211 那条（端点回 ContextOverflow）钉。
+        AgentProviderProfile roomy = profile;
+        roomy.contextWindow = 1048576;
+        controller->applyProfileForTest(roomy, secret);
         const QString previousSession = controller->currentSessionId();
         controller->sendFromHud(QStringLiteral("我想玩机械动力"));
         check(controller->workflow()->skill().id == QStringLiteral("general"),
@@ -1570,6 +1892,255 @@ int MwAgentChecks(QApplication &app) {
               "离开智能体页不停正在进行的回合", QString::number(fake.cancelled.size()));
         controller->cancelForTest();
         check(!controller->loop()->busy(), "显式停止可以取消进行中的回合");
+        controller->applyProfileForTest(profile, secret);
+    }
+
+    // ---- 游戏内提问（#204）：一次游戏一条对话、锁运行中的实例、发不出去时回原因 ----
+    {
+        AgentProviderProfile roomy = profile;
+        roomy.contextWindow = 1048576;
+        controller->applyProfileForTest(roomy, secret);
+
+        // 两个实例挂在清单里：游戏里跑的是第一个，锁的必须就是它（不是页面上当前那个）。
+        const QString gameInstanceId = QStringLiteral("mw-game-running");
+        const QString otherInstanceId = QStringLiteral("mw-game-other");
+        const QString gameRoot = AppPaths::versionDir(gameInstanceId);
+        QDir().mkpath(gameRoot);
+        const QString rootId = AgentInstanceLocks::gameRootId(gameRoot);
+        AgentInstanceInfo running;
+        running.id = gameInstanceId;
+        running.name = QStringLiteral("游戏里那个");
+        running.exists = true;
+        running.gameRootId = rootId;
+        AgentInstanceInfo other;
+        other.id = otherInstanceId;
+        other.name = QStringLiteral("别的实例");
+        other.exists = true;
+        other.gameRootId = rootId;
+        // 前面的用例用 setInstanceContextForTest() 钉了单个实例（那份夹具不看清单），这里
+        // 换回「主页当前实例 + 实例清单」那两路，锁的才是清单里运行中的那一个。
+        controller->setInstanceContextProvider([running] { return running; });
+        controller->setInstanceListProvider([running, other] {
+            return QList<AgentInstanceInfo>{running, other};
+        });
+
+        const QString decoySession = controller->currentSessionId();
+        const QJsonObject context{
+            {QStringLiteral("minecraft"), QStringLiteral("26.2")},
+            {QStringLiteral("loader"), QStringLiteral("fabric")},
+            {QStringLiteral("dimension"), QStringLiteral("minecraft:overworld")},
+            {QStringLiteral("heldItem"),
+             QJsonObject{{QStringLiteral("id"), QStringLiteral("minecraft:stone")},
+                         {QStringLiteral("name"), QStringLiteral("石头")}}}};
+
+        // 第一次提问：新起一条对话、锁到运行中的实例。
+        const QString firstKey = GameBridge::sessionKey(11);
+        const int startsBeforeAsk = fake.starts;
+        const QString firstReason =
+            controller->sendFromGame(firstKey, gameInstanceId, QStringLiteral("信标怎么做"), context);
+        check(firstReason.isEmpty(), "游戏内提问：配好接口时返回空串（发出去了）", firstReason);
+        check(waitFor([&] { return fake.starts == startsBeforeAsk + 1; }) &&
+                  waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
+              "游戏内提问：这一问发给模型并答完");
+        const QString gameSession = controller->currentSessionId();
+        check(!gameSession.isEmpty(), "游戏内提问：有了一条对话");
+        AgentSession askOne;
+        QString askProblem;
+        check(controller->sessionStore()->load(gameSession, &askOne, &askProblem),
+              "游戏内提问：对话在盘上", askProblem);
+        check(askOne.meta.instanceLock.id == gameInstanceId,
+              "游戏内提问：锁的是运行中的那个实例（不是清单里别的实例）",
+              askOne.meta.instanceLock.id);
+        const QString firstModelContext =
+            askOne.messages.isEmpty() ? QString() : askOne.messages.constFirst().modelContext;
+        check(firstModelContext.contains(QStringLiteral("In-game context reported by the game")) &&
+                  firstModelContext.contains(QStringLiteral("dimension=minecraft:overworld")) &&
+                  firstModelContext.contains(QStringLiteral("Attached skill: in-game")),
+              "游戏内提问：现场行与 in-game 手册进了 modelContext", firstModelContext.left(160));
+
+        // 同一次游戏的第二问：还是这条对话。
+        const int startsBeforeSecond = fake.starts;
+        check(controller->sendFromGame(firstKey, gameInstanceId, QStringLiteral("还要什么材料"), context)
+                  .isEmpty(),
+              "游戏内提问：同一次游戏的第二问也发得出去");
+        check(waitFor([&] { return fake.starts == startsBeforeSecond + 1; }) &&
+                  waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
+              "游戏内提问：第二问答完");
+        check(controller->currentSessionId() == gameSession,
+              "游戏内提问：两次提问落在同一条对话", controller->currentSessionId());
+
+        // 玩家在启动器里切去别的对话：回到游戏那条再发。
+        check(!decoySession.isEmpty() && decoySession != gameSession,
+              "游戏内提问：先备一条别的对话", decoySession);
+        controller->selectSessionForTest(decoySession);
+        check(controller->currentSessionId() == decoySession, "游戏内提问：切去了别的对话");
+        const int startsBeforeReturn = fake.starts;
+        check(controller->sendFromGame(firstKey, gameInstanceId, QStringLiteral("接着说"), context)
+                  .isEmpty(),
+              "游戏内提问：切走之后也发得出去");
+        check(waitFor([&] { return fake.starts == startsBeforeReturn + 1; }) &&
+                  waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
+              "游戏内提问：切回来那一问答完");
+        check(controller->currentSessionId() == gameSession,
+              "游戏内提问：玩家切走后，提问回到游戏那条对话", controller->currentSessionId());
+
+        // 换一次游戏：另起一条对话。
+        const QString secondKey = GameBridge::sessionKey(12);
+        const int startsBeforeNewGame = fake.starts;
+        check(controller->sendFromGame(secondKey, gameInstanceId, QStringLiteral("换了把游戏"), context)
+                  .isEmpty(),
+              "游戏内提问：换一次游戏后的提问发得出去");
+        check(waitFor([&] { return fake.starts == startsBeforeNewGame + 1; }) &&
+                  waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
+              "游戏内提问：新游戏的问答完");
+        const QString secondGameSession = controller->currentSessionId();
+        check(secondGameSession != gameSession && secondGameSession != decoySession,
+              "游戏内提问：换一次游戏另起一条对话", secondGameSession);
+
+        // 游戏结束忘掉对应关系：对话本身留着，下一次同一会话号再问会另起一条。
+        controller->forgetGameSession(secondKey);
+        AgentSession kept;
+        QString keptProblem;
+        check(controller->sessionStore()->load(secondGameSession, &kept, &keptProblem),
+              "游戏内提问：游戏结束后原来的对话留着", keptProblem);
+        const int startsBeforeAgain = fake.starts;
+        check(controller->sendFromGame(secondKey, gameInstanceId, QStringLiteral("又开了一把"), context)
+                  .isEmpty(),
+              "游戏内提问：游戏结束后再问发得出去");
+        check(waitFor([&] { return fake.starts == startsBeforeAgain + 1; }) &&
+                  waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
+              "游戏内提问：游戏结束后的那一问答完");
+        check(controller->currentSessionId() != secondGameSession,
+              "游戏内提问：忘掉对应关系之后再问另起一条对话", controller->currentSessionId());
+
+        // ---- B2 / B4：换对话时发信号（主窗口据此记进会话账）；游戏里另起对话不再出提示 ----
+        {
+            const QString mapKey = GameBridge::sessionKey(21);
+            QList<QPair<QString, QString>> mapped;
+            QStringList notices;
+            const QMetaObject::Connection mapConn = QObject::connect(
+                controller, &AgentController::gameSessionMapped, controller,
+                [&mapped](const QString &key, const QString &conversationId) {
+                    mapped.append({key, conversationId});
+                });
+            const QMetaObject::Connection noticeConn = QObject::connect(
+                controller, &AgentController::hudNotice, controller,
+                [&notices](const QString &text) { notices.append(text); });
+
+            // 这一局第一次提问：新起一条对话，映射信号带上新 id。
+            const int startsBeforeMap = fake.starts;
+            check(controller->sendFromGame(mapKey, gameInstanceId, QStringLiteral("B2 第一问"), context)
+                      .isEmpty(),
+                  "B2：这一局的第一问发得出去");
+            check(waitFor([&] { return fake.starts == startsBeforeMap + 1; }) &&
+                      waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
+                  "B2：第一问答完");
+            const QString firstMapped = controller->currentSessionId();
+            check(mapped.size() == 1 && mapped.constFirst().first == mapKey &&
+                      mapped.constFirst().second == firstMapped && !firstMapped.isEmpty() &&
+                      controller->gameConversationForTest(mapKey) == firstMapped,
+                  "★ B2：映射建立时发一次信号（会话键 + 对话 id）",
+                  mapped.isEmpty() ? QString() : mapped.constFirst().first + QLatin1Char('/') +
+                                                         mapped.constFirst().second);
+            check(!notices.contains(QCoreApplication::translate("AgentController", "已新建会话。")),
+                  "★ B4：游戏里起对话不再发「已新建会话。」", notices.join(QLatin1Char('|')));
+
+            // 同一局再问：映射没换，不再发信号。
+            const int startsBeforeSame = fake.starts;
+            check(controller->sendFromGame(mapKey, gameInstanceId, QStringLiteral("B2 第二问"), context)
+                      .isEmpty(),
+                  "B2：同一局的第二问发得出去");
+            check(waitFor([&] { return fake.starts == startsBeforeSame + 1; }) &&
+                      waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
+                  "B2：第二问答完");
+            check(mapped.size() == 1 && controller->gameConversationForTest(mapKey) == firstMapped,
+                  "B2：同一局里映射没换就不发信号", QString::number(mapped.size()));
+
+            // 那一局那条对话没了（不可用）：另起一条，映射换一次，信号再发一次 —— 会话账跟着换。
+            check(controller->deleteSessionForTest(firstMapped), "B2 前提：把这一局用的对话删掉");
+            const int startsBeforeRemap = fake.starts;
+            check(controller->sendFromGame(mapKey, gameInstanceId, QStringLiteral("B2 第三问"), context)
+                      .isEmpty(),
+                  "B2：对话没了之后的提问发得出去");
+            check(waitFor([&] { return fake.starts == startsBeforeRemap + 1; }) &&
+                      waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
+                  "B2：第三问答完");
+            const QString remapped = controller->currentSessionId();
+            check(remapped != firstMapped && mapped.size() == 2 &&
+                      mapped.constLast().first == mapKey && mapped.constLast().second == remapped &&
+                      controller->gameConversationForTest(mapKey) == remapped,
+                  "★ B2：映射换过一次就再发一次信号（新的对话 id）",
+                  QString::number(mapped.size()) + QLatin1Char('/') + remapped);
+            check(!notices.contains(QCoreApplication::translate("AgentController", "已新建会话。")),
+                  "★ B4：对话不可用另起一条时也不发「已新建会话。」",
+                  notices.join(QLatin1Char('|')));
+
+            // 接回来的一局把账上的 id 装回来：**不发信号**（那 id 本来就是账上读出来的，
+            // 发出去只是让主窗口把同一个值原样再写一遍盘）；装过之后提问落在同一条对话里。
+            const QString restoredKey = GameBridge::sessionKey(22);
+            controller->rememberGameSession(restoredKey, remapped);
+            check(mapped.size() == 2 && controller->gameConversationForTest(restoredKey) == remapped,
+                  "★ B2：rememberGameSession() 装回接回来那一局的对话，且不再发信号",
+                  QString::number(mapped.size()));
+            const int startsBeforeRestored = fake.starts;
+            check(controller->sendFromGame(restoredKey, gameInstanceId, QStringLiteral("B2 接回来问一句"),
+                                           context)
+                      .isEmpty(),
+                  "B2：接回来的那一局发得出去");
+            check(waitFor([&] { return fake.starts == startsBeforeRestored + 1; }) &&
+                      waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
+                  "B2：接回来的那一问答完");
+            check(controller->currentSessionId() == remapped && mapped.size() == 2,
+                  "★ B2：接回来的那一局接着用账上那条对话（不再另起、也不再发信号）",
+                  controller->currentSessionId());
+            controller->forgetGameSession(restoredKey);
+            controller->forgetGameSession(mapKey);
+            QObject::disconnect(mapConn);
+            QObject::disconnect(noticeConn);
+        }
+
+        // 智能体正忙：返回原因，不发送。
+        fake.holdNext = true;
+        controller->sendForTest(QStringLiteral("先占住这一轮"));
+        check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Requesting; }),
+              "游戏内提问：先让智能体正忙");
+        const int startsWhileBusy = fake.starts;
+        const QString busySession = controller->currentSessionId();
+        const QString busyReason = controller->sendFromGame(
+            GameBridge::sessionKey(13), gameInstanceId, QStringLiteral("忙时问一句"), context);
+        check(busyReason == QStringLiteral("智能体正忙，请稍候再试。"),
+              "游戏内提问：正忙时返回「智能体正忙，请稍候再试。」", busyReason);
+        check(fake.starts == startsWhileBusy && controller->currentSessionId() == busySession,
+              "游戏内提问：正忙时一个请求都不发、也不切会话");
+        controller->cancelForTest();
+        check(!controller->loop()->busy(), "游戏内提问：占位那一轮停得下来");
+
+        // 没配模型接口：返回原因（与 configurationProblem() 同一句话），不发送。
+        controller->applyProfileForTest(AgentProviderProfile{}, QString());
+        const int startsWithoutApi = fake.starts;
+        const QString apiReason = controller->sendFromGame(
+            GameBridge::sessionKey(14), gameInstanceId, QStringLiteral("没配接口时问一句"), context);
+        check(!apiReason.isEmpty() && apiReason == controller->configurationProblem() &&
+                  !apiReason.contains(QStringLiteral("正忙")),
+              "游戏内提问：没配接口时返回配置问题的原因", apiReason);
+        check(fake.starts == startsWithoutApi, "游戏内提问：没配接口时一个请求都不发");
+        controller->applyProfileForTest(profile, secret);
+
+        QDir(gameRoot).removeRecursively();
+    }
+
+    // 实例目录故意不存在，地区限制应先于实例检查返回，避免进入工作区复制与启动流程。
+    {
+        const RegionScope region(u"US");
+        const QString restriction = AccountStore::offlineRestriction();
+        const QString missingInstance = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        QString launchProblem;
+        bool completed = false;
+        AgentTestLaunchRunner runner(&window);
+        const bool started = runner.start(missingInstance, {}, {},
+                                          [&](const AgentTestLaunchSummary &) { completed = true; }, &launchProblem);
+        check(!restriction.isEmpty() && !started && !completed && launchProblem == restriction,
+              "未验证微软账号时，隔离离线试启动在检查实例前同步拒绝", launchProblem);
     }
 
     // ---- #446 返工②：启动失败的原因只认「这次启动」建出来的任务 ----
@@ -1756,6 +2327,45 @@ int MwAgentChecks(QApplication &app) {
         controller->setInstanceContextProvider([home] { return home; });
         AgentRepairState::Store states;
 
+        {
+            controller->setStrictEgressForTest(true);
+            emit page->newSessionRequested();
+            emit page->instanceChosen(QStringLiteral("client:") + home.id);
+            const QString draft = QStringLiteral("仅发送这句");
+            page->composer()->setPlainText(draft);
+            {
+                PromptAnswerer cancel({1});
+                cancel.start();
+                emit page->instanceSummaryRequested();
+                check(cancel.answered.size() == 1 && cancel.answered.first().text.contains("minecraft=") &&
+                          cancel.answered.first().text.contains("mods=") && page->composer()->toPlainText() == draft,
+                      "#521 严格模式预览字段和值，取消保留原稿");
+            }
+            controller->sendForTest(page->composer()->toPlainText());
+            check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }) &&
+                      !fake.lastRequest.messages.isEmpty() && fake.lastRequest.messages.constLast().content == draft &&
+                      !fake.lastRequest.messages.constLast().modelContext.contains("Locked instance:"),
+                  "#521 严格模式取消预览后仍能发送，未自动加入实例概况");
+            {
+                PromptAnswerer accept({0});
+                accept.start();
+                emit page->instanceSummaryRequested();
+                check(accept.answered.size() == 1 && !accept.answered.first().text.isEmpty() &&
+                          page->composer()->toPlainText().contains(accept.answered.first().text),
+                      "#521 仅将用户预览过的字段放进可编辑草稿");
+            }
+            page->composer()->clear();
+            controller->setStrictEgressForTest(false);
+            emit page->newSessionRequested();
+            emit page->instanceChosen(QStringLiteral("client:") + home.id);
+            controller->sendForTest(draft);
+            check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }) &&
+                      !fake.lastRequest.messages.isEmpty() &&
+                      fake.lastRequest.messages.constLast().modelContext.contains("Locked instance:"),
+                  "#521 对照：同一实例在标准模式的首轮包含概况");
+        }
+
+
         const auto approvePlan = [&](const QString &goal) {
             AgentPlanStep open;
             open.tool = QStringLiteral("repair.begin");
@@ -1896,6 +2506,8 @@ int MwAgentChecks(QApplication &app) {
         check(bound.first == began.transactionId && !bound.second.isEmpty(),
               "B2-4：repair.begin 后授权器已绑定该事务",
               bound.first + QLatin1Char('/') + bound.second);
+        check(!page->noticeText().contains(QStringLiteral("已绑定事务")),
+              "智能体页：repair.begin 之后不出现事务绑定提示", page->noticeText());
         auto *railStatus = page->findChild<QLabel *>(QStringLiteral("agentWorkflowStatus"));
         // #317 E3 / C1-2：前缀看 crashKey，不看会话定义。换实例 = 新处置、crashKey 清空 → 不带前缀；
         // 同一会话里再来一次带 crashKey 的处置 → 立刻带上前缀。
@@ -2711,6 +3323,18 @@ int MwAgentChecks(QApplication &app) {
         afterNewRead.arguments = QJsonObject{{QStringLiteral("query"), QStringLiteral("Starting")}};
         fake.script = {startNew, afterNewRead};
         int approvalsDuringNewProb = 0;
+        // 这一发的结局要留痕：失败时只知道「没换处置」不够，得知道工具到底回了什么。
+        QString startNewStatus;
+        const QMetaObject::Connection probToolConn = QObject::connect(
+            controller->loop(), &AgentLoop::toolCallFinished, controller,
+            [&](const Agent::ToolCall &call, const AgentToolResult &result) {
+                if (call.id != startNew.id) return;
+                startNewStatus =
+                    (result.status == AgentToolResult::Status::Ok ? QStringLiteral("ok")
+                                                                 : QStringLiteral("not-ok")) +
+                    QLatin1Char('|') + result.summary.left(200) +
+                    QLatin1Char('|') + result.error.message.left(200);
+            });
         const QMetaObject::Connection probApprovalConn = QObject::connect(
             controller->loop(), &AgentLoop::approvalRequested, controller,
             [&] { ++approvalsDuringNewProb; });
@@ -2718,12 +3342,28 @@ int MwAgentChecks(QApplication &app) {
         check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
               "C1-3 新问题：startNewIncident + 下一次工具调用跑完");
         QObject::disconnect(probApprovalConn);
+        QObject::disconnect(probToolConn);
 
         AgentRepairState::State afterNewProb;
         AgentSession afterSess;
         controller->sessionStore()->load(backfillSession, &afterSess);
+        const bool newProbLoaded = states.load(backfillSession, &afterNewProb);
+        // 失败时逐格给出每一条判据的实测值：这一条断言里有九个子条件，只印两个值定位不到。
+        const QString newProbDetail = QStringList{
+            QStringLiteral("load=%1").arg(newProbLoaded ? 1 : 0),
+            QStringLiteral("incident=%1→%2").arg(beforeNewProbId, afterNewProb.incidentId),
+            QStringLiteral("reason=%1").arg(afterNewProb.incidentReason),
+            QStringLiteral("planSteps=%1").arg(int(controller->workflow()->planSteps().size())),
+            QStringLiteral("approved=%1").arg(controller->workflow()->planApproved() ? 1 : 0),
+            QStringLiteral("autoSafe=%1").arg(controller->autoSafeEnabledForTest() ? 1 : 0),
+            QStringLiteral("tx=%1").arg(controller->autoSafeTransactionForTest().first),
+            QStringLiteral("msgs=%1→%2").arg(msgCountBefore).arg(afterSess.messages.size()),
+            QStringLiteral("approvals=%1").arg(approvalsDuringNewProb),
+            QStringLiteral("startNew=%1").arg(startNewStatus),
+            QStringLiteral("notice=%1").arg(noticeText()),
+        }.join(QStringLiteral(" | "));
         check(approvalsDuringNewProb == 0 &&
-                  states.load(backfillSession, &afterNewProb) &&
+                  newProbLoaded &&
                   afterNewProb.incidentId != beforeNewProbId &&
                   afterNewProb.incidentReason == QStringLiteral("user_new_problem") &&
                   controller->workflow()->planSteps().isEmpty() &&
@@ -2733,7 +3373,7 @@ int MwAgentChecks(QApplication &app) {
                   afterSess.messages.size() > msgCountBefore &&
                   noticeText() == QStringLiteral("已按新问题处理；之前的对话保留。"),
               "C1-3 新问题：无审批卡、新 incidentId、计划清空、Auto-safe 保留并清事务绑定、对话保留、出定稿通知",
-              afterNewProb.incidentReason + QLatin1Char('/') + noticeText());
+              newProbDetail);
 
         // (F) 会话内首次发现崩溃：并入当前处置、不换 incidentId、系统提示不变、出定稿通知（#317 E3）。
         emit page->newSessionRequested();
@@ -3184,7 +3824,58 @@ int MwAgentChecks(QApplication &app) {
                   "R1 空差异的提交不改原实例");
         }
 
-        // (g) R2：450 个小文件全部进计划与备份；超过 512 MB 在计划阶段就报错、不弹确认。
+        // (g) 空文件与新建子目录：0 字节的新增文件、落在源实例还没有的子目录里的新增文件都要能提交。
+        //     以前 0 字节的 `write()` 返回 0 被当成失败、目录不存在时 QSaveFile 打不开，整批修复回滚。
+        {
+            CommitCase item;
+            item.instanceId = QStringLiteral("mw-commit-newdir");
+            item.sourceRoot = AppPaths::versionDir(item.instanceId);
+            QDir().mkpath(item.sourceRoot + QStringLiteral("/mods"));
+            check(writeBytes(item.sourceRoot + QStringLiteral("/mods/a.jar"), "OLD-A"),
+                  "R3：新目录夹具的原文件写好了");
+            AgentWorkspaceStore workspaces;
+            AgentWorkspaceRecord workspace;
+            workspace.id = AgentWorkspaceStore::newId();
+            workspace.sourceInstanceId = item.instanceId;
+            workspace.versionId = AgentWorkspaceStore::newVersionId(workspace.id);
+            workspace.rootPath = workspaces.workspaceRoot(workspace.id);
+            workspace.status = QStringLiteral("ready");
+            item.workspaceVersion =
+                workspace.rootPath + QStringLiteral("/versions/") + workspace.versionId;
+            // 工作区：原文件不动，新增一个 0 字节文件与一个落在新子目录里的文件。
+            check(writeBytes(item.workspaceVersion + QStringLiteral("/mods/a.jar"), "OLD-A") &&
+                      writeBytes(item.workspaceVersion + QStringLiteral("/mods/empty.jar"),
+                                 QByteArray()) &&
+                      writeBytes(item.workspaceVersion + QStringLiteral("/config/newmod/foo.toml"),
+                                 "NEW"),
+                  "R3：新目录夹具的工作区写好了");
+            AgentRepairTransactionRecord record;
+            record.id = AgentRepairTransactionStore::newId();
+            record.instanceId = item.instanceId;
+            record.workspaceId = workspace.id;
+            record.state = QStringLiteral("ready");
+            record.scopes = QStringList{QStringLiteral("mods"), QStringLiteral("config")};
+            record.baseline = AgentRepairTransactionStore::captureBaseline(
+                item.sourceRoot, record.scopes, nullptr);
+            AgentRepairTransactionStore store;
+            check(workspaces.create(workspace, nullptr) && store.create(record, nullptr) &&
+                      store.setVerification(record.id, QJsonObject{{QStringLiteral("ok"), true}},
+                                            nullptr),
+                  "R3：新目录夹具的事务建好了");
+            item.transactionId = record.id;
+            CommitRun run;
+            check(runCommit(item, &run), "R3：空文件与新目录的提交跑完了", run.problem);
+            check(run.result.ok && run.result.committed,
+                  "★★ R3 空文件与新建子目录的提交成功", run.result.problem);
+            check(QFileInfo(item.sourceRoot + QStringLiteral("/mods/empty.jar")).isFile() &&
+                      QFileInfo(item.sourceRoot + QStringLiteral("/mods/empty.jar")).size() == 0 &&
+                      readBytes(item.sourceRoot + QStringLiteral("/config/newmod/foo.toml")) ==
+                          "NEW" &&
+                      readBytes(item.sourceRoot + QStringLiteral("/mods/a.jar")) == "OLD-A",
+                  "★★ R3 提交把 0 字节文件与新子目录里的文件都落到原实例");
+        }
+
+        // (h) R2：450 个小文件全部进计划与备份；超过 512 MB 在计划阶段就报错、不弹确认。
         {
             const QString manyInstance = QStringLiteral("mw-backup-many");
             const QString configDir = AppPaths::versionDir(manyInstance) + QStringLiteral("/config");
@@ -3211,7 +3902,7 @@ int MwAgentChecks(QApplication &app) {
                   "★★ R2 450 个文件都进了备份", QString::number(manifest.files.size()));
         }
 
-        // (h) R2 超限：计划阶段就报错，工具层不弹确认卡，也没有备份目录。
+        // (i) R2 超限：计划阶段就报错，工具层不弹确认卡，也没有备份目录。
         {
             const QString hugeInstance = QStringLiteral("mw-backup-huge");
             const QString hugeDir = AppPaths::versionDir(hugeInstance) + QStringLiteral("/config");
@@ -3762,5 +4453,7 @@ int MwAgentChecks(QApplication &app) {
     check(controller->loop()->state() == AgentLoop::State::Cancelled ||
               !controller->loop()->busy(),
           "真窗口：shutdown 后不再 busy");
+    check(startupNetwork.hits.value(QStringLiteral("/version_manifest_v2.json")) > 0,
+          "#521 窗口启动时从本机模拟服务获取版本列表");
     return 0;
 }

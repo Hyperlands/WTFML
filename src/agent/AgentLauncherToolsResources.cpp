@@ -67,8 +67,11 @@ QString sourceDisplayName(const QString &key) {
 
 AgentToolSpec resourceSpec(const QString &name, const QString &displayName,
                            const QString &description, AgentRisk risk,
-                           const QJsonObject &schema) {
-    return AgentToolSpec{name, displayName, description, risk, schema};
+                           const QJsonObject &schema,
+                           const QMap<QString, QString> &argAliases = {}) {
+    AgentToolSpec out{name, displayName, description, risk, schema};
+    out.argAliases = argAliases;
+    return out;
 }
 
 /// §3.1 那三个类型名（`ResourceCatalog::kindLabel()` 的光影叫「光影包」，卡片上要「光影」）。
@@ -274,7 +277,9 @@ QList<AgentToolSpec> AgentLauncherTools::resourceSpecs() {
                                   QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
                                               {QStringLiteral("minimum"), 1},
                                               {QStringLiteral("maximum"), 10}}}}},
-                    {QStringLiteral("additionalProperties"), false}}));
+                    {QStringLiteral("additionalProperties"), false}},
+        {{QStringLiteral("maxResults"), QStringLiteral("limit")},
+         {QStringLiteral("pageSize"), QStringLiteral("limit")}}));
     list.append(resourceSpec(
         QStringLiteral("resources.install"),
         QCoreApplication::translate("AgentLauncherTools", "安装资源"),
@@ -345,13 +350,15 @@ AgentToolResult AgentLauncherTools::handleResourcesSearch(const Agent::ToolCall 
     auto round = std::make_shared<SearchRound>();
     const int sourceCount = int(sources.size());
 
-    const auto finish = [this, call, context, baseRequest, round, sourceCount, sources] {
+    const auto finish = [this, call, context, baseRequest, round, sourceCount, sources,
+                         alive = m_alive] {
+        if (!alive->load()) return;  // 引擎已随关窗销毁
         if (round->delivered) return;
         round->delivered = true;
         if (round->failedSources.size() >= sourceCount) {
             QString problem = round->problems.isEmpty()
                                   ? QCoreApplication::translate("AgentLauncherTools",
-                                                                "搜索没有开始。")
+                                                                "搜索未能开始。")
                                   : round->problems.constFirst();
             AgentToolResult failure =
                 errorResult(Agent::ErrorKind::ToolError, problem, QStringLiteral("network_error"));
@@ -397,6 +404,8 @@ AgentToolResult AgentLauncherTools::handleResourcesSearch(const Agent::ToolCall 
                             {QStringLiteral("summary"), hit.summary},
                             {QStringLiteral("downloads"), double(hit.downloads)}};
             if (hit.installedKnown) row.insert(QStringLiteral("installed"), hit.installed);
+            if (!hit.clientSide.isEmpty()) row.insert(QStringLiteral("clientSide"), hit.clientSide);
+            if (!hit.serverSide.isEmpty()) row.insert(QStringLiteral("serverSide"), hit.serverSide);
             if (!alsoOn.at(i).isEmpty()) {
                 row.insert(QStringLiteral("alsoOn"), QJsonArray::fromStringList(alsoOn.at(i)));
             }
@@ -501,7 +510,9 @@ AgentToolResult AgentLauncherTools::handleResourcesInstall(const Agent::ToolCall
     }
 
     m_async.insert(call.id, call);
-    const auto done = [this, call, context](const AgentHostResourcePreviewResult &preview) {
+    const auto done = [this, call, context, alive = m_alive](
+                          const AgentHostResourcePreviewResult &preview) {
+        if (!alive->load()) return;  // 引擎已随关窗销毁
         if (!m_async.contains(call.id)) {
             if (preview.ok) m_host->discardResourcePreview(preview.token);
             return;
@@ -612,7 +623,9 @@ AgentToolResult AgentLauncherTools::startResourceInstall(const Pending &pending)
                            QStringLiteral("transaction_conflict"));
     }
     m_async.insert(pending.call.id, pending.call);
-    const auto done = [this, call = pending.call](const AgentHostResourceInstallResult &result) {
+    const auto done = [this, call = pending.call, alive = m_alive](
+                          const AgentHostResourceInstallResult &result) {
+        if (!alive->load()) return;  // 引擎已随关窗销毁
         if (!m_async.contains(call.id)) return;
         deliver(call, installResult(result));
     };

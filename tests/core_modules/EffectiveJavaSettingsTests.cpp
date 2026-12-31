@@ -101,15 +101,57 @@ void runEffectiveJavaSettingsTests(const QString &sandbox) {
         check(onlyChanged(ov, QStringLiteral("xms")), "R2 只覆盖 Xms");
     }
     {
-        // 覆盖里的 autoMemory **不再参与合成**（界面上「内存分配」那一档
-        // 撤掉了）。老实例的 meta 里留着 true 时，有效值必须逐字段等于全局 —— 认了它，
-        // 用户拖出来的数每次启动都会被重算掉，而界面上没有关掉它的入口。
+        // 分配方式：实例自己选了哪一档就听自己的（全局是手动档也一样）。
         JavaSettingsOverride ov;
         ov.autoMemory = true;
         const EffectiveJavaSettings got = resolveJavaSettings(global, ov);
-        check(diff(global, got).isEmpty(),
-              "R2 覆盖里的 autoMemory 被忽略：有效值 == 全局逐字段",
+        check(got.autoMemory && diff(global, got) == QStringList{QStringLiteral("autoMemory")},
+              "R2 覆盖里的 autoMemory = true：这一项实例说了算，其余四项一个字不动",
               diff(global, got).join(QStringLiteral(" | ")));
+        ov.autoMemory = false;
+        EffectiveJavaSettings automatic = global;
+        automatic.autoMemory = true;
+        check(!resolveJavaSettings(automatic, ov).autoMemory,
+              "R2 覆盖里的 autoMemory = false：全局是自动档时这个实例仍按手动");
+        // 没选 = 跟随全局；自己钉了最大内存时即使全局是自动档也按手动算。
+        check(resolveJavaSettings(automatic, JavaSettingsOverride()).autoMemory,
+              "R2 没选分配方式时跟随全局");
+        JavaSettingsOverride pinned;
+        pinned.xmx = 8192;
+        const EffectiveJavaSettings fixed = resolveJavaSettings(automatic, pinned);
+        check(!fixed.autoMemory && fixed.xmx == 8192,
+              "R2 跟随全局 + 自己钉了最大内存：按手动算（钉了值就不让自动重算）");
+        JavaSettingsOverride own;
+        own.autoMemory = true;
+        own.xmx = 8192;
+        check(resolveJavaSettings(global, own).autoMemory,
+              "R2 自己选了自动：钉的最大内存不生效（值由启动时现算）");
+    }
+    {
+        // 主页选中的实例：内存那三项整块去掉，其余几项原样。
+        JavaSettingsOverride ov;
+        ov.javaPath = QStringLiteral("D:/jdk8/bin/java.exe");
+        ov.xmx = 8192;
+        ov.xms = 2048;
+        ov.autoMemory = false;
+        ov.extraJvmArgs = QStringLiteral("-Xss2M");
+        const JavaSettingsOverride stripped = withoutMemoryOverride(ov);
+        check(!stripped.xmx.has_value() && !stripped.xms.has_value() &&
+                  !stripped.autoMemory.has_value() && stripped.javaPath == ov.javaPath &&
+                  stripped.extraJvmArgs == ov.extraJvmArgs && !stripped.isEmpty(),
+              "R2b withoutMemoryOverride()：内存三项没有值，Java 路径与额外参数原样");
+        const EffectiveJavaSettings withOwn = resolveJavaSettings(global, ov);
+        const EffectiveJavaSettings withoutOwn = resolveJavaSettings(global, stripped);
+        check(withOwn.xmx == 8192 && withOwn.xms == 2048 && !withOwn.autoMemory &&
+                  withoutOwn.xmx == global.xmx && withoutOwn.xms == global.xms &&
+                  withoutOwn.autoMemory == global.autoMemory &&
+                  withoutOwn.javaPath == withOwn.javaPath &&
+                  withoutOwn.extraJvmArgs == withOwn.extraJvmArgs,
+              "R2b 去掉内存三项之后：内存三项回到全局那一份，Java 路径与额外参数照旧",
+              QStringLiteral("%1 / %2 / %3").arg(withoutOwn.xmx).arg(withoutOwn.xms)
+                  .arg(withoutOwn.autoMemory ? QStringLiteral("自动") : QStringLiteral("手动")));
+        check(withoutMemoryOverride(JavaSettingsOverride()).isEmpty(),
+              "R2b 一项都没有时还是一项都没有");
     }
     {
         JavaSettingsOverride ov;

@@ -11,6 +11,7 @@
 #include "NewServerPage.hpp"
 #include "PresetManagePage.hpp"
 #include "ResourceDetailPage.hpp"
+#include "support/RegionScope.hpp"
 #include "VersionTreeDelegate.hpp"
 
 #include <QComboBox>
@@ -372,6 +373,26 @@ void pageChecks() {
         if (encyclopedia != nullptr) encyclopedia->click();
         check(encyclopedia && encyclopedia->text() == QStringLiteral("转到 MC 百科") && opened == header.mcmodUrl,
               "A matched encyclopedia entry opens its article");
+        {
+            const RegionScope region(u"US");
+            auto retained = header;
+            for (const bool direct : {true, false}) {
+                retained.mcmodDirect = direct;
+                if (!direct) retained.mcmodUrl = QStringLiteral("https://search.mcmod.cn/s?key=sodium");
+                page.setHeader(retained);
+                opened.clear();
+                if (encyclopedia) encyclopedia->click();
+                check(encyclopedia && encyclopedia->isHidden() && opened.isEmpty(),
+                      direct ? "受限地区忽略已缓存的百科直达链接" : "受限地区忽略已缓存的百科搜索链接");
+            }
+            picked.clear();
+            if (external) external->click();
+            if (sources) sources->activated(1);
+            check(external && external->isVisible() && opened == header.openUrl &&
+                      sources && sources->isVisible() && picked == QStringLiteral("curseforge"),
+                  "受限地区仍能打开 Modrinth 并选择 CurseForge 文件");
+        }
+        page.setHeader(header);
         page.setLoading(QStringLiteral("正在读取版本列表…"));
         QTreeWidget *list = page.versionList();
         waitShown();

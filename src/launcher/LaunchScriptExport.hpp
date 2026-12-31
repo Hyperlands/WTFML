@@ -63,6 +63,18 @@ inline QString quote(const QString &arg) {
     return QLatin1Char('"') + escaped + QLatin1Char('"');
 }
 
+/// cmd 把双引号交给子进程。Windows 拆分参数时，闭引号前的反斜杠需写两遍，
+/// 否则末尾的反斜杠会转义闭引号，把下一项吞进路径。内置命令 cd 仍用 quote()。
+inline QString quoteArgument(const QString &arg) {
+    QString result = quote(arg);
+    if (arg.endsWith(QLatin1Char('\\')) && result.endsWith(QLatin1Char('"'))) {
+        qsizetype first = arg.size() - 1;
+        while (first > 0 && arg.at(first - 1) == QLatin1Char('\\')) --first;
+        result.insert(result.size() - 1, arg.mid(first));
+    }
+    return result;
+}
+
 /**
  * @brief 这一层要拼的那一份东西 —— **全是值**，没有一个 ui 类型。
  */
@@ -119,7 +131,7 @@ inline QString compose(const Input &input) {
     if (!input.wrapperProgram.isEmpty()) {
         script += quote(QDir::toNativeSeparators(input.wrapperProgram));
         for (const QString &arg : input.wrapperArgs) {
-            script += QLatin1Char(' ') + quote(arg);
+            script += QLatin1Char(' ') + quoteArgument(arg);
         }
         script += QLatin1Char(' ');
     }
@@ -133,10 +145,9 @@ inline QString compose(const Input &input) {
         if (!input.offlineMode && !input.token.isEmpty()) {
             safeArgument.replace(input.token, LaunchScriptCredentials::placeholder());
         }
+        const QString quoted = quoteArgument(safeArgument);
         script += QLatin1Char(' ') +
-                  (input.offlineMode
-                       ? quote(safeArgument)
-                       : LaunchScriptCredentials::argument(quote(safeArgument)));
+                  (input.offlineMode ? quoted : LaunchScriptCredentials::argument(quoted));
     }
     script += QStringLiteral("\r\n");
     // 拼完之后再过一道已知凭据：用户自己写进追加参数的、或者从哪个版本 json 抄来的，

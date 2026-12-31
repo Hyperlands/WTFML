@@ -9,6 +9,7 @@
 
 #include "server/ServerRegistry.hpp"
 #include <QCoreApplication>
+#include "server/ServerRun.hpp"
 #include "server/ServerWriteGuard.hpp"
 
 #include <QDir>
@@ -71,6 +72,201 @@ bool isOrdinaryJar(const QFileInfo &file) {
     return file.isFile() && !file.isSymLink() && !file.isJunction() &&
         file.suffix().compare(QLatin1String("jar"), Qt::CaseInsensitive) == 0 &&
         InstanceFiles::validateFileName(file.fileName()).isEmpty();
+}
+
+bool isOrdinaryFile(const QFileInfo &file) {
+    return file.isFile() && !file.isSymLink() && !file.isJunction();
+}
+
+/// 读一份有上限的小文件。**先看大小再读** —— 免得把几百 MB 的东西读进内存才发现太大。
+bool readSmallFile(const QString &path, qint64 limit, QByteArray *out) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return false;
+    }
+    if (file.size() > limit) {
+        return false;
+    }
+    *out = file.readAll();
+    return true;
+}
+
+/// 脚本正文怎么解码：逐行按 `ServerRun::decodeOutputLine()` 那套（整行是合法 UTF-8 且含宽字符
+/// 按 UTF-8 解，其余按系统代码页解）—— 手写的中文脚本在中文 Windows 上多半是 GBK，两种会
+/// 出现在同一份文件里。开头那个 BOM 摘掉。
+QString decodeScriptText(const QByteArray &bytes) {
+    QString text;
+    const QList<QByteArray> lines = bytes.split('\n');
+    for (const QByteArray &line : lines) {
+        QByteArray raw = line;
+        if (raw.endsWith('\r')) {
+            raw.chop(1);
+        }
+        text += ServerRun::decodeOutputLine(raw);
+        text += QLatin1Char('\n');
+    }
+    if (text.startsWith(QStringLiteral("\uFEFF"))) {
+        text.remove(0, 1);
+    }
+    return text;
+}
+
+/// 扫启动脚本那一趟里盯着的文件（脚本自己、`@参数文件`、入口文件）—— 缓存命中要靠它们没变。
+struct WatchedFile {
+    QString path;
+    qint64 size = -1;
+    qint64 modified = -1;
+    qint64 changed = -1;
+};
+
+WatchedFile watchFile(const QFileInfo &info) {
+    return WatchedFile{info.absoluteFilePath(), info.size(),
+                       info.lastModified().toMSecsSinceEpoch(),
+                       info.metadataChangeTime().toMSecsSinceEpoch()};
+}
+
+bool watchedFileUnchanged(const WatchedFile &watched) {
+    const QFileInfo info(watched.path);
+    if (!isOrdinaryFile(info)) {
+        return false;
+    }
+    const WatchedFile now = watchFile(info);
+    return now.size == watched.size && now.modified == watched.modified && now.changed == watched.changed;
+}
+
+/// 启动脚本那一趟扫盘的结果。
+struct ScriptScan {
+    QString fileName;                  ///< 采用的那一份（空 = 没采用）
+    QString problem;                   ///< 根目录有 `.bat` 却没采用时的原因（空 = 没有 `.bat`）
+    ServerStartScript::Parsed parsed;  ///< 采用时的解析结果（`ok`）
+};
+
+struct ScriptCacheEntry {
+    ScriptScan scan;
+    QList<WatchedFile> watched;
+};
+
+/**
+ * @brief 扫根目录里的 `.bat`，认得出来的**恰好一份**才采用。
+ *
+ * 认不出的（或者认得出来的有好几份）一律不采用，只把原因记下来 —— 启动命令退回「按目录里的
+ * JAR 启动」那条老路。脚本只当数据读，不执行（见 `ServerStartScript.hpp` 的文件头）。
+ */
+ScriptScan scanStartScripts(const QString &dirPath) {
+    ScriptScan result;
+    if (QFileInfo(dirPath).isSymLink() || QFileInfo(dirPath).isJunction()) {
+        return result;
+    }
+    const QDir dir(dirPath);
+    QList<QFileInfo> candidates;
+    for (const QFileInfo &file : dir.entryInfoList(QDir::Files | QDir::NoSymLinks, QDir::Name)) {
+        if (!isOrdinaryFile(file)) {
+            continue;
+        }
+        if (file.suffix().compare(QLatin1String("bat"), Qt::CaseInsensitive) != 0) {
+            continue;
+        }
+        if (!InstanceFiles::validateFileName(file.fileName()).isEmpty()) {
+            continue;
+        }
+        candidates.append(file);
+    }
+    if (candidates.isEmpty()) {
+        return result;
+    }
+
+    QString signature = dirPath;
+    for (const QFileInfo &file : candidates) {
+        signature += QStringLiteral("\n%1|%2|%3")
+                         .arg(file.fileName())
+                         .arg(file.size())
+                         .arg(file.lastModified().toMSecsSinceEpoch());
+    }
+    static thread_local QCache<QString, ScriptCacheEntry> cache(128);
+    if (const auto *known = cache.object(signature)) {
+        bool fresh = true;
+        for (const WatchedFile &watched : known->watched) {
+            if (!watchedFileUnchanged(watched)) {
+                fresh = false;
+                break;
+            }
+        }
+        if (fresh) {
+            return known->scan;
+        }
+    }
+
+    QList<WatchedFile> watched;
+    QStringList adopted;
+    QStringList problems;
+    ScriptScan first;
+    for (const QFileInfo &file : candidates) {
+        ScriptScan scan;
+        scan.fileName = file.fileName();
+        QByteArray bytes;
+        if (!readSmallFile(file.absoluteFilePath(), ServerStartScript::kMaxTextChars, &bytes)) {
+            scan.parsed.problem = QCoreApplication::translate("ServerRegistry",
+                                                             "无法读取，或体积超过 %1 个字符")
+                                      .arg(ServerStartScript::kMaxTextChars);
+        } else {
+            watched.append(watchFile(file));
+            const QString root = dirPath;
+            const ServerStartScript::ArgFileReader reader =
+                [root, &watched](const QString &relative) -> std::optional<QString> {
+                const QFileInfo info(QDir(root).filePath(relative));
+                if (!isOrdinaryFile(info)) {
+                    return std::nullopt;
+                }
+                QByteArray content;
+                if (!readSmallFile(info.absoluteFilePath(), ServerStartScript::kMaxArgFileChars,
+                                   &content)) {
+                    return std::nullopt;
+                }
+                watched.append(watchFile(info));
+                return decodeScriptText(content);
+            };
+            scan.parsed = ServerStartScript::parse(decodeScriptText(bytes), reader);
+            if (scan.parsed.ok) {
+                // 入口文件（`-jar` 的那个 jar）解析层读不到内容，存在与否在这里核对。
+                for (const QString &relative : scan.parsed.entryFiles) {
+                    const QFileInfo info(QDir(root).filePath(relative));
+                    if (!isOrdinaryFile(info)) {
+                        scan.parsed.ok = false;
+                        scan.parsed.problem = QCoreApplication::translate(
+                            "ServerRegistry", "脚本引用的入口文件不存在：%1").arg(relative);
+                        break;
+                    }
+                    watched.append(watchFile(info));
+                }
+            }
+        }
+        if (scan.parsed.ok) {
+            adopted.append(scan.fileName);
+            if (adopted.size() == 1) {
+                first = scan;
+            }
+        } else {
+            problems.append(QCoreApplication::translate("ServerRegistry", "%1（%2）")
+                                .arg(scan.fileName, scan.parsed.problem));
+        }
+    }
+
+    if (adopted.size() == 1) {
+        result = first;
+    } else if (adopted.size() > 1) {
+        result.problem = QCoreApplication::translate("ServerRegistry",
+                                                    "根目录有多个可识别的启动脚本（%1），请只保留一个。")
+                             .arg(adopted.join(QStringLiteral("、")));  // i18n-ignore
+    } else if (problems.size() == 1) {
+        result.problem = QCoreApplication::translate("ServerRegistry", "启动脚本未识别：%1")
+                             .arg(problems.first());
+    } else {
+        result.problem = QCoreApplication::translate("ServerRegistry", "启动脚本未识别：%1")
+                             .arg(problems.join(QStringLiteral("；")));  // i18n-ignore
+    }
+
+    cache.insert(signature, new ScriptCacheEntry{result, watched});
+    return result;
 }
 
 struct JarIdentity {
@@ -406,6 +602,15 @@ Entry describe(const QString &serverId, QString *problemOut) {
 
     entry.flavor = info.flavorKnown ? info.flavor : ServerModel::inferFlavorFromPaths(relPaths);
     entry.flavorKnown = info.flavorKnown;
+    if (!forgeArgs.isEmpty()) {
+        entry.forgeArgsPath = forgeArgs.first();
+    }
+
+    // 2.5) 根目录里那份启动脚本（认得出来的恰好一份才采用）。
+    const ScriptScan scripts = scanStartScripts(entry.dirPath);
+    entry.startScript = scripts.fileName;
+    entry.startScriptProblem = scripts.problem;
+    entry.startScriptArgs = scripts.parsed;
 
     QString missing;
     if (entry.flavor == Flavor::Forge || entry.flavor == Flavor::NeoForge) {
@@ -430,9 +635,25 @@ Entry describe(const QString &serverId, QString *problemOut) {
         if (!entry.installed && missing.isEmpty()) missing = QStringLiteral("spigot-*.jar");
     }
 
+    if (scripts.parsed.ok) {
+        // 脚本说了算：入口文件已经在扫描里核对过，根目录里那几个候选 JAR 的歧义也由它裁决。
+        // 只有**根目录**那一份 jar 写进 `launchJar`（读版本声明那条路按文件名认）；子目录里的
+        // 入口留空，免得拿一个不是入口的 jar 去定 Java 版本。
+        entry.launchJarProblem.clear();
+        entry.installed = true;
+        missing.clear();
+        const QString jar = scripts.parsed.entryJar;
+        entry.launchJar = jar.contains(QLatin1Char('/')) ? QString() : jar;
+    }
+
     if (!info.flavorKnown) {
         notes.append(QCoreApplication::translate("ServerRegistry", "此类型由目录中的文件推断得出（%1），点击确认")
                          .arg(ServerInstall::flavorName(entry.flavor)));
+    }
+    if (scripts.parsed.ok) {
+        notes.append(QCoreApplication::translate("ServerRegistry", "启动参数取自 %1").arg(scripts.fileName));
+    } else if (!scripts.problem.isEmpty()) {
+        notes.append(scripts.problem);
     }
     if (!entry.launchJarProblem.isEmpty()) {
         notes.append(entry.launchJarProblem);
@@ -527,6 +748,29 @@ RuntimeVersion launchRuntimeVersion(const Entry &entry) {
 
 ServerInstall::Plan jarLaunchPlan(const Entry &entry) {
     ServerInstall::Plan plan;
+    if (entry.startScriptArgs.ok) {
+        // 脚本说了算：脚本自己的 JVM 参数、入口、程序参数原样接上，启动器那几项插在
+        // `launchJvmArgsIndex`（脚本 JVM 参数之后、入口之前）。缺 `nogui` 补一个 —— 启动器要
+        // 拿它的 stdout / stdin，没有它服务端会开自己的窗口、把 `stop` 那句话吃掉。
+        const ServerStartScript::Parsed &parsed = entry.startScriptArgs;
+        plan.ok = true;
+        plan.flavor = entry.flavor;
+        plan.launchTokens = parsed.jvmTokens + parsed.entryTokens + parsed.programArgs;
+        bool noGui = false;
+        for (const QString &argument : parsed.programArgs) {
+            if (argument.compare(QLatin1String("nogui"), Qt::CaseInsensitive) == 0
+                || argument.compare(QLatin1String("--nogui"), Qt::CaseInsensitive) == 0) {
+                noGui = true;
+                break;
+            }
+        }
+        if (!noGui) {
+            plan.launchTokens.append(QStringLiteral("nogui"));
+        }
+        plan.launchJvmArgsIndex = parsed.jvmArgsIndex();
+        plan.note = QCoreApplication::translate("ServerRegistry", "启动参数取自 %1").arg(entry.startScript);
+        return plan;
+    }
     if (!entry.installed || entry.launchJar.isEmpty()) {
         plan.problem = entry.launchJarProblem.isEmpty() ? entry.note : entry.launchJarProblem;
         return plan;
@@ -540,6 +784,24 @@ ServerInstall::Plan jarLaunchPlan(const Entry &entry) {
         plan.firstLaunchNeedsNetwork = true;
         plan.note = QCoreApplication::translate("ServerInstall", "下载的是启动器而非服务端：首次运行会自动下载依赖库（需要联网），之后为纯本地运行");
     }
+    return plan;
+}
+
+ServerInstall::Plan forgeArgsLaunchPlan(const Entry &entry) {
+    ServerInstall::Plan plan;
+    if (entry.forgeArgsPath.isEmpty()) {
+        plan.problem = QCoreApplication::translate("ServerRegistry", "缺少 Forge / NeoForge 的参数文件，无法生成启动命令。");
+        return plan;
+    }
+    plan.ok = true;
+    plan.flavor = entry.flavor;
+    // 内存那几项夹在两张参数文件**中间**：`user_jvm_args.txt` 里可能也写着 `-Xmx`（接在它
+    // 前面会被它盖掉），而 `win_args.txt` 自带主类（接在它后面会被 java 当成程序参数）。
+    plan.launchTokens = QStringList{QStringLiteral("@user_jvm_args.txt"),
+                                    QLatin1Char('@') + entry.forgeArgsPath,
+                                    QStringLiteral("nogui")};
+    plan.launchJvmArgsIndex = 1;
+    plan.note = QCoreApplication::translate("ServerRegistry", "没有安装记录，启动参数按目录中的参数文件生成。");
     return plan;
 }
 

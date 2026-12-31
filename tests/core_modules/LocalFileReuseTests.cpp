@@ -90,6 +90,8 @@ void runLocalFileReuseTests() {
           "LF3 大小不对 ⇒ 先短掉，连哈希都不算");
     check(sourceMatches(sourcePath, payloadSha1, 0, Check::Exists),
           "LF3 资源对象那一档：文件在、非空就算数");
+    check(!sourceMatches(sourcePath, payloadSha1, payload.size() + 1, Check::Exists),
+          "LF3 资源对象已有预期大小时不复用截短的来源");
     check(sourceMatches(sourcePath, wrongSha1, payload.size(), Check::Exists),
           "LF3 Exists 那一档不比哈希（和 fileAlreadyValid() 对盘上资源的信任级别一致）");
     check(!sourceMatches(sourcePath, QString(), payload.size(), Check::SizeAndSha1),

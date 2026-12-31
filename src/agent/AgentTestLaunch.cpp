@@ -11,6 +11,7 @@
 
 #include "AgentKnowledgeRules.hpp"
 
+#include <QRegularExpression>
 #include <QSet>
 #include <QStringList>
 
@@ -21,7 +22,12 @@ bool AgentTestLaunchMilestones::isMainMenuLine(const QString &line) {
 }
 
 bool AgentTestLaunchMilestones::isWorldLoadedLine(const QString &line) {
-    return AgentKnowledge::milestoneMatches(QStringLiteral("world_loaded"), line);
+    if (AgentKnowledge::milestoneMatches(QStringLiteral("world_loaded"), line)) return true;
+    // 规则文件读不到时仍返回 false（保持「宁可超时也不凭空判成功」的约定）。
+    if (!AgentKnowledge::loadMilestones().ok()) return false;
+    static const QRegularExpression advancements(
+        QStringLiteral(R"(\bLoaded\s+\d+\s+advancements\b)"));
+    return advancements.match(line).hasMatch();
 }
 
 bool AgentTestLaunchMilestones::isCrashLine(const QString &line) {

@@ -50,6 +50,7 @@
 #include "manage/VersionManager.hpp"
 #include "OverlayHost.hpp"
 #include "MainWindowPageLayout.hpp"
+#include "MultiplayerPage.hpp"
 #include "Popups.hpp"
 #include "server/ServerModel.hpp"
 #include "SettingsPageParts.hpp"
@@ -68,13 +69,19 @@
 #include "ServerSettingsPage.hpp"
 // server.properties 那十几项的名字 / 值域只有这一处出处（产品也是拿它建表单）。
 #include "server/ServerPropertiesForm.hpp"
+// 工具箱三张图接真控制器（结果由产品代码算，不用手写假数据）；图案 id 从 Banner 表里问。
+#include "controllers/ToolboxController.hpp"
+#include "tools/Banner.hpp"
 
+#include <QClipboard>
 #include <QComboBox>
 #include <QCompleter>
+#include <QDoubleSpinBox>
 #include <QDir>
 #include <QEventLoop>
 #include <QFontDatabase>
 #include <QFontInfo>
+#include <QFontMetrics>
 #include <QFrame>
 #include <QKeyEvent>
 #include <QJsonArray>
@@ -93,11 +100,13 @@
 #include <QSettings>
 #include <QStackedWidget>
 #include <QTemporaryDir>
+#include <QTextDocument>
 #include <QTimer>
 #include <QTranslator>
 #include <QTreeWidget>
 
 #include <functional>
+#include <memory>
 #include <tuple>
 
 namespace {
@@ -2658,6 +2667,83 @@ QList<HudWindow::Instance> siteHudInstances() {
     return list;
 }
 
+/// 联机页的官网演示数据：房间、世界、成员都用假名，不读本机配置。
+/// 邀请码按 ScaffoldingCode 的规则手挑：字符都在 34 个符号表（0-9、A-Z 去 I/O）里，
+/// 16 个符号按小端序拼成 34 进制数能被 7 整除。
+const QString &siteInviteCode() {
+    static const QString code = QStringLiteral("U/7K2M-9QXD-4HNP-T6WG");
+    return code;
+}
+
+MultiplayerPage::Instance siteMultiplayerInstance() {
+    const QString name = siteDemoInstanceName(3);
+    MultiplayerPage::Instance instance;
+    instance.id = name;
+    instance.name = name;
+    instance.meta = QStringLiteral("Minecraft 1.21.4");
+    instance.icon = VersionIcons::isoBlock(siteIconKindFor(name), 64);
+    return instance;
+}
+
+Network::RoomInfo siteHostRoom() {
+    Network::RoomInfo room;
+    room.role = Network::SessionRole::Host;
+    room.roomName = demoText("周末生存", "Weekend Survival");
+    room.worldName = demoText("新的世界", "New World");
+    room.inviteCode = siteInviteCode();
+    room.accessMode = QStringLiteral("code");
+    room.maxPlayers = 8;
+    room.source = Network::HostSource::LanWorld;
+    room.gamePort = 52341;
+    room.hostReady = true;
+    room.startedAt = QDateTime::currentDateTimeUtc().addSecs(-1865);
+    room.game.mcVersion = QStringLiteral("1.21.4");
+    room.game.instanceName = siteDemoInstanceName(3);
+    return room;
+}
+
+Network::RoomInfo siteGuestRoom() {
+    Network::RoomInfo room;
+    room.role = Network::SessionRole::Guest;
+    room.roomName = demoText("周末生存", "Weekend Survival");
+    room.worldName = demoText("新的世界", "New World");
+    room.hostName = QStringLiteral("Steve");
+    room.inviteCode = siteInviteCode();
+    room.localAddress = QStringLiteral("127.0.0.1:25565");
+    room.lanAnnounced = true;
+    room.hostReady = true;
+    room.startedAt = QDateTime::currentDateTimeUtc().addSecs(-1865);
+    room.game.mcVersion = QStringLiteral("1.21.4");
+    room.game.instanceName = siteDemoInstanceName(3);
+    return room;
+}
+
+Network::MemberInfo siteMember(const QString &id, const QString &name, Network::LinkMode link, qint64 latencyMs,
+                               bool self, bool host) {
+    Network::MemberInfo member;
+    member.id = id;
+    member.name = name;
+    member.virtualIp = QStringLiteral("10.144.0.%1").arg(id);
+    member.link = link;
+    member.latencyMs = latencyMs;
+    member.natType = QStringLiteral("FullCone");
+    member.isSelf = self;
+    member.isHost = host;
+    return member;
+}
+
+QList<Network::MemberInfo> siteHostMembers() {
+    return {siteMember(QStringLiteral("1"), QStringLiteral("Steve"), Network::LinkMode::Self, -1, true, true),
+            siteMember(QStringLiteral("2"), QStringLiteral("Alex"), Network::LinkMode::Direct, 24, false, false),
+            siteMember(QStringLiteral("3"), QStringLiteral("Kai"), Network::LinkMode::Direct, 38, false, false)};
+}
+
+QList<Network::MemberInfo> siteGuestMembers() {
+    return {siteMember(QStringLiteral("1"), QStringLiteral("Steve"), Network::LinkMode::Direct, 24, false, true),
+            siteMember(QStringLiteral("2"), QStringLiteral("Alex"), Network::LinkMode::Direct, 38, false, false),
+            siteMember(QStringLiteral("3"), QStringLiteral("Kai"), Network::LinkMode::Self, -1, true, false)};
+}
+
 /// HUD 出透明底 PNG：输入条和下方浮层是两个顶层窗，各自 grab() 后叠到透明画布上，胶囊外全透明（不垫底色、不带阴影）。
 /// 离屏的屏幕只有 400×300（800×600 ÷ QT_SCALE_FACTOR），下方放不下浮层会翻到胶囊上方；
 /// 真机上默认就在下方，这里照下方的位置摆（缝宽取翻转后实际量到的那一道）。
@@ -2769,26 +2855,6 @@ int runSite(QApplication &app, const ShotOptions &options) {
         }
         std::printf("  %s「%s」没找到\n", qUtf8Printable(what), qUtf8Printable(text.left(24)));
     };
-    // 结果区不一定是个 QLabel（可能是只读文本框），按"哪一块里出现了这句话"找。
-    const auto reportText = [&](const QString &needle, const QString &what) {
-        for (QLabel *label : window.findChildren<QLabel *>()) {
-            if (!label->isVisible() || !label->text().contains(needle)) continue;
-            const QRect at = inWindow(label);
-            std::printf("  %s：含「%s」的标签 (%d,%d) %dx%d，在窗内 %s\n", qUtf8Printable(what),
-                        qUtf8Printable(needle.left(20)), at.x(), at.y(), at.width(), at.height(),
-                        window.rect().contains(at) ? "是" : "**否**");
-            return;
-        }
-        for (QPlainTextEdit *edit : window.findChildren<QPlainTextEdit *>()) {
-            if (!edit->isVisible() || !edit->toPlainText().contains(needle)) continue;
-            const QRect at = inWindow(edit);
-            std::printf("  %s：只读框里有「%s」(%d,%d) %dx%d\n", qUtf8Printable(what), qUtf8Printable(needle.left(20)), at.x(),
-                        at.y(), at.width(), at.height());
-            return;
-        }
-        std::printf("  %s：「%s」没找到\n", qUtf8Printable(what), qUtf8Printable(needle.left(20)));
-    };
-
     // ---- 主页：三套具名主题各一张 ----
     const QString shadersName = siteDemoInstanceName(0);
     const QString createName = siteDemoInstanceName(1);
@@ -2969,7 +3035,7 @@ int runSite(QApplication &app, const ShotOptions &options) {
             std::printf("  任务中心：全部任务入口 %s，面板 %s (%d,%d) %dx%d，行 %d，%d 件任务\n",
                         opened ? "点到了" : "没找到",
                         panel != nullptr && panel->isVisible() ? "可见" : "没开", at.x(), at.y(), at.width(),
-                        at.height(), rows, siteTaskItems().size());
+                        at.height(), rows, int(siteTaskItems().size()));
             shot(QStringLiteral("install-tasks"));
             if (QWidget *open = window.findChild<QWidget *>(QStringLiteral("activityPopover"));
                 open != nullptr && open->isVisible())
@@ -3037,7 +3103,7 @@ int runSite(QApplication &app, const ShotOptions &options) {
                         qUtf8Printable(box.findChild<QLabel *>(InlineMessageBox::titleLabelName()) != nullptr
                                        ? box.findChild<QLabel *>(InlineMessageBox::titleLabelName())->text()
                                        : QStringLiteral("?")),
-                        box.width(), box.height(), box.noteText().size());
+                        box.width(), box.height(), int(box.noteText().size()));
             if (QTreeWidget *packs = ui.getDownloadResourceTree(QStringLiteral("modpack")))
                 std::printf("  pack-import 底页：整合包表可见 %d，%d 行\n", int(packs->isVisible()),
                             packs->topLevelItemCount());
@@ -3328,6 +3394,7 @@ int runSite(QApplication &app, const ShotOptions &options) {
         console.setCommandAvailable(true);
         console.setMaxLines(2000);
         console.setLog(siteServerLog());
+        console.resize(1120, 760);  // 和其他官网专题图同尺寸（2240×1520 两倍图）
         console.show();
         pump();
         saveShot(app, console, options.out, QStringLiteral("server-console"), &saved);
@@ -3348,7 +3415,7 @@ int runSite(QApplication &app, const ShotOptions &options) {
                                    MainWindowUI::instancesTabIndex())) {
             pump();
             std::printf("  server.properties：常用字段 %d 项，原文 %d 字符，页 (%d,%d) %dx%d\n",
-                        ServerPropertiesForm::commonFields().size(), settingsPage.rawText().size(),
+                        int(ServerPropertiesForm::commonFields().size()), int(settingsPage.rawText().size()),
                         inWindow(&settingsPage).x(), inWindow(&settingsPage).y(), settingsPage.width(),
                         settingsPage.height());
             shot(QStringLiteral("server-props"));
@@ -3373,7 +3440,13 @@ int runSite(QApplication &app, const ShotOptions &options) {
             pump();
             if (auto *tree = settingsPage.findChild<QTreeWidget *>(
                     MainWindowUI::serverSettingsPlayerTreeName())) {
-                std::printf("  玩家名单：%d 行\n", tree->topLevelItemCount());
+                int noteText = 0;
+                for (int row = 0; row < tree->topLevelItemCount(); ++row)
+                    noteText = qMax(noteText, tree->fontMetrics().horizontalAdvance(tree->topLevelItem(row)->text(2)));
+                std::printf("  玩家名单：%d 行，表格 %d，视口 %d，列宽 %d/%d/%d，备注文字最宽 %d，横向滚动条 %s\n",
+                            tree->topLevelItemCount(), tree->width(), tree->viewport()->width(),
+                            tree->columnWidth(0), tree->columnWidth(1), tree->columnWidth(2), noteText,
+                            tree->horizontalScrollBar()->isVisible() ? "有" : "无");
             }
             shot(QStringLiteral("server-players"));
 
@@ -3559,36 +3632,212 @@ int runSite(QApplication &app, const ShotOptions &options) {
         }
     }
 
-    // ---- 工具箱：附魔顺序 / 旗帜设计 / 坐标换算 ----
+    // ---- 工具箱：附魔助手 / 旗帜设计 / 坐标换算（接真 ToolboxController，结果由产品代码算）----
     ToolboxPage *siteToolbox = nullptr;
+    bool bannerTexturesTimedOut = false;
+    std::unique_ptr<ToolboxController> siteToolboxController;
     {
         ui.openToolboxTab();
         QWidget *host = ui.toolboxTab();
-        if (host != nullptr && host->layout() != nullptr) {
-            siteToolbox = new ToolboxPage(host);
-            host->layout()->addWidget(siteToolbox);
-            wireToolboxSamples(*siteToolbox);
-            siteToolbox->showTool(ToolboxPage::Tool::Anvil);
-            pump();
-            std::printf("  附魔顺序：%d 件材料，结果区 %s\n", int(siteToolbox->anvilMaterials().size()),
-                        siteToolbox->hasTool(ToolboxPage::Tool::Anvil) ? "有" : "无");
-            reportText(demoText("合计 14 级", "Total 14 levels"), QStringLiteral("附魔结果"));
-            shot(QStringLiteral("tool-enchant"));
-
-            siteToolbox->showTool(ToolboxPage::Tool::Banner);
-            pump();
-            reportText(demoText("白色羊毛", "White Wool"), QStringLiteral("旗帜结果"));
-            shot(QStringLiteral("tool-banner"));
-
-            siteToolbox->showTool(ToolboxPage::Tool::Coord);
-            siteToolbox->setCoordinates(0, -123.5, 71.0, 208.25);
-            siteToolbox->setTeleportParse(
-                true, demoText("已识别：主世界 (-123.5, 71, 208.25)", "Parsed: Overworld (-123.5, 71, 208.25)"));
-            siteToolbox->setTeleportCommand(QStringLiteral("/tp Steve -123.5 71 208.25"));
-            pump();
-            reportText(demoText("下界：x", "Nether: x"), QStringLiteral("坐标结果"));
-            shot(QStringLiteral("tool-coords"));
+        if (host == nullptr || host->layout() == nullptr) {
+            std::printf("  !!! 工具箱选项卡没有布局，工具三张图拍不了\n");
+            return 1;
         }
+        const QString bannerJar = qEnvironmentVariable("WTFML_BANNER_TEST_JAR");
+        if (bannerJar.isEmpty())
+            std::printf("  [提醒] 没设 WTFML_BANNER_TEST_JAR：旗帜设计按无本地贴图拍（空预览，纹样网格显示文字名）。\n");
+        siteToolboxController = std::make_unique<ToolboxController>(
+            ui.overlay(), host,
+            ToolboxController::Host{
+                [](const QString &text) { std::printf("  [工具箱] %s\n", qUtf8Printable(text)); },
+                nullptr,  // 这三件工具都不经过任务中心
+                [bannerJar]() { return bannerJar; }},
+            nullptr);
+        const auto plain = [](const QLabel *label) {
+            QTextDocument document;
+            document.setHtml(label != nullptr ? label->text() : QString());
+            return document.toPlainText();
+        };
+
+        // 1) 附魔助手：胸甲（保护 IV、耐久 III、已用铁砧 1 次）+ 两本附魔书，目标四样都要。
+        siteToolboxController->open(QStringLiteral("anvil"));
+        pump();
+        siteToolbox = host->findChild<ToolboxPage *>();
+        if (siteToolbox == nullptr) {
+            std::printf("  !!! ToolboxController::open(\"anvil\") 之后找不到 ToolboxPage\n");
+            return 1;
+        }
+        siteToolbox->setAnvilInputs(
+            {{false, 1, {{QStringLiteral("protection"), 4}, {QStringLiteral("unbreaking"), 3}},
+              QStringLiteral("chestplate")},
+             {true, 0, {{QStringLiteral("mending"), 1}}, QString()},
+             {true, 0, {{QStringLiteral("thorns"), 3}}, QString()}},
+            {{QStringLiteral("protection"), 4},
+             {QStringLiteral("unbreaking"), 3},
+             {QStringLiteral("mending"), 1},
+             {QStringLiteral("thorns"), 3}});
+        pump();
+        if (auto *planButton = siteToolbox->findChild<QPushButton *>(QStringLiteral("anvilPlan")))
+            planButton->click();
+        QLabel *anvilResult = siteToolbox->findChild<QLabel *>(QStringLiteral("anvilResult"));
+        bool anvilReady = false;
+        for (int attempt = 0; attempt < 400; ++attempt) {
+            pump();
+            if (anvilResult != nullptr && anvilResult->isVisible() && !anvilResult->text().isEmpty()) {
+                anvilReady = true;
+                break;
+            }
+            waitMs(50);
+        }
+        if (!anvilReady) {
+            std::printf("  !!! 附魔方案 20 秒内没算出来（anvilResult %s）\n",
+                        anvilResult == nullptr ? "不存在" : "还是空的");
+        } else {
+            std::printf("  附魔方案：\n%s\n", qUtf8Printable(plain(anvilResult)));
+            // 滚到结果整块露出：底边贴视口底边，目标附魔露出一部分没关系。
+            QScrollArea *scroll = siteToolbox->findChild<QScrollArea *>(
+                ToolboxPage::toolPageName(ToolboxPage::Tool::Anvil));
+            QWidget *resultBox = siteToolbox->findChild<QWidget *>(QStringLiteral("anvilResultBox"));
+            if (scroll != nullptr && resultBox != nullptr) {
+                waitMs(100);
+                pump();
+                const int top = resultBox->mapTo(scroll->widget(), QPoint(0, 0)).y();
+                QScrollBar *bar = scroll->verticalScrollBar();
+                const int target =
+                    qBound(0, top + resultBox->height() + 8 - scroll->viewport()->height(), bar->maximum());
+                bar->setValue(target);
+                pump();
+                const QRect shown(resultBox->mapTo(scroll->viewport(), QPoint(0, 0)), resultBox->size());
+                std::printf("  附魔结果整块：%s（结果 (%d,%d) %dx%d，视口 %dx%d）\n",
+                            shown.top() >= 0 && shown.bottom() <= scroll->viewport()->height() ? "完整可见" : "**没露全**",
+                            shown.x(), shown.y(), shown.width(), shown.height(), scroll->viewport()->width(),
+                            scroll->viewport()->height());
+            }
+        }
+        shot(QStringLiteral("tool-enchant"));
+
+        // 2) 旗帜设计（日落雪山）：底色蓝色；自下而上 gradient_up 品红、circle 黄、triangle_bottom 白、border 淡蓝。
+        siteToolboxController->open(QStringLiteral("banner"));
+        pump();
+        QListWidget *bannerGrid = siteToolbox->findChild<QListWidget *>(ToolboxPage::bannerPatternGridName());
+        if (!bannerJar.isEmpty()) {
+            bool ready = false;
+            for (int attempt = 0; attempt < 300; ++attempt) {  // 最多等 15 秒
+                pump();
+                if (bannerGrid != nullptr && bannerGrid->count() > 0 && !bannerGrid->item(0)->icon().isNull()) {
+                    ready = true;
+                    break;
+                }
+                waitMs(50);
+            }
+            if (!ready) {
+                bannerTexturesTimedOut = true;
+                std::printf("  !!! 旗帜贴图等满 15 秒没读完：%s\n", qUtf8Printable(bannerJar));
+            }
+        }
+        const auto colorIndexOf = [](const char *id) {
+            for (int i = 0; i < Banner::colorCount(); ++i)
+                if (Banner::colorId(i) == QLatin1String(id)) return i;
+            return -1;
+        };
+        const auto swatchButton = [siteToolbox](int color) -> QPushButton * {
+            for (QPushButton *button : siteToolbox->findChildren<QPushButton *>()) {
+                const QVariant index = button->property("bannerColorIndex");
+                if (index.isValid() && index.toInt() == color) return button;
+            }
+            return nullptr;
+        };
+        QPushButton *baseMode = siteToolbox->findChild<QPushButton *>(QStringLiteral("bannerBaseMode"));
+        QPushButton *layerMode = nullptr;
+        if (baseMode != nullptr) {
+            for (QPushButton *button : baseMode->parentWidget()->findChildren<QPushButton *>())
+                if (button != baseMode) layerMode = button;
+        }
+        QPushButton *bannerAdd = siteToolbox->findChild<QPushButton *>(ToolboxPage::bannerAddName());
+        const QList<QPair<QString, QString>> bannerLayers{
+            {QStringLiteral("gradient_up"), QStringLiteral("magenta")},
+            {QStringLiteral("circle"), QStringLiteral("yellow")},
+            {QStringLiteral("triangle_bottom"), QStringLiteral("white")},
+            {QStringLiteral("border"), QStringLiteral("light_blue")}};
+        if (baseMode == nullptr || layerMode == nullptr || bannerAdd == nullptr) {
+            std::printf("  !!! 旗帜面板控件找不到（底色模式 %s，纹样模式 %s，添加 %s）\n",
+                        baseMode != nullptr ? "有" : "无", layerMode != nullptr ? "有" : "无",
+                        bannerAdd != nullptr ? "有" : "无");
+        } else {
+            baseMode->click();
+            pump();
+            if (QPushButton *swatch = swatchButton(colorIndexOf("blue"))) swatch->click();
+            pump();
+            layerMode->click();
+            pump();
+            for (const auto &layer : bannerLayers) {
+                const int pattern = Banner::patternIndexById(layer.first);
+                const int color = colorIndexOf(layer.second.toLatin1().constData());
+                if (pattern < 0 || color < 0) {
+                    std::printf("  !!! 旗帜图案或颜色认不出来：%s / %s\n", qUtf8Printable(layer.first),
+                                qUtf8Printable(layer.second));
+                    continue;
+                }
+                if (bannerGrid != nullptr) bannerGrid->setCurrentRow(pattern);
+                pump();
+                if (QPushButton *swatch = swatchButton(color)) swatch->click();
+                pump();
+                bannerAdd->click();
+                pump();
+            }
+        }
+        QLabel *bannerResult = siteToolbox->findChild<QLabel *>(ToolboxPage::bannerResultName());
+        QLabel *bannerDetail =
+            siteToolbox->findChild<QLabel *>(ToolboxPage::bannerResultName() + QStringLiteral("Detail"));
+        QLabel *bannerPreview = siteToolbox->findChild<QLabel *>(QStringLiteral("bannerVisualPreview"));
+        const QImage previewImage =
+            bannerPreview != nullptr ? bannerPreview->property("bannerImage").value<QImage>() : QImage();
+        const bool iconsLoaded =
+            bannerGrid != nullptr && bannerGrid->count() > 0 && !bannerGrid->item(0)->icon().isNull();
+        QPushButton *bannerCopy = siteToolbox->findChild<QPushButton *>(QStringLiteral("toolboxBannerCopy"));
+        std::printf("  旗帜：纹样图标 %s，预览 %s（%dx%d），复制指令按钮 %s\n", iconsLoaded ? "有" : "无",
+                    previewImage.isNull() ? "空" : "有图", previewImage.width(), previewImage.height(),
+                    bannerCopy != nullptr && bannerCopy->isEnabled() ? "可点" : "**不可点**");
+        std::printf("  旗帜方案：\n%s\n%s\n", qUtf8Printable(plain(bannerResult)), qUtf8Printable(plain(bannerDetail)));
+        if (bannerCopy != nullptr && bannerCopy->isEnabled()) {
+            QApplication::clipboard()->clear();
+            bannerCopy->click();
+            pump();
+            std::printf("  旗帜指令：%s\n", qUtf8Printable(QApplication::clipboard()->text()));
+        }
+        shot(QStringLiteral("tool-banner"));
+
+        // 3) 坐标换算：主世界 (-123.5, 71, 208.25) → 下界，结果和 tp 命令都由控制器算。
+        siteToolboxController->open(QStringLiteral("coord"));
+        pump();
+        auto *coordDimension = siteToolbox->findChild<QComboBox *>(QStringLiteral("coordDimension"));
+        auto *coordTpDimension = siteToolbox->findChild<QComboBox *>(QStringLiteral("coordTpDimension"));
+        auto *coordX = siteToolbox->findChild<QDoubleSpinBox *>(QStringLiteral("coordX"));
+        auto *coordY = siteToolbox->findChild<QDoubleSpinBox *>(QStringLiteral("coordY"));
+        auto *coordZ = siteToolbox->findChild<QDoubleSpinBox *>(QStringLiteral("coordZ"));
+        if (coordDimension != nullptr) coordDimension->setCurrentIndex(0);  // 主世界
+        if (coordX != nullptr) coordX->setValue(-123.5);
+        if (coordY != nullptr) coordY->setValue(71.0);
+        if (coordZ != nullptr) coordZ->setValue(208.25);
+        pump();
+        if (coordTpDimension != nullptr) coordTpDimension->setCurrentIndex(1);  // 下界
+        if (auto *convertButton = siteToolbox->findChild<QPushButton *>(QStringLiteral("coordConvert")))
+            convertButton->click();
+        pump();
+        if (auto *makeTp = siteToolbox->findChild<QPushButton *>(QStringLiteral("coordMakeTp")))
+            makeTp->click();
+        pump();
+        QStringList coordinateLines;
+        if (QLabel *label = siteToolbox->findChild<QLabel *>(QStringLiteral("coordResult")))
+            coordinateLines.append(plain(label));
+        if (QLabel *detail = siteToolbox->findChild<QLabel *>(QStringLiteral("coordResultDetail"))) {
+            const QString text = plain(detail);
+            if (!text.isEmpty()) coordinateLines.append(text);
+        }
+        std::printf("  坐标结果：\n%s\n", qUtf8Printable(coordinateLines.join(QLatin1Char('\n'))));
+        auto *tpCommand = siteToolbox->findChild<QLineEdit *>(QStringLiteral("coordTpCommand"));
+        std::printf("  tp 命令：%s\n", qUtf8Printable(tpCommand != nullptr ? tpCommand->text() : QStringLiteral("（没找到）")));
+        shot(QStringLiteral("tool-coords"));
     }
 
     // ---- 账号：管理账号与皮肤（微软 / 第三方 / 离线）与第三方认证登录 ----
@@ -3676,7 +3925,8 @@ int runSite(QApplication &app, const ShotOptions &options) {
         say(QStringLiteral("hu1"), true,
             demoText("安装 Minecraft 1.21.1 Fabric 并启动", "Install Minecraft 1.21.1 with Fabric and start the game"));
         say(QStringLiteral("ha1"), false,
-            demoText("安装前请确认以下内容：", "Please confirm before installing:"));
+            demoText("将安装 Minecraft 1.21.1 与 Fabric，完成后启动游戏。",
+                     "This will install Minecraft 1.21.1 with Fabric, then start the game."));
         hud.setAgentStreaming(false);
         // 卡片行照 `AgentPlayHostImpl` 出的 play 对象：实例名、游戏版本、加载器、Java 一行。
         hud.showApproval(QJsonObject{
@@ -3692,7 +3942,7 @@ int runSite(QApplication &app, const ShotOptions &options) {
 
         // 点「安装并启动」之后：装好了，进入启动进度。
         hud.conversation()->answerApproval(true);
-        // 批准之后对话里接一句回复，浮层停在这句话上，不留一条悬着的「请确认」。
+        // 批准之后对话里接一句回复，浮层停在这句话上，不留一条悬着的安装说明。
         say(QStringLiteral("ha2"), false,
             demoText("已开始安装，完成后将自动启动游戏。", "Installation has started. The game will launch when it finishes."));
         waitMs(200);
@@ -3713,7 +3963,47 @@ int runSite(QApplication &app, const ShotOptions &options) {
         pump();
     }
 
-    // ---- README / 官网首页组（1120×760 主页 + 900×619 三套主题与五页功能图）----
+    // ---- 联机：房主房间运行中 / 空闲建房 / 房客已加入（官网功能详解）----
+    {
+        ui.getTabWidget()->setCurrentIndex(MainWindowUI::multiplayerTabIndex());
+        if (MultiplayerPage *multiplayer = ui.getMultiplayerPage()) {
+            multiplayer->setDefaults(QStringLiteral("code"), 8);
+            const auto instance = siteMultiplayerInstance();
+            multiplayer->setInstances({instance}, instance.id);
+            multiplayer->setProbe(MultiplayerPage::Probe::Ok);
+            multiplayer->setClipboardOffer(QString());
+
+            // 房主：房间运行中，局域网世界「新的世界」，三名成员。
+            multiplayer->setState(Network::SessionState::HostActive);
+            multiplayer->setStep(Network::ConnectStep::HostReady);
+            multiplayer->setRoom(siteHostRoom());
+            multiplayer->setMembers(siteHostMembers());
+            pump();
+            std::printf("  联机·房间：世界「%s」，%d 名成员，邀请码 %s\n", qUtf8Printable(siteHostRoom().worldName),
+                        int(siteHostMembers().size()), qUtf8Printable(siteInviteCode()));
+            shot(QStringLiteral("multiplayer-room"));
+
+            // 空闲：来源停在局域网世界，实例已选好，网络检测正常。
+            multiplayer->setState(Network::SessionState::Idle);
+            multiplayer->setStep(Network::ConnectStep::None);
+            multiplayer->setRoom(Network::RoomInfo());
+            multiplayer->setMembers({});
+            pump();
+            shot(QStringLiteral("multiplayer-create"));
+
+            // 房客：已加入同一个房间，给出本机回环地址和房主信息。
+            multiplayer->setState(Network::SessionState::GuestActive);
+            multiplayer->setStep(Network::ConnectStep::GuestFetchWorld);
+            multiplayer->setRoom(siteGuestRoom());
+            multiplayer->setMembers(siteGuestMembers());
+            pump();
+            shot(QStringLiteral("multiplayer-guest"));
+        } else {
+            std::printf("  SKIP 联机：页面没建出来\n");
+        }
+    }
+
+    // ---- README / 官网首页组（1120×760 主页 + 900×619 三套主题与六页功能图）----
     {
         // 1. shot-home（1120×760，暮色雪山，带问候、每日一言、当前实例、启动按钮、Steve 立绘）
         ui.getTabWidget()->setCurrentIndex(MainWindowUI::homeTabIndex());
@@ -3921,11 +4211,25 @@ int runSite(QApplication &app, const ShotOptions &options) {
             }
             shot(QStringLiteral("shot-agent"));
         }
+
+        // 8. shot-multiplayer（900×619，联机·房间运行中，和 multiplayer-room 同一状态）
+        ui.getTabWidget()->setCurrentIndex(MainWindowUI::multiplayerTabIndex());
+        if (MultiplayerPage *multiplayer = ui.getMultiplayerPage()) {
+            multiplayer->setState(Network::SessionState::HostActive);
+            multiplayer->setStep(Network::ConnectStep::HostReady);
+            multiplayer->setRoom(siteHostRoom());
+            multiplayer->setMembers(siteHostMembers());
+            pump();
+        }
+        shot(QStringLiteral("shot-multiplayer"));
     }
 
     std::printf("\nsite shots: %d saved -> %s（窗 %dx%d，DPR %.0f）\n", saved, qUtf8Printable(options.out),
                 window.width(), window.height(), window.devicePixelRatioF());
-    return saved > 0 ? 0 : 1;
+    if (bannerTexturesTimedOut) {
+        std::printf("!!! 旗帜贴图 15 秒内没读完，tool-banner 不是带真贴图的那一张\n");
+    }
+    return saved > 0 && !bannerTexturesTimedOut ? 0 : 1;
 }
 
 int runLegacy(QApplication &app, const QString &out) {

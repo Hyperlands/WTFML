@@ -9,6 +9,7 @@
 #include <QHash>
 #include <QJsonObject>
 #include <QList>
+#include <QMap>
 #include <QObject>
 #include <QProcess>
 #include <QStringConverter>
@@ -17,8 +18,11 @@
 #include <functional>
 #include <memory>
 
+class QTimer;
+
 #include "../settings/EffectiveJavaSettings.hpp"
 #include "../settings/GameWindowSettings.hpp"
+#include "AsciiPathAlias.hpp"
 #include "LaunchWrapper.hpp"
 #include "ProcessPriority.hpp"
 #include "QuickPlay.hpp"
@@ -57,6 +61,18 @@ struct LaunchRoots {
     QString siblingJarDir;
 };
 
+/// classpath 上的一条（**只算不读盘**）。给只读诊断用：智能体的 `instance.classpath`
+/// 与任何"类路径齐不齐"的检查都读这一份，判据与真正发出去的那条命令行**同源**
+/// （`buildClasspath()`），不另写一份。
+struct ClasspathEntry {
+    /// 绝对路径（native 分隔符）—— 就是会出现在 `-cp` 上的那一个。
+    QString path;
+    /// `clientJar` / `library` / `siblingJar`：这一条是哪一类。
+    QString kind;
+    /// 给人看的名字：库的 maven 坐标，或 jar 的文件名。
+    QString label;
+};
+
 class LauncherManager : public QObject {
     Q_OBJECT
 
@@ -90,6 +106,11 @@ public:
         int instanceNumber = 0;
         /// 同实例是否已进入需要展示 `#N` 序号的多开状态（先退出的不会抹掉余下进程的序号）。
         bool instanceNumbered = false;
+        /// 这一份是**重开启动器后接回来**的（没有 QProcess，只有进程句柄）。
+        ///
+        /// 输出管道随上一趟启动器一起没了，所以它没有实时日志可看：日志只能读实例自己写的
+        /// 那一份。结束、停止与运行面板那一行照旧。
+        bool adopted = false;
     };
 
     /**
@@ -117,6 +138,24 @@ public:
      */
     bool checkPreLaunch(const QString &versionId, QStringList *errors = nullptr,
                         const QJsonObject &versionJson = QJsonObject()) const;
+
+    /**
+     * @brief 按当前平台规则列出这一份版本会放进 classpath 的条目（**只算不读盘**）。
+     * @param versionId 实例 id（= versions/ 下的目录名）。
+     * @param versionJson 继承链合并过的那份版本 json。
+     * @param roots 测试启动用的路径覆盖；nullptr = 普通启动（当前数据根）。
+     * @return 按 classpath 顺序、已按路径去重的条目。
+     *
+     * 判据与 `generateJvmArguments()` **是同一份**（`buildClasspath()`）：客户端 jar 走
+     * `InstanceFiles` 解析、库走 `LibraryRules::libraryAllowed` + `artifactFor().hasPath()`、
+     * 兄弟 jar 只加"真的装着主类"的那一个。诊断侧因此不会和启动侧各说各话。
+     *
+     * NOTE: 不做 Java 8 的 ASCII 别名 —— 别名里是联接/硬链接，指回同一批文件，问"在不在"
+     * 用真实路径才准。
+     */
+    QList<ClasspathEntry> classpathEntries(const QString &versionId,
+                                           const QJsonObject &versionJson,
+                                           const LaunchRoots *roots = nullptr) const;
 
     /**
      * @brief 按需把旧格式的 natives classifier 解压到该版本自己的目录。
@@ -206,6 +245,10 @@ public:
      * @param wrapper 这一次启动要不要在 java 前面插一条包装命令（`LaunchWrapper::Command`）。
      * 默认空 = 不插，和从前逐字一致。判据（空、引号、程序不存在）在这个函数**之前**由
      * `LaunchWrapper::resolve()` 判完：走到这儿的要么是一份能用的，要么是"没配"。
+     * @param extraEnvironment 只属于这一趟的环境变量（现在是游戏内提问的桥接端口与令牌，
+     * 键照 `GameBridge::kPortVariable` / `kTokenVariable`）。与 `generateJvmArguments()` 的
+     * `agentJvmArgs` 同一个做法：由调用方传进来，默认空 = 一个环境变量都不动。
+     * 「测试启动」那条路不带；开关关着时调用方给空表。
      * @return **这次会话的 id**（> 0）；没能起来时返回 0。
      *
      * NOTE: 返回值就是会话号 —— 语义是 `sessionId > 0` 就等于"进程真的
@@ -221,7 +264,8 @@ public:
                   const QString &versionId, const QString &displayName = QString(),
                   const QString &accountName = QString(), const QString &accountUuid = QString(),
                   ProcessPriority priority = ProcessPriority::Normal,
-                  const LaunchWrapper::Command &wrapper = LaunchWrapper::Command());
+                  const LaunchWrapper::Command &wrapper = LaunchWrapper::Command(),
+                  const QMap<QString, QString> &extraEnvironment = QMap<QString, QString>());
 
     /**
      * @brief 现在有哪些游戏进程**真的在跑**。
@@ -274,6 +318,60 @@ public:
     /// 同时开着三份时，关掉启动器之后三份都得继续跑。
     void detachRunningGame();
 
+    /**
+     * @brief 把账上那些**还在跑**的游戏进程接回来（重开启动器、切回某个游戏目录时调）。
+     * @return 这一次新接回来的会话数。
+     *
+     * 判据是三道：进程还活着、进程创建时间与账上记的一致（挡住 PID 被别的进程复用）、
+     * 映像路径就是当初启动的那个程序。对不上的记录**当场从账上删掉**——启动器关着的时候
+     * 游戏自己退了、或者进程被别的东西顶替了，都不该在重开之后还占着一行。
+     *
+     * 只接**当前游戏目录**里起的那些（记录自带游戏目录）；别的目录的记录照样核对、照样清，
+     * 留着等用户切过去。接回来的会话按启动时间从早到晚排号，多开序号因此仍是"先起的 #1"。
+     */
+    int adoptRecordedSessions();
+
+    /**
+     * @brief 接回来的一份会话当初启动时带的环境变量（现在是游戏内提问的桥接端口与令牌）。
+     * @return 空表 = 那一份不是接回来的、或者当初启动没带环境变量（旧账、开关关着、没带模组）。
+     *
+     * 自己起的会话这里是空的：它那一趟的令牌在 `GameBridge` 自己手上，不用绕一圈。
+     *
+     * NOTE: 表里有令牌，只该交给 `GameBridge::restoreSession()` —— 不许写日志、不许再落盘。
+     */
+    QMap<QString, QString> adoptedEnvironment(int sessionId) const;
+
+    /**
+     * @brief 这一局的游戏内提问用的是哪条对话（会话账上 `agentConversation` 那一栏）。
+     * @return 空串 = 这一局还没在游戏里问过、不是接回来的、或者记这条账的那一版还没有这一栏。
+     *
+     * 重开启动器之后 `MainWindow::restoreGameAsk()` 拿它交给 `AgentController`，接着问就落在
+     * 同一条对话里。对话被删、被归档、打不开时不用在这里判：下一次 `sendFromGame()` 自己另起
+     * 一条并把新 id 记回来。
+     */
+    QString adoptedAgentConversation(int sessionId) const;
+
+    /**
+     * @brief 把这一局的游戏内提问用的对话 id 记进会话账（`agentConversation` 一栏，明文）。
+     * @return 账上那条记录真的写进去了返回 true；这一份没有账上那条记录、或者写不进去返回 false。
+     *
+     * 一次游戏里可能换几次对话（原来那条不可用了就另起一条），每次换都要更新这一栏 ——
+     * 认的是**进程号 + 创建时间**这一对身份（同 `rememberSessionRecord()`）。
+     */
+    bool rememberAgentConversation(int sessionId, const QString &conversationId);
+
+    /**
+     * @brief 会话账上**还认的**那些记录各自的启动时刻（Unix 毫秒，按账上的顺序）。
+     *
+     * 账上「上一次启动」那本要拿它分辨哪些 `Running` 是真的还在跑：游戏在启动器关着的时候
+     * 退出，会话账上那一条会被 `adoptRecordedSessions()` 当场清掉，这里就不再列出它。
+     *
+     * NOTE: 返回的是**账上所有游戏目录**的记录，不是 `runningGames()` —— 别的游戏目录起的那几份
+     * 还活着也不进会话表，只看会话表会把它们误判成"已经结束"。所以这一步要在
+     * `adoptRecordedSessions()` **之后**叫（它顺手把对不上的记录从账上删掉了）。
+     */
+    QList<qint64> recordedStartTimes() const;
+
 
     /**
      * @brief 从最终命令行判断游戏进程的输出是不是 UTF-8。
@@ -308,7 +406,38 @@ signals:
     /// 收信号的槽去查 session(id) 会查不到，要用的东西请从参数/自己那边拿。
     void gameFinished(int sessionId, int exitCode, QProcess::ExitStatus exitStatus);
 
+    /// 接回来的那份会话结束了（进程自己退了，或者被用户从运行面板停掉）。
+    /// 发之前那一份已经从表里摘掉，名字随信号带出来（接回的会话没有界面那一侧的账本）。
+    /// @param exitCode 进程退出码（`GetExitCodeProcess()` 给的那一个）。崩的时候它会是负数：
+    ///        Minecraft 自己崩退 -1 / -2，系统级崩溃是 0xC0000005 这类 NTSTATUS ——
+    ///        界面那一侧就按「非 0 即异常」判，不把负数当「读不到」。
+    /// @param startedAtMs 当初启动的时刻（`GameSession::startedAtMs`）—— 会话已经从表里摘掉，
+    ///        界面要拿它去「上一次启动」那本账上找那一条、把结局与时长写下来。
+    void adoptedSessionFinished(int sessionId, const QString &displayName, int exitCode,
+                                qint64 startedAtMs);
+
+    /// 一份会话接回来时带着当初启动的环境变量（见 `adoptedEnvironment()`）—— 界面层据此把
+    /// 这一局的游戏内提问接回去（`GameBridge::restoreSession()`）。
+    /// 发之前那一份已经在会话表里：`session(id)` 与 `adoptedEnvironment(id)` 都查得到。
+    /// 只在真的带着环境变量时发（旧账、没带模组的那几份不发）。
+    void adoptedSessionRestored(int sessionId);
+
 private:
+    /// `generateJvmArguments()` 与 `classpathEntries()` 共用的那一份拼装结果（**唯一出处**）。
+    struct ClasspathPlan {
+        QList<ClasspathEntry> entries;   ///< 按 classpath 顺序、已去重
+        QString mainClass;               ///< version.json 声明的主类（空 = 退回原版主类）
+        bool needsNativesDir = false;    ///< 有旧格式 natives classifier 要解压
+        bool useAsciiAlias = false;      ///< 这一趟走不走 Java 8 的 ASCII 别名
+        AsciiPathAlias::Paths asciiAlias;
+    };
+
+    /// 拼 classpath（客户端 jar / 库 / 兄弟 jar）并顺带算出 `needsNativesDir` 与主类。
+    /// 路径根的取法与 `generateJvmArguments()` 逐字相同。
+    ClasspathPlan buildClasspath(const QString &versionId, const QJsonObject &versionJson,
+                                 const LaunchRoots *roots, bool useAsciiAlias,
+                                 const AsciiPathAlias::Paths &asciiAlias) const;
+
     /// 一次游戏会话的内部记录（对外的快照是 GameSession）。
     struct Entry {
         GameSession info;
@@ -326,6 +455,20 @@ private:
         std::shared_ptr<QStringDecoder> stderrDecoder;
         SecretRedactor::Stream stdoutSecrets;
         SecretRedactor::Stream stderrSecrets;
+        /// 接回来的会话：进程句柄（没有 QProcess）。探活、读退出码、强杀都走它。
+        void *adoptedHandle = nullptr;
+        /// 那份句柄能不能强杀（打开时没要到 PROCESS_TERMINATE 就只够看、不能停）。
+        bool adoptedCanTerminate = false;
+        /// 这一份在会话账上那条记录的身份证（进程号 + 进程创建时间）；没记过账 = 两个 0。
+        qint64 recordProcessId = 0;
+        qint64 recordCreatedAtMs = 0;
+        /// 接回来的会话：当初启动那一趟带的环境变量，从账上那条记录解出来的（见
+        /// `adoptedEnvironment()`）。自己起的会话这里是空的。**有令牌，不许进日志。**
+        /// NOTE: 不叫 `adoptedEnvironment` —— 那和上面那个查询接口同名，读起来分不清是哪个。
+        QMap<QString, QString> sessionEnvironment;
+        /// 这一局在游戏里提问用的那条对话 id（账上 `agentConversation` 一栏，见
+        /// `adoptedAgentConversation()` 与 `rememberAgentConversation()`）。没问过是空串。
+        QString agentConversation;
     };
 
     /// 按某份会话**实际使用的**输出编码解码它的 stdout/stderr。
@@ -347,9 +490,29 @@ private:
     void handleReadyReadStandardError(int sessionId);
     void handleProcessFinished(int sessionId, int exitCode, QProcess::ExitStatus exitStatus);
 
+    /// 这一份现在算不算"在跑"：自己起的看 QProcess，接回来的看句柄。
+    bool entryRunning(const Entry &entry) const;
+
+    /// 给一份刚进表的会话派同实例序号，并把已有同实例会话的序号同步标亮。
+    /// startGame() 与 adoptRecordedSessions() 共用，判据只有这一份。
+    void assignInstanceNumber(int sessionId, const QString &versionId);
+
+    /// 启动成功后往会话账上记一条（进程号、创建时间、实例、身份、游戏目录、程序；带了环境变量
+    /// 的那一趟另记一份加密后的表，见 `protectEnvironment()`）。
+    void rememberSessionRecord(int sessionId, const QString &program,
+                               const QMap<QString, QString> &extraEnvironment);
+
+    /// 会话结束或被收回时把它那条记录从账上删掉。
+    void forgetSessionRecord(const Entry &entry);
+
+    /// 轮询接回来的那几份：退出了就摘表、删记录、发 adoptedSessionFinished。
+    void pollAdoptedSessions();
+
     /// 会话号 -> 会话。**包含正在启动和即将收掉的**，见 runningGames() 的说明。
     QHash<int, Entry> m_sessions;
     /// 下一个会话号。从 1 开始，0 留给"没有会话"。
     int m_nextSessionId = 1;
+    /// 接回来的会话的探活定时器（有接回的会话才跑；一份都不剩就停）。
+    QTimer *m_adoptedPoll = nullptr;
 };
 

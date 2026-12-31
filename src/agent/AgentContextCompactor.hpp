@@ -40,6 +40,10 @@ struct State {
     QString summarizedAt;      ///< 最近一次压缩时间（ISO-8601）
     /// 程序生成的固定状态块（#300）：压缩那一刻定稿，拼在摘要前面，不被截断、不进模型摘要。
     QString stateBlock;
+    /// 压缩那一刻定下的前缀预算（token，摘要 + 最近原话 + 状态块共用）。0 = 旧会话没存过，
+    /// 按本次输入预算的 10% 现算。定下来就不再跟着在线校准系数变（#502-4）：系数一变前缀就
+    /// 重新裁一次，两次压缩之间整段 KV 前缀缓存作废。
+    int prefixBudget = 0;
 
     /// 没有覆盖点的摘要不可用：落盘损坏或旧版本残留时按没压缩过处理。
     bool valid() const { return !summary.isEmpty() && !coveredThroughId.isEmpty(); }

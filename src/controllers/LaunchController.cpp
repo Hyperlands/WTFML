@@ -6,11 +6,17 @@
 #include "OverlayHost.hpp"
 #include "auth/AccountStore.hpp"
 #include "auth/AuthManager.hpp"
+#include "agent/AgentSettings.hpp"
+#include "controllers/AgentController.hpp"
+#include "agent/GameBridge.hpp"
 #include "controllers/ActivityCenterController.hpp"
 #include "controllers/DownloadQueueController.hpp"
 #include "controllers/ImportController.hpp"
 #include "controllers/InstancePagesController.hpp"
 #include "launcher/AsciiPathAlias.hpp"
+#include "launcher/BridgeMod.hpp"
+#include "launcher/BridgeModFetcher.hpp"
+#include "launcher/InstanceGameArguments.hpp"
 #include "launcher/LauncherManager.hpp"
 #include "launcher/LaunchWrapper.hpp"
 #include "manage/VersionManager.hpp"
@@ -24,6 +30,7 @@
 #include "util/MemoryBudget.hpp"
 #include <QCheckBox>
 #include <QComboBox>
+#include <QElapsedTimer>
 #include <QEventLoop>
 #include <QGuiApplication>
 #include <QMetaObject>
@@ -237,9 +244,9 @@ QStringList LaunchController::launchArguments(const QString &versionId, const QJ
     // NOTE: 这里**自己再读一次 meta**（上面合成 Java 那一份时已经读过一次）。宁可贵这一下
     // 也不把窗口这一组值沿着两处调用点传进来：那样每加一个有实例覆盖的设置项，都要
     // 再改一次 launchArguments 的签名和那两个调用点。
+    const QJsonObject meta = m_owner->m_versionManager->versionMeta(versionId);
     const GameWindowSettings window =
-        resolveGameWindow(m_owner->m_settings->gameWindowSettings(),
-                          gameWindowOverrideFromJson(m_owner->m_versionManager->versionMeta(versionId)));
+        resolveGameWindow(m_owner->m_settings->gameWindowSettings(), gameWindowOverrideFromJson(meta));
     // 「最大化」那一档要照**屏幕工作区**算一个大小（原版没有最大化参数），所以工作区得跟着
     // 递下去。availableGeometry() 就是扣掉任务栏那一块之后的区域，正是"最大化"要铺满的范围。
     // 拿不到屏幕时给一对 0 —— 那是 ScreenWorkArea 里"调用方没给"的哨兵值，那一档这时会
@@ -256,11 +263,14 @@ QStringList LaunchController::launchArguments(const QString &versionId, const QJ
     // 第三方认证账号要带一条 `-javaagent:`（authlib-injector）：那一发由
     // AuthManager 在拿令牌那一步准备好（见 refreshAuthlibSession()），这里只是把它传下去。
     // 微软 / 离线账号为空，命令行上不多一个字。
-    return m_owner->m_launcherManager->generateJvmArguments(
+    QStringList args = m_owner->m_launcherManager->generateJvmArguments(
         token, versionId, assetIndexId, versionJson, javaSettings, offlineMode, javaMajorVersion,
         m_owner->m_versionManager->versionJvmArgs(versionId), m_owner->m_authManager->playerName(),
         m_owner->m_authManager->playerUuid(), window, screen, quickPlay, nullptr,
         m_owner->m_authManager->authlibAgentArguments());
+    // 正常启动和导出脚本共用此处。智能体的隔离测试启动不读取玩家的追加游戏参数。
+    if (!args.isEmpty()) args << InstanceGameArguments::fromMeta(meta).arguments;
+    return args;
 }
 
 void LaunchController::abortStart(StartCancelSource source) {
@@ -270,6 +280,10 @@ void LaunchController::abortStart(StartCancelSource source) {
     // `finishAbortedStart()` 按它决定记「已取消」还是失败。
     m_cancelSource = source;
     m_abortRequested = true;
+    // 正在嵌套事件循环里等模组下载的那一处接这个信号提前跳出循环（其余各处照旧在出了
+    // 循环之后按 `shouldStop()` 收尾）。放在这里、在改完旗子之后：接的一方按 `shouldStop()`
+    // 判结果，旗子必须先立起来。
+    emit startAborted();
     // 正在下 Java 运行时的（换令牌与 natives 之后那一大段）也一起停：那一段在工作线程上，
     // 它只认这个合作式取消位（见 `ensureJavaForVersion()` 里的 `cancel` 参数）。
     m_abortWork.store(true, std::memory_order_relaxed);
@@ -339,6 +353,10 @@ LaunchController::StartupFilesResult LaunchController::verifyStartupFiles(
     m_owner->m_installOccupancy.setBatch(InstallOccupancy::Batch::Repair, versionId);
     const auto releaseOccupancy = qScopeGuard([&] {
         m_owner->m_installOccupancy.clearBatch(InstallOccupancy::Batch::Repair);
+        // 补全期间这一版从「已安装版本」下拉框里藏着（见 applyInstalledVersions 那条：
+        // 文件正在写，不许启动半截）。补完要把列表刷回来，否则它会一直缺着一格 ——
+        // 自动刷新刚才已经按"在补全"重算过一次，不会自己再算第二次。
+        m_owner->refreshInstalledVersions();
     });
     QEventLoop repair;
     bool finished = false;
@@ -368,7 +386,11 @@ LaunchController::StartupFilesResult LaunchController::verifyStartupFiles(
                                            : StartupFilesResult{summary(report), report, {}, {}};
 }
 
-void LaunchController::onStartButtonClicked() {
+void LaunchController::onStartButtonClicked() { start(QString()); }
+
+void LaunchController::startInstance(const QString &versionId) { start(versionId); }
+
+void LaunchController::start(const QString &requestedId) {
     // 这一条路是同步的（换令牌 / 挑 Java / startGame() 等进程起来都在 UI 线程上等），而前
     // 两段各自会转起一个**嵌套事件循环**（AuthManager 和 GlobalJavaSettings 里等网络用的
     // 那个 `QEventLoop::exec()`）。`enterSyncWait()` 里那次 `processEvents()` 排掉了用户
@@ -418,8 +440,9 @@ void LaunchController::onStartButtonClicked() {
     m_owner->m_pendingQuickPlay = QuickPlay::Target();
 
     // 先认"启动哪一个"：下面那道闸口是按版本判的（见那段说明），所以版本号要在它前面拿到。
-    // 只认"已安装版本"下拉框：启动只可能发生在本地已经装好的版本上。
-    const QString versionId = selectedVersionId(m_owner->m_ui->getInstalledVersionCombo());
+    // 没指定时只认"已安装版本"下拉框：启动只可能发生在本地已经装好的版本上。
+    const QString versionId = requestedId.isEmpty() ? selectedVersionId(m_owner->m_ui->getInstalledVersionCombo())
+                                                    : requestedId;
     if (versionId.isEmpty()) {
         InlineMessage::warning(m_owner->m_ui->overlay(), tr("未选择版本"),
                              tr("请先在「已安装版本」下拉框中选择一个版本。"));
@@ -521,6 +544,7 @@ void LaunchController::onStartButtonClicked() {
 
     QString token;
     bool offlineFallbackLaunch = false;
+    bool reusedExistingToken = false;
     if (!offlineMode) {
         for (;;) {
             if (shouldStop()) {
@@ -537,12 +561,25 @@ void LaunchController::onStartButtonClicked() {
                 return;
             }
             if (!token.isEmpty()) {
+                // 刷新失败但盘上那份还够用（AuthManager 沿用了它）：照常启动，只写一行。
+                if (m_owner->m_authManager->usedExistingToken()) {
+                    reusedExistingToken = true;
+                    const QString reason = tokenError.isEmpty() ? tr("网络连接失败") : tokenError;
+                    const int left = m_owner->m_authManager->tokenSecondsLeft();
+                    m_owner->appendLog(left > 0
+                                           ? LaunchController::tr("无法刷新登录凭据（%1），已沿用现有登录（剩余约 %2 分钟）。")
+                                                 .arg(reason)
+                                                 .arg(qMax(1, left / 60))
+                                           : LaunchController::tr("无法刷新登录凭据（%1），已沿用现有登录。")
+                                                 .arg(reason));
+                }
                 break;
             }
 
             const AuthManager::RefreshFailureKind failureKind =
                 m_owner->m_authManager->lastRefreshFailureKind();
-            if (m_owner->m_authManager->loggedIn() &&
+            const QString restriction = AccountStore::offlineRestriction();
+            if (m_owner->m_authManager->loggedIn() && restriction.isEmpty() &&
                 failureKind == AuthManager::RefreshFailureKind::Network) {
                 const QString reason =
                     tokenError.isEmpty() ? tr("网络连接失败") : tokenError;
@@ -584,6 +621,11 @@ void LaunchController::onStartButtonClicked() {
                 }
             };
 
+            if (!restriction.isEmpty()) {
+                failReason = tokenError.isEmpty() ? restriction : tokenError + QStringLiteral("\n\n") + restriction;
+                warnWithLoginButton(tr("需要登录"), failReason);
+                return;
+            }
             if (m_owner->m_authManager->loggedIn() &&
                 failureKind == AuthManager::RefreshFailureKind::ReloginRequired) {
                 warnWithLoginButton(
@@ -626,7 +668,8 @@ void LaunchController::onStartButtonClicked() {
 
     m_owner->m_activityCenter->tasks()->setStepState(launchTask, 0, Tasks::TaskStepState::Done,
         offlineMode ? tr("离线账号，无需联网登录")
-                    : (offlineFallbackLaunch ? tr("离线游玩（使用本地档案）") : QString()));
+                    : (offlineFallbackLaunch ? tr("离线游玩（使用本地档案）")
+                                             : (reusedExistingToken ? tr("沿用现有登录（未刷新）") : QString())));
     m_owner->m_activityCenter->tasks()->setStepState(launchTask, 1, Tasks::TaskStepState::Running);
     // version.json 要提前取：natives 的准备和启动前检查都依赖它
     const QJsonObject versionJson = m_owner->m_versionManager->runtimeVersionJson(versionId);
@@ -766,7 +809,7 @@ void LaunchController::onStartButtonClicked() {
                 failReason = tr("准备路径别名失败");
                 return;
             }
-            m_owner->appendLog(LaunchController::tr("这个实例的路径里有非 ASCII 字符（Java 8 打不开），已改用 ASCII 别名：%1")
+            m_owner->appendLog(LaunchController::tr("该实例的路径包含非 ASCII 字符（Java 8 无法打开），已改用 ASCII 别名：%1")
                           .arg(alias.root));
         }
     }
@@ -825,8 +868,10 @@ void LaunchController::onStartButtonClicked() {
     // 这个实例的覆盖来自它自己的 wtfml.meta（「实例设置…」写的那些键）。一个实例
     // 一个键都不用覆盖时 override.isEmpty()，下面这条路走出来的值和加覆盖层之前
     // 逐字节一致 —— 那是绝大多数实例的处境，也是这条改动必须保住的性质。
-    const JavaSettingsOverride override =
-        javaOverrideFromJson(m_owner->m_versionManager->versionMeta(versionId));
+    //
+    // NOTE: 内存那三项在主页选中的实例上**不生效**（`javaOverrideForLaunch()` 已经把它们
+    // 去了）：这一趟启动的就是主页选中的那一个，它的内存跟设置页走。
+    const JavaSettingsOverride override = m_owner->javaOverrideForLaunch(versionId);
     // 全局包装器存在 LauncherSettings 里（它和进程优先级同一层，不在 GlobalJavaSettings
     // 那份运行时设置里）。`resolveLaunchSettings()` 先把它放进全局那一份，实例覆盖与
     // 「空串 = 这个实例不要」才都在同一套规矩里生效。
@@ -896,6 +941,9 @@ void LaunchController::onStartButtonClicked() {
         return;
     }
     if (!javaReady) {
+        // 到这儿只剩「拿不到可用的 Java」：路径无效 / 本机没有匹配的 / 下载失败。
+        // 「版本不符」那一档在进这一步之前就被 `askAboutJavaMismatch()` 的三岔口接走了
+        // （实例钉的与全局手动钉的都走同一个框），这里不再另说一句。
         m_owner->appendLog(LaunchController::tr("无法获取所需的 Java 运行时环境：版本 %1").arg(javaMajorVersion));
         InlineMessage::warning(m_owner->m_ui->overlay(), tr("Java 运行时缺失"),
             instanceOwnsJavaPath
@@ -924,16 +972,17 @@ void LaunchController::onStartButtonClicked() {
     m_owner->m_activityCenter->tasks()->setStepState(launchTask, 2, Tasks::TaskStepState::Done);
     m_owner->m_activityCenter->tasks()->setStepState(launchTask, 3, Tasks::TaskStepState::Running);
 
-    // 「改用匹配的 Java」：把刚挑中的那条路径写回**这个实例**。
+    // 「改用匹配的 Java」：把刚挑中的那条路径写回**钉住它的那一层**。
     //
-    // 「改用匹配的 Java」写的是**这个实例**的 wtfml.meta，
-    // 不是全局 —— 下面那段 adoptJavaPath 的注释说的就是为什么不能写全局。
+    // · 实例钉的（`instanceOwnsJavaPath`）→ 写这个实例的 wtfml.meta；
+    // · 跟随全局且全局手动档 → 不写实例 meta（那会凭空给实例加一条覆盖），由下面
+    //   `adoptJavaPath()` 把挑中的路径写回全局那一层。
     //
-    // NOTE: 这一步失败**要弹窗而且不启动**。这次启动其实能成（javaSettings 里已经有
-    // 路径了），但下次启动开头又会读到原来的覆盖、又问一遍同一个问题 ——
+    // NOTE: 实例那一层写失败**要弹窗而且不启动**。这次启动其实能成（javaSettings 里已经
+    // 有路径了），但下次启动开头又会读到原来的覆盖、又问一遍同一个问题 ——
     // 看起来就像"他的选择没被记住"。宁可现在说清楚，也别让用户对着一个反复
     // 出现的框去猜。
-    if (answer == MainWindow::JavaMismatchAnswer::UseMatchingJava) {
+    if (answer == MainWindow::JavaMismatchAnswer::UseMatchingJava && instanceOwnsJavaPath) {
         QString writeError;
         if (!m_owner->m_versionManager->updateVersionMeta(
                 versionId, {{javaPathMetaField(), QJsonValue(javaSettings.javaPath)}},
@@ -960,6 +1009,9 @@ void LaunchController::onStartButtonClicked() {
     // （adoptJavaPath() 里那句"值没变就不写盘"也守着同一条）。
     if (!instanceOwnsJavaPath) {
         m_owner->m_javaSettings->adoptJavaPath(javaSettings.javaPath);
+        if (answer == MainWindow::JavaMismatchAnswer::UseMatchingJava) {
+            m_owner->appendLog(LaunchController::tr("已把全局 Java 换成 %1").arg(javaSettings.javaPath));
+        }
     }
 
     // 临近启动时读取可用内存，将系统余量和已运行实例的堆增长计入预算。
@@ -1041,30 +1093,27 @@ void LaunchController::onStartButtonClicked() {
         QString details = tr("本次启动最多分配 %1 MB 内存，整合包最低需要 %2 MB。")
                               .arg(javaSettings.xmx).arg(packMinimumMb);
         details += QStringLiteral("\n\n") + (canRaiseHeap
-            ? tr("选择「使用 %1 MB 启动」后，此实例以后都按 %1 MB 启动；可在实例设置的「启动设置」页修改。")
+            ? tr("选择「使用 %1 MB 启动」后，本次按 %1 MB 启动。主页选中此实例时，内存按设置页的分配。")
                   .arg(packMinimumMb)
-            : tr("可关闭其他程序释放内存，或在实例设置的「启动设置」页调整内存分配。"));
+            : tr("可关闭其他程序释放内存，或在设置页调整内存分配。"));
         const int choice = InlineMessage::ask(
             m_owner->m_ui->overlay(), MessageKind::Warning, tr("整合包内存分配偏低"), details,
             {tr("取消"), tr("仍要启动"), canRaiseHeap
-                ? tr("使用 %1 MB 启动").arg(packMinimumMb) : tr("打开启动设置")},
+                ? tr("使用 %1 MB 启动").arg(packMinimumMb) : tr("打开设置")},
             canRaiseHeap ? 2 : 0);
         if (shouldStop()) {
             logCancelledStart();
             return;
         }
         if (choice == 2 && !canRaiseHeap) {
-            QTimer::singleShot(0, m_owner, [owner = m_owner, versionId] {
-                owner->openInstanceSettings(versionId, InstanceSettingsDialog::launchCategoryKey());
-            });
+            QTimer::singleShot(0, m_owner, [owner = m_owner] { owner->openMemorySettings(); });
             return;
         }
         if (choice == 2) {
-            // 「使用 X MB 启动」是用户对这个实例内存的表态：这次按它启动，也记成实例设置
-            // （全局不动），下次不再问同一个问题。弹窗正文里已经明写了这一条。
+            // 「使用 X MB 启动」只管这一次：这一趟启动的就是主页选中的实例，它的内存跟设置页
+            // 走 —— 往实例里记一份覆盖对这次启动不生效，还会改掉它自己那份内存设置。
             javaSettings.xmx = packMinimumMb;
             javaSettings.xms = GlobalJavaSettings::suggestXmsMb(packMinimumMb);
-            m_owner->setInstanceHeapMb(versionId, packMinimumMb);
         } else if (choice != 1) {
             return;
         }
@@ -1100,6 +1149,146 @@ void LaunchController::onStartButtonClicked() {
     }
     const QStringList jvmArgs =
         launchArguments(versionId, versionJson, javaSettings, token, offlineMode, quickPlay);
+    // 游戏内提问（#204，步 148）：开关打开、模型接口可用，才往下走。WTFML Bridge 模组不再编进
+    // 程序，按需从 GitHub Release 下（见 BridgeMod.hpp / BridgeModFetcher.hpp）：
+    // - 实例的 mods 里有启用的 `wtfml-bridge-*.jar`（玩家自己装的那一份）：不附带，
+    //   端口与令牌照传；
+    // - 盘上没有清单（刚打开开关就启动）：当场取一次；
+    // - 清单拿到了、里面没有这个加载器与 Minecraft 版本：和「没有对应 jar」一样，什么都不做；
+    // - 清单没拿到（没网、服务器不对、校验不过）：算「下不动」—— 先用同一个键的旧版，
+    //   没有就照常启动并给一条不打断的提示；
+    // - 清单里那份已在盘上：直接用，不联网；
+    // - 不在盘上：当场下，清单加 jar 合计最多等 8 秒，期间取消得出循环；
+    // - 下不动：盘上有同一个键的旧版就用旧版，没有就照常启动并给一条不打断的提示。
+    // 参数只加在这一处：`launchArguments()` 与「导出启动脚本」都不受影响，隔离测试启动也不带。
+    QStringList launchArgs = jvmArgs;
+    // 这一趟要不要把桥接的端口与令牌交给游戏进程（见下面 `GameBridge::beginLaunch()`）：
+    // 带上了模组、或者玩家自己装了一份的那一趟要，其余一概不要。
+    bool bridgeModActive = false;
+    if (m_owner->m_agentController != nullptr) {
+        QString instanceLoaderKey;
+        m_owner->m_versionManager->instanceLoaderInfo(versionId, &instanceLoaderKey, nullptr);
+        const QString instanceGameVersion =
+            m_owner->m_versionManager->instanceMinecraftVersion(versionId);
+        const bool gameAskEnabled = AgentSettings::gameAskEnabled();
+        const QString configurationProblem =
+            m_owner->m_agentController->configurationProblem();
+        const QString key = BridgeMod::manifestKey(instanceLoaderKey, instanceGameVersion);
+        const QString artifact = BridgeMod::artifactName(instanceLoaderKey, instanceGameVersion);
+        if (gameAskEnabled && configurationProblem.isEmpty() && !key.isEmpty() &&
+            BridgeMod::installedInMods(AppPaths::versionDir(versionId) + QStringLiteral("/mods"))) {
+            // 玩家自己装了一份：不附带，端口与令牌照常传（模组连得上桥才用得上）。
+            bridgeModActive = true;
+            qInfo() << "Bridge mod not attached: the instance has one in mods";
+        } else if (!gameAskEnabled || !configurationProblem.isEmpty() || key.isEmpty()) {
+            // 没带模组时游戏里就点不出小方框。三条原因里是哪一条把模组挡下的，日志要说
+            // 得清；模型那一项只记有没有问题 —— 那句文案里可能有接口地址。
+            qInfo() << "Bridge mod not attached: loader" << instanceLoaderKey << "minecraft"
+                    << instanceGameVersion << "gameAsk" << (gameAskEnabled ? "on" : "off")
+                    << "model config" << (configurationProblem.isEmpty() ? "ok" : "problem");
+        } else {
+            // 清单加 jar 合计最多等这么久（等的时候底栏写「正在下载游戏内提问模组…」）。
+            constexpr int kBridgeModBudgetMs = 8000;
+            QElapsedTimer budget;
+            budget.start();
+            bool waiting = false;
+            const auto beginWait = [this, &waiting] {
+                if (waiting) return;
+                waiting = true;
+                m_owner->enterSyncWait(tr("正在下载游戏内提问模组…"));
+            };
+            const auto endWait = qScopeGuard([this, &waiting] {
+                if (waiting) m_owner->leaveSyncWait();
+            });
+            // 等一发异步完成：照 `verifyStartupFiles()` 那处的 QEventLoop，取消启动
+            // （任务中心 / 关窗）时立刻退出循环，由下面那几个 `shouldStop()` 收尾。
+            const auto waitFor = [this, &budget, kBridgeModBudgetMs](const auto &start) {
+                // 预算用完照样走这一趟：`ControlGet` 拿到 1 ms 就按超时收场，失败原因由
+                // `BridgeMod::Fetcher` 统一给成「连接超时」—— 这里不自己少一条提示出来。
+                const int remaining = qMax(1, kBridgeModBudgetMs - int(budget.elapsed()));
+                QEventLoop loop;
+                bool finished = false;
+                const QMetaObject::Connection abortConnection =
+                    connect(this, &LaunchController::startAborted, &loop, &QEventLoop::quit);
+                // 这一发回来（不论成不成）就退出循环：成不成由调用的那一方自己记着。
+                start(remaining, [&loop, &finished] {
+                    finished = true;
+                    loop.quit();
+                });
+                if (!finished) loop.exec();
+                disconnect(abortConnection);
+            };
+            auto *downloads = m_owner->m_versionManager->downloads();
+            BridgeMod::Fetcher fetcher(downloads != nullptr ? downloads->networkAccess() : nullptr, this);
+            QString jarPath;
+            // 非空 = 这一趟没拿到那份 jar（写日志、给提示用）；空 = 还有一条路可走或者压根没这一份。
+            QString bridgeModProblem;
+            BridgeMod::Manifest manifest = BridgeMod::loadManifest();
+            if (!manifest.isValid()) {
+                waitFor([&](int timeoutMs, const std::function<void()> &finish) {
+                    beginWait();
+                    fetcher.fetchManifest(
+                        timeoutMs, [&manifest, &bridgeModProblem, finish](
+                                       const BridgeMod::Manifest &fetched, const QString &problem) {
+                            if (problem.isEmpty()) {
+                                manifest = fetched;
+                            } else {
+                                bridgeModProblem = problem;
+                            }
+                            finish();
+                        });
+                });
+            }
+            if (shouldStop()) {
+                logCancelledStart();
+                return;
+            }
+            const BridgeMod::File file = manifest.fileFor(key);
+            if (manifest.isValid() && file.isValid()) {
+                jarPath = BridgeMod::installedJar(artifact, file);
+                if (jarPath.isEmpty()) {
+                    waitFor([&](int timeoutMs, const std::function<void()> &finish) {
+                        beginWait();
+                        fetcher.downloadJar(
+                            manifest.version, file, artifact, timeoutMs,
+                            [&jarPath, &bridgeModProblem, finish](const QString &path,
+                                                                  const QString &problem) {
+                                jarPath = path;
+                                bridgeModProblem = problem;
+                                finish();
+                            });
+                    });
+                    if (shouldStop()) {
+                        logCancelledStart();
+                        return;
+                    }
+                    // 下不动（或者没网）时拿盘上同一个键的旧版兜底：有就用它，照常启动。
+                    if (jarPath.isEmpty()) jarPath = BridgeMod::latestJar(artifact);
+                }
+            } else if (manifest.isValid()) {
+                // 清单拿到了、里面没有这一份：与「没有对应 jar」一样，什么都不做（不提示）。
+                qInfo() << "Bridge mod not attached: the manifest has no entry for" << key << "version"
+                        << manifest.version;
+            } else {
+                // 清单没拿到：算「下不动」，同一个键的旧版有就用它，没有就照样提示。
+                jarPath = BridgeMod::latestJar(artifact);
+                qInfo() << "Bridge mod: no usable manifest" << (jarPath.isEmpty() ? "(no old jar)" : "(old jar)");
+            }
+            if (!jarPath.isEmpty()) {
+                launchArgs = BridgeMod::applyArguments(launchArgs, instanceLoaderKey, jarPath);
+                bridgeModActive = true;
+            } else if (!bridgeModProblem.isEmpty()) {
+                // 下不动又没有旧版：照常启动，写日志并给一条不打断的提示。
+                qInfo() << "Bridge mod not attached:" << bridgeModProblem;
+                const QString notice =
+                    tr("无法下载游戏内提问模组（%1），本次将照常启动游戏。").arg(bridgeModProblem);
+                m_owner->appendLog(notice);
+                m_owner->showStartNotice(notice);
+            } else {
+                qInfo() << "Bridge mod not attached: no jar for" << key;
+            }
+        }
+    }
     // 记住"上次启动的版本"的时机是**进程真的起来了**，不是"表达式算完了"。
     // startGame() 有三条早退路径（找不到 Java / waitForStarted 超时 / 会话数到顶），
     // 那些路径上不能先报"已开始启动游戏"再显示错误。以"起来了"为准：
@@ -1140,7 +1329,7 @@ void LaunchController::onStartButtonClicked() {
     const LaunchWrapper::Command wrapper =
         LaunchWrapper::parse(javaSettings.launchWrapper, &wrapperError);
     if (wrapperError.isEmpty()) {
-        LaunchWrapper::resolve(wrapper, javaSettings.javaPath, jvmArgs, &wrapperError);
+        LaunchWrapper::resolve(wrapper, javaSettings.javaPath, launchArgs, &wrapperError);
     }
     if (!wrapperError.isEmpty()) {
         const QString reason = tr("无法使用启动包装器：%1").arg(wrapperError);
@@ -1150,7 +1339,24 @@ void LaunchController::onStartButtonClicked() {
         return;
     }
 
+    // Java 安装、确认框和资源准备期间可能移除了最后一个已验证账号。
+    if (offlineMode || offlineFallbackLaunch) {
+        const QString restriction = AccountStore::offlineRestriction();
+        if (!restriction.isEmpty()) {
+            failReason = restriction;
+            InlineMessage::warning(m_owner->m_ui->overlay(), tr("需要登录"), restriction);
+            return;
+        }
+    }
     QString startFailure;
+    // 游戏内提问（#204）：这一趟要加进游戏进程环境的那两条（端口 + 令牌）。带上了模组、或者
+    // 玩家自己往 mods 里装了一份才有 —— 开关关着、接口没配好、没有这个版本对应的 jar 或者
+    // 没接上桥都是空表，环境变量一个字都不动。
+    // 「测试启动」那条路（AgentTestLaunchRunner）不带这个，走的是默认空表。
+    QMap<QString, QString> launchEnvironment;
+    if (bridgeModActive) {
+        if (GameBridge *bridge = m_owner->gameBridge()) launchEnvironment = bridge->beginLaunch();
+    }
     const QMetaObject::Connection startErrorConnection =
         QObject::connect(m_owner->m_launcherManager, &LauncherManager::processError, m_owner,
                          [&startFailure](int, const QString &text) {
@@ -1158,10 +1364,20 @@ void LaunchController::onStartButtonClicked() {
                          },
                          Qt::DirectConnection);
     const int sessionId = m_owner->m_launcherManager->startGame(
-        jvmArgs, javaSettings, versionId, m_owner->instanceDisplayName(versionId),
+        launchArgs, javaSettings, versionId, m_owner->instanceDisplayName(versionId),
         launchPlayerName, launchPlayerUuid,
-        m_owner->m_settings->processPriority(), wrapper);
+        m_owner->m_settings->processPriority(), wrapper, launchEnvironment);
     QObject::disconnect(startErrorConnection);
+    // 游戏内提问（#204）：令牌先开出来（会话号在 startGame() 里才分出来），会话起来就绑上，
+    // 没起来就作废 —— 一个都不留给下一次启动。
+    GameBridge *bridge = m_owner->gameBridge();
+    if (bridge != nullptr && !launchEnvironment.isEmpty()) {
+        if (sessionId > 0) {
+            bridge->bindSession(GameBridge::sessionKey(sessionId));
+        } else {
+            bridge->cancelLaunch();
+        }
+    }
     if (sessionId <= 0 && !startFailure.isEmpty()) {
         // 拦下用户操作的消息一律要弹窗（产品硬约束），并且要把原因写进那件任务 ——
         // 否则任务中心里只有一行"失败"，点进去也说不清是为什么。

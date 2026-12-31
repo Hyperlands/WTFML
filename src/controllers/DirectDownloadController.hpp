@@ -1,4 +1,5 @@
 #pragma once
+#include <QCoreApplication>
 #include <QObject>
 #include <QPointer>
 #include <QElapsedTimer>
@@ -18,6 +19,7 @@ class QWidget;
 class QLockFile;
 
 class DirectDownloadController final : public QObject {
+    Q_DECLARE_TR_FUNCTIONS(DirectDownloadController)
 public:
     DirectDownloadController(ActivityCenterController *activity, OverlayHost *overlay, QObject *parent = nullptr);
     ~DirectDownloadController() override;

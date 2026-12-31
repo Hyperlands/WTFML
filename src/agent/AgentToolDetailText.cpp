@@ -146,8 +146,8 @@ QString versionListDetail(const QJsonObject &data) {
         const QString id = versionIdOf(value);
         if (!id.isEmpty()) ids << id;
     }
-    const QString total = tr("共 %1 个").arg(versionTotal(data, rows));  // i18n-ignore
-    return ids.join(QStringLiteral("、")) + QLatin1Char('\n') + total;  // i18n-ignore
+    const QString total = tr("共 %1 个").arg(versionTotal(data, rows));
+    return ids.join(tr("、")) + QLatin1Char('\n') + total;
 }
 
 QString instanceNameOf(const QJsonObject &data) {
@@ -219,7 +219,7 @@ QString fallbackValue(const QString &key, const QJsonValue &value) {
         }
         const QString count = tr("%1 项").arg(array.size());
         if (names.isEmpty()) return count;
-        return count + QStringLiteral("（") + names.join(QStringLiteral("、")) + QStringLiteral("）");  // i18n-ignore
+        return tr("%1（%2）").arg(count, names.join(tr("、")));
     }
     if (value.isObject()) return QStringLiteral("…");  // i18n-ignore
     if (value.isNull() || value.isUndefined()) return QStringLiteral("—");  // i18n-ignore

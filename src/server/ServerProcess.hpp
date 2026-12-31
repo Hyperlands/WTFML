@@ -38,16 +38,22 @@
 #pragma once
 
 #include <QByteArray>
+#include <QElapsedTimer>
 #include <QObject>
 #include <QProcess>
 #include <QString>
 #include <QStringList>
+#include <optional>
 
 #include "server/ServerModel.hpp"
 
 class QTimer;
+class QLocalSocket;
+class QJsonObject;
 
 namespace ServerRun {
+
+std::optional<int> runServerSessionCommand(int argc, char *argv[]);
 
 class ServerProcess : public QObject {
     Q_OBJECT
@@ -64,6 +70,7 @@ public:
     bool isRunning() const;
     bool usesNativeConsole() const { return m_nativeConsole; }
     QString workingDirectory() const { return m_dir; }
+    bool isManaged() const { return m_hostSocket != nullptr; }
     /// 「强制结束」现在能不能点（见文件头那段）。
     bool forceKillAllowed() const { return m_forceKillAllowed; }
     /// 这一趟等的是多少毫秒（发过 `stop` 之后到允许强杀那一段）。界面要把这句话说出来
@@ -85,6 +92,12 @@ public:
      */
     void start(const QString &serverId, const QString &dir, const QString &program,
                const QStringList &arguments, int gracefulMs, bool nativeConsole = false);
+
+    void startManaged(const QString &serverId, const QString &dir, const QString &program,
+                      const QStringList &arguments, int gracefulMs,
+                      bool nativeConsole = false);
+    bool attachManaged(const QString &serverId, const QString &dir);
+    static bool managedSessionExists(const QString &dir);
 
     /// 正常停：往里写一行 `stop`。**不是**"停止中"的唯一入口（它自己 `/stop` 也行）。
     /// @return 真的写出去了才 true（没在跑 / 通道写不进去 = false）。
@@ -133,6 +146,7 @@ signals:
     void statusChanged(const QString &serverId, ServerModel::Status status);
     /// 吐了一行（已经按行切开、去掉了行尾）。
     void lineAppended(const QString &serverId, const QString &line);
+    void logReset(const QString &serverId);
     /// 宽限时间到了 ⇒ 界面可以把「强制结束」放出来了。
     void forceKillAvailable(const QString &serverId);
     /// 进程收了。@param exitCode 退出码（`FailedToStart` 那种是 −1）。
@@ -144,6 +158,15 @@ private:
     void setStatus(ServerModel::Status status);
     void appendLine(const QString &line);
     void drainOutput();
+    void connectHost(bool starting);
+    /// 新建一条连后台会话的本地 socket（重试时**换新的**，不重用可能卡住的旧实例）。
+    void createHostSocket();
+    void readHost();
+    void finishHosted(ServerModel::Status status, int exitCode);
+    void disconnectHost();
+    bool writeHost(const QString &action, const QString &command = {});
+    bool sendHostedCommand(const QString &command);
+    bool stopHostedAndWait();
 
     QProcess *m_process = nullptr;
     QTimer *m_gracefulTimer = nullptr;
@@ -159,6 +182,17 @@ private:
     bool m_started = false;  ///< 读到过 `Done (` 没有。
     bool m_killed = false;   ///< 这一趟是不是我们按过强杀（`statusAfterExit()` 要它）。
     qint64 m_startedAtMs = 0;
+    QLocalSocket *m_hostSocket = nullptr;
+    QTimer *m_hostRetry = nullptr;
+    /// 后台会话进程的 PID（`startDetached` 拿到的，或从 lease 文件第一行读回来的）。
+    /// 连接建立不起来时，强杀就靠它收掉整棵进程树。
+    qint64 m_hostPid = 0;
+    QString m_lastHostError;
+    QElapsedTimer m_hostWait;
+    bool m_hostStarting = false;
+    bool m_hostConfirmed = false;
+    bool m_pendingHostStop = false;
+    QStringList m_pendingHostCommands;
 };
 
 }  // namespace ServerRun

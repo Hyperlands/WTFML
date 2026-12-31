@@ -9,18 +9,16 @@
 #include <QJsonParseError>
 #include <QJsonValue>
 #include <QSaveFile>
+#include <QThread>
 
 namespace InstanceMetaFile {
 namespace {
-QString message(const char *text) {
-    return QCoreApplication::translate("InstanceMetaFile", text);
-}
 
-/// 版本号在报错里怎么给人看：数字照原样（2、1.5、0），字符串带引号，别的说"不是数字"。
+/// 版本号在报错里怎么给人看：数字照原样（2、1.5、0），字符串带引号，别的说"非数字"。
 QString describeVersion(const QJsonValue &value) {
     if (value.isDouble()) return QString::number(value.toDouble(), 'g', 17);
     if (value.isString()) return QStringLiteral("「%1」").arg(value.toString());
-    return message("不是数字");
+    return QCoreApplication::translate("InstanceMetaFile", "非数字");
 }
 } // namespace
 
@@ -76,13 +74,15 @@ bool mergeWrite(const QString &path, const QJsonObject &fields, QString *errorOu
     QJsonObject merged = read(path, &status);
     if (status == Status::Unreadable) {
         // 往一份读不懂的内容上合并 = 把用户手写的部分丢掉。宁可这次不写。
-        return refuse(message("%1 读不出来（打不开、内容损坏或过大），"
-                              "为避免覆盖掉你写的东西，这次没有改动它。")
+        return refuse(QCoreApplication::translate(
+                          "InstanceMetaFile",
+                          "无法读取 %1（无法打开、内容损坏或文件过大）。"
+                          "为避免覆盖已有内容，未作修改。")
                           .arg(path));
     }
     if (status == Status::BadVersion) {
-        return refuse(message("%1 的格式版本是 %2，这个启动器只认 %3；"
-                              "为免写坏它，这次没有改动。")
+        return refuse(QCoreApplication::translate(
+                          "InstanceMetaFile", "%1 的格式版本为 %2，当前启动器仅支持 %3，未作修改。")
                           .arg(path, describeVersion(merged.value(QString::fromLatin1(kSchemaKey))),
                                QString::number(kSchemaVersion)));
     }
@@ -101,7 +101,8 @@ bool mergeWrite(const QString &path, const QJsonObject &fields, QString *errorOu
     // 刚建好时调过来，建不出来就没什么好写的了。
     const QString directory = QFileInfo(path).absolutePath();
     if (!QDir().mkpath(directory)) {
-        return refuse(message("无法创建目录 %1。").arg(QDir::toNativeSeparators(directory)));
+        return refuse(QCoreApplication::translate("InstanceMetaFile", "无法创建目录 %1。")
+                          .arg(QDir::toNativeSeparators(directory)));
     }
 
     // QSaveFile：先写同目录的临时文件、commit() 时才改名覆盖。断电或崩溃只会留下
@@ -112,16 +113,32 @@ bool mergeWrite(const QString &path, const QJsonObject &fields, QString *errorOu
     // 用户原来的排版统一掉，可以接受。
     const QByteArray bytes = QJsonDocument(merged).toJson(QJsonDocument::Indented);
     if (bytes.size() > kSizeLimit) {
-        return refuse(message("%1 写出来太大了，这次没有改动。").arg(path));
+        return refuse(QCoreApplication::translate("InstanceMetaFile", "%1 的内容超过大小上限，未作修改。")
+                          .arg(path));
     }
-    QSaveFile file(path);
-    if (!file.open(QIODevice::WriteOnly)) {
-        return refuse(message("无法写入 %1。").arg(path));
+    bool openFailed = false;
+    QString lastError;
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        if (attempt > 0) {
+            QThread::msleep(30);
+        }
+        QSaveFile file(path);
+        if (!file.open(QIODevice::WriteOnly)) {
+            openFailed = true;
+            lastError = file.errorString();
+            continue;
+        }
+        openFailed = false;
+        if (file.write(bytes) == bytes.size() && file.commit()) {
+            return true;
+        }
+        lastError = file.errorString();
     }
-    if (file.write(bytes) != bytes.size() || !file.commit()) {
-        return refuse(message("写入 %1 失败。").arg(path));
+    qWarning() << "InstanceMetaFile::mergeWrite failed:" << path << lastError;
+    if (openFailed) {
+        return refuse(QCoreApplication::translate("InstanceMetaFile", "无法写入 %1。").arg(path));
     }
-    return true;
+    return refuse(QCoreApplication::translate("InstanceMetaFile", "写入 %1 失败。").arg(path));
 }
 
 bool fieldsAlreadyEqual(const QJsonObject &current, const QJsonObject &fields) {

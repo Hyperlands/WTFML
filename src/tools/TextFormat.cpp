@@ -26,22 +26,22 @@ struct ColorInfo {
 };
 
 const ColorInfo kColors[] = {
-    {TextFormat::Color::Black, QChar('0'), "black", 0x000000, "黑"},
-    {TextFormat::Color::DarkBlue, QChar('1'), "dark_blue", 0x0000AA, "深蓝"},
-    {TextFormat::Color::DarkGreen, QChar('2'), "dark_green", 0x00AA00, "深绿"},
-    {TextFormat::Color::DarkAqua, QChar('3'), "dark_aqua", 0x00AAAA, "深青"},
-    {TextFormat::Color::DarkRed, QChar('4'), "dark_red", 0xAA0000, "深红"},
-    {TextFormat::Color::DarkPurple, QChar('5'), "dark_purple", 0xAA00AA, "深紫"},
-    {TextFormat::Color::Gold, QChar('6'), "gold", 0xFFAA00, "金"},
-    {TextFormat::Color::Gray, QChar('7'), "gray", 0xAAAAAA, "灰"},
-    {TextFormat::Color::DarkGray, QChar('8'), "dark_gray", 0x555555, "深灰"},
-    {TextFormat::Color::Blue, QChar('9'), "blue", 0x5555FF, "蓝"},
-    {TextFormat::Color::Green, QChar('a'), "green", 0x55FF55, "绿"},
-    {TextFormat::Color::Aqua, QChar('b'), "aqua", 0x55FFFF, "青"},
-    {TextFormat::Color::Red, QChar('c'), "red", 0xFF5555, "红"},
-    {TextFormat::Color::LightPurple, QChar('d'), "light_purple", 0xFF55FF, "浅紫"},
-    {TextFormat::Color::Yellow, QChar('e'), "yellow", 0xFFFF55, "黄"},
-    {TextFormat::Color::White, QChar('f'), "white", 0xFFFFFF, "白"},
+    {TextFormat::Color::Black, QChar('0'), "black", 0x000000, QT_TRANSLATE_NOOP("TextFormat", "黑")},
+    {TextFormat::Color::DarkBlue, QChar('1'), "dark_blue", 0x0000AA, QT_TRANSLATE_NOOP("TextFormat", "深蓝")},
+    {TextFormat::Color::DarkGreen, QChar('2'), "dark_green", 0x00AA00, QT_TRANSLATE_NOOP("TextFormat", "深绿")},
+    {TextFormat::Color::DarkAqua, QChar('3'), "dark_aqua", 0x00AAAA, QT_TRANSLATE_NOOP("TextFormat", "深青")},
+    {TextFormat::Color::DarkRed, QChar('4'), "dark_red", 0xAA0000, QT_TRANSLATE_NOOP("TextFormat", "深红")},
+    {TextFormat::Color::DarkPurple, QChar('5'), "dark_purple", 0xAA00AA, QT_TRANSLATE_NOOP("TextFormat", "深紫")},
+    {TextFormat::Color::Gold, QChar('6'), "gold", 0xFFAA00, QT_TRANSLATE_NOOP("TextFormat", "金")},
+    {TextFormat::Color::Gray, QChar('7'), "gray", 0xAAAAAA, QT_TRANSLATE_NOOP("TextFormat", "灰")},
+    {TextFormat::Color::DarkGray, QChar('8'), "dark_gray", 0x555555, QT_TRANSLATE_NOOP("TextFormat", "深灰")},
+    {TextFormat::Color::Blue, QChar('9'), "blue", 0x5555FF, QT_TRANSLATE_NOOP("TextFormat", "蓝")},
+    {TextFormat::Color::Green, QChar('a'), "green", 0x55FF55, QT_TRANSLATE_NOOP("TextFormat", "绿")},
+    {TextFormat::Color::Aqua, QChar('b'), "aqua", 0x55FFFF, QT_TRANSLATE_NOOP("TextFormat", "青")},
+    {TextFormat::Color::Red, QChar('c'), "red", 0xFF5555, QT_TRANSLATE_NOOP("TextFormat", "红")},
+    {TextFormat::Color::LightPurple, QChar('d'), "light_purple", 0xFF55FF, QT_TRANSLATE_NOOP("TextFormat", "浅紫")},
+    {TextFormat::Color::Yellow, QChar('e'), "yellow", 0xFFFF55, QT_TRANSLATE_NOOP("TextFormat", "黄")},
+    {TextFormat::Color::White, QChar('f'), "white", 0xFFFFFF, QT_TRANSLATE_NOOP("TextFormat", "白")},
 };
 
 /// 格式码那五个（复位的 `r` 不在里面：它不是一个"位"）。
@@ -52,11 +52,11 @@ struct FormatInfo {
 };
 
 const FormatInfo kFormats[] = {
-    {QChar('k'), "obfuscated", "随机"},
-    {QChar('l'), "bold", "粗体"},
-    {QChar('m'), "strikethrough", "删除线"},
-    {QChar('n'), "underline", "下划线"},
-    {QChar('o'), "italic", "斜体"},
+    {QChar('k'), "obfuscated", QT_TRANSLATE_NOOP("TextFormat", "随机")},
+    {QChar('l'), "bold", QT_TRANSLATE_NOOP("TextFormat", "粗体")},
+    {QChar('m'), "strikethrough", QT_TRANSLATE_NOOP("TextFormat", "删除线")},
+    {QChar('n'), "underline", QT_TRANSLATE_NOOP("TextFormat", "下划线")},
+    {QChar('o'), "italic", QT_TRANSLATE_NOOP("TextFormat", "斜体")},
 };
 
 /// 这一位是不是开着（`Style` 里那五个开关按 `kFormats` 的次序读）。
@@ -262,7 +262,7 @@ QString styleColorText(const Style &style) {
 QString colorText(Color color) {
     for (const ColorInfo &info : kColors) {
         if (info.color == color) {
-            return QString::fromUtf8(info.text);
+            return QCoreApplication::translate("TextFormat", info.text);
         }
     }
     return QCoreApplication::translate("TextFormat", "默认");
@@ -276,7 +276,7 @@ QString formatText(QChar code) {
     const QChar lower = code.toLower();
     for (const FormatInfo &info : kFormats) {
         if (info.code == lower) {
-            return QString::fromUtf8(info.text);
+            return QCoreApplication::translate("TextFormat", info.text);
         }
     }
     if (lower == QChar('r')) {

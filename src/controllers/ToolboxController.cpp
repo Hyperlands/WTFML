@@ -301,7 +301,9 @@ void ToolboxController::setupTool(ToolboxPage::Tool tool) {
         }
         QList<ToolboxPage::AnvilItemChoice> itemTypes;
         for (const auto &type : Anvil::itemTypes()) {
-            itemTypes.append({type.id, type.name, type.supportedEnchantments});
+            if (!type.needsMaterial) {
+                itemTypes.append({type.id, type.name, type.supportedEnchantments, type.canCombineItems});
+            }
         }
         m_page->setEnchantmentChoices(enchantments, itemTypes);
         break;
@@ -523,7 +525,7 @@ ToolboxPage::AnvilView describeAnvilPlan(const Anvil::Plan &plan, const QList<An
     int stepNumber = 0;
     for (const Anvil::Step &step : plan.steps) {
         ++stepNumber;
-        QString line = QCoreApplication::translate("ToolboxController", "第 %1 步：左槽 %2 + 右槽 %3 → %4（代价 %5 级")
+        QString line = QCoreApplication::translate("ToolboxController", "第 %1 步：左槽 %2 + 右槽 %3 → %4（费用 %5 级")
                            .arg(stepNumber)
                            .arg(nodeText(step, true), nodeText(step, false),
                                 unitText(step.result, step.resultIsBook, step.resultItemType))
@@ -534,7 +536,7 @@ ToolboxPage::AnvilView describeAnvilPlan(const Anvil::Plan &plan, const QList<An
         if (step.cost.incompatible > 0) {
             line.append(QCoreApplication::translate("ToolboxController", "，含不兼容 +%1").arg(step.cost.incompatible));
         }
-        line.append(QChar(')'));
+        line.append(QCoreApplication::translate("ToolboxController", "）"));
         if (step.cost.tooExpensive) {
             line.append(ToolboxController::tr(" · 过于昂贵"));
         }
@@ -579,7 +581,7 @@ ToolboxPage::AnvilView describeAnvilPlan(const Anvil::Plan &plan, const QList<An
     if (plan.renameCost > 0) {
         view.notes.append(plan.renameStep >= 0
                               ? ToolboxController::tr("第 %1 步同时重命名，费用额外加 1 级。").arg(plan.renameStep + 1)
-                              : ToolboxController::tr("合并前先单独重命名成品的底子，费用 %1 级。").arg(plan.renameCost));
+                              : ToolboxController::tr("合并前先单独重命名主物品，费用 %1 级。").arg(plan.renameCost));
     }
     return view;
 }
@@ -590,6 +592,7 @@ void ToolboxController::runAnvilPlan() {
     const auto materials = m_page->anvilMaterials();
     Anvil::Goal goal;
     goal.minimumLevels = m_page->anvilGoal();
+    goal.maximizeSelected = true;
     goal.objective = m_page->anvilMinimizeOperations() ? Anvil::Objective::Operations : Anvil::Objective::Levels;
     goal.rename = m_page->anvilRename();
     const auto showError = [this](const QString &message) {
@@ -628,11 +631,21 @@ void ToolboxController::runAnvilPlan() {
     m_page->setAnvilViews({});
     m_page->setAnvilPlanning(true);
     auto *watcher = new QFutureWatcher<Anvil::Routes>(this);
-    connect(watcher, &QFutureWatcher<Anvil::Routes>::finished, this, [this, watcher, units, page = QPointer(m_page)]() {
+    connect(watcher, &QFutureWatcher<Anvil::Routes>::finished, this, [this, watcher, units, goal, page = QPointer(m_page)]() {
         const Anvil::Routes routes = watcher->result();
         watcher->deleteLater();
         if (!page) return;
         QList<ToolboxPage::AnvilView> views;
+        const auto noteExtraEnchantments = [&goal](ToolboxPage::AnvilView &view, const Anvil::Plan &plan) {
+            if (!plan.ok || goal.minimumLevels.isEmpty()) return;
+            QStringList extras;
+            for (auto it = plan.finalEnchantments.cbegin(); it != plan.finalEnchantments.cend(); ++it) {
+                if (!goal.minimumLevels.contains(it.key())) extras.append(enchantmentText(it.key(), it.value()));
+            }
+            if (!extras.isEmpty()) {
+                view.notes.prepend(tr("此方案的成品还会带有未勾选的附魔：%1。").arg(extras.join(tr("、"))));
+            }
+        };
         if (routes.grindstone.ok) {
             auto resetUnits = units;
             auto &base = resetUnits[routes.baseIndex];
@@ -648,9 +661,12 @@ void ToolboxController::runAnvilPlan() {
                                    ? tr("先用砂轮处理物品 %1，保留诅咒。").arg(routes.baseIndex + 1)
                                    : tr("先用砂轮处理物品 %1，移除 %2，保留诅咒。")
                                          .arg(routes.baseIndex + 1).arg(removed.join(tr("、"))));
+            noteExtraEnchantments(view, routes.grindstone);
             views.append(view);
         }
-        views.append(describeAnvilPlan(routes.direct, units, tr("直接用铁砧")));
+        auto directView = describeAnvilPlan(routes.direct, units, tr("仅使用铁砧"));
+        noteExtraEnchantments(directView, routes.direct);
+        views.append(directView);
         page->setAnvilPlanning(false);
         page->setAnvilViews(views);
         if (m_host.log) {
@@ -749,7 +765,7 @@ void ToolboxController::convertCoordinates(int dimensionIndex, double x, double 
                         .arg(CoordConvert::dimensionText(to),
                              CoordConvert::positionText(converted)));
     };
-    rows.append(QCoreApplication::translate("ToolboxController", "%1 中的坐标：%2")
+    rows.append(QCoreApplication::translate("ToolboxController", "%1坐标：%2")
                     .arg(CoordConvert::dimensionText(from), CoordConvert::positionText(position)));
     for (CoordConvert::Dimension to :
          {CoordConvert::Dimension::Overworld, CoordConvert::Dimension::Nether,
@@ -761,7 +777,7 @@ void ToolboxController::convertCoordinates(int dimensionIndex, double x, double 
             show(to);
         } else {
             rows.append(QCoreApplication::translate("ToolboxController",
-                                                    "%1：末地不进行比例换算（两侧坐标之间无 8:1 的对应关系）。")
+                                                    "%1：不进行比例换算（末地与其他维度之间没有 8:1 的对应关系）。")
                             .arg(CoordConvert::dimensionText(to)));
         }
     }

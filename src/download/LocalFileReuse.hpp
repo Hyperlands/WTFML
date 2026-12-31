@@ -34,7 +34,7 @@ enum class Method {
 
 /// 来源文件的判据档位，和 `DownloadManager::VerifyMode` 那两档一一对应。
 enum class Check {
-    Exists,      ///< 文件在、不是 0 字节（资源对象那一档，和盘上那份同一个信任级别）
+    Exists,      ///< 非空文件，大小已知时还须相符（资源对象）
     SizeAndSha1, ///< 先比字节数，再比 SHA-1（库 / 客户端 jar / 模组）
 };
 
@@ -67,7 +67,7 @@ QStringList candidatePaths(const QString &relativePath, const QStringList &sourc
  * @brief 这个来源文件能不能直接拿来当目标用。
  *
  * `Check::SizeAndSha1` 走的就是 `DownloadManager::fileAlreadyValid()` 对目标那份的同一套
- * 判据（大小 → SHA-1）；`Check::Exists` 只要求"是个非空文件"，和资源对象那一档一致 ——
+ * 判据（大小 → SHA-1）；`Check::Exists` 要求文件非空、已知大小相符，和资源对象那一档一致 ——
  * 资源对象有 3 GB 出头，全量哈希会让"减少等待"变成"换一种等法"。
  */
 bool sourceMatches(const QString &path, const QString &expectedSha1, qint64 expectedSize,

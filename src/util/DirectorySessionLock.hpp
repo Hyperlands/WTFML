@@ -80,6 +80,16 @@ inline bool removeLockFileFor(const QString &root) {
     return QFile::remove(path);
 }
 
+/// 本进程现在是不是握着 @p root 那把锁。**只读地问一句**（不取锁、不碰盘上那一份）。
+///
+/// 用途只有一个：单实例通道只在握着锁的进程里起（见 `util/LauncherInstance.hpp`）——
+/// 没握锁却应答转交，等于替别人的锁做了主。
+inline bool holds(const QString &root) {
+    if (!enabled || root.trimmed().isEmpty()) return false;
+    QMutexLocker guard(&mutex);
+    return held.contains(keyFor(root));
+}
+
 inline bool acquire(const QString &root, QString *problem = nullptr) {
     if (problem) problem->clear();
     if (!enabled) return true;

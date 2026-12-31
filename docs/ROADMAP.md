@@ -1,6 +1,6 @@
 # WTFML 开发计划
 
-> 核对：2026-12-01，`dev`。只写要做的事；做完的删掉，实现事实归 [FEATURES](FEATURES.md) 与各专题文档。
+> 核对：2026-12-19，`dev`（0.7.0）。只写要做的事；做完的删掉，实现事实归 [FEATURES](FEATURES.md) 与各专题文档。
 > 重写前的全文见 [ROADMAP_ARCHIVE_20261201](archive/ROADMAP_ARCHIVE_20261201.md)，更早的见 [ROADMAP_ARCHIVE_20261105](archive/ROADMAP_ARCHIVE_20261105.md)；验收流水见 [ACCEPTANCE_LOG](archive/ACCEPTANCE_LOG.md)。
 
 ## 1. 正式版前必须
@@ -11,9 +11,8 @@
 
 ## 2. 进行中
 
-- [ ] **智能体结构改造与三条产品决定**（[#209](https://github.com/Hyperlands/WTFML/issues/209)）：已定稿，拆为 A1–D2；D1、A2、A3、A4、B1、B2 已完成，C2 新审批规则（[#279](https://github.com/Hyperlands/WTFML/issues/279)）与 C1 去掉模式胶囊（[#280](https://github.com/Hyperlands/WTFML/issues/280)）进行中，D2 在 C2 第一单合入后开工。`loader.cleanup`、模组按文件名选择、资源搜索与安装并入此项。
-
-智能体的现行行为与人工验收清单（A1–A13、G1B、网络错误）见 [AGENT](features/AGENT.md) §13.3。
+- [ ] **智能体结构改造（[#209](https://github.com/Hyperlands/WTFML/issues/209)，已关闭）留下的两件**：C1 去掉模式胶囊（[#280](https://github.com/Hyperlands/WTFML/issues/280)）、C2 新审批规则（[#279](https://github.com/Hyperlands/WTFML/issues/279)）、D2 安装与撤销都已合入，行为见 [AGENT](features/AGENT.md) §9.2 与工具表。剩下 `loader.cleanup`（按引用检查清理无人使用的加载器目录，逐次审批；回滚只恢复 json，不做垃圾回收）与 `mods.installFix` 接受 `fileName`（多文件版本里按文件名挑，现在只按 `expectedSha1`）。
+- [ ] **智能体人工验收**：A1–A13、G1B 与网络错误矩阵 N1 按 [AGENT](features/AGENT.md) §13.3 逐条走，记录写进 [ACCEPTANCE_LOG](archive/ACCEPTANCE_LOG.md)。
 
 ## 3. 下一步
 
@@ -23,8 +22,7 @@
 
 | 项目 | 当前边界 | 恢复条件 |
 | --- | --- | --- |
-| HUD 第三期「游戏内提问」 | `/wtf` 客户端命令未做，HUD 的智能体只在启动器里对话；备忘见 [#204](https://github.com/Hyperlands/WTFML/issues/204) | 用户确认开工 |
-| 智能体按证据提示「再采一次同类」（原 R22） | 提示词有说明，程序只在现场指纹未变时复用证据；备忘见 [#217](https://github.com/Hyperlands/WTFML/issues/217) | #208 回归集与评测运行器就绪后，按同类采集的重复次数评估 |
+| 智能体按证据提示「再采一次同类」的度量（原 R22） | 已知写操作后按工具域复用证据、结果写 `newInformation=false`（[#217](https://github.com/Hyperlands/WTFML/issues/217)）；评测器已有 `reusedEvidence` / `reusedRepeat` 统计，缺真实模型基线 | 有 API 密钥复跑 31 例真实模型基线后，按同类采集的重复次数评估 |
 | Minecraft 登录令牌迁移到 Windows 凭据管理器 | 现有 `TokenStore` 与 DPAPI 保持 | 单独立项，先定多账号迁移、回滚、旧值兼容与跨用户边界 |
 | 工具箱独立窗口、搜索、彩蛋 | 产品范围未定 | 用户选定范围 |
 
@@ -55,5 +53,5 @@
 - 当前行为以 [FEATURES](FEATURES.md) 与 [升级实现](features/INSTANCE_UPGRADE.md) 为准。
 - 维持原件保护、完整校验、保守恢复与有界取消。原地升级先完整快照并可回滚；不得为新选择器放松哈希、路径或发布前外部修改检查。
 - 不确定兼容性不得猜测为兼容；来源、目标、类别与具体加载器版本共同决定检查是否仍有效。
-- 游戏、原稿、历史失败和恢复材料不随计划清理删除；不使用真实存档做破坏性验证。
+- 游戏、原稿、历史失败和恢复数据不随计划清理删除；不使用真实存档做破坏性验证。
 - 未验收不勾完成；未确认风险只记待核。不以重跑覆盖首次失败。

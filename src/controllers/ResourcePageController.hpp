@@ -109,6 +109,14 @@ public:
         /// 限流互相放大）。所以**问过就算数**：这一页开着的时候同一个号只问一次，
         /// 收页/换页再清（下次打开重新问一遍）。
         QSet<QString> dependencyAskedIds;
+        /// 正在问的那一发**服务端包**（空串 = 这会儿没在问）。
+        ///
+        /// 服务端包的文件常常不在版本清单里（见 `ResourceCatalog::ServerPack`），点一下才
+        /// 按文件号去单文件接口问；回来时按这把钥匙认人（用户完全可能已经关了页、或者又
+        /// 点了另一版）。
+        QString serverPackRequestKey;
+        /// 那一发是**哪一版**的（`VersionEntry::id`）—— 回信里只有文件号，拼 label 要版本号。
+        QString serverPackVersionId;
     };
 
     /// 懒建那一次（建一次留着，关掉之后指针照样有效）。
@@ -136,6 +144,15 @@ public:
                             const QString &problem);
     /// 详情页上点了某一个具体版本（`Row::key` = `VersionEntry::id`）= 下它。
     void downloadVersion(const QString &versionId);
+    /// 详情页上点了某一版的**服务端包**那一行（`Row::key` = 那一版的 `VersionEntry::id`）。
+    ///
+    /// 清单里已经带着能用的地址就直接下；否则按 `serverPackFileId` 去单文件接口问一次
+    /// （`ResourceStore::fetchCurseForgeServerPack`），回来走 `onServerPackFinished()`。
+    void downloadServerPack(const QString &versionId);
+    /// 那一发服务端包回来了（不是这一页等的那一发就丢）。
+    void onServerPackFinished(const QString &requestKey, const QString &projectId,
+                              const QString &fileId, const ResourceCatalog::FileEntry &file,
+                              const QString &problem);
     /// 某一单下载收尾（那一单是这一页发起的时才归这里管）。
     void onDownloadFinished(const QString &label, bool success, const QString &errorMessage);
 

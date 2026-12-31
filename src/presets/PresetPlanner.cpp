@@ -37,10 +37,6 @@ namespace Presets {
 
 namespace {
 
-/// 这一层的提示语都在同一个上下文里（和 `VanillaOptions` / `ServerListPreset` /
-/// `GenericFiles` 同一个名字）。
-[[maybe_unused]] QString plannerText(const char *source) { return QCoreApplication::translate("Presets", source); }
-
 /// 一段「覆盖」还没被点头时那一行下面那句话。
 QString confirmReason(SectionKind kind) {
     switch (kind) {
@@ -50,13 +46,12 @@ QString confirmReason(SectionKind kind) {
     case SectionKind::ServerList:
         return QCoreApplication::translate("Presets", "覆盖会移除只存在于目标中的服务器条目，需要确认。");
     case SectionKind::GenericFiles:
-        return plannerText("「覆盖」会把目标上同名的那几份换成预设里的（多出来的文件不动），"
-                           "需要先确认。");
+        return QCoreApplication::translate("Presets", "覆盖会替换目标中的同名文件，其余文件保持不变，需要确认。");
     case SectionKind::MalilibKeys:
         // 这一档的「覆盖」= 预设里没点名的那几格热键**整个解绑**（格子留着，见
         // `MalilibKeys.hpp`）—— 用户会看见"我原来绑的那些全没了"，所以那句话得说在这儿。
-        return plannerText("「覆盖」会把目标上没被这一份点名的那几格热键整个解绑（格子留着不删），"
-                           "需要先确认。");
+        return QCoreApplication::translate(
+            "Presets", "覆盖会解绑目标中未包含在预设内的热键（配置项保留），需要确认。");
     case SectionKind::Custom:
         break;
     }
@@ -87,8 +82,7 @@ void markConfirm(ApplyPlanRow *row, const PlanRequest &request, const PresetSect
     // 数据包落在**存档里**：那句话得说清楚覆盖的是哪个位置的东西（`Custom` 那个种类名
     // 说不出来这个）。
     row->problem = dataPackHandlesSection(section)
-                       ? plannerText("「覆盖」会把目标存档里同名的数据包整个换成预设里的，"
-                                     "需要先确认。")
+                       ? QCoreApplication::translate("Presets", "覆盖会替换目标存档中的同名数据包，需要确认。")
                        : confirmReason(row->kind);
 }
 
@@ -265,8 +259,9 @@ void planDataPackRow(const PlanRequest &request, const PresetSection &section, A
     }
     if (!request.target.supportsDataPacks) {
         row->blocked = true;
-        row->problem = plannerText("这个实例的游戏版本还没有数据包（17w43a 之前），"
-                                   "这一段这一趟不动。");
+        row->problem = QCoreApplication::translate(
+            "Presets",
+            "该实例的游戏版本不支持数据包（需要 17w43a 或更高版本），已跳过此部分。");
         return;
     }
     QList<DataPackItem> items;
@@ -558,9 +553,10 @@ ApplyPlan planPresetApplication(const PlanRequest &request) {
 
     // 游戏在跑这一条是**整趟**的闸（不是某一段的事），理由见头文件那一位。
     if (request.gameRunning) {
-        plan.blockedReason = plannerText("这个实例现在正在跑。游戏退出时会把它自己的那一份"
-                                        "整片写回去，我们这一趟写进去的东西会被盖掉 —— "
-                                        "先把它关掉再应用预设。");
+        plan.blockedReason = QCoreApplication::translate(
+            "Presets",
+            "该实例正在运行，游戏退出时会覆盖本次写入的设置。"
+            "请先关闭游戏，再应用预设。");
     }
 
     QList<MalilibEntry> malilibAfter;  // 各段这一趟**之后**绑着的那些格子（见 `keyConflicts`）

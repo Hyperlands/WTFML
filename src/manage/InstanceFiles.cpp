@@ -278,7 +278,15 @@ QString minecraftVersionOf(const QString &versionId) {
     QString current = versionId;
     for (int depth = 0; depth < 8; ++depth) {
         const Resolved resolved = resolveInstance(current);
-        if (resolved.inheritsFrom.trimmed().isEmpty()) {
+        // 父版本自己读：`resolveInstance()` 只在目录里**没有 jar** 时才去读 json 的
+        // inheritsFrom（它每次刷新都要过一遍全部实例，有 jar 就不看父版本，见那里的说明）。
+        // 这里问的是"这份实例继承的是哪个版本"，自带 jar 的 Forge / Fabric 目录也得往上走 ——
+        // 少了这一下，加载器实例停在第一层，认出来的就只有目录名。
+        QString parent = resolved.inheritsFrom.trimmed();
+        if (parent.isEmpty()) {
+            parent = readInheritsFrom(current, resolved.jsonName).trimmed();
+        }
+        if (parent.isEmpty()) {
             // 链底：先看这一层的 json 里写的 id（用户重命名过的原版实例就靠它），
             // 再看目录名本身像不像版本号；都不像就认不出来。
             QString fromJson;
@@ -296,7 +304,7 @@ QString minecraftVersionOf(const QString &versionId) {
             // Minecraft 版本：认不出来就留空，往下由 `clientVersion` 那一档来答（#294-2）。
             return looksLikeMinecraftVersion(current) ? current : QString();
         }
-        current = resolved.inheritsFrom.trimmed();
+        current = parent;
     }
     return QString();
 }

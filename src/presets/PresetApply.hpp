@@ -73,7 +73,7 @@ struct PresetApplyRequest {
     QString instanceId;
     /// 实例目录（`<数据目录>/versions/<id>`）。
     QString instanceRoot;
-    /// 这个实例现在正在跑。真了整趟不写（理由见 `PresetPlanner::PlanRequest::gameRunning`）。
+    /// 该实例正在运行。真了整趟不写（理由见 `PresetPlanner::PlanRequest::gameRunning`）。
     bool gameRunning = false;
     /// 用户已经明确点过"覆盖"了。第一趟**必须**是 false。
     bool replaceConfirmed = false;

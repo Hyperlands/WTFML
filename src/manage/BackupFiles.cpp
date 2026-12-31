@@ -18,6 +18,7 @@
 #include <QJsonValue>
 #include <QLocale>
 #include <QObject>
+#include <QRegularExpression>
 #include <QSet>
 #include <QSaveFile>
 #include <QStorageInfo>
@@ -214,6 +215,12 @@ bool isSafeComponent(const QString &name) {
     return !reserved.contains(stem);
 }
 
+bool isSafeRelativePath(const QString &path) {
+    if (path.isEmpty()) return false;
+    const QStringList parts = path.split(QLatin1Char('/'));
+    return std::all_of(parts.cbegin(), parts.cend(), isSafeComponent);
+}
+
 }  // namespace
 
 /// 一份文件的 sha1（小写十六进制）。读不动时回空串 —— **调用方必须把空串当失败**，
@@ -252,8 +259,18 @@ bool Manifest::isValid() const {
     }
     // Files 备份可以只记「新增的文件」或「改过的设置」（修复只新建文件时没有原文件可备），
     // 三者至少一项非空才算一份有内容的清单。
-    if (kind == Kind::Files && files.isEmpty() && added.isEmpty() && settings.isEmpty()) {
-        return false;
+    if (kind == Kind::Files) {
+        return !files.isEmpty() || !added.isEmpty() || !settings.isEmpty();
+    }
+    // 整树还原会换掉旧目录。空清单、缺失摘要和 Windows 下重名的条目均不能确认文件集合。
+    if (files.isEmpty()) return false;
+    static const QRegularExpression sha1Shape(QStringLiteral("\\A[0-9A-Fa-f]{40}\\z"));
+    QSet<QString> seen;
+    for (const auto &record : files) {
+        const QString key = record.path.toCaseFolded();
+        if (!isSafeRelativePath(record.path) || record.size < 0 || seen.contains(key) ||
+            !sha1Shape.match(record.sha1).hasMatch()) return false;
+        seen.insert(key);
     }
     return true;
 }
@@ -393,19 +410,21 @@ Manifest manifestFromJson(const QByteArray &bytes, bool *ok) {
         const QJsonObject item = value.toObject();
         FileRecord record;
         record.path = item.value(QStringLiteral("path")).toString();
-        if (record.path.isEmpty()) {
-            continue;  // 没名字的条目落不了地，直接当它不存在
-        }
-        record.size = item.value(QStringLiteral("size")).toInteger(0);
-        record.sha1 = item.value(QStringLiteral("sha1")).toString();
+        if (record.path.isEmpty()) return Manifest();
+        record.size = item.value(QStringLiteral("size")).toInteger(-1);
+        record.sha1 = item.value(QStringLiteral("sha1")).toString().toLower();
+        if (record.size < 0) return Manifest();
         manifest.files.append(record);
     }
+    if (manifest.kind != Kind::Files && root.contains(QStringLiteral("fileCount")) &&
+        root.value(QStringLiteral("fileCount")).toInteger(-1) != manifest.fileCount()) return Manifest();
 
     // `totalBytes` 以数出来的为准：清单是"记录"，不是"凭据" —— 有人手改过这个数的话，
     // 界面上的"共 N MB"不该跟着错。`files` 空的时候保留清单里那个数（这时它是唯一的说法）。
     if (!manifest.files.isEmpty()) {
         qint64 total = 0;
         for (const FileRecord &record : manifest.files) {
+            if (record.size > std::numeric_limits<qint64>::max() - total) return Manifest();
             total += record.size;
         }
         manifest.totalBytes = total;
@@ -507,12 +526,45 @@ bool matchesBackupPrefix(const QString &fileName, const QString &prefix) {
     return QDateTime::fromString(stamp, QStringLiteral("yyyy-MM-dd-HHmmss")).isValid();
 }
 
+ParsedBackupName parseBackupFileName(const QString &fileName, const QString &prefix) {
+    ParsedBackupName out;
+    if (!fileName.startsWith(prefix, Qt::CaseInsensitive) ||
+        !fileName.endsWith(QLatin1String(".zip"), Qt::CaseInsensitive)) {
+        return out;
+    }
+    QString rest = fileName.mid(prefix.size()).chopped(4);
+    const int markLength = safetyMarkLength(rest);
+    out.safety = markLength > 0;
+    if (out.safety) rest.remove(0, markLength);
+    // 时间戳定宽：`yyyy-MM-dd-HHmmss` 正好 17 个字符，后面跟的才是事务号 / 撞名后缀。
+    // 逐字比回去（而不是只问 isValid()）：`fromString` 认得宽，13 月、25 点这类也
+    // 不能当成一份"认得出"的备份。
+    static const QString kStamp = QStringLiteral("yyyy-MM-dd-HHmmss");
+    if (rest.size() < kStamp.size()) return out;
+    const QString stampText = rest.left(kStamp.size());
+    const QDateTime stamp = QDateTime::fromString(stampText, kStamp);
+    if (!stamp.isValid() || stamp.toString(kStamp) != stampText) return out;
+    QString tail = rest.mid(kStamp.size());
+    if (!tail.isEmpty()) {
+        // 后缀只有两种来路：原地升级拼的 `-<事务号>`、`writeBackup()` 同秒撞名的 `-<N>`。
+        // 事务号本身就是 `[A-Za-z0-9-]{1,80}`（见 InstanceUpgrade 的 validate），撞名那一段
+        // 是 2–999 的纯数字，都落在这条形状里；不拆开认，免得 `-<数字>` 结尾的事务号被当
+        // 成撞名后缀（认错了会把它归到别的事务头上）。
+        static const QRegularExpression suffixShape(QStringLiteral("^-[A-Za-z0-9-]{1,80}$"));
+        if (!suffixShape.match(tail).hasMatch()) return out;
+        out.suffix = tail.mid(1);
+    }
+    out.stamp = stamp;
+    out.matched = true;
+    return out;
+}
+
 QList<FileRecord> collectFiles(const QString &rootDir, const QStringList &excludeTop,
                                QString *problemOut, const std::function<bool()> &cancelled) {
     if (problemOut != nullptr) {
         problemOut->clear();
     }
-    if (!QFileInfo(rootDir).isDir()) {
+    if (!QFileInfo(rootDir).isDir() || isLinkToElsewhere(QFileInfo(rootDir))) {
         if (problemOut != nullptr) {
             *problemOut = QObject::tr("未找到此目录：%1").arg(QDir::toNativeSeparators(rootDir));
         }
@@ -545,11 +597,11 @@ QList<FileRecord> collectFiles(const QString &rootDir, const QStringList &exclud
         // 和 `ModpackExport::collectInstanceFiles()` 同一组 flags：隐藏文件**要收**
         // （存档里 `.gitignore`、加载器写的状态文件都带点，"名字带不带点"不该决定
         // 它进不进备份），目录**不跟链接**（见 isLinkToElsewhere）—— 一个指回祖先的
-        // junction 能让这圈枚举转不完，指向实例外面的会把别人的东西打进包。文件那一边
-        // 跟着链接（一个指向文件的符号链接就是一份文件，ModpackExport 那边同一取舍）。
+        // junction 能让这圈枚举转不完，指向实例外面的链接会把别人的东西打进包。
         const QFileInfoList plainFiles =
             dir.entryInfoList(QDir::Files | QDir::NoDotAndDotDot | QDir::Hidden, QDir::Name);
         for (const QFileInfo &entry : plainFiles) {
+            if (isLinkToElsewhere(entry)) continue;
             FileRecord record;
             record.path = frame.prefix + entry.fileName();
             record.size = entry.size();
@@ -592,8 +644,23 @@ QList<FileRecord> collectFiles(const QString &rootDir, const QStringList &exclud
     return files;
 }
 
+bool fitsArchiveLimits(const QList<FileRecord> &files, qint64 manifestBytes, BackupPurpose purpose) {
+    // 升级快照回滚也经 readManifest()，因此清单大小限制始终生效。
+    if (manifestBytes < 0 || manifestBytes > ZipUtil::kDefaultReadEntryBytes) return false;
+    constexpr ZipUtil::ExtractLimits limits{};
+    qint64 total = 0;
+    for (const auto &file : files) {
+        if (file.size < 0 || file.size > std::numeric_limits<qint64>::max() - total) return false;
+        total += file.size;
+        if (purpose == BackupPurpose::Standard &&
+            (file.size > limits.maxEntryBytes || total > limits.maxTotalBytes)) return false;
+    }
+    return true;
+}
+
 WriteResult writeBackup(const Manifest &manifest, const QString &sourceDir,
-                        const QString &targetZip, const std::function<bool()> &cancelled) {
+                        const QString &targetZip, const std::function<bool()> &cancelled,
+                        BackupPurpose purpose) {
     WriteResult result;
     result.zipPath = targetZip;
     result.manifest = manifest;
@@ -618,13 +685,31 @@ WriteResult writeBackup(const Manifest &manifest, const QString &sourceDir,
         return result;
     }
 
+    if (!result.manifest.createdAt.isValid()) {
+        result.manifest.createdAt = QDateTime::currentDateTime();
+    }
+    if (manifest.kind == Kind::Files || !result.manifest.isValid()) {
+        result.problem = QObject::tr("无法读取备份清单。请确认备份格式受当前版本支持。");
+        return result;
+    }
     qint64 total = 0;
     for (const FileRecord &record : result.manifest.files) {
+        if (record.size > std::numeric_limits<qint64>::max() - total) {
+            result.tooLarge = true;
+            break;
+        }
         total += record.size;
     }
     result.manifest.totalBytes = total;
-    if (!result.manifest.createdAt.isValid()) {
-        result.manifest.createdAt = QDateTime::currentDateTime();
+    const QByteArray manifestBytes = manifestToJson(result.manifest);
+    if (result.tooLarge || !fitsArchiveLimits(result.manifest.files, manifestBytes.size(), purpose)) {
+        constexpr ZipUtil::ExtractLimits limits{};
+        result.tooLarge = true;
+        result.problem = QObject::tr("备份超过还原上限（单个文件 %1，合计 %2，清单 %3），未生成备份。")
+                             .arg(QLocale().formattedDataSize(limits.maxEntryBytes),
+                                  QLocale().formattedDataSize(limits.maxTotalBytes),
+                                  QLocale().formattedDataSize(ZipUtil::kDefaultReadEntryBytes));
+        return result;
     }
 
     // Freeze the bytes before invoking the external archiver. Hashing the live source
@@ -645,8 +730,10 @@ WriteResult writeBackup(const Manifest &manifest, const QString &sourceDir,
         return result;
     }
     const QStorageInfo storage(outputParent);
-    if (!hasRoomFor(storage.isValid() && storage.isReady() ? storage.bytesAvailable() : -1,
-                    restoreSpaceNeeded(result.manifest) * 2)) {
+    const qint64 snapshotBytes = restoreSpaceNeeded(result.manifest);
+    if (snapshotBytes > std::numeric_limits<qint64>::max() / 2 ||
+        !hasRoomFor(storage.isValid() && storage.isReady() ? storage.bytesAvailable() : -1,
+                    snapshotBytes * 2)) {
         result.problem = QObject::tr("备份磁盘空间不足，需要同时容纳暂存副本和压缩包。");
         return result;
     }
@@ -655,7 +742,8 @@ WriteResult writeBackup(const Manifest &manifest, const QString &sourceDir,
         const QString dest = snapshot.filePath(record.path);
         QFile input(QDir(sourceDir).filePath(record.path));
         QFile output(dest);
-        if (!QDir().mkpath(QFileInfo(dest).absolutePath()) || !input.open(QIODevice::ReadOnly)
+        if (isLinkToElsewhere(QFileInfo(input)) || !QDir().mkpath(QFileInfo(dest).absolutePath())
+            || !input.open(QIODevice::ReadOnly)
             || !output.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
             result.problem = QObject::tr("无法暂存备份文件：%1；请检查文件占用、权限和磁盘空间。")
                                  .arg(record.path);
@@ -715,7 +803,6 @@ WriteResult writeBackup(const Manifest &manifest, const QString &sourceDir,
     // 用普通 QFile + 一个不会撞的名字（和 `ZipUtil::createZip` 递条目表那张临时文件
     // 同一个写法），写进一个作用域里让它在打包之前就关掉，成功失败都删掉那一份。
     const QString manifestPath = QDir(staged.path()).filePath(QStringLiteral("manifest.json"));
-    const QByteArray manifestBytes = manifestToJson(result.manifest);
     {
         QFile manifestFile(manifestPath);
         if (!manifestFile.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
@@ -723,7 +810,7 @@ WriteResult writeBackup(const Manifest &manifest, const QString &sourceDir,
                                  .arg(QDir::toNativeSeparators(manifestPath));
             return result;
         }
-        // 短写（盘刚好在半路满）也算失败：半截 JSON 装进包里，读回来时是"清单读不动"，
+        // 短写（盘刚好在半路满）也算失败：半截 JSON 装进包里，读回来时是"无法读取清单"，
         // 而那句话说不到这个真因上。
         if (manifestFile.write(manifestBytes) != manifestBytes.size() || !manifestFile.flush()) {
             result.problem = QObject::tr("备份清单写入不完整：%1")
@@ -857,15 +944,20 @@ qint64 restoreSpaceNeeded(const Manifest &manifest) {
     qint64 sum = 0;
     for (const FileRecord &record : manifest.files) {
         if (record.size > 0) {
+            if (record.size > std::numeric_limits<qint64>::max() - sum)
+                return std::numeric_limits<qint64>::max();
             sum += record.size;
         }
     }
-    return sum + qMax(kSpaceHeadroomBytes, sum * kSpaceHeadroomPercent / 100);
+    return sum == 0 ? kSpaceHeadroomBytes : backupSpaceNeeded(sum);
 }
 
 qint64 backupSpaceNeeded(qint64 bytes) {
     if (bytes <= 0) return 0;
-    return bytes + qMax(kSpaceHeadroomBytes, bytes * kSpaceHeadroomPercent / 100);
+    const auto margin = qMax(kSpaceHeadroomBytes, (bytes / 100) * kSpaceHeadroomPercent +
+                                                  (bytes % 100) * kSpaceHeadroomPercent / 100);
+    constexpr auto maximum = std::numeric_limits<qint64>::max();
+    return bytes > maximum - margin ? maximum : bytes + margin;
 }
 
 bool hasRoomFor(qint64 freeBytes, qint64 neededBytes) {
@@ -901,9 +993,9 @@ RestoreResult restoreBackup(const QString &zipPath, const QString &targetParentD
     bool readable = false;
     QString problem;
     const Manifest manifest = readManifest(zipPath, &readable, &problem);
-    if (!readable) {
+    if (!readable || manifest.kind == Kind::Files) {
         result.stage = RestoreResult::Stage::ReadManifest;
-        result.problem = problem;
+        result.problem = readable ? QObject::tr("无法读取备份清单。请确认备份格式受当前版本支持。") : problem;
         return result;
     }
 
@@ -1072,8 +1164,9 @@ RestoreResult restoreBackup(const QString &zipPath, const QString &targetParentD
         result.problem = QObject::tr("无法登记还原暂存的所有权，原目录未替换。");
         return result;
     }
+    int extracted = 0;
     if (!ZipUtil::extractSubtrees(QStringList{zipPath}, candidate,
-                                  QStringList{manifest.root + QLatin1Char('/')}, nullptr, &error,
+                                  QStringList{manifest.root + QLatin1Char('/')}, &extracted, &error,
                                   stopped)) {
         result.stage = RestoreResult::Stage::Extract;
         QString message = QObject::tr("未完成解压：%1").arg(error);
@@ -1088,7 +1181,23 @@ RestoreResult restoreBackup(const QString &zipPath, const QString &targetParentD
     // ⑤ 逐文件对账。**"文件在那儿"和"文件是对的"是两件事** —— 解压到一半被打断、盘写满，
     // 留下的都是"在，但不对"的文件，只有这一趟认得出。
     result.checked = manifest.fileCount();
-    result.mismatched = verifyTree(candidate, manifest.files, stopped);
+    // 部分文件还原只校验清单中列出的文件。整目录发布还要核对路径集合，并拒绝重复解压。
+    if (extracted != result.checked || !firstLinkInside(candidate).isEmpty()) {
+        result.mismatched = qMax(1, qAbs(extracted - result.checked));
+    } else {
+        QString scanProblem;
+        const auto restored = collectFiles(candidate, {}, &scanProblem, stopped);
+        QHash<QString, const FileRecord *> byPath;
+        byPath.reserve(restored.size());
+        for (const auto &file : restored) byPath.insert(file.path, &file);
+        for (const auto &expected : manifest.files) {
+            const auto *actual = byPath.value(expected.path);
+            if (!actual || actual->size != expected.size || actual->sha1 != expected.sha1)
+                ++result.mismatched;
+        }
+        if (!scanProblem.isEmpty() || byPath.size() != result.checked)
+            result.mismatched = qMax(1, result.mismatched);
+    }
     if (stopped()) {
         result.stage = RestoreResult::Stage::Verify;
         result.problem = stoppedText;
@@ -1282,7 +1391,7 @@ QString sha1Of(const QByteArray &bytes) {
 QString keptModifiedLine(const QStringList &paths) {
     if (paths.isEmpty()) return QString();
     constexpr qsizetype kListed = 5;
-    QString listed = paths.mid(0, kListed).join(QStringLiteral("、"));  // i18n-ignore: 顿号
+    QString listed = paths.mid(0, kListed).join(QObject::tr("、"));
     if (paths.size() > kListed) {
         listed = QObject::tr("%1 等 %2 个文件").arg(listed).arg(paths.size());
     }
@@ -1290,13 +1399,6 @@ QString keptModifiedLine(const QStringList &paths) {
 }
 
 namespace {
-
-/// Files 备份里的相对路径：逐段都得是 `isSafeComponent()` 认的目录名 / 文件名。
-bool isSafeRelativePath(const QString &path) {
-    if (path.isEmpty()) return false;
-    const QStringList parts = path.split(QLatin1Char('/'));
-    return std::all_of(parts.cbegin(), parts.cend(), isSafeComponent);
-}
 
 bool writeBytes(const QString &path, const QByteArray &bytes) {
     if (!QDir().mkpath(QFileInfo(path).absolutePath())) return false;

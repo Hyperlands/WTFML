@@ -54,6 +54,10 @@ public:
         /// 共用同一套设置入口。没有接线时设置那一步跳过。
         std::function<QJsonValue(const QString &)> readSetting;
         std::function<bool(const QString &, const QJsonValue &, QString *)> applySetting;
+        /// 删一份实例快照（#519）。判据在 `LauncherCacheJanitor`：被升级事务引用的、认不出的、
+        /// 实例正在跑的、备份任务在跑的都删不掉。**后台跑**，@p done 回主线程（成没成 + 原因）。
+        std::function<void(const QString &zipPath, std::function<void(bool, const QString &)> done)>
+            deleteInstanceSnapshot;
     };
 
     BackupController(VersionManager *versions, ActivityCenterController *activity,

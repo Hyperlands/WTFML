@@ -1,4 +1,5 @@
 #include "Support.hpp"
+
 void runInstanceIconLookupTests() {
     const QString originalDir = AppPaths::minecraftDir();
     QTemporaryDir root;

@@ -19,6 +19,7 @@
  */
 
 #include "VersionManager.hpp"
+#include "net/CurseForgeAuth.hpp"
 #include "VersionManagerInternals.hpp"
 
 #include <QByteArray>
@@ -725,13 +726,24 @@ QString VersionManager::resolveInstanceGameVersion(const QString &instanceId, bo
         }
     }
 
+    // ③a 走出过自己那一层（`last != start`）时，链的末端最接近原版，先认它。
+    //
+    // ③b 那条按 json 自己写的 `id` 认路的，对**自带 jar 的加载器实例**会认错层：
+    // `1.20.1-forge-47.4.32` 这一层 json 的 `id` 就写着这串，它以数字开头、没有空白，
+    // 离线判据放行，于是主页显示成「Minecraft 1.20.1-forge-47.4.32」。
+    // 链都走到原版那一层了，那一层的 id 才是答案。
+    if (last != start && usable(last)) {
+        return last;
+    }
+
     // ③b 链上某一份 json 自己写着 `id`，且那个 id 认得出是游戏版本。
     //
     // 薄 json（目录名 `1.20.1-T35`，文件里 `id` 写 `1.20.1`）只有这一格说得出口：
     // 目录名不是版本号、`inheritsFrom` 也没有。只在 `usable()` 认它时才采用 ——
     // 合并过的实例 json 里 `id` 往往是用户起的名字，不能当版本号。
-    for (const QJsonObject &json : chainJsons) {
-        const QString declared = json.value(QStringLiteral("id")).toString().trimmed();
+    // 从末端往前找：那条链上越靠末越接近原版（和 ③ 同一个方向）。
+    for (auto it = chainJsons.crbegin(); it != chainJsons.crend(); ++it) {
+        const QString declared = it->value(QStringLiteral("id")).toString().trimmed();
         if (usable(declared)) {
             return declared;
         }
@@ -945,7 +957,7 @@ QString VersionManager::lookupCurseForgeFingerprints(
     // 官方那台），空串走那台不要 key 的社区镜像。base 自带 `/v1`（见 curseForgeApiBase）。
     const QString base =
         ModpackImport::curseForgeApiBase(m_curseForgeApiKey, m_curseForgeApiBaseOverride);
-    const bool hasKey = !m_curseForgeApiKey.isEmpty();
+    const bool hasKey = !m_curseForgeApiKey.isEmpty() && CurseForgeAuth::allowsKey(QUrl(base));
     QList<QPair<QByteArray, QByteArray>> headers;
     if (hasKey) {
         headers.append({QByteArrayLiteral("x-api-key"), m_curseForgeApiKey.toUtf8()});

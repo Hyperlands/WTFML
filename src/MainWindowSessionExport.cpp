@@ -19,7 +19,7 @@
  *
  * 会话事实留在 `GameSessionController`（会话一结束，`LauncherManager` 那份记录和日志窗里
  * 的两段日志就都没了，所以必须在活的时侯留）；报告文件格式在 `CrashReportController` /
- * `ErrorReport`；涂凭据在 `util/SecretRedactor`。
+ * `ErrorReport`；分享副本由 `util/DiagnosticRedaction` 脱敏。
  */
 
 #include "MainWindow.hpp"
@@ -28,6 +28,7 @@
 #include "..\ui\GameLogWindow.hpp"
 #include "..\ui\InlineMessage.hpp"
 #include "..\ui\MainWindowUI.hpp"
+#include "auth/AccountStore.hpp"
 #include "auth/AuthManager.hpp"
 #include "controllers/AgentController.hpp"
 #include "controllers/CrashReportController.hpp"
@@ -43,12 +44,14 @@
 #include "settings/LauncherSettings.hpp"
 #include "util/AppPaths.hpp"
 #include "util/ErrorReport.hpp"
+#include "util/DownloadDiagnostics.hpp"
 #include "util/LaunchScriptCredentials.hpp"
-#include "util/SecretRedactor.hpp"
+#include "util/DiagnosticRedaction.hpp"
 
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
+#include <QFile>
 #include <QJsonDocument>
 #include <QFileDialog>
 #include <QIODevice>
@@ -91,10 +94,9 @@ int lineCountOf(const QString &text) {
  * @brief 把一段文本写进那个文件。
  * @return 空串 = 写成功了；否则是给用户看的原因（原样来自系统，已经能读懂）。
  */
-QString writeExportFile(const QString &path, const QString &text) {
+QString writeExportFile(const QString &path, QString body) {
     // 换行写成 CRLF：这两份文件的主要用途是在 Windows 上双击打开（记事本）——
     // 纯 LF 在旧一点的记事本里是一整坨。**不改内存里那一份**，只改写出去的那一份。
-    QString body = SecretRedactor::redact(text);
     body.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
     body.replace(QStringLiteral("\n"), QStringLiteral("\r\n"));
     const QByteArray bytes = body.toUtf8();
@@ -171,6 +173,44 @@ void MainWindow::openCrashReportsDir(const QString &key) {
     Q_UNUSED(key);
     m_crashReports->openReportsDirectory();
 }
+void MainWindow::exportLauncherLog() {
+    bool download = false;
+    if (!DownloadDiag::logFilePath().isEmpty()) {
+        const int choice = InlineMessage::ask(m_ui->overlay(), MessageKind::Question, tr("导出日志"),
+            tr("选择要导出的日志。"), {tr("启动器主日志"), tr("下载诊断"), tr("取消")}, 0);
+        if (choice != 0 && choice != 1) return;
+        download = choice == 1;
+    }
+    const QString source = download ? DownloadDiag::logFilePath() : AppPaths::launcherLogPath();
+    QFile file(source);
+    if (source.isEmpty() || !file.open(QIODevice::ReadOnly)) {
+        InlineMessage::warning(m_ui->overlay(), tr("无法读取日志"), tr("当前没有可导出的日志。"));
+        return;
+    }
+    const QString name = download ? QStringLiteral("WTFML-download.log")
+                                  : QStringLiteral("WTFML-launcher.log");
+    const QString path = QFileDialog::getSaveFileName(this, tr("导出日志"),
+        QDir(exportDefaultDirectory()).filePath(name), tr("文本文件 (*.log *.txt);;所有文件 (*)"));
+    if (path.isEmpty()) return;
+    if (QFileInfo(path) == QFileInfo(source)) {
+        InlineMessage::warning(m_ui->overlay(), tr("导出失败"), tr("请另选文件，保留正在写入的日志。"));
+        return;
+    }
+    QString error;
+    QSaveFile copy(path);
+    if (!file.seek(0) || !copy.open(QIODevice::WriteOnly)) {
+        error = tr("无法打开日志或目标文件。");
+    } else {
+        QStringList names;
+        for (const auto &account : AccountStore::accounts()) names.append(account.name);
+        if (!DiagnosticRedaction::copyLog(file, copy, file.size(), names))
+            error = tr("无法完整复制日志。");
+        if (error.isEmpty() && !copy.commit()) error = copy.errorString();
+    }
+    if (!error.isEmpty()) InlineMessage::warning(m_ui->overlay(), tr("导出失败"), error);
+}
+
+
 void MainWindow::exportGameLog(int sessionId) {
     GameLogWindow *window = m_gameSessionController->gameLogWindow(sessionId);
     if (window == nullptr) {
@@ -182,12 +222,13 @@ void MainWindow::exportGameLog(int sessionId) {
     // `autoCloseOnExit()` 会把这一扇 close() 掉、随之销毁。所以：要读的东西**在弹框
     // 之前**读好（那一份日志也正好是用户点这颗键那一刻看到的），框回来之后只用
     // `QPointer` 判一下还能不能写回那行"已导出"。
-    const QString instanceName = window->instanceName();
-    const QString logText = window->allLogText();
+    const auto saved = m_gameSessionController->logFacts(sessionId);
+    const QString logText = DiagnosticRedaction::text(window->allLogText(),
+        {window->instanceName(), saved.instanceId, saved.accountName});
     QPointer<GameLogWindow> windowGuard(window);
     const QString suggested =
         QDir(exportDefaultDirectory())
-            .filePath(ErrorReport::suggestedLogFileName(instanceName, now));
+            .filePath(ErrorReport::suggestedLogFileName({}, now));
     // 保存框**挂在那个日志窗上**（不是主窗）：它是用户刚点过的那扇窗，弹出来的框该压着它，
     // 而不是被它盖住（日志窗没有父窗，是独立的顶层窗口，见它的文件头）。
     // NOTE: 不用 `DontUseNativeDialog` —— 这一颗是**导出到哪儿**，要的是那个熟悉的
@@ -258,7 +299,7 @@ void MainWindow::exportGameErrorReport(int sessionId) {
 
     const QString suggested =
         QDir(exportDefaultDirectory())
-            .filePath(ErrorReport::suggestedFileName(window->instanceName(), now));
+            .filePath(ErrorReport::suggestedFileName({}, now));
     const QString path = QFileDialog::getSaveFileName(
         window, tr("导出错误报告"), suggested,
         tr("文本文件 (*.txt);;所有文件 (*)"));
@@ -311,6 +352,13 @@ void MainWindow::exportLaunchScript(const QString &versionId, const QString &pat
         if (token.isEmpty()) {
             // 导一份没有令牌的脚本 = 导一份起不来的脚本，所以这一档**不导**，说清为什么。
             appendLog(tr("导出启动脚本失败：%1").arg(tokenError));
+            if (tokenError.isEmpty()) {
+                const QString restriction = AccountStore::offlineRestriction();
+                if (!restriction.isEmpty()) {
+                    InlineMessage::warning(m_ui->overlay(), tr("导出失败"), restriction);
+                    return;
+                }
+            }
             InlineMessage::warning(
                 m_ui->overlay(), tr("导出失败"),
                 tokenError.isEmpty()
@@ -326,8 +374,7 @@ void MainWindow::exportLaunchScript(const QString &versionId, const QString &pat
     // NOTE: 这里**不挑 Java、也不下运行时**（ensureJavaForVersion 那一整套）：用户点的是
     // "导出这个文件"，顺手在后台下几百 MB 的运行时不是他要的。路径空着就写裸 `java`，
     // 和 LauncherManager 那边"从 PATH 找"是同一个兜底。
-    const JavaSettingsOverride override =
-        javaOverrideFromJson(m_versionManager->versionMeta(versionId));
+    const JavaSettingsOverride override = javaOverrideForLaunch(versionId);
     // 全局包装器在 LauncherSettings 里，不在 GlobalJavaSettings 那份运行时设置里；
     // `resolveLaunchSettings()` 把它接进全局那一份再叠实例覆盖。
     EffectiveJavaSettings javaSettings = resolveLaunchSettings(

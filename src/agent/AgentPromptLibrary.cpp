@@ -9,6 +9,7 @@
 
 #include <QByteArray>
 #include <QCryptographicHash>
+#include <QCoreApplication>
 #include <QFile>
 #include <QHash>
 #include <QMutex>
@@ -25,9 +26,9 @@ static void initAgentPromptResources() {
 namespace {
 
 constexpr int kMaxPromptBytes = 64 * 1024;
-constexpr int kMaxCoreBytes = 4 * 1024;
-constexpr int kMaxSkillBytes = 8 * 1024;
-constexpr int kMaxResidentBytes = 6 * 1024;
+constexpr int kMaxCoreBytes = 6 * 1024;
+constexpr int kMaxSkillBytes = 10 * 1024;
+constexpr int kMaxResidentBytes = 8 * 1024;
 constexpr int kMaxIdLength = 64;
 
 QString normalizedPrompt(QString text) {
@@ -103,13 +104,17 @@ AgentPrompt AgentPromptLibrary::loadResource(const QString &path, int budget, QS
 
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {
-        if (problem != nullptr) *problem = QStringLiteral("未找到技能提示词资源：%1").arg(path);  // i18n-ignore
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate("AgentPromptLibrary", "未找到技能提示词资源：%1").arg(path);
+        }
         return {};
     }
     QByteArray bytes = file.read(budget + 1);
     if (bytes.size() > budget) {
         if (problem != nullptr) {
-            *problem = QStringLiteral("提示词超过预算（%1 字节）：%2").arg(budget).arg(path);  // i18n-ignore
+            *problem = QCoreApplication::translate("AgentPromptLibrary", "提示词超过预算（%1 字节）：%2")
+                           .arg(budget)
+                           .arg(path);
         }
         return {};
     }
@@ -117,12 +122,16 @@ AgentPrompt AgentPromptLibrary::loadResource(const QString &path, int budget, QS
 
     QString text = QString::fromUtf8(bytes);
     if (text.contains(QChar::ReplacementCharacter)) {
-        if (problem != nullptr) *problem = QStringLiteral("技能提示词不是有效 UTF-8：%1").arg(path);  // i18n-ignore
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate("AgentPromptLibrary", "技能提示词不是有效 UTF-8：%1").arg(path);
+        }
         return {};
     }
     text = normalizedPrompt(text);
     if (text.isEmpty()) {
-        if (problem != nullptr) *problem = QStringLiteral("技能提示词为空：%1").arg(path);  // i18n-ignore
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate("AgentPromptLibrary", "技能提示词为空：%1").arg(path);
+        }
         return {};
     }
 

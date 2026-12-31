@@ -1546,6 +1546,7 @@ void TaskCenterPanel::rebuildDetail(const QList<TaskCenter::Item> &items) {
     actions->setSpacing(8);
     const auto makeAction = [&](const QString &text, TaskCenter::RowAction action) {
         auto *button = new QPushButton(text, actionsBar);
+        Theme::markButton(button, Theme::ButtonKind::Accent);
         if (action == TaskCenter::RowAction::Cancel) {
             button->setObjectName(MainWindowUI::taskDetailCancelName());
         } else if (action == TaskCenter::RowAction::Retry) {

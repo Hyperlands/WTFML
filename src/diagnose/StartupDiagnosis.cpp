@@ -433,7 +433,7 @@ Report analyze(const Inputs &inputs) {
                 appendFinding(&report, Severity::Warning,
                               QCoreApplication::translate("StartupDiagnosis", "最近一份崩溃报告为缺类异常"),
                               where,
-                              QCoreApplication::translate("StartupDiagnosis", "请检查日志中对应类所属的模组，确认依赖已安装且与当前游戏版本兼容。"));
+                              QCoreApplication::translate("StartupDiagnosis", "请检查日志中对应类所属的模组，确认前置已安装且与当前游戏版本兼容。"));
             } else if (crash.text.contains(QStringLiteral("Mixin"))
                        && (crash.text.contains(QStringLiteral("InjectionError"))
                            || crash.text.contains(QStringLiteral("Apply"))

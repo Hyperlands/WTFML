@@ -12,8 +12,11 @@
  * ```
  *
  * 这里把它切成 `{relation, mod, version, constraint, statement}`，并把 `Fix:` 里的
- * `add:` / `remove:` / `replace:` 拆成一条条可执行建议 —— 这些正是决定"装哪个版本、
+ * `add` / `remove` / `replace` 拆成一条条可执行建议 —— 这些正是决定"装哪个版本、
  * 停用哪个模组"所需的全部信息，不需要模型从一大段普通文本里读出来。
+ *
+ * `Fix:` 一行交给 `AgentDiagnosticProjection::fixLineGroups()` 拆（与 `modResolutionFindings`
+ * 同一个解析器）：真机写法动词后面不带冒号，版本区间里带 `,` 与 `]`。
  *
  * **纯函数**：只吃文本、不读盘、不联网。
  */
@@ -50,7 +53,7 @@ struct Problem {
 struct Fix {
     /// add / remove / replace
     QString action;
-    /// 目标（`add:mod_b 2.3` → `mod_b 2.3`；原样）
+    /// 目标：`add:mod_b 2.3` → `mod_b 2.3`；`replace` 那几条是 `[voxy 0.2.19-beta] -> add:voxy 0.2.20` 原样
     QString target;
     QJsonObject toJson() const;
 };

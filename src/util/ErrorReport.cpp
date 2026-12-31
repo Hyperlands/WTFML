@@ -5,6 +5,7 @@
  */
 
 #include "ErrorReport.hpp"
+#include "DiagnosticRedaction.hpp"
 #include <QCoreApplication>
 #include "SecretRedactor.hpp"
 
@@ -114,7 +115,11 @@ QString sectionDivider(const QString &title) {
 }
 
 QString text(const Facts &facts, const QDateTime &now, const QString &errors, const QString &log) {
-    QString out = header(facts, now);
+    Facts shared = facts;
+    for (QString *field : {&shared.instanceName, &shared.instanceId, &shared.accountName}) {
+        if (!field->isEmpty()) *field = SecretRedactor::replacement();
+    }
+    QString out = header(shared, now);
     out += QStringLiteral("\n\n");
 
     // 「可能的原因」排在两段日志**前面**：拿到报告的人第一眼要知道的是"大概是什么事"，
@@ -176,7 +181,7 @@ QString text(const Facts &facts, const QDateTime &now, const QString &errors, co
     if (!out.endsWith(QLatin1Char('\n'))) {
         out += QLatin1Char('\n');
     }
-    return SecretRedactor::redact(out);
+    return DiagnosticRedaction::text(out, {facts.instanceName, facts.instanceId, facts.accountName});
 }
 
 QString suggestedFileName(const QString &instanceName, const QDateTime &now) {

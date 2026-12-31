@@ -64,6 +64,8 @@ public:
     void setFileBusy(const QString &serverId, bool busy);
     bool fileBusy(const QString &serverId) const { return m_fileBusy.contains(serverId); }
     bool isStarting(const QString &serverId) const { return m_startupTasks.contains(serverId); }
+    /// 崩溃后已排好自动重启、还没拉起来（联机据此不急着关房）。
+    bool restartPending(const QString &serverId) const { return m_restartPending.contains(serverId); }
     static qint64 lastLaunchMs(const QString &serverId);
 
     /// 用户把「异常退出后自动重启」关掉了：这一轮的计数清零（再打开时从第 1 次算起）。
@@ -81,6 +83,7 @@ private:
     MainWindow &m_owner;
     /// 这一轮连着崩了几次（下标 = 服务端 id）。跑够久再崩算新的一轮，见 `onExited()`。
     QHash<QString, int> m_restartAttempts;
+    QSet<QString> m_restartPending;
     /// 每台是几点起来的（判"跑够久了没有"用）。退出时取走。
     QHash<QString, QDateTime> m_startedAt;
     /// 服务端报告就绪或提前退出时，结束对应的启动任务。

@@ -441,6 +441,7 @@ ConfigFileEditorPage::ConfigFileEditorPage(QWidget *parent) : QWidget(parent) {
 
     m_save = new QPushButton(saveText(), this);
     m_save->setObjectName(saveButtonName());
+    Theme::markButton(m_save, Theme::ButtonKind::Accent);
     connect(m_save, &QPushButton::clicked, this, [this] {
         if (!m_hasFile) {
             return;

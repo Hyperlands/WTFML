@@ -418,7 +418,7 @@ bool grantWriteAcl(const QString &root, QString *problem) {
     }
     if (!writable(root)) {
         if (problem != nullptr) {
-            *problem = QCoreApplication::translate("Elevation", "已授予权限，但这个文件夹仍然写不进去。");
+            *problem = QCoreApplication::translate("Elevation", "已授予权限，但该文件夹仍无法写入。");
         }
         return false;
     }

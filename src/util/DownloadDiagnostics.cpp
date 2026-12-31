@@ -4,6 +4,7 @@
  */
 
 #include "DownloadDiagnostics.hpp"
+#include "RegionPolicy.hpp"
 
 #include "AppPaths.hpp"
 
@@ -78,15 +79,6 @@ void openFileLocked(const QString &logsDir) {
     }
 }
 
-QString maskProxyText(const QString &text) {
-    const QUrl url(text);
-    if (url.isValid() && !url.host().isEmpty()) {
-        return DownloadDiag::safeUrl(url);
-    }
-    // `host:port` / 纯主机名：不按 URL 解，原样返回（这种写法里通常没有凭据）。
-    return text;
-}
-
 QString proxyText(const QNetworkProxy &proxy) {
     QString type;
     switch (proxy.type()) {
@@ -97,15 +89,11 @@ QString proxyText(const QNetworkProxy &proxy) {
     case QNetworkProxy::HttpCachingProxy: type = QStringLiteral("http-caching"); break;
     case QNetworkProxy::FtpCachingProxy: type = QStringLiteral("ftp-caching"); break;
     }
-    return QStringLiteral("%1 %2:%3%4")
-        .arg(type, proxy.hostName())
-        .arg(proxy.port())
-        .arg(proxy.user().isEmpty() ? QString() : QStringLiteral(" user=%1").arg(proxy.user()));
+    return type;
 }
 
 QString envText(const char *name) {
-    const QString value = qEnvironmentVariable(name);
-    return value.isEmpty() ? QStringLiteral("(unset)") : maskProxyText(value);
+    return qEnvironmentVariableIsEmpty(name) ? QStringLiteral("(unset)") : QStringLiteral("(set)");
 }
 
 }  // namespace
@@ -221,6 +209,19 @@ void line(const QString &text) {
     }
 }
 
+void logEffectiveProxy() {
+    if (!enabled()) return;
+    for (const char *urlText : {"https://launchermeta.mojang.com", "https://bmclapi2.bangbang93.com"}) {
+        const QUrl url(QString::fromLatin1(urlText));
+        if (RegionPolicy::blocksMirror(url)) continue;
+        QStringList parts;
+        for (const QNetworkProxy &proxy : QNetworkProxyFactory::proxyForQuery(QNetworkProxyQuery(url))) {
+            parts << proxyText(proxy);
+        }
+        line(QStringLiteral("proxy-effective[%1]: %2").arg(url.host(), parts.join(QStringLiteral("; "))));
+    }
+}
+
 void logEnvironment() {
     if (!enabled()) {
         return;
@@ -266,10 +267,16 @@ void logEnvironment() {
     line(QStringLiteral("proxy-env: http_proxy=%1 https_proxy=%2 all_proxy=%3 no_proxy=%4")
              .arg(envText("http_proxy"), envText("https_proxy"), envText("all_proxy"),
                   envText("no_proxy")));
-    line(QStringLiteral("proxy-application: %1").arg(proxyText(QNetworkProxy::applicationProxy())));
+    // 这里只写系统里配了什么；启动器实际怎么走要等设置读上来，见 `logEffectiveProxy()`。
     for (const char *urlText : {"https://launchermeta.mojang.com",
-                                "https://bmclapi2.bangbang93.com"}) {
+                                "https://bmclapi2.bangbang93.com",
+                                // 登录链那四台：刷新失败时最常卡住的就是它们（XSTS 那一步）。
+                                "https://login.microsoftonline.com",
+                                "https://user.auth.xboxlive.com",
+                                "https://xsts.auth.xboxlive.com",
+                                "https://api.minecraftservices.com"}) {
         const QUrl url(QString::fromLatin1(urlText));
+        if (RegionPolicy::blocksMirror(url)) continue;
         const QList<QNetworkProxy> proxies =
             QNetworkProxyFactory::systemProxyForQuery(QNetworkProxyQuery(url));
         QStringList parts;

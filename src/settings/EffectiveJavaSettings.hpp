@@ -34,6 +34,8 @@ struct JavaSettingsOverride {
     std::optional<QString> javaPath;
     std::optional<int> xmx;
     std::optional<int> xms;
+    /// 分配方式（自动 / 手动）。没有值 = 跟随全局；true = 这个实例按系统内存现算；
+    /// false = 手动，用 `xmx`（没钉就退到全局那个数）。
     std::optional<bool> autoMemory;
     std::optional<QString> extraJvmArgs;
     /// 启动包装器（在 java 前面插的那条命令与参数）。空串**算有值**：这个实例明确
@@ -66,7 +68,7 @@ struct EffectiveJavaSettings {
     int xmx = 0;
     int xms = 0;
     /// 内存是不是自动档（按系统内存现算）。设置页最右边那颗「自动分配 / 手动分配」
-    /// 下拉框决定全局这一位；实例的自定义最大内存优先于全局自动值。
+    /// 下拉框决定全局这一位；实例自己选了分配方式就听实例的。
     bool autoMemory = false;
     /// 给 JVM 的额外参数（空格分隔的一条串，要拆开用）。
     QString extraJvmArgs;
@@ -108,6 +110,8 @@ QStringList javaGarbageCollectorJvmArgs(const QString &mode, int javaMajorVersio
  * （Initial heap size ... larger than the maximum heap size）。用户可以只覆盖
  * Xmx 不覆盖 Xms，也可以只覆盖 Xms 不覆盖 Xmx，两个方向都得兜住；
  * - 实例明确设置 Xmx 时，使用该值并关闭这次启动的自动重算；
+ * - 分配方式（`autoMemory`）：覆盖有值就听覆盖的（true = 自动、false = 手动）；没有值
+ * 跟随全局，而实例钉了 Xmx 时即使全局是自动档也按手动算（钉了值就不让自动重算）；
  * - **不**做"自动内存"的重算：那需要读系统内存、还可能要把结果写回磁盘，
  * 这不是纯函数该干的事（见 MainWindow::resolveMemoryForLaunch()）。
  * 所以这里的结果在 autoMemory 为真时只是"两个占位的数"，别拿它当最终值用。
@@ -120,6 +124,15 @@ QStringList javaGarbageCollectorJvmArgs(const QString &mode, int javaMajorVersio
  */
 EffectiveJavaSettings resolveJavaSettings(const EffectiveJavaSettings &global,
                                           const JavaSettingsOverride &override);
+
+/**
+ * @brief 去掉内存那三项（xmx / xms / autoMemory），其余几项原样。
+ *
+ * 主页选中的实例用这一份：它的内存分配整块跟设置页走，实例自己的分配方式与最大 /
+ * 最小内存都不生效（见 MainWindow::javaOverrideForLaunch()）。Java 路径、额外参数和
+ * 包装器不受影响。
+ */
+JavaSettingsOverride withoutMemoryOverride(const JavaSettingsOverride &override);
 
 /**
  * @brief 合成一次启动 / 导出要用的 Java 值，并把全局启动包装器接进来。

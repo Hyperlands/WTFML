@@ -155,6 +155,18 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/src/agent/AgentPlayHost.hpp
     ${REPO_ROOT}/src/agent/AgentPlayToolEngine.cpp
     ${REPO_ROOT}/src/agent/AgentPlayToolEngine.hpp
+    # 游戏内提问（#204）：通信服务、答案切分、现场行与三个 `game.*` 工具。
+    ${REPO_ROOT}/src/agent/GameBridge.cpp
+    ${REPO_ROOT}/src/agent/GameBridge.hpp
+    ${REPO_ROOT}/src/agent/AgentAnswerSteps.cpp
+    ${REPO_ROOT}/src/agent/AgentAnswerSteps.hpp
+    ${REPO_ROOT}/src/agent/GameAskDeck.cpp
+    ${REPO_ROOT}/src/agent/GameAskDeck.hpp
+    ${REPO_ROOT}/src/agent/AgentGameAsk.cpp
+    ${REPO_ROOT}/src/agent/AgentGameAsk.hpp
+    ${REPO_ROOT}/src/agent/AgentGameHost.hpp
+    ${REPO_ROOT}/src/agent/AgentGameToolEngine.cpp
+    ${REPO_ROOT}/src/agent/AgentGameToolEngine.hpp
     ${REPO_ROOT}/src/agent/AgentRepairHost.hpp
     ${REPO_ROOT}/src/agent/AgentRepairTransaction.cpp
     ${REPO_ROOT}/src/agent/AgentRepairTransaction.hpp
@@ -211,6 +223,8 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/src/agent/AgentApprovalPolicy.hpp
     ${REPO_ROOT}/src/agent/AgentFileToolEngine.cpp
     ${REPO_ROOT}/src/agent/AgentFileToolEngine.hpp
+    ${REPO_ROOT}/src/agent/AgentOperationReportTools.cpp
+    ${REPO_ROOT}/src/agent/AgentOperationReportTools.hpp
     ${REPO_ROOT}/src/agent/AgentDiagnosticProjection.cpp
     ${REPO_ROOT}/src/agent/AgentDiagnosticProjection.hpp
     ${REPO_ROOT}/src/agent/AgentLauncherHost.hpp
@@ -227,10 +241,17 @@ set(PROJECT_SOURCES
     # 模组平台查询与下载地址解析：AgentModTests 直接钉双平台请求/响应（不联网）。
     ${REPO_ROOT}/src/controllers/AgentModPlatform.cpp
     ${REPO_ROOT}/src/controllers/AgentModPlatform.hpp
+    # 升级预检（`upgrade.preflight`）：只读算目标版本下的替换发行版与依赖闭包；
+    # 平台那一侧经函数表进出，AgentUpgradePreflightTests 喂假答复（不联网、不写盘）。
+    ${REPO_ROOT}/src/controllers/AgentUpgradePreflight.cpp
+    ${REPO_ROOT}/src/controllers/AgentUpgradePreflight.hpp
     # 「装完就启动」：core-agent 里那四格用它。宿主实现（AgentPlayHostImpl）不进来 ——
     # 它 include MainWindow，而这一套验证工程不链主窗口。
     ${REPO_ROOT}/src/controllers/PlayAfterInstall.cpp
     ${REPO_ROOT}/src/controllers/PlayAfterInstall.hpp
+    # 游戏内提问（#204）：`game.*` 的宿主实现（只包着 GameBridge，不碰主窗口）。
+    ${REPO_ROOT}/src/controllers/AgentGameHostImpl.cpp
+    ${REPO_ROOT}/src/controllers/AgentGameHostImpl.hpp
     ${REPO_ROOT}/src/agent/AgentWorkflow.hpp
     ${REPO_ROOT}/src/agent/AgentWorkflowEngine.cpp
     ${REPO_ROOT}/src/agent/AgentWorkflowEngine.hpp
@@ -276,9 +297,15 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/src/agent/AgentModToolEngineInternals.hpp
     ${REPO_ROOT}/src/agent/AgentWebPolicy.cpp
     ${REPO_ROOT}/src/agent/AgentWebPolicy.hpp
+    ${REPO_ROOT}/src/agent/AgentWebSearch.cpp
+    ${REPO_ROOT}/src/agent/AgentWebSearch.hpp
     ${REPO_ROOT}/src/agent/AgentWebTransport.hpp
     ${REPO_ROOT}/src/agent/QtAgentWebTransport.cpp
     ${REPO_ROOT}/src/agent/QtAgentWebTransport.hpp
+    ${REPO_ROOT}/src/agent/AgentWebGet.cpp
+    ${REPO_ROOT}/src/agent/AgentWebGet.hpp
+    ${REPO_ROOT}/src/agent/AgentWebPictures.cpp
+    ${REPO_ROOT}/src/agent/AgentWebPictures.hpp
     ${REPO_ROOT}/src/agent/AgentWebTools.cpp
     ${REPO_ROOT}/src/agent/AgentWebTools.hpp
     ${REPO_ROOT}/src/agent/AgentCommandTools.cpp
@@ -287,6 +314,41 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/ui/AgentMarkdown.hpp
     ${REPO_ROOT}/src/net/HttpClient.cpp
     ${REPO_ROOT}/src/net/HttpClient.hpp
+    ${REPO_ROOT}/src/net/LauncherProxyFactory.cpp
+    ${REPO_ROOT}/src/net/LauncherProxyFactory.hpp
+    ${REPO_ROOT}/src/net/LocalHost.hpp
+    ${REPO_ROOT}/src/network/NetworkTypes.hpp
+    ${REPO_ROOT}/src/network/NetworkBackend.hpp
+    ${REPO_ROOT}/src/network/NetworkStatusMonitor.cpp
+    ${REPO_ROOT}/src/network/NetworkStatusMonitor.hpp
+    ${REPO_ROOT}/src/network/NetworkSecurityPolicy.cpp
+    ${REPO_ROOT}/src/network/NetworkSecurityPolicy.hpp
+    ${REPO_ROOT}/src/network/EasyTierBackend.cpp
+    ${REPO_ROOT}/src/network/EasyTierBackend.hpp
+    ${REPO_ROOT}/src/network/NetworkRuntimeManager.cpp
+    ${REPO_ROOT}/src/network/NetworkRuntimeManager.hpp
+    ${REPO_ROOT}/src/network/NetworkRoomStore.cpp
+    ${REPO_ROOT}/src/network/NetworkRoomStore.hpp
+    ${REPO_ROOT}/src/network/NetworkServerBridge.cpp
+    ${REPO_ROOT}/src/network/NetworkServerBridge.hpp
+    ${REPO_ROOT}/src/network/NetworkManager.cpp
+    ${REPO_ROOT}/src/network/NetworkManager.hpp
+    ${REPO_ROOT}/src/network/ScaffoldingCode.cpp
+    ${REPO_ROOT}/src/network/ScaffoldingCode.hpp
+    ${REPO_ROOT}/src/network/GameRelay.cpp
+    ${REPO_ROOT}/src/network/GameRelay.hpp
+    ${REPO_ROOT}/src/network/ScaffoldingProtocol.cpp
+    ${REPO_ROOT}/src/network/ScaffoldingProtocol.hpp
+    ${REPO_ROOT}/src/network/MultiplayerSession.cpp
+    ${REPO_ROOT}/src/network/MultiplayerSession.hpp
+    ${REPO_ROOT}/src/network/MultiplayerSessionController.cpp
+    ${REPO_ROOT}/src/network/MultiplayerSessionController.hpp
+    ${REPO_ROOT}/src/network/MultiplayerConfig.cpp
+    ${REPO_ROOT}/src/network/MultiplayerConfig.hpp
+    ${REPO_ROOT}/src/network/LanDiscovery.cpp
+    ${REPO_ROOT}/src/network/LanDiscovery.hpp
+    ${REPO_ROOT}/src/network/NetworkServerLink.cpp
+    ${REPO_ROOT}/src/network/NetworkServerLink.hpp
     ${REPO_ROOT}/src/download/DownloadManager.cpp
     ${REPO_ROOT}/src/download/DownloadManagerRecovery.cpp
     ${REPO_ROOT}/src/download/DownloadManagerLocalReuse.cpp
@@ -310,12 +372,18 @@ set(PROJECT_SOURCES
     # （普通构建 enabled() 是编译期 false，一个字段都不多写）。不放进来源表就是链接期
     # 一片 undefined reference。
     ${REPO_ROOT}/src/util/DownloadDiagnostics.cpp
+    ${REPO_ROOT}/tests/support/RegionScope.cpp
     ${REPO_ROOT}/src/util/DownloadDiagnostics.hpp
     # 「设置 → 关于 → 用户协议」的正文（运行时资源）。
     ${REPO_ROOT}/src/util/UserAgreement.cpp
     ${REPO_ROOT}/src/util/UserAgreement.hpp
     ${REPO_ROOT}/src/launcher/LauncherManager.cpp
     ${REPO_ROOT}/src/launcher/LauncherManager.hpp
+    # 游戏内提问（#204）的客户端模组：清单解析与存取、Maven 目录里的 jar、拼启动参数与联网下载。
+    ${REPO_ROOT}/src/launcher/BridgeMod.cpp
+    ${REPO_ROOT}/src/launcher/BridgeMod.hpp
+    ${REPO_ROOT}/src/launcher/BridgeModFetcher.cpp
+    ${REPO_ROOT}/src/launcher/BridgeModFetcher.hpp
     ${REPO_ROOT}/src/launcher/LibraryRules.hpp
     # 起进程那条 260 字符的路径墙：四个启动点都要调它，验证工程那一节只喂纯值
     # （见 core_modules/ProcessPathLimitTests.cpp）。
@@ -337,6 +405,9 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/src/manage/InstanceFiles.hpp
     ${REPO_ROOT}/src/manage/InstanceGroupStore.cpp
     ${REPO_ROOT}/src/manage/InstanceGroupStore.hpp
+    # 物品图标（#204 合成表要那一份）：离线画图标，自带的 zip 读取 + 模型合并 + 软光栅化。
+    ${REPO_ROOT}/src/manage/ItemIcons.cpp
+    ${REPO_ROOT}/src/manage/ItemIcons.hpp
     ${REPO_ROOT}/src/manage/DroppedResource.cpp
     ${REPO_ROOT}/src/util/SevenZip.cpp
     ${REPO_ROOT}/src/manage/ModpackImport.cpp
@@ -497,6 +568,11 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/src/operations/UpgradeReport.hpp
     ${REPO_ROOT}/src/operations/UpgradeHistory.hpp
     ${REPO_ROOT}/src/operations/UpgradeOptions.hpp
+    # 实例更新的只读依赖预检与失败结论记忆（#469，纯逻辑）。
+    ${REPO_ROOT}/src/operations/UpgradeModPreflight.cpp
+    ${REPO_ROOT}/src/operations/UpgradeModPreflight.hpp
+    ${REPO_ROOT}/src/operations/UpgradeAttemptMemory.cpp
+    ${REPO_ROOT}/src/operations/UpgradeAttemptMemory.hpp
     ${REPO_ROOT}/src/operations/TransferApply.cpp
     ${REPO_ROOT}/src/operations/TransferApply.hpp
     # 原地升级事务：`verify_instances` 里那几条人工大实例探针直接调用
@@ -505,6 +581,9 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/src/operations/InstanceUpgrade.hpp
     ${REPO_ROOT}/src/operations/OperationReport.cpp
     ${REPO_ROOT}/src/operations/OperationReport.hpp
+    # 缓存清理（#471）：`verify_agent` 的 LauncherCacheJanitorTests 直接调用。
+    ${REPO_ROOT}/src/operations/LauncherCacheJanitor.cpp
+    ${REPO_ROOT}/src/operations/LauncherCacheJanitor.hpp
     ${REPO_ROOT}/src/settings/EffectiveJavaSettings.cpp
     ${REPO_ROOT}/src/settings/EffectiveJavaSettings.hpp
     ${REPO_ROOT}/src/settings/GlobalJavaSettings.cpp
@@ -585,6 +664,7 @@ set(PROJECT_SOURCES
     # ErrorReport：日志窗底下那颗「导出错误报告…」那一份文本怎么拼（纯函数：时间由调用方
     # 传进来，所以报告头部那几行能被断言钉死）。
     ${REPO_ROOT}/src/util/ErrorReport.cpp
+    ${REPO_ROOT}/src/util/DiagnosticRedaction.cpp
     ${REPO_ROOT}/src/util/ErrorReport.hpp
     # GameExitDiagnosis：游戏异常退出之后那几句话。**纯函数**（值进、
     # 字符串出，不看时钟、不读盘、不起进程）—— "哪条提示是从哪个字段推出来的"这件事只能
@@ -725,6 +805,11 @@ if(EXISTS ${REPO_ROOT}/src/server/ServerModel.hpp)
     list(APPEND PROJECT_SOURCES ${REPO_ROOT}/src/server/ServerModel.hpp
                                 ${REPO_ROOT}/src/server/ServerRegistry.cpp
                                 ${REPO_ROOT}/src/server/ServerRegistry.hpp)
+endif()
+
+# 已有服务端目录里那份启动脚本（`.bat`）的解析层：纯头，`ServerRegistry` 与 ZS 一节都要它。
+if(EXISTS ${REPO_ROOT}/src/server/ServerStartScript.hpp)
+    list(APPEND PROJECT_SOURCES ${REPO_ROOT}/src/server/ServerStartScript.hpp)
 endif()
 
 # 服务端安装那条路：`ServerInstallRun.hpp` 是

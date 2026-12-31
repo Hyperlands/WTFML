@@ -1,7 +1,7 @@
 /**
  * @file AgentWebPolicyTests.cpp
  * @brief 联网地址策略：scheme/userinfo/片段、公网判定（v4/v6 各档）、全地址校验、
- *        pinned-IP URL、content-type 白名单、HTML 转文本与截断。
+ *        代理假 IP 段、局域网主机名、pinned-IP URL、content-type 白名单、HTML 转文本。
  */
 
 #include "Support.hpp"
@@ -80,6 +80,32 @@ void runAgentWebPolicyTests() {
     check(problem.contains(QStringLiteral("private")), "联网策略：拒绝原因说明是哪一档");
     check(!allAddressesAllowed({}, &problem), "联网策略：解析不出地址也拒绝");
 
+    // 代理软件的假 IP：解析出来的放行，直接写在网址里的照旧拒绝；和内网地址混在一起也拒绝。
+    const QHostAddress fakeIp(QStringLiteral("198.18.0.7"));
+    check(allAddressesAllowed({fakeIp}, &problem) &&
+              allAddressesAllowed({QHostAddress(QStringLiteral("198.19.255.254"))}, &problem),
+          "联网策略：解析到 198.18.0.0/15 放行", problem);
+    check(!allAddressesAllowed({fakeIp, QHostAddress(QStringLiteral("10.0.0.1"))}, &problem),
+          "联网策略：假 IP 里混着私网地址照样拒绝");
+    for (const char *address : {"127.0.0.1", "169.254.169.254", "100.64.0.1", "::1",
+                                "::", "fd00::1", "::ffff:192.168.1.1", "0.0.0.0", "198.51.100.1"}) {
+        const QHostAddress parsed{QString::fromLatin1(address)};
+        check(!allAddressesAllowed({parsed}, &problem),
+              QStringLiteral("联网策略：%1 仍然拒绝").arg(QLatin1String(address)));
+    }
+
+    // ---------- 直接写在网址里的主机 ----------
+    for (const char *url :
+         {"http://127.0.0.1/", "http://192.168.1.1/admin", "http://198.18.0.7/", "http://[::1]/",
+          "http://2130706433/", "http://127.0.0.1./", "http://localhost/", "http://localhost./", "http://router/",
+          "http://nas.local/", "http://nas.lan/", "http://db.internal./", "http://a.localhost/"}) {
+        check(!validatePublicUrl(QUrl(QString::fromLatin1(url))).ok,
+              QStringLiteral("联网策略：%1 不许读").arg(QLatin1String(url)));
+    }
+    check(validatePublicUrl(QUrl(QStringLiteral("https://www.mcmod.cn/class/1.html"))).ok &&
+              validatePublicUrl(QUrl(QStringLiteral("https://1.1.1.1/"))).ok,
+          "联网策略：公网域名与公网 IP 可以读");
+
     // ---------- pinned-IP ----------
     const QUrl original(QStringLiteral("https://example.com:8443/path?q=1"));
     const QUrl pinned = pinnedUrl(original, QHostAddress(QStringLiteral("93.184.216.34")));
@@ -97,6 +123,21 @@ void runAgentWebPolicyTests() {
     check(!contentTypeAllowed(QStringLiteral("application/octet-stream")),
           "联网策略：二进制不解析");
 
+    // ---------- 编码 ----------
+    const QByteArray gbk = QByteArray::fromHex("d6d0cec4c4a3d7e9");  // 「中文模组」
+    const QString chinese = QStringLiteral("中文模组");
+    check(decodeText(gbk, QStringLiteral("text/html; charset=GBK")) == chinese &&
+              decodeText(gbk, QStringLiteral("text/html;charset=\"gb18030\"")) == chinese,
+          "联网策略：按 Content-Type 认 GBK 家族");
+    check(decodeText("<meta charset=\"gb2312\">" + gbk, QStringLiteral("text/html")).endsWith(chinese) &&
+              decodeText("<meta http-equiv=\"Content-Type\" content=\"text/html; charset=gbk\">" + gbk, QString())
+                  .endsWith(chinese),
+          "联网策略：响应头没写编码时看 meta");
+    check(decodeText("<meta charset=gbk>" + chinese.toUtf8(), QStringLiteral("text/html; charset=utf-8"))
+                  .endsWith(chinese) &&
+              decodeText(chinese.toUtf8(), QStringLiteral("text/html")) == chinese,
+          "联网策略：响应头优先，没写编码按 UTF-8");
+
     // ---------- HTML → 文本 ----------
     const QString html = QStringLiteral(
         "<html><head><style>body{}</style><script>var x=1;</script></head>"
@@ -108,10 +149,4 @@ void runAgentWebPolicyTests() {
     check(!text.contains(QStringLiteral("body{}")), "联网策略：去掉 style 内容");
     check(!text.contains(QLatin1Char('<')), "联网策略：没有残留标签");
     check(text.contains(QStringLiteral("第一段&实体")), "联网策略：解常见实体");
-
-    QString longText(AgentWebPolicy::kMaxTextChars + 10, QChar('a'));
-    check(truncateText(&longText), "联网策略：超长文本被截断");
-    check(longText.contains(QStringLiteral("truncated")), "联网策略：截断处有标记");
-    QString shortText = QStringLiteral("ok");
-    check(!truncateText(&shortText), "联网策略：短文本不截断");
 }

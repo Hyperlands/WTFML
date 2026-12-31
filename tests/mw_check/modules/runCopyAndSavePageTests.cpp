@@ -1587,14 +1587,29 @@ void runCopyAndSavePageTests() {
         QString askedText;
         QString secondTitle;
 
+        // 清掉 T27.6 留下的待删实例设置页：OverlayHost::releaseContent 对
+        // disposesOnCloseProperty 页只隐藏不换父对象，不先冲刷 DeferredDelete 时
+        // findChild<InstanceSettingsDialog *>() 会抓到上一轮的隐藏页并在提示循环里被析构。
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
         QTimer::singleShot(0, [&] {
             OverlayHost *host = currentPageOverlay();
-            auto *page = host != nullptr ? host->findChild<InstanceSettingsDialog *>() : nullptr;
+            InstanceSettingsDialog *page = nullptr;
+            if (host != nullptr) {
+                for (auto *candidate : host->findChildren<InstanceSettingsDialog *>()) {
+                    if (!candidate->isHidden()) {
+                        page = candidate;
+                        break;
+                    }
+                }
+            }
             auto *button = page != nullptr
                                ? page->findChild<QPushButton *>(
                                      InstanceSettingsDialog::overviewDeleteButtonName())
                                : nullptr;
             if (button == nullptr) {
+                if (host != nullptr) {
+                    host->dismiss();
+                }
                 return;
             }
             probed = true;
@@ -1605,19 +1620,15 @@ void runCopyAndSavePageTests() {
             // （理由见 T27.6 那条 NOTE）。**取消是第二颗**（`question()` 的按钮表是
             // `{要问的那件事, 否}`，而删除这一问的默认按钮就是"否"）。
             {
-                const int gen = ++g_modalHandlerGeneration;
-                QTimer::singleShot(0, [&, gen] {
-                    if (gen != g_modalHandlerGeneration) {
-                        return;
-                    }
-                    InlineMessageBox *box = currentPrompt();
-                    askedOnCancel = box != nullptr;
-                    recordPrompt(box);
-                    askedTitle = g_modalTitle;
-                    askedText = g_modalText;
-                    clickPromptButton(1);  // 「取消」
-                });
+                PromptAnswerer cancelAnswerer({1});
+                cancelAnswerer.start();
                 button->click();
+                cancelAnswerer.stop();
+                askedOnCancel = !cancelAnswerer.answered.isEmpty();
+                if (askedOnCancel) {
+                    askedTitle = cancelAnswerer.answered.first().title;
+                    askedText = cancelAnswerer.answered.first().text;
+                }
                 // 回到这儿说明那一问已经有结果了（`ask()` 是同步的）。
                 keptOnCancel = host->pageOpen() &&
                                host->findChild<InstanceSettingsDialog *>() != nullptr;
@@ -1634,16 +1645,17 @@ void runCopyAndSavePageTests() {
                 host, &OverlayHost::backPressed, host,
                 [&productDismissed]() { productDismissed = true; });
             {
-                const int gen = ++g_modalHandlerGeneration;
-                QTimer::singleShot(0, [&, gen] {
-                    if (gen != g_modalHandlerGeneration) {
-                        return;
-                    }
-                    recordPrompt(currentPrompt());
-                    secondTitle = g_modalTitle;
-                    clickPromptButton(0);  // 「删除」
-                });
+                PromptAnswerer deleteAnswerer({0, 0});
+                deleteAnswerer.start();
                 button->click();
+                deleteAnswerer.stop();
+                if (!deleteAnswerer.answered.isEmpty()) {
+                    secondTitle = deleteAnswerer.answered.first().title;
+                }
+                for (int i = 1; i < deleteAnswerer.answered.size(); ++i) {
+                    qWarning() << "T27.8 unexpected prompt:" << deleteAnswerer.answered.at(i).title
+                               << deleteAnswerer.answered.at(i).text;
+                }
                 // NOTE: 收页是**同步**的（`dismiss()` → `backPressed()` → 那一页 `reject()`），
                 // 但这一页收掉的最终样子（页对象 `deleteLater` 之后）要到下面那几发事件
                 // 处理之后才量得到。

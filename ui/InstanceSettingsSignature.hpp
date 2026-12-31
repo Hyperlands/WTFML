@@ -50,6 +50,7 @@ struct Inputs {
     /// 追加参数：调用方给的是**已经归一过**的清单（空行、首尾空白在 `appendJvmArgs()` 里
     /// 就没了）。两条顺序不同的清单在这里就是两份签名 —— 那本来就是两件不同的设置。
     QStringList appendArgs;
+    QStringList gameArgs;
     bool warnJavaMismatch = true;
     /// 图标那一格：挑本地图时是 `localIconValue() + "|" + pickedPath`（换一张图 = 换一次
     /// 设置），否则是 `iconChoice()` 那一档的键。

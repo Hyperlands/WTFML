@@ -381,13 +381,22 @@ struct FakeResourceApi {
     QByteArray filesBody;    ///< `/mods/{id}/files` 那一发的答复
     int searchStatus = 200;
     bool holdSearchReplies = false;
+    /// 只扣住 CurseForge 那一发（`/v1/mods/search?`）：用来量"一站在飞、另一站已经回来"的翻页。
+    bool holdCurseForgeSearchReplies = false;
     QList<std::function<void()>> heldSearchReplies;
     int filesStatus = 200;
+    /// `GET /v1/mods/{id}/files/{fileId}`（单文件 —— 服务端包走的就是这一发）的答复。
+    ///
+    /// 和 `/mods/{id}/files`（清单）不是同一发：清单里服务端包常常压根不在（见
+    /// `ResourceCatalog::ServerPack`），点一下才按文件号问这一发。
+    QByteArray singleFileBody;
+    int singleFileStatus = 200;
     QStringList requests;    ///< 每一发的请求行（`GET /v1/mods/search?… HTTP/1.1`）
     QStringList apiKeys;     ///< 每一发带的 x-api-key（**没带 = 空串**）
     /// 按**请求目标**数的次数（不按下标、不依赖回答次序 —— 并发下先后本来就不定）。
     int searchHits = 0;      ///< `/mods/search` 那一发
     int filesHits = 0;       ///< `/mods/{id}/files` 那一发
+    int singleFileHits = 0;  ///< `/mods/{id}/files/{fileId}` 那一发
     /// `POST /v1/mods`（批量问项目名）那一发。答的是 `{"data":[]}` —— 也就是**查询成功、
     /// 但一条都没有**：详情页"前置名字"那条路（R3）要的正是这一档，它曾经回来一次就
     /// 立刻再问一次。
@@ -465,6 +474,23 @@ struct FakeResourceApi {
 
         const bool isSearch = target.startsWith(QLatin1String("/v1/mods/search?")) ||
                               target.startsWith(QLatin1String("/v2/search?"));
+        // 单文件那一发：路径上比清单多一段（`/files/{fileId}`）。清单那一发的路径是
+        // `/mods/{id}/files`（后面只可能跟查询串），所以按 `/files/` 认不会撞。
+        const bool isSingleFile = method == QByteArrayLiteral("GET") &&
+                                  target.contains(QLatin1String("/files/"));
+        if (isSingleFile) {
+            ++singleFileHits;
+            const int status = singleFileStatus;
+            const QByteArray &payload = singleFileBody;
+            socket->write(QByteArrayLiteral("HTTP/1.1 ") + QByteArray::number(status) + ' ' +
+                          (status == 200 ? QByteArrayLiteral("OK") : QByteArrayLiteral("Error")) +
+                          QByteArrayLiteral("\r\nContent-Type: application/json\r\nContent-Length: ") +
+                          QByteArray::number(payload.size()) +
+                          QByteArrayLiteral("\r\nConnection: close\r\n\r\n") + payload);
+            socket->flush();
+            socket->disconnectFromHost();
+            return;
+        }
         if (isSearch) {
             ++searchHits;
         } else {
@@ -481,7 +507,8 @@ struct FakeResourceApi {
             socket->flush();
             socket->disconnectFromHost();
         };
-        if (isSearch && holdSearchReplies) {
+        const bool curseForgeSearch = target.startsWith(QLatin1String("/v1/mods/search?"));
+        if (isSearch && (holdSearchReplies || (curseForgeSearch && holdCurseForgeSearchReplies))) {
             heldSearchReplies.append([guard = QPointer<QTcpSocket>(socket), send] {
                 if (guard && guard->state() == QAbstractSocket::ConnectedState) send();
             });

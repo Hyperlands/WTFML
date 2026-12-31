@@ -227,7 +227,11 @@ public:
         return false;
     }
     bool listModVersions(const QString &, const QString &projectId, const QString &source,
-                         int, const VersionListCompletion &done, QString *problem) override {
+                         int, const VersionListCompletion &done, QString *problem,
+                         const QString &gameVersion = QString(),
+                         const QString &loader = QString()) override {
+        Q_UNUSED(gameVersion);
+        Q_UNUSED(loader);
         if (problem != nullptr) problem->clear();
         const QJsonArray list =
             versionLists.value(projectId + QLatin1Char('|') + source);

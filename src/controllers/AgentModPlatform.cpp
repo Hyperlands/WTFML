@@ -4,6 +4,7 @@
  */
 
 #include "AgentModPlatform.hpp"
+#include "net/CurseForgeAuth.hpp"
 
 #include "manage/ModpackExport.hpp"
 #include "manage/ModpackImport.hpp"
@@ -16,11 +17,63 @@
 #include <QElapsedTimer>
 #include <QJsonDocument>
 #include <QNetworkAccessManager>
+#include <QSet>
 #include <QUrl>
 
 namespace {
 
 constexpr int kLookupChunk = 100;
+/// `GET /projects?ids=[…]` 一发最多带多少个项目号（接口上限 100）。
+constexpr int kProjectLookupChunk = 100;
+
+/// 把每个条目声明的必需前置项目号（不在已问到的项目里那些）补问一次项目身份，
+/// 写进 `requiredProjectIdentities`。失败只记一行警告，不改主结果。
+void fillRequiredProjectIdentities(AgentModPlatform::LookupResult *result,
+                                   const QString &apiBase, const QElapsedTimer &clock) {
+    if (result == nullptr) return;
+    QSet<QString> known;
+    for (const AgentModCompat::PlatformEntry &entry : std::as_const(result->entries)) {
+        if (!entry.projectId.isEmpty()) known.insert(entry.projectId);
+    }
+    QStringList unresolved;
+    for (const AgentModCompat::PlatformEntry &entry : std::as_const(result->entries)) {
+        for (const QString &project : entry.requiredProjectIds) {
+            if (project.isEmpty() || known.contains(project) || unresolved.contains(project)) {
+                continue;
+            }
+            unresolved.append(project);
+            if (unresolved.size() >= kProjectLookupChunk * 2) break;
+        }
+        if (unresolved.size() >= kProjectLookupChunk * 2) break;
+    }
+    if (unresolved.isEmpty()) return;
+    AgentModPlatform::ProjectQuery query;
+    query.projectIds = unresolved;
+    query.source = QStringLiteral("modrinth");
+    query.apiBase = apiBase;
+    query.deadlineMs = qMax<qint64>(0, 180000 - clock.elapsed());
+    const AgentModPlatform::ProjectListResult projects = AgentModPlatform::lookupProjects(query);
+    if (projects.projects.isEmpty()) {
+        if (!projects.problem.isEmpty()) {
+            qWarning().noquote() << QStringLiteral("platform query failed: operation=modrinth-projects error=%1")
+                                       .arg(projects.problem);
+        }
+        return;
+    }
+    QHash<QString, QStringList> identities;
+    for (const AgentModCompat::ProjectInfo &info : projects.projects) {
+        if (info.problem.isEmpty()) {
+            identities.insert(info.projectId,
+                              AgentModCompat::projectIdentityCandidates(info.slug, info.title));
+        }
+    }
+    for (AgentModCompat::PlatformEntry &entry : result->entries) {
+        for (const QString &project : std::as_const(entry.requiredProjectIds)) {
+            const auto it = identities.constFind(project);
+            if (it != identities.constEnd()) entry.requiredProjectIdentities.insert(project, it.value());
+        }
+    }
+}
 
 const QByteArray &userAgent() {
     static const QByteArray agent("WTFML-Agent-ModCompat/1.0");
@@ -60,11 +113,12 @@ QString apiBaseFor(const QString &override, ResourceCatalog::Source source, cons
     return apiRoot(override);
 }
 
-QList<QPair<QByteArray, QByteArray>> headersFor(ResourceCatalog::Source source,
+QList<QPair<QByteArray, QByteArray>> headersFor(const QString &root, ResourceCatalog::Source source,
                                                const QString &apiKey) {
     QList<QPair<QByteArray, QByteArray>> headers{
         {QByteArrayLiteral("User-Agent"), userAgent()}};
-    if (source == ResourceCatalog::Source::CurseForge && !apiKey.trimmed().isEmpty()) {
+    if (source == ResourceCatalog::Source::CurseForge && !apiKey.trimmed().isEmpty() &&
+        CurseForgeAuth::allowsKey(QUrl(root))) {
         headers.append({QByteArrayLiteral("x-api-key"), apiKey.trimmed().toUtf8()});
     }
     return headers;
@@ -74,13 +128,17 @@ QString requestProblem(const ResourceCatalog::Source source, const HttpClient::R
                        bool hasKey) {
     const QString platform = platformLabel(source);
     if (!reply.networkError.isEmpty()) {
-        QString text = tr("%1 版本列表没连上：%2").arg(platform, reply.networkError);
+        QString text = QCoreApplication::translate("AgentModPlatform",
+                                                   "无法连接 %1 的版本列表：%2")
+                           .arg(platform, reply.networkError);
         if (source == ResourceCatalog::Source::CurseForge && !hasKey) {
             text += QStringLiteral("\n\n") + ModpackImport::curseForgeKeyHint(false);
         }
         return text;
     }
-    return tr("%1 版本列表回了 HTTP %2。").arg(platform).arg(reply.status);
+    return QCoreApplication::translate("AgentModPlatform", "%1 的版本列表返回 HTTP %2。")
+        .arg(platform)
+        .arg(reply.status);
 }
 
 void logQueryFailure(const char *operation, const QUrl &url, const HttpClient::Reply &reply) {
@@ -101,6 +159,14 @@ bool isPositiveDecimal(const QString &text) {
     bool ok = false;
     const qint64 value = text.toLongLong(&ok);
     return ok && value > 0 && value <= 9007199254740991LL;
+}
+
+bool isNonRunnableModAttachment(const QString &fileName) {
+    const QString lower = fileName.trimmed().toLower();
+    return lower.endsWith(QStringLiteral("-sources.jar")) ||
+           lower.endsWith(QStringLiteral("-javadoc.jar")) ||
+           lower.endsWith(QStringLiteral("-javadocs.jar")) ||
+           lower.endsWith(QStringLiteral("-sources-dev.jar"));
 }
 
 }  // namespace
@@ -161,9 +227,150 @@ LookupResult lookupModrinth(const LookupQuery &query) {
                     entry.requiredProjectIds.append(dependency.projectId);
                 }
             }
-            if (entry.projectId.isEmpty()) entry.problem = tr("Modrinth 没有这个哈希的项目号");
+            if (entry.projectId.isEmpty()) entry.problem = tr("Modrinth 中没有该哈希对应的项目号");
             result.entries.append(entry);
         }
+    }
+    if (result.problem.isEmpty()) {
+        fillRequiredProjectIdentities(&result, query.apiBase, clock);
+    }
+    return result;
+}
+
+ProjectListResult lookupProjects(const ProjectQuery &query) {
+    ProjectListResult result;
+    ResourceCatalog::Source source = ResourceCatalog::Source::Modrinth;
+    if (!sourceFromQuery(query.source, &source)) {
+        result.problem = tr("无法识别来源「%1」。").arg(query.source);
+        return result;
+    }
+    QStringList ids;
+    for (const QString &raw : query.projectIds) {
+        const QString id = raw.trimmed();
+        if (!id.isEmpty() && !ids.contains(id)) ids.append(id);
+        if (ids.size() >= kProjectLookupChunk * 2) break;
+    }
+    if (ids.isEmpty()) return result;
+    QNetworkAccessManager network;
+    const QString root = apiBaseFor(query.apiBase, source, query.apiKey);
+    const QList<QPair<QByteArray, QByteArray>> headers = headersFor(root, source, query.apiKey);
+    const bool hasKey = !query.apiKey.trimmed().isEmpty();
+    QElapsedTimer clock;
+    clock.start();
+    QList<ResourceCatalog::Hit> hits;
+    if (source == ResourceCatalog::Source::CurseForge) {
+        QList<int> numeric;
+        for (const QString &id : std::as_const(ids)) {
+            bool ok = false;
+            const int value = id.toInt(&ok);
+            if (ok && value > 0) numeric.append(value);
+        }
+        if (numeric.isEmpty()) {
+            result.problem = tr("CurseForge 项目号必须是正整数。");
+            return result;
+        }
+        const QByteArray body = ModpackImport::curseForgeModsRequestBody(numeric);
+        const QUrl url(root + QStringLiteral("/mods"));
+        const HttpClient::Reply reply = HttpClient::sendRetrying(
+            &network, url, HttpClient::Verb::Post, body,
+            QByteArrayLiteral("application/json"), QByteArray(), HttpClient::kDefaultTimeoutMs,
+            headers);
+        if (!reply.ok()) {
+            logQueryFailure("curseforge-projects", url, reply);
+            result.problem = reply.networkError.isEmpty()
+                                 ? tr("CurseForge 项目查询回了 HTTP %1。").arg(reply.status)
+                                 : tr("CurseForge 项目查询没连上：%1").arg(reply.networkError);
+            if (!hasKey) result.problem += QStringLiteral("\n\n") + ModpackImport::curseForgeKeyHint(false);
+            return result;
+        }
+        hits = ResourceCatalog::parseCurseForgeMods(reply.raw);
+    } else {
+        for (int offset = 0; offset < ids.size(); offset += kProjectLookupChunk) {
+            if (clock.elapsed() > query.deadlineMs) {
+                result.problem = tr("项目查询超过 %1 秒，已返回部分结果。").arg(query.deadlineMs / 1000);
+                break;
+            }
+            const QUrl url(ResourceCatalog::projectsRequestUrl(ids.mid(offset, kProjectLookupChunk),
+                                                              query.apiBase));
+            const HttpClient::Reply reply = HttpClient::sendRetrying(
+                &network, url, HttpClient::Verb::Get, QByteArray(), QByteArray(), QByteArray(),
+                HttpClient::kDefaultTimeoutMs, headers);
+            if (!reply.ok()) {
+                logQueryFailure("modrinth-projects", url, reply);
+                result.problem = reply.networkError.isEmpty()
+                                     ? tr("Modrinth 项目查询回了 HTTP %1。").arg(reply.status)
+                                     : tr("Modrinth 项目查询没连上：%1").arg(reply.networkError);
+                return result;
+            }
+            hits.append(ResourceCatalog::parseProjects(reply.raw));
+        }
+    }
+    const QString sourceKey = ResourceCatalog::sourceKey(source);
+    QSet<QString> answered;
+    for (const ResourceCatalog::Hit &hit : std::as_const(hits)) {
+        if (hit.projectId.isEmpty()) continue;
+        answered.insert(hit.projectId);
+        AgentModCompat::ProjectInfo info;
+        info.projectId = hit.projectId;
+        info.title = hit.title;
+        info.slug = hit.slug;
+        info.description = hit.description;
+        info.loaders = hit.loaders();
+        info.gameVersions = hit.gameVersions;
+        info.clientSide = hit.clientSide;
+        info.serverSide = hit.serverSide;
+        info.body = hit.body;
+        info.source = sourceKey;
+        result.projects.append(info);
+    }
+    for (const QString &id : std::as_const(ids)) {
+        if (answered.contains(id)) continue;
+        AgentModCompat::ProjectInfo missing;
+        missing.projectId = id;
+        missing.source = sourceKey;
+        missing.problem = tr("平台中没有该项目号");
+        result.projects.append(missing);
+    }
+    return result;
+}
+
+LookupResult lookupCurseForgeFingerprints(const CurseForgeFingerprintQuery &query) {
+    LookupResult result;
+    if (query.fingerprints.isEmpty()) return result;
+    QNetworkAccessManager network;
+    const QString root = apiBaseFor(query.apiBase, ResourceCatalog::Source::CurseForge, query.apiKey);
+    const QList<QPair<QByteArray, QByteArray>> headers =
+        headersFor(root, ResourceCatalog::Source::CurseForge, query.apiKey);
+    const bool hasKey = !query.apiKey.trimmed().isEmpty();
+    const QList<quint32> unique = ModpackExport::uniqueFingerprints(query.fingerprints);
+    const QByteArray body = ModpackExport::curseForgeFingerprintsRequestBody(unique);
+    if (body.isEmpty()) return result;
+    const QUrl url(root + QStringLiteral("/fingerprints"));
+    const HttpClient::Reply reply = HttpClient::sendRetrying(
+        &network, url, HttpClient::Verb::Post, body, QByteArrayLiteral("application/json"),
+        QByteArray(), HttpClient::kDefaultTimeoutMs, headers);
+    if (!reply.ok()) {
+        logQueryFailure("curseforge-fingerprints", url, reply);
+        result.problem = requestProblem(ResourceCatalog::Source::CurseForge, reply, hasKey);
+        return result;
+    }
+    QString parseProblem;
+    const QHash<quint32, ModpackExport::CurseForgeHit> hits =
+        ModpackExport::parseCurseForgeFingerprints(reply.raw, &parseProblem);
+    if (!parseProblem.isEmpty()) {
+        result.problem = parseProblem;
+        return result;
+    }
+    for (const quint32 fp : unique) {
+        const auto it = hits.constFind(fp);
+        if (it == hits.constEnd()) continue;
+        const ModpackExport::CurseForgeHit &hit = it.value();
+        AgentModCompat::PlatformEntry entry;
+        entry.sha1 = hit.sha1.trimmed().toLower();
+        entry.projectId = hit.projectId > 0 ? QString::number(hit.projectId) : QString();
+        entry.versionId = hit.fileId > 0 ? QString::number(hit.fileId) : QString();
+        entry.versionNumber = !hit.displayName.isEmpty() ? hit.displayName : hit.fileName;
+        result.entries.append(entry);
     }
     return result;
 }
@@ -172,13 +379,13 @@ VersionListResult listVersions(const VersionQuery &query) {
     VersionListResult result;
     ResourceCatalog::Source source = ResourceCatalog::Source::Modrinth;
     if (!sourceFromQuery(query.source, &source)) {
-        result.problem = tr("认不出来源「%1」。").arg(query.source);
+        result.problem = tr("无法识别来源「%1」。").arg(query.source);
         return result;
     }
     result.source = ResourceCatalog::sourceKey(source);
     QNetworkAccessManager network;
     const QString root = apiBaseFor(query.apiBase, source, query.apiKey);
-    const QList<QPair<QByteArray, QByteArray>> headers = headersFor(source, query.apiKey);
+    const QList<QPair<QByteArray, QByteArray>> headers = headersFor(root, source, query.apiKey);
     const bool hasKey = !query.apiKey.trimmed().isEmpty();
     const QUrl url(ResourceCatalog::versionsUrl(query.projectId, query.gameVersion, query.loader,
                                                 source, root));
@@ -193,7 +400,7 @@ VersionListResult listVersions(const VersionQuery &query) {
     }
     result.versions = ResourceCatalog::parseVersions(reply.raw);
     if (result.versions.isEmpty()) {
-        result.problem = tr("这个项目在 %1 / %2 下没有可用版本。")
+        result.problem = tr("该项目在 %1 / %2 下没有可用版本。")
                              .arg(query.gameVersion, query.loader);
         return result;
     }
@@ -213,12 +420,12 @@ TargetResult resolveTarget(const TargetQuery &query) {
     TargetResult result;
     ResourceCatalog::Source source = ResourceCatalog::Source::Modrinth;
     if (!sourceFromQuery(query.source, &source)) {
-        result.problem = tr("认不出来源「%1」。").arg(query.source);
+        result.problem = tr("无法识别来源「%1」。").arg(query.source);
         return result;
     }
     QNetworkAccessManager network;
     const QString root = apiBaseFor(query.apiBase, source, query.apiKey);
-    const QList<QPair<QByteArray, QByteArray>> headers = headersFor(source, query.apiKey);
+    const QList<QPair<QByteArray, QByteArray>> headers = headersFor(root, source, query.apiKey);
     const bool hasKey = !query.apiKey.trimmed().isEmpty();
     QList<ResourceCatalog::VersionEntry> versions;
     if (source == ResourceCatalog::Source::CurseForge &&
@@ -255,7 +462,7 @@ TargetResult resolveTarget(const TargetQuery &query) {
         versions = ResourceCatalog::parseVersions(reply.raw);
     }
     if (versions.isEmpty()) {
-        result.problem = tr("这个项目没有可用的版本。");
+        result.problem = tr("该项目没有可用的版本。");
         return result;
     }
     const ResourceCatalog::VersionEntry *chosen = nullptr;
@@ -274,6 +481,7 @@ TargetResult resolveTarget(const TargetQuery &query) {
         return result;
     }
     const ResourceCatalog::FileEntry *file = nullptr;
+    const ResourceCatalog::FileEntry *primary = chosen->primaryFile();
     if (!query.expectedSha1.isEmpty()) {
         for (const ResourceCatalog::FileEntry &candidate : chosen->files) {
             if (candidate.sha1.compare(query.expectedSha1, Qt::CaseInsensitive) == 0) {
@@ -282,11 +490,18 @@ TargetResult resolveTarget(const TargetQuery &query) {
             }
         }
         if (file == nullptr) {
-            result.problem = tr("这一版里没有哈希为 %1 的文件。").arg(query.expectedSha1);
+            result.problem = tr("该版本中没有哈希为 %1 的文件。").arg(query.expectedSha1);
+            return result;
+        }
+        if (!file->primary && primary != nullptr && primary != file &&
+            isNonRunnableModAttachment(file->filename)) {
+            result.problem =
+                tr("哈希 %1 指向非主文件附件 %2，拒绝作为模组安装；请改用主文件 %3（sha1 %4）。")
+                    .arg(query.expectedSha1, file->filename, primary->filename, primary->sha1);
             return result;
         }
     } else {
-        file = chosen->primaryFile();
+        file = primary;
         if (file == nullptr && !chosen->files.isEmpty()) file = &chosen->files.constFirst();
     }
     if (file == nullptr || file->url.isEmpty()) {

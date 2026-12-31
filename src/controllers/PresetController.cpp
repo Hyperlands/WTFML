@@ -1144,7 +1144,7 @@ void PresetController::showPreview(const Presets::PreviewSnapshot &snapshot) {
     if (!manifest.modReferences.isEmpty()) {
         if (!snapshot.request.gameRunning && plan.ok && plan.blockedReason.isEmpty())
             view.canApply = true;
-        view.rows.append({tr("平台模组 %1 项；应用时联网检查发行版本、依赖和冲突，必要项无法确认则不安装。")
+        view.rows.append({tr("平台模组 %1 项；应用时联网检查发行版本、前置和冲突，必要项无法确认则不安装。")
                           .arg(manifest.modReferences.size()), false});
     }
     for (const Presets::ApplyPlanRow &row : plan.rows) {

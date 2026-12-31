@@ -469,14 +469,18 @@ inline QString heightException(QWidget *widget) {
         // ---- 自有外形、用户认可过的界面
         {QStringLiteral("hudInput"), QStringLiteral("HUD 输入条：胶囊自有外形，不套输入框盒模型")},
         {QStringLiteral("agentApiKeyRevealButton"), QStringLiteral("密钥框右端的显示 / 隐藏钮，贴着输入框")},
+        {QStringLiteral("agentWebKeyRevealButton"), QStringLiteral("密钥框右端的显示 / 隐藏钮，贴着输入框")},
         {QStringLiteral("agentSessionsButton"), QStringLiteral("智能体顶行图标钮，和顶行 36 高的胶囊同高")},
         {QStringLiteral("agentNewSessionButton"), QStringLiteral("智能体顶行图标钮，和顶行 36 高的胶囊同高")},
         {QStringLiteral("agentMoreButton"), QStringLiteral("智能体顶行图标钮，和顶行 36 高的胶囊同高")},
         {QStringLiteral("agentApiSettingsButton"), QStringLiteral("智能体顶行图标钮，和顶行 36 高的胶囊同高")},
         {QStringLiteral("agentPermissionButton"), QStringLiteral("智能体输入岛上的权限档胶囊，自有外形")},
+        {QStringLiteral("agentReasoningChip"), QStringLiteral("智能体输入岛上的思考档胶囊，和权限档同一套")},
         {QStringLiteral("agentAttachButton"), QStringLiteral("智能体输入岛底栏的添加图片圆钮，和发送 / 停止同尺寸")},
         {QStringLiteral("agentInstanceLockChip"), QStringLiteral("智能体输入岛上的实例胶囊，自有外形")},
         {QStringLiteral("agentApiWarnChip"), QStringLiteral("智能体顶行的未配置提示胶囊，自有外形")},
+        {QStringLiteral("inlineMessageClose"),
+         QStringLiteral("宽内容弹窗右上角的「×」：默认 28，联机「网络详情」按 36 摆（InlineMessageBox::setCloseButtonSide）")},
     };
     const QString name = widget->objectName();
     for (const auto &[key, reason] : reasons) {

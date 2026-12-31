@@ -115,6 +115,7 @@ public:
         /// 不是一回事**：这一格是对话框底下那个追加框（`QStringList`），
         /// `java.extraJvmArgs` 是"覆盖全局那一份追加参数"（一整条串）。
         QStringList extraJvmArgs;
+        QStringList gameArgs;  ///< 一行一个游戏选项，和 JVM 参数分开保存。
         /// 窗口那三项（模式 / 宽 / 高）。
         GameWindowOverride window;
         /// 「提醒 Java 版本不匹配」勾着没有（勾着 = 要提醒 ⇒ 删键，照那一套约定）。

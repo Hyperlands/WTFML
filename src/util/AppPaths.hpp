@@ -34,6 +34,7 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QFileInfo>
 #include <QLatin1Char>
 #include <QStandardPaths>
 #include <QString>
@@ -185,6 +186,12 @@ inline QString launcherCacheDir() {
     return launcherCacheDirFor(minecraftDir());
 }
 
+/// Mojang 版本总清单的本地副本：`<当前游戏目录>/versions/.wtfml/cache/version-manifest.json`。
+/// 只缓存整份清单，不把它混进实例目录。启动时先读上一份可用清单，联网扫描成功后原子替换。
+inline QString versionManifestCachePath() {
+    return launcherCacheDir() + QStringLiteral("/version-manifest.json");
+}
+
 /// 启动器日志目录：`<exe>/WTFML/logs`（旧夹具 `<当前游戏目录>/logs`）。游戏自己的日志在
 /// 实例目录的 `logs/` 下（游戏以 `--gameDir versions/<id>` 启动），不写到这里。
 inline QString launcherLogDir() {
@@ -194,6 +201,14 @@ inline QString launcherLogDir() {
 /// 启动器本次启动的日志：`<启动器目录>/logs/wtfml.log`。
 inline QString launcherLogPath() {
     return launcherLogDir() + QStringLiteral("/wtfml.log");
+}
+
+/// 运行中游戏会话的账：`<启动器目录>/wtfml.game-sessions`（旧夹具 `<当前游戏目录>/wtfml.game-sessions`）。
+///
+/// 启动器关掉之后游戏还在跑，这本账是重开时把那些进程接回来的唯一依据（进程号、进程创建
+/// 时间、当初是哪个实例与身份）。跨游戏目录共用，所以每条记录自带它是在哪个游戏目录起的。
+inline QString gameSessionRecordsPath() {
+    return launcherRuntimeDir() + QStringLiteral("/wtfml.game-sessions");
 }
 
 /// 智能体测试启动的隔离工作区根：`<当前游戏目录>/versions/.wtfml/cache/agent-workspaces`
@@ -376,6 +391,36 @@ inline QString downloadRecoveryPath() {
     return launcherDataDir() + QStringLiteral("/wtfml.download-recovery");
 }
 
+inline QString legacyTaskHistoryPath() {
+    return defaultMinecraftDir() + QStringLiteral("/wtfml.tasks");
+}
+
+inline QString legacyDownloadRecoveryPath() {
+    return defaultMinecraftDir() + QStringLiteral("/wtfml.download-recovery");
+}
+
+/// 旧版自管 Java 在各游戏目录内。只补扫当前目录和默认目录，保留原文件。
+inline QStringList legacyJavaDirs() {
+    QStringList dirs;
+    for (const QString &root : {defaultMinecraftDir(), minecraftDir()}) {
+        const QString dir = QDir(root).filePath(QStringLiteral("java"));
+        if (dir != javaDir() && !dirs.contains(dir)) dirs.append(dir);
+    }
+    return dirs;
+}
+
+/// 兼容旧数据时不沿链接跨出默认目录。目标可能尚未创建，检查所有已有父目录。
+inline bool ordinaryMigrationPath(const QString &path) {
+    if (!QDir::isAbsolutePath(path)) return false;
+    for (QString current = QDir::cleanPath(path);;) {
+        const QFileInfo info(current);
+        if (info.isSymLink() || info.isJunction()) return false;
+        const QString parent = info.absolutePath();
+        if (parent == current) return true;
+        current = parent;
+    }
+}
+
 /// 下载下来的第三方安装器 jar 的落脚处：
 /// `<当前游戏目录>/versions/.wtfml/cache/installers`。
 ///
@@ -415,6 +460,25 @@ inline QString previewResourcesDir() {
 ///
 /// NOTE: 挂在当前游戏目录的启动器数据根下，不挂 %APPDATA%：整份游戏目录拷走时缓存
 /// 跟着走。设置页可清除这一目录；过期或损坏的条目由 ResourceStore 单独更新。
+/// 下载内容的**内容寻址缓存**：`<cache>/objects/<sha1>`。下载前命中就直接落盘，
+/// 装第二个实例时不重复下载；下载成功后写回（见 VersionManager 那一批的收尾）。
+inline QString downloadObjectCacheDir() {
+    return launcherCacheDir() + QStringLiteral("/objects");
+}
+
+/// `sha1` 小写 40 位时给出缓存文件路径；其它形式（空 / 不合法）回空串。
+inline QString downloadObjectCachePath(const QString &sha1) {
+    const QString key = sha1.trimmed().toLower();
+    if (key.size() != 40) return QString();
+    for (const QChar c : key) {
+        if (!((c >= QLatin1Char('0') && c <= QLatin1Char('9')) ||
+              (c >= QLatin1Char('a') && c <= QLatin1Char('f')))) {
+            return QString();
+        }
+    }
+    return downloadObjectCacheDir() + QLatin1Char('/') + key;
+}
+
 inline QString iconCacheDir() {
     return launcherCacheDir() + QStringLiteral("/icons");
 }
@@ -426,6 +490,16 @@ inline QString iconCacheDir() {
 /// 里那几百个文件）。留在这儿是为了"导入到一半用户反悔了"时不用重下那几十 MB。
 inline QString modpackCacheDir() {
     return launcherCacheDir() + QStringLiteral("/modpacks");
+}
+
+/// 从下载页下回来的整合包**服务端包**（CurseForge 的 "Server Packs"，一个 .zip）的落脚处：
+/// `<当前游戏目录>/versions/.wtfml/cache/server-packs`。
+///
+/// 和上面那份整合包缓存同一个道理：它只是个中转 —— 下回来紧接着就解压成
+/// `<数据目录>/servers` 底下的一台服务端。留在这儿是为了“解压失败 / 想再装一台”时不用重下
+/// 那几百 MB。
+inline QString serverPackCacheDir() {
+    return launcherCacheDir() + QStringLiteral("/server-packs");
 }
 
 /// 无界面资源安装的记录：

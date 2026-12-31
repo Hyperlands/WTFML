@@ -7,11 +7,14 @@
  */
 
 #include "DownloadManager.hpp"
+#include "../net/DownloadRequest.hpp"
+#include "../util/RegionPolicy.hpp"
 #include <limits>
 #include <QCoreApplication>
 #include "DownloadCheckpoint.hpp"
 #include "DownloadCache.hpp"
 #include "DownloadRetryPolicy.hpp"
+#include "LoaderMeta.hpp"
 #include "ResumableDownload.hpp"
 #include "StreamedFile.hpp"
 #include "ZipMagic.hpp"
@@ -45,6 +48,23 @@ constexpr int kMaxReuseWorkers = 4;
 
 /// 「盘上那份到底对不对」那条线同时跑几个（#404）。见构造函里 m_precheckPool 的说明。
 constexpr int kMaxPrecheckWorkers = 4;
+
+// Qt 的缓冲区满后会暂停接收。额外留一个字节，让恰好到达上限的正文仍可正常收尾。
+void limitVersionMetadataReply(QNetworkReply *reply) {
+    reply->setReadBufferSize(DownloadManager::kMaxVersionMetadataBytes + 1);
+    QObject::connect(reply, &QNetworkReply::readyRead, reply, [reply] {
+        if (reply->bytesAvailable() > DownloadManager::kMaxVersionMetadataBytes && !reply->isFinished())
+            reply->abort();
+    });
+}
+
+QByteArray readVersionMetadata(QNetworkReply *reply) {
+    // 有的回复在 readyRead 到来时已经结束，abort 对它无效。解析前再核一次大小。
+    if (reply->error() != QNetworkReply::NoError || !reply->isReadable() ||
+        reply->bytesAvailable() > DownloadManager::kMaxVersionMetadataBytes) return {};
+    const auto bytes = reply->read(DownloadManager::kMaxVersionMetadataBytes + 1);
+    return bytes.size() <= DownloadManager::kMaxVersionMetadataBytes ? bytes : QByteArray();
+}
 
 /// 把这个请求的 HTTP/1.1 通道数抬到我们自己的按主机上限。
 ///
@@ -346,7 +366,7 @@ void DownloadManager::probeOfficialRoute(const QString &mirrorHost) {
     QNetworkRequest request{QUrl(m_officialProbeUrl)};
     configureHttp1(request);
     request.setTransferTimeout(10000);
-    QNetworkReply *probe = networkManager->head(request);
+    QNetworkReply *probe = DownloadRequest::send(networkManager, request, QNetworkAccessManager::HeadOperation);
     RequestBudget::attach(probe, lease);
     if (DownloadDiag::enabled()) {
         DownloadDiag::line(QStringLiteral("official probe send url=%1 for mirror=%2")
@@ -543,13 +563,18 @@ void DownloadManager::fetchVersionManifest() {
         previous->abort(); previous->deleteLater();
     }
     if (m_versionManifestUrlOverride.isEmpty()) {
-        struct Race { int pending = 2; bool done = false; QList<QPointer<QNetworkReply>> replies; };
+        // 先把上一次成功扫描的清单交给界面，网络回来后再用新清单替换。
+        // 覆盖地址是验证工程的临时接口，不能污染产品缓存，也不能读入用户的旧数据。
+        if (loadVersionManifestCache()) emit versionManifestFetched(availableVersions);
+        struct Race { qsizetype pending = 0; bool done = false; QList<QPointer<QNetworkReply>> replies; };
         auto race = QSharedPointer<Race>::create();
-        const QStringList urls{versionManifestUrl(), officialVersionManifestUrl()};
+        QStringList urls{versionManifestUrl(), officialVersionManifestUrl()};
+        urls.removeDuplicates();
+        race->pending = urls.size();
         for (const QString &address : urls) {
             QNetworkRequest request{QUrl(address)};
             configureHttp1(request); request.setTransferTimeout(10000);
-            auto *reply = networkManager->get(request);
+            auto *reply = DownloadRequest::send(networkManager, request);
             reply->setProperty("wtfmlManifestRace", true);
             race->replies.append(reply);
             MetadataJob job; job.label = QStringLiteral("version_manifest.json");
@@ -581,6 +606,7 @@ void DownloadManager::fetchVersionManifest() {
                 race->done = true;
                 if (valid) {
                     parseVersionManifest(document);
+                    saveVersionManifestCache(document);
                     if (DownloadDiag::enabled())
                         DownloadDiag::line(QStringLiteral("manifest race winner url=%1 versions=%2")
                             .arg(DownloadDiag::safeUrl(reply->url())).arg(availableVersions.size()));
@@ -607,7 +633,7 @@ void DownloadManager::fetchVersionManifest() {
     configureHttp1(request);
     // 元数据请求也要有超时：下载期间 UI 会禁用按钮，卡死的连接会让它永远禁用下去。
     request.setTransferTimeout(10000);
-    QNetworkReply *reply = networkManager->get(request);
+    QNetworkReply *reply = DownloadRequest::send(networkManager, request);
     reply->setProperty("wtfmlStartMs", m_clock.elapsed());
     if (DownloadDiag::enabled()) {
         DownloadDiag::line(QStringLiteral("manifest send url=%1 official=%2 mirror=%3")
@@ -655,7 +681,8 @@ void DownloadManager::fetchVersionJson(const QString &versionId,
             QNetworkRequest request(versionQUrl);
             configureHttp1(request);
             request.setTransferTimeout(30000);
-            QNetworkReply *reply = networkManager->get(request);
+            QNetworkReply *reply = DownloadRequest::send(networkManager, request);
+            limitVersionMetadataReply(reply);
             reply->setProperty("wtfmlStartMs", m_clock.elapsed());
             if (DownloadDiag::enabled()) {
                 DownloadDiag::line(QStringLiteral("version-json send id=%1 url=%2 expectedSha1=%3")
@@ -679,7 +706,7 @@ void DownloadManager::fetchVersionJson(const QString &versionId,
             m_metadataReplies[reply] = job;
             // 和版本清单同理：镜像这条路由会 302 到一条只有几百字节每秒的链子上，
             // 没有备用地址的话它既不失败也不完成。
-            const QString alternate = !m_useMirror && effectiveUrl == version.url
+            const QString alternate = !RegionPolicy::restricted() && !m_useMirror && effectiveUrl == version.url
                 ? mirrorVersionJsonUrl(versionId) : version.url;
             if (shouldRecordOfficialFallback(versionQUrl.toString(), alternate))
                 m_officialFallbacks[reply] = alternate;
@@ -956,21 +983,12 @@ bool DownloadManager::fileBodyValid(const QString &path, const QString &expected
     if (!info.exists() || !info.isFile() || info.size() == 0) {
         return false;
     }
-    if (mode == VerifyMode::ExistsOnly) {
-        // "文件在就算好"这一档里，**该是 zip 的那一类还要真的是 zip**。
-        //
-        // 这一档喂的是两类东西：资源对象（文件名就是 sha1、没有后缀 —— 上面那条判据对
-        // 它们一个字都不管）和**加载器安装器 jar**（`installs/forge-…-installer.jar`）。
-        // 后者是全仓唯一"既没有 sha1、也没有字节数"的下载，于是它只有"存在"这一条判据。
-        // 一份 200 + HTML 错误页要是落在这儿，`fileAlreadyValid()` 从此每次都点头 ⇒
-        // 用户**永远装不上那个加载器**，而且每次都在同一个地方失败（重下也没用，
-        // 因为根本不会重下）。前四个字节就是这时候唯一还说得上话的东西。
-        return !shouldBeZipArchive(path) || looksLikeZipArchive(path);
-    }
-    // SizeAndSha1：先比字节数。大小对不上一眼就知道要重下，省掉一次全文件哈希。
-    // expectedSize <= 0 表示调用方也不知道该多大，只能退化成只比 SHA1。
+    // 大小已知时，即使省略全量哈希，也能用已有的文件信息排除截断的资源对象。
     if (expectedSize > 0 && info.size() != expectedSize) {
         return false;
+    }
+    if (mode == VerifyMode::ExistsOnly) {
+        return !shouldBeZipArchive(path) || looksLikeZipArchive(path);
     }
     if (expectedSha1.isEmpty()) {
         return true;
@@ -981,6 +999,15 @@ bool DownloadManager::fileBodyValid(const QString &path, const QString &expected
 void DownloadManager::downloadFile(const QString &url, const QString &destinationPath,
                                    const QString &expectedSha1, qint64 expectedSize,
                                    VerifyMode mode, const QString &officialUrl, const DownloadRange &range) {
+    // 失败批次重试会重新指定校验模式。此处也要保证无摘要安装器不读旧缓存、不换镜像。
+    if (expectedSha1.isEmpty() && !range.active()) {
+        const QString source = !LoaderMeta::officialInstallerFileName(QUrl(url)).isEmpty() ? url
+            : !LoaderMeta::officialInstallerFileName(QUrl(officialUrl)).isEmpty() ? officialUrl : QString();
+        if (!source.isEmpty()) {
+            scheduleFile(source, destinationPath, {}, expectedSize, VerifyMode::AlwaysDownload, {}, range);
+            return;
+        }
+    }
     // 所有下载都走这条排队路（理由见 mayIssueAnotherDownload）：作业少的时候队列当场就
     // 把它发出去，和"直接发"一模一样；作业一多就只有 kMaxConcurrentDownloads 条在飞。
     scheduleFile(url, destinationPath, expectedSha1, expectedSize, mode, officialUrl, range);
@@ -1015,10 +1042,13 @@ void DownloadManager::scheduleFile(const QString &url, const QString &destinatio
     job.url = url;
     job.destinationPath = destinationPath;
     job.expectedSha1 = expectedSha1;
-    job.officialUrl = officialUrl;
+    if (!RegionPolicy::blocksMirror(officialUrl)) {
+        job.officialUrl = officialUrl;
+    }
     // Only known Minecraft URLs with a content hash can switch to a domestic mirror.
     // Keep arbitrary mod/file URLs and unauthenticated payloads on their original route.
-    if (!m_useMirror && !expectedSha1.isEmpty() && (officialUrl.isEmpty() || officialUrl == url)) {
+    if (!RegionPolicy::restricted() && !m_useMirror && !expectedSha1.isEmpty() &&
+        (officialUrl.isEmpty() || officialUrl == url)) {
         const QString domestic = mirrorUrl(url);
         if (domestic != url) job.officialUrl = domestic;
     }
@@ -1064,9 +1094,30 @@ void DownloadManager::scheduleFile(const QString &url, const QString &destinatio
     continueAfterPrecheck(job, nullptr);
 }
 
+bool DownloadManager::rejectBlockedMirror(const QString &url, const QString &destinationPath,
+                                          const QString &expectedSha1, qint64 expectedSize) {
+    if (!RegionPolicy::blocksMirror(url)) return false;
+    const QString reason = RegionPolicy::mirrorUnavailable();
+    ++m_totalJobs;
+    ++m_doneJobs;
+    ++m_failedJobs;
+    if (!m_failedPaths.contains(destinationPath)) m_failedPaths.append(destinationPath);
+    m_failedJobInfos.append(FailedJob{url, destinationPath, expectedSha1, expectedSize, {}, reason});
+    emit downloadFinished(QFileInfo(destinationPath).fileName(), false, reason);
+    emitBatchProgress(destinationPath);
+    checkAllDownloadsFinished();
+    return true;
+}
+
 void DownloadManager::queueNetworkJob(const QString &url, const QString &destinationPath,
                                       const QString &expectedSha1, qint64 expectedSize,
                                       const QString &officialUrl, const DownloadRange &range) {
+    // 续传记录按原始 URL 认任务，完成本地校验和登记后才切到可用的官方地址。
+    if (!officialUrl.isEmpty() && RegionPolicy::blocksMirror(url)) {
+        queueNetworkJob(officialUrl, destinationPath, expectedSha1, expectedSize, {}, range);
+        return;
+    }
+    if (rejectBlockedMirror(url, destinationPath, expectedSha1, expectedSize)) return;
     m_totalJobs++;
     m_batchFileBytes.insert(destinationPath, FileByteProgress{0, expectedSize});
     // 排进队列之后立刻试着发一次：队列是空的、连接也有富余的时候，这一句就把它发出去了
@@ -1216,7 +1267,7 @@ void DownloadManager::probeFasterSource(QNetworkReply *source, qint64 currentRat
     request.setRawHeader("Range", "bytes=0-65535");
     request.setRawHeader("Accept-Encoding", "identity");
     request.setTransferTimeout(6000);
-    auto *probe = networkManager->get(request);
+    auto *probe = DownloadRequest::send(networkManager, request);
     m_speedProbe = probe;
     RequestBudget::attach(probe, lease);
     probe->setReadBufferSize(64 * 1024);
@@ -1343,6 +1394,8 @@ void DownloadManager::startDownload(const PendingJob &job) {
     // （most vexing parse），下一句 setTransferTimeout 直接编不过。
     QNetworkRequest request{QUrl(targetText)};
     configureHttp1(request);
+    if (expectedSha1.isEmpty() && !LoaderMeta::officialInstallerFileName(request.url()).isEmpty())
+        request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::SameOriginRedirectPolicy);
     if (m_preferHttp1ForFiles) {
         request.setAttribute(QNetworkRequest::Http2AllowedAttribute, false);
     }
@@ -1356,7 +1409,7 @@ void DownloadManager::startDownload(const PendingJob &job) {
     // 没有超时的话，一个卡死的连接会让 pendingDownloads 永远归不了零。UI 在"下载中"
     // 会禁用按钮，那就从"日志刷屏"变成"永久卡死"，比不加超时更糟。
     request.setTransferTimeout(30000);
-    QNetworkReply *reply = networkManager->get(request);
+    QNetworkReply *reply = DownloadRequest::send(networkManager, request);
     reply->setProperty("wtfmlRetryAttempts", job.retryAttempts);
     if (job.resourceRoute) {
         job.resourceRoute->noteHost(request.url().host(), true);
@@ -1686,6 +1739,7 @@ void DownloadManager::downloadAssets(const AssetIndex &assetIndex) {
         }
     }
 
+    if (rejectBlockedMirror(assetIndex.url, indexPath, assetIndex.sha1, assetIndex.size)) return;
     // 镜像按官方编号取索引，内容不符或请求失败时回退到清单中的地址。
     const QString indexUrl =
         mirrorPreferred() ? mirrorAssetIndexUrl(assetIndex.id) : assetIndex.url;
@@ -1697,7 +1751,7 @@ void DownloadManager::downloadAssets(const AssetIndex &assetIndex) {
     QNetworkRequest request(indexQUrl);
     configureHttp1(request);
     request.setTransferTimeout(30000);
-    QNetworkReply *indexReply = networkManager->get(request);
+    QNetworkReply *indexReply = DownloadRequest::send(networkManager, request);
     indexReply->setProperty("wtfmlStartMs", m_clock.elapsed());
     limitAssetIndexReply(indexReply);
     if (DownloadDiag::enabled()) {
@@ -1798,6 +1852,8 @@ void DownloadManager::onAssetIndexDownloaded() {
                 }
             }
         }
+    } else if (reply->property(DownloadRequest::kBlockedMirrorProperty).toBool()) {
+        errorMessage = RegionPolicy::mirrorUnavailable();
     } else {
         errorMessage = reply->property("wtfmlAssetIndexTooLarge").toBool()
             ? QStringLiteral("Asset index exceeds the size limit")
@@ -1979,10 +2035,11 @@ bool DownloadManager::retryWithOfficialUrl(QNetworkReply *reply, const QString &
     QNetworkRequest request(url);
     configureHttp1(request);
     request.setTransferTimeout(30000);
-    QNetworkReply *retry = networkManager->get(request);
+    QNetworkReply *retry = DownloadRequest::send(networkManager, request);
     retry->setProperty("wtfmlStartMs", m_clock.elapsed());
     // 这个分支的索引元数据在 finished 后读，不能套用普通文件的流式缓冲上限。
     if (finishedSlot == &DownloadManager::onAssetIndexDownloaded) limitAssetIndexReply(retry);
+    else if (finishedSlot == &DownloadManager::onVersionJsonReplyFinished) limitVersionMetadataReply(retry);
     if (DownloadDiag::enabled()) {
         DownloadDiag::line(QStringLiteral("fallback resend: dest=%1 official=%2 previous=%3")
                                .arg(QDir::toNativeSeparators(destinationPath),
@@ -2098,6 +2155,7 @@ void DownloadManager::onVersionManifestReplyFinished() {
         QJsonDocument json = QJsonDocument::fromJson(reply->readAll(), &error);
         if (error.error == QJsonParseError::NoError) {
             parseVersionManifest(json);
+            saveVersionManifestCache(json);
             if (DownloadDiag::enabled()) {
                 DownloadDiag::line(
                     QStringLiteral("manifest parsed versions=%1").arg(availableVersions.size()));
@@ -2154,7 +2212,7 @@ void DownloadManager::onVersionJsonReplyFinished() {
     // —— 而这条作业的姊妹路径（资源索引）一直是"success == false 就退"的口径。
     QJsonObject result;
     if (reply->error() == QNetworkReply::NoError) {
-        const QByteArray bytes = reply->readAll();
+        const QByteArray bytes = readVersionMetadata(reply);
         // **下回来的东西要核**，不能只要 JSON 解得开就当成功。
         // 这一份 json 决定用哪个 Java、读哪个资源索引、启动参数长什么样：半份、或者
         // 别的版本那一份，都会让游戏起不来，而且现场看不出原因（"版本信息缺失"都算不上，
@@ -2342,10 +2400,13 @@ void DownloadManager::onDownloadReplyFinished() {
     const auto stream = m_streamedFiles.take(reply);
     const auto range = rangeOf(reply);
     const QString rangeError = rangeProblem(reply, range);
+    const bool blockedMirror = reply->property(DownloadRequest::kBlockedMirrorProperty).toBool();
     const QVariant resourceTimeout = reply->property("wtfmlResourceTimeoutMs");
     const bool timedOut = resourceTimeout.isValid() || reply->error() == QNetworkReply::TimeoutError;
     if (stale) {
         errorMessage = QCoreApplication::translate("DownloadManager", "下载已取消或任务已失效");
+    } else if (blockedMirror) {
+        errorMessage = RegionPolicy::mirrorUnavailable();
     } else if (stream && !stream->error.isEmpty()) {
         errorMessage = stream->error;
     } else if (!rangeError.isEmpty()) {
@@ -2426,11 +2487,11 @@ void DownloadManager::onDownloadReplyFinished() {
         // 长度超标会主动 abort，仍按内容校验失败尝试下一来源。写盘错误和用户取消不重试。
         const bool localError = stream && !stream->error.isEmpty() && !oversized;
         const bool cancelled = reply->error() == QNetworkReply::OperationCanceledError &&
-                               !oversized && !resourceTimeout.isValid() &&
+                               !blockedMirror && !oversized && !resourceTimeout.isValid() &&
                                !reply->property("wtfmlResourceSourceSwitch").toBool();
         retryQueued = !localError && !cancelled && requeueResourceFailure(reply, destPath);
         if (!retryQueued) handleDownloadError(reply, errorMessage);
-    } else if (!stale && !oversized && retryStalledFromMirror(reply, destPath)) {
+    } else if (!stale && !blockedMirror && !oversized && retryStalledFromMirror(reply, destPath)) {
         // 看门狗 abort 掉的镜像作业（302 转手之后卡住的那一类）：先回**镜像入口**再试
         // 一次 —— 它会重新挑一台落点。直接退官方的话，在官方整条都不通的网络上，
         // 等于把还能用的镜像换成了死路。镜像只重试一次，之后仍按原来的顺序退官方。

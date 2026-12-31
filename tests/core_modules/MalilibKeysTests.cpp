@@ -723,9 +723,9 @@ void runMalilibKeysTests() {
                 malilibReason = row.reason;
             }
         }
-        check(filePlan.ok && malilibReason.contains(QStringLiteral("模组热键")),
+        check(filePlan.ok && malilibReason.contains(QStringLiteral("MaLiLib 热键")),
               "★★ PF9 「合并」那一档对它的说法说的是人话：这一份的结构我们认得、要搬它的热键得"
-              "用。模组热键。那一段 —— 而不是「我们认不出它的结构」（那句话在这一份上是假的）",
+              "用。MaLiLib 热键。那一段 —— 而不是「我们认不出它的结构」（那句话在这一份上是假的）",
               malilibReason);
     }
 

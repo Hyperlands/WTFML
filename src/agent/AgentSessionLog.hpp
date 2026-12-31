@@ -38,6 +38,8 @@ namespace AgentSessionLog {
 
 /// 这个会话的日志路径。
 QString pathFor(const QString &sessionId);
+/// 只删除指定目录中本会话的当前日志和上一份轮转日志，与追加写共用锁。
+bool clearFiles(const QString &directory, const QString &sessionId);
 
 /// 追加一条。@p category 用固定几个词（session/send/tool/approval/autosafe/plan/
 /// transaction/api/error）；@p text 里的换行会被压成 ` ⏎ `，保证"一行一条"。

@@ -2,8 +2,7 @@
  * @file AuthlibTests.cpp
  * @brief 第三方认证（Yggdrasil / authlib-injector）的验证。
  *
- * 这一节用内存回复，**不联网**：地址规范化、元数据校验（含
- * `feature.enable_mojang_anti_features` 那道门槛）、凭据在活动槽与账号列表里的往返、
+ * 这一节用内存回复，**不联网**：地址规范化、标准与兼容元数据校验、凭据在活动槽与账号列表里的往返、
  * 以及启动时那条 `-javaagent:` 的拼法。真正的 /authserver 请求由本机假服务端那一套
  * 覆盖不到这一节 —— 不在这里重复造一个 HTTP 服务器。
  */
@@ -40,6 +39,9 @@ public:
         emit finished();
     }
     qint64 bytesAvailable() const override { return m_data.size(); }
+    void setDiscovery(const QByteArray &address) {
+        setRawHeader("X-Authlib-Injector-API-Location", address);
+    }
     bool aborted = false;
 
 private:
@@ -67,26 +69,35 @@ private:
 class AuthlibMemoryNetwork final : public QNetworkAccessManager {
 public:
     QList<QByteArray> parts;
+    QByteArray discovery;
+    int requests = 0;
     int status = 200;
     AuthlibMemoryReply *last = nullptr;
 
 private:
     QNetworkReply *createRequest(Operation, const QNetworkRequest &request, QIODevice *) override {
         last = new AuthlibMemoryReply(this, request, status, parts);
+        if (++requests == 1 && !discovery.isEmpty()) last->setDiscovery(discovery);
         return last;
     }
 };
 
-QByteArray metadataWith(bool antiFeatures, bool publicKey = true) {
+QByteArray metadataWith(bool antiFeatures, bool publicKey = true, bool nestedMeta = false) {
     QJsonObject object;
-    object.insert(QStringLiteral("serverName"), QStringLiteral("LittleSkin"));
-    object.insert(QStringLiteral("skinDomains"), QJsonArray{QStringLiteral("littleskin.cn")});
+    QJsonObject meta;
+    meta.insert(QStringLiteral("serverName"), QStringLiteral("LittleSkin"));
+    meta.insert(QStringLiteral("skinDomains"), QJsonArray{QStringLiteral("littleskin.cn")});
     if (publicKey) {
         object.insert(QStringLiteral("signaturePublickey"),
                       QStringLiteral("-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE\n-----END PUBLIC KEY-----"));
     }
     if (antiFeatures) {
-        object.insert(QStringLiteral("feature.enable_mojang_anti_features"), true);
+        (nestedMeta ? meta : object).insert(QStringLiteral("feature.enable_mojang_anti_features"), true);
+    }
+    if (nestedMeta) object.insert(QStringLiteral("meta"), meta);
+    else {
+        object.insert(QStringLiteral("serverName"), meta.value(QStringLiteral("serverName")));
+        object.insert(QStringLiteral("skinDomains"), meta.value(QStringLiteral("skinDomains")));
     }
     return QJsonDocument(object).toJson(QJsonDocument::Compact);
 }
@@ -136,26 +147,35 @@ void runAuthlibTests() {
         const QUrl root(QStringLiteral("https://littleskin.cn/api/yggdrasil"));
         AuthlibServer server;
         QString error;
-        check(AuthlibClient::parseServerMetadata(root, metadataWith(true), &server, &error),
-              "ZM1 声明 anti-features + 公钥的元数据通过");
+        check(AuthlibClient::parseServerMetadata(root, metadataWith(true, true, true), &server, &error),
+              "ZM1 标准 meta 结构声明 anti-features + 公钥的元数据通过");
         check(server.serverName == QStringLiteral("LittleSkin") &&
                   server.apiRoot == root &&
-                  server.skinDomains == QStringList{QStringLiteral("littleskin.cn")},
-              "ZM2 serverName / apiRoot / skinDomains 读进来");
+                  server.skinDomains == QStringList{QStringLiteral("littleskin.cn")} &&
+                  server.antiFeaturesEnabled,
+              "ZM2 meta 里的 serverName / apiRoot / skinDomains / anti-features 读进来");
 
+        AuthlibServer legacy;
+        check(AuthlibClient::parseServerMetadata(root, metadataWith(false), &legacy, &error) &&
+                  legacy.serverName == QStringLiteral("LittleSkin") && !legacy.antiFeaturesEnabled,
+              "ZM3 兼容根级字段，未声明 anti-features 的服务器交给登录确认页提示风险");
+        AuthlibServer mua;
+        check(AuthlibClient::parseServerMetadata(
+                  QUrl(QStringLiteral("https://skin.mualliance.ltd/api/union/yggdrasil")),
+                  R"({"signaturePublicKey":"-----BEGIN PUBLIC KEY-----\nkey\n-----END PUBLIC KEY-----"})",
+                  &mua, &error) && mua.serverName == QStringLiteral("skin.mualliance.ltd") &&
+                  !mua.antiFeaturesEnabled,
+              "ZM4 MUA 只有签名公钥的元数据也能识别");
         AuthlibServer rejected;
-        check(!AuthlibClient::parseServerMetadata(root, metadataWith(false), &rejected, &error) &&
-                  error.contains(QStringLiteral("enable_mojang_anti_features")),
-              "ZM3 没声明 anti-features 的服务器一律拒绝，报错点名那个字段");
         check(!AuthlibClient::parseServerMetadata(root, metadataWith(true, /*publicKey=*/false), &rejected,
                                                  &error),
-              "ZM4 没有签名公钥的元数据拒绝");
+              "ZM5 没有签名公钥的元数据拒绝");
         check(!AuthlibClient::parseServerMetadata(root, QByteArrayLiteral("not json"), &rejected, &error),
-              "ZM5 非 JSON 拒绝");
+              "ZM6 非 JSON 拒绝");
         check(!AuthlibClient::parseServerMetadata(root, QByteArray(), &rejected, &error),
-              "ZM6 空正文拒绝");
+              "ZM7 空正文拒绝");
         check(AuthlibClient::parseServerMetadata(root, metadataWith(true), nullptr, &error),
-              "ZM7 不接出参时也能只判通过与否");
+              "ZM8 不接出参时也能只判通过与否");
     }
 
     section("ZM. 第三方认证：同步响应限长");
@@ -197,6 +217,41 @@ void runAuthlibTests() {
                   network.last->aborted && !error.isEmpty() && failure == AuthlibClient::Failure::Other,
               "ZM12 认证发现用 512 KiB 的专用上限");
         check(RequestBudget::snapshot().control == before, "ZM13 响应超限后归还请求额度");
+    }
+
+    section("ZM. 第三方认证：确认地址与会话绑定");
+    {
+        const AuthlibServer original = sampleServer();
+        const QString root = original.apiRoot.toString();
+        const auto payload = AuthlibClient::payload(original, sampleSession());
+        AuthlibSession session;
+        check(AuthlibClient::sessionFromPayload(payload, &session) && session.apiRoot == original.apiRoot,
+              "ZM14 从旧凭据的 api_root 恢复会话绑定");
+        for (const auto &target : {QByteArray("https://another.example/auth"), QByteArray("/other")}) {
+            AuthlibMemoryNetwork network;
+            network.discovery = target;
+            network.parts = {metadataWith(true)};
+            AuthlibClient::Failure failure{};
+            QString error;
+            AuthlibServer server;
+            check(!AuthlibClient::resolveServer(&network, root, &server, &error, &failure,
+                                                AuthlibClient::Resolution::Confirmed) &&
+                      failure == AuthlibClient::Failure::Other && !error.isEmpty() && network.requests == 1,
+                  "ZM15 确认后拒绝变更主机或路径，不访问新地址");
+            network.requests = 0;
+            check(AuthlibClient::resolveServer(&network, root, &server, &error, &failure) &&
+                      server.apiRoot != original.apiRoot && network.requests == 2,
+                  "ZM16 首次发现仍允许返回不同地址供用户确认");
+            bool valid = true;
+            check(!AuthlibClient::validate(&network, server, session, &valid, &error, &failure) &&
+                      !valid && !AuthlibClient::refresh(&network, server, session, nullptr, &error, &failure),
+                  "ZM17 不能向变更后的地址发送验证或续期请求");
+            AuthlibClient::invalidate(&network, server, session);
+            check(network.requests == 2, "ZM18 验证、续期、撤销均未发送凭据");
+            network.status = 204;
+            check(AuthlibClient::validate(&network, original, session, &valid, &error, &failure) &&
+                      valid && network.requests == 3, "ZM19 原地址仍能验证会话");
+        }
     }
 
     section("ZN. 第三方认证：凭据形状与 agent 参数");
@@ -287,9 +342,40 @@ void runAuthlibTests() {
               "ZP11 第三方账号刷新之后能收回列表");
         check(AccountStore::needsRelogin(uuid) == false, "ZP12 刚登录的账号不需要重新登录");
 
+        const auto oldList = TokenStore::rawValue(TokenStore::accountsKey());
+        const auto oldToken = TokenStore::rawValue(TokenStore::minecraftKey());
+        QJsonObject other = payload;
+        other.insert("api_root", QStringLiteral("https://another.example/yggdrasil"));
+        check(!AccountStore::addAuthlib(other, &error) && !error.isEmpty() &&
+                  !AccountStore::acceptsIdentity(uuid, {}, &error),
+              "ZP14 第三方和不同服务器、微软账号之间都不共用 UUID");
+        other.insert("uuid", AccountStore::offlineUuidFor(QStringLiteral("Alex")));
+        check(!AccountStore::addAuthlib(other, &error) &&
+                  TokenStore::rawValue(TokenStore::accountsKey()) == oldList &&
+                  TokenStore::rawValue(TokenStore::minecraftKey()) == oldToken &&
+                  AccountStore::activeUuid() == uuid,
+              "ZP15 第三方账号不能覆盖离线账号，冲突时列表和活动凭据原样保留");
+        other = payload;
+        other.insert("access_token", QStringLiteral("replacement-access-token"));
+        check(AccountStore::addAuthlib(other, &error) &&
+                  TokenStore::readJson(TokenStore::minecraftKey()) == other,
+              "ZP16 同一服务器登录同一账号仍可更新令牌");
+
         // 删掉两个账号，别把状态留给后面的用例。
         AccountStore::remove(AccountStore::offlineUuidFor(QStringLiteral("Alex")));
         AccountStore::remove(uuid);
         check(AccountStore::activeUuid().isEmpty(), "ZP13 删掉当前账号后活动槽跟着清空");
+
+        putActiveCredentials(QStringLiteral("ZP17"), uuid, QStringLiteral("Alice"), QStringLiteral("rt-before"));
+        check(AccountStore::captureActive(&error), "ZP17 保存模拟微软账号");
+        const auto ms = TokenStore::rawValue(TokenStore::microsoftKey());
+        const auto mc = TokenStore::rawValue(TokenStore::minecraftKey());
+        const auto list = TokenStore::rawValue(TokenStore::accountsKey());
+        check(!AccountStore::addAuthlib(payload, &error) &&
+                  TokenStore::rawValue(TokenStore::microsoftKey()) == ms &&
+                  TokenStore::rawValue(TokenStore::minecraftKey()) == mc &&
+                  TokenStore::rawValue(TokenStore::accountsKey()) == list,
+              "ZP18 第三方登录不能替换同 UUID 的微软账号，两个活动槽均未改变");
+        AccountStore::remove(uuid);
     }
 }

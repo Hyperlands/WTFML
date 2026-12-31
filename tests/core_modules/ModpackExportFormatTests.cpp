@@ -1,6 +1,8 @@
 #include "Support.hpp"
 #include "ModpackDomainChecks.hpp"
+#include "manage/InstanceExport.hpp"
 #include <QUuid>
+#include <filesystem>
 
 void runModpackExportFormatTests(const QString &sandbox) {
     // --- V5d. 导出：CurseForge 指纹（murmur2 + 先剔空白字节） ------------------
@@ -352,7 +354,11 @@ void runModpackExportFormatTests(const QString &sandbox) {
         check(!reasonOf(QStringLiteral("launcher_accounts.json"), defaults).isEmpty() &&
                   !reasonOf(QStringLiteral("launcher_msa_credentials.bin"), defaults).isEmpty() &&
                   !reasonOf(QStringLiteral("usernamecache.json"), defaults).isEmpty() &&
-                  !reasonOf(QStringLiteral(".hmcl/账号.json"), defaults).isEmpty(),
+                  !reasonOf(QStringLiteral(".hmcl/账号.json"), defaults).isEmpty() &&
+                  !reasonOf(QStringLiteral("PCL/Setup.ini"), defaults).isEmpty() &&
+                  !reasonOf(QStringLiteral("pCl/Setup.ini"), defaults).isEmpty() &&
+                  !reasonOf(QStringLiteral("pcl/Setup.ini"), defaults).isEmpty() &&
+                  !reasonOf(QStringLiteral(".WTFML/pack-source/instance.cfg"), defaults).isEmpty(),
               "V5f 凭据与别的启动器的账号状态一条都不进包");
         check(!reasonOf(QStringLiteral("wtfml.meta"), defaults).isEmpty() &&
                   !reasonOf(QStringLiteral("icon.png"), defaults).isEmpty() &&
@@ -430,6 +436,59 @@ void runModpackExportFormatTests(const QString &sandbox) {
         check(!missing.problem.isEmpty() && missing.files.isEmpty(),
               "V5f 实例目录不存在时如实报「读不了」，而不是当成空实例", missing.problem);
         QDir(sandbox + "/export-tree").removeRecursively();
+    }
+
+    {
+        QTemporaryDir work(sandbox + QStringLiteral("/WTFML-prism-XXXXXX"));
+        check(work.isValid(), "V5f Prism 导出测试目录可用");
+        if (work.isValid()) {
+            const QString originalDir = AppPaths::minecraftDir();
+            AppPaths::setMinecraftDir(work.path());
+            const QString id = QStringLiteral("prism-export");
+            const QString tree = AppPaths::versionDir(id);
+            writeFileAt(tree + "/mods/example.jar", "jar");
+            writeFileAt(tree + "/config/options.toml", "options");
+            writeFileAt(tree + "/.wtfml/pack-source/mmc-pack.json", "{}");
+            writeFileAt(tree + "/.wtfml/pack-source/instance.cfg", "InstanceType=OneSix");
+            writeFileAt(tree + "/.wtfml/pack-source/patches/custom.json", "{}");
+            for (const QString &path : QStringList{"Pcl/setup.ini", "accounts.json", "launcher_accounts.json",
+                                                  "logs/latest.log", "saves/world/level.dat", "screenshots/a.png",
+                                                  "wtfml.meta", ".wtfml/pack-source/credentials.txt"}) {
+                writeFileAt(tree + '/' + path, "private");
+            }
+            const QString outside = work.filePath("external");
+            writeFileAt(outside + "/private.txt", "private");
+            const QString shared = tree + "/shared";
+            const bool junction = QProcess::execute(QStringLiteral("cmd"),
+                {QStringLiteral("/c"), QStringLiteral("mklink"), QStringLiteral("/J"),
+                 QDir::toNativeSeparators(shared), QDir::toNativeSeparators(outside)}) == 0 &&
+                QFileInfo(shared).isJunction();
+            check(junction, "V5f 创建实例外目录联接");
+            std::error_code ec;
+            std::filesystem::create_symlink(QFileInfo(outside + "/private.txt").filesystemFilePath(),
+                                            QFileInfo(tree + "/config/link.txt").filesystemFilePath(), ec);
+            const auto files = ModpackExport::collectInstanceFiles(tree, {});
+            check(files.files.size() == 2 && files.skippedFileCount == (ec ? 11 : 12),
+                  "V5f 导出跳过链接文件且不统计联接指向的目录", QString::number(files.skippedFileCount));
+            ModpackExport::IncludeOptions fast;
+            fast.countSkippedFiles = false;
+            const auto uncounted = ModpackExport::collectInstanceFiles(tree, fast);
+            check(uncounted.files.size() == 2 && uncounted.skippedFileCount == 0,
+                  "V5f 不需要报告时跳过排除项计数");
+            const QString archive = work.filePath("result.zip");
+            const auto result = InstanceExport::exportInstance(id, "1.20.1", {}, {}, id, true, archive);
+            QStringList entries;
+            QString error;
+            const bool listed = result.ok && ZipUtil::listEntries(archive, &entries, &error) == ZipUtil::EntryStatus::Ok;
+            entries.sort();
+            QStringList wanted{".minecraft/mods/example.jar", ".minecraft/config/options.toml",
+                               "mmc-pack.json", "instance.cfg", "patches/custom.json"};
+            wanted.sort();
+            check(listed && entries == wanted, "V5f Prism 保留补丁和游戏内容，排除个人数据与链接",
+                  result.problem + error + entries.join(','));
+            if (junction) check(QDir().rmdir(shared), "V5f 清理测试联接");
+            AppPaths::setMinecraftDir(originalDir);
+        }
     }
 
     // --- V5g. 导出：一个文件读两趟，三个哈希一起出来 -------------------------

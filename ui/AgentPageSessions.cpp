@@ -162,10 +162,15 @@ void AgentPage::rebuildSessionRow(QListWidgetItem *item, const AgentView::Sessio
     const QString title = meta.title.isEmpty() ? QCoreApplication::translate("AgentPage", "新对话") : meta.title;
     item->setText(title);
     item->setData(kTimeRole, relativeTime(meta.updatedAt, QDateTime::currentDateTimeUtc()));
+    item->setData(kUnfinishedRole, meta.unfinished);
     item->setData(Qt::UserRole, meta.id);
     item->setData(Qt::UserRole + 1, meta.pinned);
-    item->setToolTip(title);
-    item->setData(Qt::AccessibleTextRole, title);
+    const QString unfinishedNote = QCoreApplication::translate("AgentPage", "还有没提交或回滚的修复事务");
+    const QString label = meta.unfinished
+                              ? QCoreApplication::translate("AgentPage", "%1（%2）").arg(title, unfinishedNote)
+                              : title;
+    item->setToolTip(label);
+    item->setData(Qt::AccessibleTextRole, label);
 }
 
 void AgentPage::setSessions(const QList<AgentView::SessionMeta> &sessions) {

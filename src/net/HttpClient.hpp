@@ -81,6 +81,55 @@ public:
     static QString throttledText(const QString &what);
 
     /**
+     * @brief 网络错误码对应的**短原因**（`连接超时` / `找不到服务器（域名解析失败）` / `网络连接失败`）。
+     * @param errorCode Qt 的 `QNetworkReply::NetworkError` 数值（`Reply::errorCode` 那一格）。
+     * @return `NoError`（0）回空串 —— 那种情况下 `networkFailureText()` 给的是本层自己写的那句。
+     *
+     * NOTE: 分档只有这一处，`networkFailureText()` 也是拿它的结果拼句子：智能体的联网工具
+     * 只报原因、不说"该查什么"，用的是同一批句子。
+     */
+    static QString networkErrorReason(int errorCode);
+
+    /**
+     * @brief 网络层失败的一句中文（**唯一出处**）：按 Qt 的错误码分档，带上主机名和下一步。
+     * @param reply 失败的那一发。@param url 请求地址（只取主机名给用户看）。
+     * @param what 这一步在做什么（"XSTS 授权失败"这种），拼在最前头。
+     * @return 一句能直接给用户看的话。`reply.errorCode` 为 0（本层自己写的那几句：排队超时、
+     * 正文超限）时原样给出 `networkError`。
+     *
+     * NOTE: Qt 那句英文原文（`reply.networkError`）只留给日志，不端给用户 —— 用户照着
+     * "Connection timed out" 什么都做不了；他要的是"卡在哪台机器、接下来该查什么"。
+     */
+    static QString networkFailureText(const Reply &reply, const QUrl &url, const QString &what);
+
+    /**
+     * @brief 这一发失败值不值得再试一次（`send()` / `sendRetrying()` / `sendWithRetries()` 共用）。
+     *
+     * 取消、4xx、证书失败、超限都不重试；429 也不重试（限流窗口要等下一次用户动作）。
+     * 拿到响应头之后才断的传输超时（`status > 0`）不重试：半截正文重发没有意义；
+     * 连接阶段的超时（`status <= 0`）按瞬时失败重试。
+     */
+    static bool isTransientReply(const Reply &reply);
+
+    /**
+     * @brief `send()` 的重试版：**每次尝试各自**用 @p timeoutMs，按 isTransientReply() 退避重试。
+     * @param maxAttempts 最多发几发（>= 1）。
+     *
+     * 和 `sendRetrying()` 的区别就在预算怎么分：那一条是**整趟**一个预算（第一发能把它吃光，
+     * 后面连试都没得试），这一条每一发都拿满自己的超时 —— 被丢包的机器上三发都发得出去。
+     * 退避等待走事件循环（界面照常重画），不用 `QThread::msleep`。
+     * 登录链和第三方认证那几发用它。
+     */
+    static Reply sendWithRetries(QNetworkAccessManager *manager, const QUrl &url, Verb verb,
+                                 const QByteArray &body = QByteArray(),
+                                 const QByteArray &contentType = QByteArray(),
+                                 const QByteArray &bearer = QByteArray(),
+                                 int timeoutMs = kDefaultTimeoutMs, int maxAttempts = 3,
+                                 const QList<QPair<QByteArray, QByteArray>> &extraHeaders = {},
+                                 int maxBodyBytes = kDefaultMaxBodyBytes,
+                                 ResponseFormat format = ResponseFormat::Json);
+
+    /**
      * @brief 发一个请求并同步等结果。
      * @param manager 用谁的 QNetworkAccessManager（调用方持有）。
      * @param url 地址。
@@ -124,8 +173,12 @@ public:
     /// 只链 `DownloadRetryPolicy.hpp` 的验证目标（network_diag / 下载类测试）不必链 HttpClient.cpp。
     static bool transientError(int errorCode, int status) {
         if (status >= 400) {
+            // Cloudflare / 网关那一层回的状态码：520–527、530、552 都不是「请求本身错了」，
+            // 是上游那一跳（社区镜像、官方边缘节点）暂时不可用。按瞬时失败重试几次，
+            // 免得用户看到一次 552 就以为资源没了。
+            if (status >= 520 && status <= 527) return true;
             return status == 408 || status == 429 || status == 500 || status == 502 || status == 503 ||
-                   status == 504;
+                   status == 504 || status == 530 || status == 552;
         }
         const auto error = static_cast<QNetworkReply::NetworkError>(errorCode);
         return error == QNetworkReply::TimeoutError ||

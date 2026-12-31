@@ -49,6 +49,11 @@ public:
     /// @param errorOut 写失败的原因，默认空。
     static bool writeJson(const QString &key, const QJsonObject &json, QString *errorOut = nullptr);
 
+    /// 切换账号时一起更新两个凭据槽和当前 UUID。空凭据表示清除，该次有新列表才传 accounts。
+    static bool writeAccountState(const QJsonObject &microsoft, const QJsonObject &minecraft,
+                                  const QString &uuid, QString *errorOut,
+                                  const QJsonObject &accounts = {});
+
     /// @brief 读回一份 JSON。
     /// @return QJsonObject() 空对象表示键不存在/无法解析/解析出来不是对象。
     static QJsonObject readJson(const QString &key);

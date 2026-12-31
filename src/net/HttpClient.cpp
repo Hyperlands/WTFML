@@ -6,6 +6,7 @@
 #include "HttpClient.hpp"
 #include "RequestBudget.hpp"
 
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QEventLoop>
 #include <QElapsedTimer>
@@ -31,16 +32,6 @@ QByteArray headerValue(const QList<QPair<QByteArray, QByteArray>> &headers,
     return QByteArray();
 }
 
-bool transientHttpReply(const HttpClient::Reply &reply) {
-    // 取消及传输超时停在当前尝试。HTTP 408/504 仍按服务端状态码处理。
-    if (reply.errorCode == QNetworkReply::OperationCanceledError ||
-        (reply.status < 400 && reply.errorCode == QNetworkReply::TimeoutError)) {
-        return false;
-    }
-    if (HttpClient::transientError(reply.errorCode, reply.status)) return true;
-    return reply.errorCode == QNetworkReply::SslHandshakeFailedError &&
-           HttpClient::sslHandshakeTransient(reply.networkError.toUtf8());
-}
 } // namespace
 
 HttpClient::Reply HttpClient::send(QNetworkAccessManager *manager, const QUrl &url, Verb verb,
@@ -144,6 +135,9 @@ HttpClient::Reply HttpClient::send(QNetworkAccessManager *manager, const QUrl &u
         } else {
             result.networkError = pending ? QObject::tr("连接超时。")
                                           : QObject::tr("等待网络请求超时或请求已取消。");
+            // 本层的截止到点：按「连接阶段的超时」记一笔，调用方据此决定要不要再试一次
+            // （见 isTransientReply()）。不记的话重试那一层看不出它是超时。
+            result.errorCode = QNetworkReply::TimeoutError;
         }
         return result;
     }
@@ -186,7 +180,7 @@ HttpClient::Reply HttpClient::sendRetrying(QNetworkAccessManager *manager, const
         result = send(manager, url, verb, body, contentType, bearer, remaining, extraHeaders,
                       maxBodyBytes, format);
         if (result.ok() || attempt + 1 >= attempts) return result;
-        if (result.status == kStatusTooManyRequests || !transientHttpReply(result)) return result;
+        if (result.status == kStatusTooManyRequests || !isTransientReply(result)) return result;
         const int delay = retryDelayMs(attempt, headerValue(result.headers, "Retry-After"));
         if (delay < 0) return result;
         if (timeoutMs > 0 && timeoutMs - int(elapsed.elapsed()) <= delay + 100) return result;
@@ -204,4 +198,83 @@ QString HttpClient::throttledText(const QString &what) {
     // 那两件事都不会让服务器少挡一会儿。
     return QObject::tr("%1：请求频率过高，服务器已暂时限制访问（HTTP 429）。\n请等待一两分钟后重试。")
         .arg(what);
+}
+
+bool HttpClient::isTransientReply(const Reply &reply) {
+    // 取消停在当前尝试；拿到响应头之后才断的传输超时也停在当前尝试（半截正文重发没有意义）。
+    // 连接阶段的超时（没有状态码）按瞬时失败重试。
+    if (reply.errorCode == QNetworkReply::OperationCanceledError) return false;
+    if (reply.status > 0 && reply.status < 400 && reply.errorCode == QNetworkReply::TimeoutError) {
+        return false;
+    }
+    if (transientError(reply.errorCode, reply.status)) return true;
+    return reply.errorCode == QNetworkReply::SslHandshakeFailedError &&
+           sslHandshakeTransient(reply.networkError.toUtf8());
+}
+
+QString HttpClient::networkErrorReason(int errorCode) {
+    const auto error = static_cast<QNetworkReply::NetworkError>(errorCode);
+    if (error == QNetworkReply::NoError) {
+        return QString();
+    }
+    switch (error) {
+    case QNetworkReply::TimeoutError:
+        return QCoreApplication::translate("HttpClient", "连接超时");
+    case QNetworkReply::HostNotFoundError:
+        return QCoreApplication::translate("HttpClient", "找不到服务器（域名解析失败）");
+    case QNetworkReply::ConnectionRefusedError:
+        return QCoreApplication::translate("HttpClient", "服务器拒绝连接");
+    case QNetworkReply::RemoteHostClosedError:
+        return QCoreApplication::translate("HttpClient", "连接被对方关闭");
+    case QNetworkReply::ProxyNotFoundError:
+    case QNetworkReply::ProxyConnectionRefusedError:
+    case QNetworkReply::ProxyConnectionClosedError:
+    case QNetworkReply::ProxyTimeoutError:
+    case QNetworkReply::ProxyAuthenticationRequiredError:
+        return QCoreApplication::translate("HttpClient", "代理不可用");
+    case QNetworkReply::SslHandshakeFailedError:
+        return QCoreApplication::translate("HttpClient", "TLS 握手失败");
+    case QNetworkReply::TemporaryNetworkFailureError:
+        return QCoreApplication::translate("HttpClient", "网络暂时不可用");
+    default:
+        return QCoreApplication::translate("HttpClient", "网络连接失败");
+    }
+}
+
+QString HttpClient::networkFailureText(const Reply &reply, const QUrl &url, const QString &what) {
+    const auto error = static_cast<QNetworkReply::NetworkError>(reply.errorCode);
+    if (error == QNetworkReply::NoError) {
+        // 本层自己写的那几句（排队超时 / 正文超限）已经是中文，原样给出。
+        return QCoreApplication::translate("HttpClient", "%1：%2").arg(what, reply.networkError);
+    }
+    const QString reason = networkErrorReason(reply.errorCode);
+    const QString host = url.host();
+    const QString where =
+        host.isEmpty() ? QString() : QCoreApplication::translate("HttpClient", "（%1）").arg(host);
+    return QCoreApplication::translate(
+               "HttpClient", "%1：%2%3。\n请检查网络连接或代理设置（设置 → 下载 → 代理）后重试。")
+        .arg(what, reason, where);
+}
+
+HttpClient::Reply HttpClient::sendWithRetries(QNetworkAccessManager *manager, const QUrl &url,
+                                              Verb verb, const QByteArray &body,
+                                              const QByteArray &contentType, const QByteArray &bearer,
+                                              int timeoutMs, int maxAttempts,
+                                              const QList<QPair<QByteArray, QByteArray>> &extraHeaders,
+                                              int maxBodyBytes, ResponseFormat format) {
+    Reply result;
+    const int attempts = qMax(1, maxAttempts);
+    for (int attempt = 0; attempt < attempts; ++attempt) {
+        result = send(manager, url, verb, body, contentType, bearer, timeoutMs, extraHeaders,
+                      maxBodyBytes, format);
+        if (result.ok() || attempt + 1 >= attempts) return result;
+        if (result.status == kStatusTooManyRequests || !isTransientReply(result)) return result;
+        const int delay = retryDelayMs(attempt, headerValue(result.headers, "Retry-After"));
+        if (delay < 0) return result;
+        // 退避等在事件循环里：这一发是同步的（界面等着结果），但界面照常重画。
+        QEventLoop loop;
+        QTimer::singleShot(delay, &loop, &QEventLoop::quit);
+        loop.exec();
+    }
+    return result;
 }

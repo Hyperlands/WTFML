@@ -144,14 +144,14 @@ bool openAndValidate(const QString &path, bool directory, Info *info, QString *p
             // 不回显主机路径：模型只需要知道"不存在"还是"没权限"，盘符与绝对路径不进上下文。
             switch (last) {
             case ERROR_FILE_NOT_FOUND:
-                *problem = QCoreApplication::translate("AgentWinPath", "路径不存在：实例目录里没有这个文件。");
+                *problem = QCoreApplication::translate("AgentWinPath", "路径不存在：实例目录中没有该文件。");
                 break;
             case ERROR_PATH_NOT_FOUND:
                 *problem = QCoreApplication::translate("AgentWinPath", "路径不存在：上级目录也不存在。");
                 break;
             case ERROR_ACCESS_DENIED:
             case ERROR_SHARING_VIOLATION:
-                *problem = QCoreApplication::translate("AgentWinPath", "没有权限打开这个路径，或它正被其他程序占用。");
+                *problem = QCoreApplication::translate("AgentWinPath", "没有权限打开该路径，或该路径正被其他程序占用。");
                 break;
             default:
                 *problem = QCoreApplication::translate("AgentWinPath", "无法打开路径（系统错误码 %1）。")

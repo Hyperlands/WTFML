@@ -482,6 +482,164 @@ void runServerRegistryTests() {
               "ZX8.7 那一份原样还在、没被覆盖");
     }
 
+    // ---------- ZX10. 根目录里的启动脚本（.bat）：认得出来的那一份说了算 ----------
+    {
+        const QString id = QStringLiteral("ScriptServer");
+        const QDir dir(AppPaths::serverDir(id));
+        QDir().mkpath(dir.path());
+        const auto write = [&](const QString &name, const QByteArray &bytes) {
+            QFile file(dir.filePath(name));
+            return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
+        };
+        check(write(QStringLiteral("paper.jar"), QByteArrayLiteral("not a zip"))
+                  && write(QStringLiteral("start.bat"),
+                           QByteArrayLiteral("@echo off\r\n"
+                                             "java -Xms1G -Xmx4G -jar paper.jar nogui\r\n"
+                                             "pause\r\n")),
+              "ZX10 写入 jar 与启动脚本夹具");
+
+        const ServerRegistry::Entry entry = ServerRegistry::describe(id);
+        check(entry.installed && entry.startScript == QStringLiteral("start.bat")
+                  && entry.startScriptProblem.isEmpty() && entry.startScriptArgs.ok
+                  && entry.launchJar == QStringLiteral("paper.jar"),
+              "★ ZX10 启动脚本被采用，入口取自脚本", entry.note);
+        const ServerInstall::Plan plan = ServerRegistry::jarLaunchPlan(entry);
+        check(plan.ok
+                  && plan.launchTokens == QStringList{QStringLiteral("-Xms1G"), QStringLiteral("-Xmx4G"),
+                                                      QStringLiteral("-jar"), QStringLiteral("paper.jar"),
+                                                      QStringLiteral("nogui")}
+                  && plan.launchJvmArgsIndex == 2,
+              "★★ ZX10 那条命令按脚本拼，启动器那几项插在入口之前",
+              plan.launchTokens.join(QLatin1Char(' ')));
+        const QStringList withMemory = ServerRun::launchArguments(plan, 2048);
+        check(withMemory == QStringList{QStringLiteral("-Xms1G"), QStringLiteral("-Xmx4G"),
+                                        QStringLiteral("-Xmx2048m"), QStringLiteral("-jar"),
+                                        QStringLiteral("paper.jar"), QStringLiteral("nogui")},
+              "★★ ZX10 启动器的内存接在脚本那几项后面（java 取最后一个 -Xmx）",
+              withMemory.join(QLatin1Char(' ')));
+    }
+
+    // ---------- ZX10.1 只有脚本：入口在子目录里，根目录一个 jar 都没有 ----------
+    {
+        const QString id = QStringLiteral("ScriptOnlyServer");
+        const QDir dir(AppPaths::serverDir(id));
+        QDir().mkpath(dir.filePath(QStringLiteral("jar")));
+        const auto write = [&](const QString &name, const QByteArray &bytes) {
+            QFile file(dir.filePath(name));
+            return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
+        };
+        check(write(QStringLiteral("jar/server.jar"), QByteArrayLiteral("not a zip"))
+                  && write(QStringLiteral("start.bat"),
+                           QByteArrayLiteral("java -Xmx2G -jar jar/server.jar nogui\r\n")),
+              "ZX10.1 写入子目录入口与启动脚本夹具");
+        const ServerRegistry::Entry entry = ServerRegistry::describe(id);
+        check(entry.installed && entry.launchJar.isEmpty()
+                  && entry.startScript == QStringLiteral("start.bat"),
+              "★★ ZX10.1 只有脚本的服务端不再判成「未安装」", entry.note);
+        const ServerInstall::Plan plan = ServerRegistry::jarLaunchPlan(entry);
+        check(plan.ok
+                  && plan.launchTokens == QStringList{QStringLiteral("-Xmx2G"), QStringLiteral("-jar"),
+                                                      QStringLiteral("jar/server.jar"), QStringLiteral("nogui")},
+              "★ ZX10.1 子目录入口原样进命令", plan.launchTokens.join(QLatin1Char(' ')));
+    }
+
+    // ---------- ZX10.2 脚本没写 nogui：补一个（启动器要它的 stdout / stdin） ----------
+    {
+        const QString id = QStringLiteral("ScriptNoGuiServer");
+        const QDir dir(AppPaths::serverDir(id));
+        QDir().mkpath(dir.path());
+        const auto write = [&](const QString &name, const QByteArray &bytes) {
+            QFile file(dir.filePath(name));
+            return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
+        };
+        check(write(QStringLiteral("server.jar"), QByteArrayLiteral("not a zip"))
+                  && write(QStringLiteral("start.bat"), QByteArrayLiteral("java -jar server.jar\r\n")),
+              "ZX10.2 写入夹具");
+        const ServerInstall::Plan plan = ServerRegistry::jarLaunchPlan(ServerRegistry::describe(id));
+        check(plan.ok
+                  && plan.launchTokens == QStringList{QStringLiteral("-jar"), QStringLiteral("server.jar"),
+                                                      QStringLiteral("nogui")}
+                  && plan.launchJvmArgsIndex == 0,
+              "★★ ZX10.2 脚本缺 nogui 时补一个", plan.launchTokens.join(QLatin1Char(' ')));
+    }
+
+    // ---------- ZX10.3 认不出的脚本：不采用，说得出原因，退回按目录里的文件启动 ----------
+    {
+        const QString id = QStringLiteral("ScriptMissingEntry");
+        const QDir dir(AppPaths::serverDir(id));
+        QDir().mkpath(dir.path());
+        QFile script(dir.filePath(QStringLiteral("start.bat")));
+        check(script.open(QIODevice::WriteOnly)
+                  && script.write(QByteArrayLiteral("java -jar missing.jar nogui\r\n")) > 0,
+              "ZX10.3 写入指向不存在入口的脚本");
+        script.close();
+        const ServerRegistry::Entry entry = ServerRegistry::describe(id);
+        check(entry.startScript.isEmpty() && !entry.startScriptProblem.isEmpty()
+                  && entry.startScriptProblem.contains(QStringLiteral("missing.jar")) && !entry.installed,
+              "★★ ZX10.3 入口文件不存在 ⇒ 脚本不采用、原因里点得出是哪个文件", entry.startScriptProblem);
+
+        const QString twins = QStringLiteral("ScriptTwins");
+        const QDir twinsDir(AppPaths::serverDir(twins));
+        QDir().mkpath(twinsDir.path());
+        const auto write = [&](const QString &name, const QByteArray &bytes) {
+            QFile file(twinsDir.filePath(name));
+            return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
+        };
+        check(write(QStringLiteral("server.jar"), QByteArrayLiteral("not a zip"))
+                  && write(QStringLiteral("a.bat"), QByteArrayLiteral("java -jar server.jar nogui\r\n"))
+                  && write(QStringLiteral("b.bat"), QByteArrayLiteral("java -jar server.jar nogui\r\n")),
+              "ZX10.3 写入两份都能认的脚本");
+        const ServerRegistry::Entry ambiguous = ServerRegistry::describe(twins);
+        check(ambiguous.startScript.isEmpty()
+                  && ambiguous.startScriptProblem.contains(QStringLiteral("a.bat"))
+                  && ambiguous.startScriptProblem.contains(QStringLiteral("b.bat"))
+                  && ambiguous.installed,
+              "★★ ZX10.3 两份都能认的脚本 ⇒ 不猜哪一个，退回按 jar 启动", ambiguous.startScriptProblem);
+    }
+
+    // ---------- ZX10.4 根目录有多个候选 JAR：由脚本裁决 ----------
+    {
+        const QString id = QStringLiteral("ScriptPicksJar");
+        const QDir dir(AppPaths::serverDir(id));
+        QDir().mkpath(dir.path());
+        const auto write = [&](const QString &name, const QByteArray &bytes) {
+            QFile file(dir.filePath(name));
+            return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
+        };
+        check(write(QStringLiteral("a.jar"), QByteArrayLiteral("not a zip"))
+                  && write(QStringLiteral("b.jar"), QByteArrayLiteral("not a zip"))
+                  && write(QStringLiteral("start.bat"), QByteArrayLiteral("java -jar b.jar nogui\r\n")),
+              "ZX10.4 写入两个根目录 jar 与脚本");
+        const ServerRegistry::Entry entry = ServerRegistry::describe(id);
+        check(entry.installed && entry.startScript == QStringLiteral("start.bat")
+                  && entry.launchJar == QStringLiteral("b.jar") && entry.launchJarProblem.isEmpty(),
+              "★★ ZX10.4 多个候选 JAR 时按脚本选，歧义那句话不再拦着启动", entry.note);
+    }
+
+    // ---------- ZX10.5 没有安装记录的 Forge：按目录里的参数文件拼 ----------
+    {
+        const QString id = QStringLiteral("ForgeNoMeta");
+        const QString argsPath = QStringLiteral("libraries/net/minecraftforge/forge/1.20.1-47.2.0/win_args.txt");
+        const QDir dir(AppPaths::serverDir(id));
+        QDir().mkpath(dir.filePath(QStringLiteral("libraries/net/minecraftforge/forge/1.20.1-47.2.0")));
+        const auto write = [&](const QString &name, const QByteArray &bytes) {
+            QFile file(dir.filePath(name));
+            return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
+        };
+        check(write(argsPath, QByteArrayLiteral("x")) && write(QStringLiteral("user_jvm_args.txt"), QByteArrayLiteral("")),
+              "ZX10.5 写入两张参数文件");
+        const ServerRegistry::Entry entry = ServerRegistry::describe(id);
+        check(entry.installed && entry.forgeArgsPath == argsPath && entry.launchJar.isEmpty(),
+              "★ ZX10.5 那一行记下了参数文件的相对路径", entry.forgeArgsPath);
+        const ServerInstall::Plan plan = ServerRegistry::forgeArgsLaunchPlan(entry);
+        check(plan.ok
+                  && plan.launchTokens == QStringList{QStringLiteral("@user_jvm_args.txt"),
+                                                      QLatin1Char('@') + argsPath, QStringLiteral("nogui")}
+                  && plan.launchJvmArgsIndex == 1,
+              "★★ ZX10.5 没有安装记录也能拼出启动命令（内存夹在两张文件中间）",
+              plan.launchTokens.join(QLatin1Char(' ')));
+    }
+
     // ---------- ZX9. 真删一个 ----------
     {
         const QString dir = AppPaths::serverDir(QStringLiteral("Srv1"));

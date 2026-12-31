@@ -28,7 +28,9 @@
 #include "..\ui\OverlayHost.hpp"
 #include "controllers/MainWindowViewData.hpp"
 #include "controllers/NavigationReturn.hpp"
+#include "controllers/ResourceSearchController.hpp"
 #include "download/ResourceCatalog.hpp"
+#include "download/ModNameIndex.hpp"
 #include "manage/VersionManager.hpp"
 
 #include <QComboBox>
@@ -208,6 +210,10 @@ void MainWindow::returnToInstanceSettingsFromDownload() {
 }
 
 void MainWindow::onNavigationApplied(int sourceIndex, int index, bool reselected) {
+    if (index != MainWindowUI::downloadTabIndex() &&
+        (m_ui->overlay() == nullptr || !m_ui->overlay()->isOpen())) {
+        ModNameIndex::releaseLocal();
+    }
     // 顶上那四颗导航，这一层只管**下载页那两件**（要求「在这个情况下点击
     // 顶部下载按钮就刷新页面回到主页」+「如果点击了下载新模组按钮后再点击实例按钮，功能
     // 就和返回一样，如果点两下那就是先返回再回到实例主页」）。翻页、以及"点的是当前这一
@@ -305,9 +311,7 @@ void MainWindow::onNavigationApplied(int sourceIndex, int index, bool reselected
     // 筛子搜一次（既不替用户白等一下，也不白烧一次限流额度）。
     if (known) {
         resetDownloadFilters(kind);
-        if (QTreeWidget *tree = m_ui->getDownloadResourceTree(ResourceCatalog::kindKey(kind))) {
-            tree->clear();
-        }
+        m_resourceSearch->clearResourceSearch(kind);
     }
 
     // ③ 左栏回到第一栏 —— 那**就是**下载页的首页（「游戏」：在线版本清单，见

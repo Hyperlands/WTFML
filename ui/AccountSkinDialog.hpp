@@ -148,6 +148,7 @@ public:
     bool offlineAddRowShown() const;
     /// 非空 = 这一版微软登录用不了：「添加账号」菜单里「微软账号」置灰，悬停显示这句话。
     void setOnlineLoginUnavailable(const QString &reason);
+    void setOfflineLoginUnavailable(const QString &reason);
 
     /// 披风列表是哪个账号的。请求失败时列表留着上次的内容，但换过账号就不该再留别人的披风，
     /// 调用方拿它判断"留不留"。
@@ -388,6 +389,7 @@ private:
     QList<QPushButton *> m_reloginButtons;
     /// 非空 = 微软登录用不了（见 setOnlineLoginUnavailable()），「重新登录」跟着置灰。
     QString m_loginUnavailable;
+    QString m_offlineUnavailable;
     /// 当前账号那一行的头像取自这张（setLooks() 喂进来的皮肤）。
     QImage m_currentSkin;
     /// 按贴图地址缓存，列表重建时先把已有的贴图塞回去，别等下一次网络回调。

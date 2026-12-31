@@ -27,8 +27,6 @@ namespace Presets {
 
 namespace {
 
-[[maybe_unused]] QString dataPackText(const char *source) { return QCoreApplication::translate("Presets", source); }
-
 constexpr auto kSavesDir = "saves";
 constexpr auto kDataPacksDir = "datapacks";
 constexpr auto kPendingFormatTag = "wtfml-datapacks/1";
@@ -221,8 +219,10 @@ constexpr auto kOldPrefix = ".wtfml-old-";
 constexpr auto kTxnPrefix = ".wtfml-txn-";
 
 QString manualCheckText(const QString &base, const QString &parent, const QString &why) {
-    return dataPackText("「%1」旁有一次没做完的换包，现场认不准（%2）；"
-                       "一个字节都没有动，请先人工检查目录：%3")
+    return QCoreApplication::translate(
+               "Presets",
+               "「%1」存在未完成的替换操作，无法确认当前状态（%2）；"
+               "文件未修改，请先手动检查目录：%3")
         .arg(base, why, QDir::toNativeSeparators(parent));
 }
 
@@ -312,7 +312,7 @@ bool readJournal(const QString &path, const QString &base, const QString &parent
     }
     const QJsonObject root = document.object();
     if (root.value(QStringLiteral("format")).toString() != QLatin1String(kTxnFormatTag)) {
-        *problem = manualCheckText(base, parent, QCoreApplication::translate("Presets", "此版本不支持记录中的文件格式。"));
+        *problem = manualCheckText(base, parent, QCoreApplication::translate("Presets", "此版本不支持登记文件的格式"));
         return false;
     }
     out->target = root.value(QStringLiteral("target")).toString();
@@ -493,8 +493,10 @@ bool recoverInterruptedReplace(const QString &parent, const QString &base, QStri
         QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot, QDir::Name);
     if (leftovers.isEmpty()) return true;
     if (problem != nullptr) {
-        *problem = dataPackText("「%1」旁有未登记的旧内容或暂存，无法确认归属；已全部保留，"
-                               "请先人工检查目录：%2")
+        *problem = QCoreApplication::translate(
+                       "Presets",
+                       "「%1」旁有未登记的旧内容或暂存文件，无法确认归属，已全部保留；"
+                       "请先手动检查目录：%2")
                        .arg(base, QDir::toNativeSeparators(parent));
     }
     return false;
@@ -871,8 +873,10 @@ DataPackCaptureReport captureDataPacks(const QString &instanceRoot,
                 // 换包事务自己的东西（登记 / 暂存 / 上一趟的旧内容）。它们不是用户的
                 // 数据包，更不该被收进预设 —— 上一次换包崩在半路时它们才留在盘上。
                 report.problems.append(
-                    dataPackText("「%1」里有启动器换包留下的「%2」，没有收它；"
-                                 "下一次应用同一项时会按登记处理，没有登记的话请人工检查。")
+                    QCoreApplication::translate(
+                        "Presets",
+                        "「%1」中的「%2」是启动器替换数据包时留下的文件，未收集；"
+                        "下次应用同一项时将按登记处理，没有登记时请手动检查。")
                         .arg(world, name));
                 continue;
             }
@@ -1037,8 +1041,9 @@ DataPackApplyReport applyDataPacks(const QString &presetFilesRoot, const QString
         // 这一档一个字节都不写，只把"待选择"的数报回去（和通用文件组那一档同一条）。
         report.ok = true;
         report.needsChoice = static_cast<int>(items.size());
-        report.details.append(dataPackText("这一档下数据包做不了主（要做的是整份拷进去），"
-                                           "没有动任何文件；请把这一段改成「覆盖」或「缺了才拷」。"));
+        report.details.append(QCoreApplication::translate(
+            "Presets",
+            "数据包不支持此应用方式，文件未修改；请改为「覆盖」或「仅在缺失时复制」。"));
         return report;
     }
     if (mode == ApplyMode::Replace && !replaceConfirmed) {
@@ -1159,16 +1164,19 @@ DataPackApplyReport applyDataPacks(const QString &presetFilesRoot, const QString
     report.skipped = skipped;
 
     if (deployed > 0) {
-        report.details.append(dataPackText("已把 %1 个数据包部署进对应的存档（datapacks/）。"
-                                           "游戏里开没开由存档自己决定，可以在游戏内用 "
-                                           "/datapack list 查看。")
-                               .arg(deployed));
+        report.details.append(QCoreApplication::translate(
+                                  "Presets",
+                                  "已将 %1 个数据包部署到对应存档的 datapacks/。"
+                                  "是否启用由存档决定，可在游戏内使用 /datapack list 查看。")
+                                  .arg(deployed));
     }
     if (deferred > 0) {
-        report.details.append(dataPackText("目标上没有这些存档，%1 个数据包记为「待应用」"
-                                           "（%2/<存档名>/，清单是 %3）；这一趟没有新建世界。")
-                               .arg(deferred)
-                               .arg(dataPackPendingDirName(), dataPackPendingFileName()));
+        report.details.append(QCoreApplication::translate(
+                                  "Presets",
+                                  "目标实例中没有对应的存档，%1 个数据包已记为「待应用」"
+                                  "（%2/<存档名>/，清单为 %3）；未新建世界。")
+                                  .arg(deferred)
+                                  .arg(dataPackPendingDirName(), dataPackPendingFileName()));
     }
     if (skipped > 0) {
         report.details.append(QCoreApplication::translate("Presets", "已保留目标中的 %1 个同名数据包。")

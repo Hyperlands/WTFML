@@ -93,9 +93,12 @@ if (path.isEmpty()) return;
  * @param totalMb 物理内存总量；<= 0 表示读不到。
  * @param availableMb 当前可用内存；<= 0 表示读不到。
  * @param modCount 实例模组数；<= 0 表示原版/未知。
+ * @param packRecommendedMb 整合包为当前物理内存声明的推荐值，默认 0。
+ * @param packMinimumMb 整合包声明的客户端最低值，默认 0。
  * @return 永远 >= 256，且不会超过 totalMb / 2 与自动档上限。
  */
-static int suggestXmxMb(qint64 totalMb, qint64 availableMb, int modCount = 0);
+static int suggestXmxMb(qint64 totalMb, qint64 availableMb, int modCount = 0,
+                        int packRecommendedMb = 0, int packMinimumMb = 0);
 ```
 
 - `@brief` 使用中文；同一文件内参数与返回值描述语言保持一致。

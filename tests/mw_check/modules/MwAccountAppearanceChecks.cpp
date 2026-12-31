@@ -1,4 +1,57 @@
 #include "Support.hpp"
+#include "support/RegionScope.hpp"
+#include <QAction>
+
+namespace {
+void checkOfflineAccountRevocation(MainWindow &window, const QString &verifiedUuid, const QString &otherUuid,
+                                   const QString &offlineUuid) {
+    const RegionScope region(u"US");
+    QMetaObject::invokeMethod(&window, "onAccountSkinButtonClicked", Qt::DirectConnection);
+    QApplication::processEvents();
+    auto *page = window.findChild<AccountSkinDialog *>();
+    check(page && page->selectedUuid() == offlineUuid, "保留已验证微软账号时，账号页仍选中离线身份");
+    if (!page) return;
+    auto *list = page->findChild<QListWidget *>(AccountSkinDialog::accountListName());
+    auto *add = page->findChild<QAction *>(AccountSkinDialog::addOfflineActionName());
+    auto *use = page->findChild<QPushButton *>(AccountSkinDialog::switchButtonName());
+    auto *remove = page->findChild<QPushButton *>(AccountSkinDialog::removeButtonName());
+    check(list && add && use && remove, "账号页包含添加、切换和删除入口");
+    if (!list || !add || !use || !remove) return;
+    const auto selectAccount = [list](const QString &uuid) {
+        for (int i = 0; i < list->count(); ++i) {
+            if (list->item(i)->data(Qt::UserRole).toString() == uuid) {
+                list->setCurrentRow(i);
+                return true;
+            }
+        }
+        return false;
+    };
+    add->trigger();
+    check(add->isEnabled() && page->offlineAddRowShown(), "已有缓存验证记录时可展开离线账号输入行");
+    if (selectAccount(verifiedUuid) && remove->isEnabled()) {
+        answerNextPrompt(0);
+        remove->click();
+    }
+    auto *type = byObjectName<QLabel>(&window, MainWindowUI::accountTypeLabelName());
+    check(!AccountStore::contains(verifiedUuid) && AccountStore::activeUuid().isEmpty() &&
+              type && type->text() == MainWindowUI::accountTypeNotLoggedInText(),
+          "删除最后一个已验证微软账号后，底栏立即退出离线身份");
+    page->showOfflineAddRow();
+    check(!add->isEnabled() && !add->toolTip().isEmpty() && !page->offlineAddRowShown(),
+          "已展开的离线添加行收起且不能重开，菜单说明原因");
+    check(selectAccount(otherUuid) && use->isEnabled(), "其余微软账号仍能切换");
+    const bool selected = selectAccount(offlineUuid);
+    check(selected && !use->isEnabled() && !use->toolTip().isEmpty() && remove->isEnabled(),
+          "旧离线账号不可切换，仍可删除");
+    if (selected && remove->isEnabled()) {
+        answerNextPrompt(0);
+        remove->click();
+    }
+    check(!AccountStore::contains(offlineUuid) && AccountStore::contains(otherUuid),
+          "删除受限离线账号后，保留其他账号");
+}
+}  // namespace
+
 int MwAccountAppearanceChecks() {
     // ------------------------------------------------------------------
     // 三件事在这里钉：
@@ -31,7 +84,7 @@ int MwAccountAppearanceChecks() {
         // 按**产品自己那套格式**往沙盒活动槽里写一份凭据。用 TokenStore 而不手搓字节，
         // 是因为这一段要验的不是格式（格式在 R / R2 两节），而是"盘上有凭据时界面说哪句话"。
         const auto putCredentials = [](const QString &uuid, const QString &name,
-                                       const QString &refreshToken) {
+                                       const QString &refreshToken, bool verified = false) {
             QJsonObject microsoft;
             microsoft.insert(QStringLiteral("access_token"), QStringLiteral("ms-at-") + name);
             microsoft.insert(QStringLiteral("refresh_token"), refreshToken);
@@ -41,6 +94,7 @@ int MwAccountAppearanceChecks() {
                              QStringLiteral("2999-01-01T00:00:00Z"));
             minecraft.insert(QStringLiteral("name"), name);
             minecraft.insert(QStringLiteral("uuid"), uuid);
+            if (verified) minecraft.insert(AccountStore::javaEntitlementField, true);
             return TokenStore::writeJson(TokenStore::microsoftKey(), microsoft) &&
                    TokenStore::writeJson(TokenStore::minecraftKey(), minecraft);
         };
@@ -77,6 +131,22 @@ int MwAccountAppearanceChecks() {
                 check(accountType->text() == MainWindowUI::accountTypeNotLoggedInText(),
                       "Z1 把当前那个离线账号删掉 → 回到「未登录」（上面那条不是恒真）",
                       accountType->text());
+                const QString player = QStringLiteral("SkinTest");
+                const QString id = AccountStore::offlineUuidFor(player);
+                QImage manual(64, 64, QImage::Format_ARGB32);
+                manual.fill(Qt::red);
+                check(OfflineSkin::save(id, manual, QStringLiteral("slim")), "#521 保存测试皮肤");
+                for (const bool removeCopy : {false, true}) {
+                    QMetaObject::invokeMethod(&w9, "onOfflineAccountRequested", Q_ARG(QString, player));
+                    PromptAnswerer answer({0}, {removeCopy});
+                    answer.start();
+                    QMetaObject::invokeMethod(&w9, "onAccountRemoveRequested", Q_ARG(QString, id));
+                    check(answer.answered.size() == 1 && answer.answered.first().hasCheckBox &&
+                              answer.answered.first().note.contains(QStringLiteral("默认保留")) &&
+                              OfflineSkin::hasSkin(id) == !removeCopy &&
+                              QFile::exists(OfflineSkin::modelPathFor(id)) == !removeCopy,
+                          "#521 删除离线账号默认保留手动皮肤，用户可勾选清除副本和模型");
+                }
             }
         }
 
@@ -644,6 +714,12 @@ int MwAccountAppearanceChecks() {
                 check(accountType->text() == MainWindowUI::accountTypeOfflineText(),
                       "Z11 第二行是「离线登录」（跟着当前账号来，没有第二个开关）",
                       accountType->text());
+                // 模拟本机已保留 Bob 的验证记录。打开账号页时仍用 Steve，不请求在线档案。
+                const QString steve = AccountStore::offlineUuidFor(QStringLiteral("Steve"));
+                const bool ready = putCredentials(uuidB, QStringLiteral("Bob"), QStringLiteral("rt-B"), true) &&
+                                   AccountStore::captureActive() && AccountStore::activate(steve);
+                check(ready, "缓存 Bob 的 Java 版权益并保持 Steve 为当前账号");
+                if (ready) checkOfflineAccountRevocation(w12, uuidB, uuidA, steve);
             }
         }
 

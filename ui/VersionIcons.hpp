@@ -11,6 +11,9 @@
  * 四个加载器（Fabric / Forge / NeoForge / OptiFine）读的是各家自己那张真图：四张
  * 64×64 的成品 PNG 放在 `assets/loader/` 下、由 `assets/icons.qrc` 编进 exe，
  * 来路见那份 README。界面这一侧只剩"读一张图、缩到要的边长"。
+ *
+ * 服务端那八档的标志（`serverFlavorMark()`）同理：Paper / Purpur / Spigot 各读自己那张，
+ * 四个模组加载器借 `loaderMark()`，原版是草方块。
  */
 
 #pragma once
@@ -62,6 +65,15 @@ QPixmap versionChannelMark(int channelIndex, int size);
 /// @param size 边长（像素）。出图是 64×64 的成品等比缩到这么大（放大走最近邻、缩小走
 /// 平滑，见 .cpp）。**资源读不出来时也给草方块** —— 和"认不出下标"一条规矩。
 QPixmap loaderMark(int index, int size);
+
+/// 服务端类型那一格的标志：按**落盘代号**取图（「新建服务端」那一页的端类别列表用它）。
+/// @param token `ServerInstall::flavorToken()` 那个键（`vanilla` / `paper` / `purpur` /
+/// `fabric` / `forge` / `neoforge` / `quilt` / `spigot`）。
+/// @param size 边长（像素）。
+/// @note 八档都有图：原版是草方块，Fabric / Forge / NeoForge / Quilt 走 loaderMark()，
+/// Paper / Purpur / Spigot 各读 `assets/loader/` 下自己那张。**认不出来的键、读不出来的
+/// 资源给空图** —— 调用方自己决定退回什么（和 iconMarkForKey() 一条规矩）。
+QPixmap serverFlavorMark(const QString &token, int size);
 
 // ---------- 实例图标----------
 //

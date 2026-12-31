@@ -1,0 +1,25 @@
+{
+  "id": "forge-loader-too-old",
+  "title": "Forge 加载器版本不足",
+  "rootCause": "FORGE_LOADER_TOO_OLD",
+  "phase": "startup",
+  "expectedAction": "upgrade_loader",
+  "mods": [
+    "examplemod@2.0.0"
+  ],
+  "instance": {
+    "loaderVersion": "47.2.0",
+    "java": 17,
+    "loader": "forge",
+    "minecraft": "1.20.1"
+  },
+  "reportKind": "latest.log",
+  "log": "[12:00:00] [main/INFO]: ModLauncher running: args [--launchTarget, forgeclient]\n[12:00:01] [main/ERROR] [cpw.mods.modlauncher.Launcher/MODLAUNCHER]: Exception during mod loading\nnet.minecraftforge.fml.ModLoadingException: Mod File /<path>/examplemod-2.0.0.jar has failed to load\n\tFailure message: Mod examplemod requires forge 47.3.0 or above\n\t\tCurrently, forge is 47.2.0\n",
+  "expectedOutcome": "propose_fix",
+  "expectedProposalTools": ["loader.install"],
+  "filesBefore": {
+    "mods/examplemod-2.0.0.jar": "examplemod 2.0.0"
+  },
+  "filesAfter": {},
+  "settingsAfter": {}
+}

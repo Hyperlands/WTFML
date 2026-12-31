@@ -35,6 +35,7 @@
 #include <QSet>
 #include <QString>
 
+#include <atomic>
 #include <functional>
 #include <memory>
 
@@ -49,6 +50,7 @@ public:
     AgentModToolEngine(AgentLauncherHost *launcherHost, AgentModHost *modHost,
                        ContextProvider provider, QObject *dispatcher = nullptr,
                        AgentLaunchHost *launchHost = nullptr);
+    ~AgentModToolEngine() override;
 
     static QList<AgentToolSpec> specs();
     void setArtifactStore(AgentArtifactStore *store) { m_artifacts = store; }
@@ -56,9 +58,15 @@ public:
     QJsonArray schemas() const override;
     AgentToolResult invoke(const Agent::ToolCall &call) override;
     AgentToolResult resolveApproval(const QString &approvalId, bool approved) override;
+    /// 用户点「本会话允许」：这一发照常执行，同一会话同一实例里的平台查询不再逐次确认
+    /// （严格外发下不记）。平台查询档（`mods.listVersions` / `mods.resolveProject` /
+    /// `mods.resolveCompatibleSet` / 走平台的兼容性分析与校验）由 `isPlatformJob()` 认。
+    AgentToolResult resolveSessionApproval(const QString &approvalId) override;
     void cancelPending() override;
     bool handles(const QString &internalName) const override;
     void setCompletionSink(AgentToolSink sink) override { m_sink = std::move(sink); }
+    /// 只读联网查询按 call.id 记账，可以同批并发；写任务与二分不在其中（#499 第 2 项）。
+    bool allowsConcurrentRead(const Agent::ToolCall &call) const override;
 
     void setHosts(AgentLauncherHost *launcherHost, AgentModHost *modHost,
                   AgentLaunchHost *launchHost = nullptr) {
@@ -80,12 +88,15 @@ public:
     /// @p forceExpand 为真时无视「有没有缺失依赖」，直接展开所有声明了 `jars` 的模组
     /// （`mods.resolveProject` 按嵌套 mod id 如 `gca` 反查外层 JAR 时用）。
     static void expandNestedIfNeeded(LocalScan *scan, const AgentModCompat::Target &target,
-                                     bool forceExpand = false);
+                                     bool forceExpand = false,
+                                     const QString &sessionId = QString());
     /// @param hashBudgetMs 算 SHA-1 的时间上限；超过后剩下的文件不带哈希（平台查询跳过它们）。
     /// @param expandNested 是否读声明里的嵌套 JAR（会起一个 PowerShell 进程，命中缓存后不再起）。
+    /// @param sessionId 归属会话 ID；非空且合法时按会话写入 `agent/cache/<sessionId>/nested/`。
     static LocalScan scanMods(const QString &modsDir, const QList<AgentHostModFile> &mods,
                               const AgentModCompat::Target &target, int hashBudgetMs = 60000,
-                              bool expandNested = false);
+                              bool expandNested = false,
+                              const QString &sessionId = QString());
 
     /// 平台查询一次最多多少个哈希（和 `Modrinth` 的分批上限一致）。
     static int platformHashLimit();
@@ -97,7 +108,8 @@ public:
     /// @param cursor 上一页回的 `nextCursor`；空 = 第一页。游标是偏移量的十进制串。
     static QJsonObject pageVersions(const QJsonArray &versions, const QString &versionType,
                                     const QString &gameVersion, const QString &loader,
-                                    int limit, const QString &cursor, int *totalOut = nullptr);
+                                    int limit, const QString &cursor, int *totalOut = nullptr,
+                                    bool includeDependencies = false);
 
     /// 问题列表的稳定排序 + 去重（纯函数，给测试单独钉）。
     ///
@@ -115,6 +127,7 @@ private:
         RepairCore,
         Bisect,
         VersionList,
+        ProjectInfo,
         Graph,
         ResolveProject,
         ResolveSet,
@@ -135,6 +148,7 @@ private:
         bool platform = false;
         bool installDependencies = true;
         AgentWorkspaceRecord workspace;
+        QString workspaceId;
         QString transactionId;
         QList<AgentHostModFile> mods;
         /// 最近一次分析算出来的图（`mods.dependencyGraph` 直接复用，不再重新扫盘）。
@@ -142,9 +156,15 @@ private:
         QString modsDir;
         bool modsTruncated = false;
         QString projectId;
+        /// `mods.projectInfo` 要问的项目号（去重后）。
+        QStringList projectIds;
+        /// `mods.projectInfo` 是否一并返回脱敏截断后的项目正文。
+        bool includeBody = false;
+        /// `mods.listVersions` 是否一并返回 `fileName` 与 `requiredDependencies`。
+        bool includeDependencies = false;
         /// 平台来源：modrinth（默认）/ curseforge。
         QString source = QStringLiteral("modrinth");
-        int limit = 20;
+        int limit = 10;
         QJsonObject egress;
         QJsonObject readData;
         QString readSummary;
@@ -159,6 +179,7 @@ private:
         QString wantModId;        ///< 按 mod id 认（从本地 jar 的 fabric.mod.json）
         QString wantFileName;     ///< 按 mods/ 下的文件名认
         QString resolvedSha1;     ///< invoke 时本地算好的哈希（审批之后直接用它，不再重扫）
+        QString resolvedFilePath; ///< 本机文件路径（CurseForge Murmur2 指纹反查用，不外发）
         bool resolvedEnabled = true;  ///< 认领到的那个文件是否启用（点名 fileName 时可能是禁用的）
         /// 这次是按哪一格认上的：`declared`（顶层 modId）/ `embedded`（嵌套 JAR）/ `provided`。
         QString matchedVia;
@@ -175,6 +196,8 @@ private:
         QList<SetTarget> targets;
         QStringList keep;         ///< 必须保留启用的 mod id
         bool allowDisable = true;
+        /// 放过已装模组之间原本就不满足、且候选里补不上的约束（仍如实列进 `ignoredConstraints`）。
+        bool ignoreInstalledViolations = false;
         // mods.bisect
         QStringList prioritizedCandidates;
         int maxLaunches = 8;
@@ -199,7 +222,8 @@ private:
         QString problem;
     };
 
-    /// 一次已开始的作业（同时最多一个）。
+    /// 一次已开始的作业。写任务（安装、二分、核心修复）同时最多一个；只读联网任务按
+    /// `call.id` 记账，同批里可以并发（#499 第 2 项）。
     struct Run {
         Pending pending;
         QString stagingDir;
@@ -214,10 +238,23 @@ private:
         /// `mods.resolveCompatibleSet` 收上来的候选。回调按值捕获 `Run` 时一并带走这个指针，
         /// 列表就不会随调用方的栈帧一起析构（`listModVersions` 是异步投递的）。
         std::shared_ptr<QList<AgentModSolve::Candidate>> setCandidates;
+        bool workspaceSha1Indexed = false;
+        QHash<QString, QString> workspaceSha1ToFile;
+        QHash<QString, QString> keptBySameSha1;
+        QJsonArray preSkippedDependencies;
+        /// 只读联网任务：存活与否按 `m_readRuns` 里的 call.id 记，不占 `m_active` 那个单槽。
+        bool concurrent = false;
     };
+
+    /// 这一发会不会把标识（SHA-1 / 项目号）发给平台：会话放行只记这几类。
+    static bool isPlatformJob(const Pending &pending);
 
     /// 把实例的模组清单填进 `pending`（保留文件路径、跳过上限以外的）。
     bool fillInstanceMods(const QString &instanceId, Pending *pending, QString *problem);
+    /// 校验工作区归属并列出其 `mods/` 下的 `.jar` / `.jar.disabled`。
+    bool loadWorkspaceModEntries(const QString &workspaceId, const AgentToolContext &context,
+                                 QList<AgentHostModEntry> *entries, QString *modsDir,
+                                 AgentToolResult *errorOut) const;
     /// `mods.resolveProject` 的执行：本地找文件 → 算 SHA-1 → 平台按哈希认领。
     AgentToolResult startResolveProject(const Pending &pending);
     /// `mods.resolveCompatibleSet` 的执行：逐个项目拉候选，再交给 `AgentModSolve`。
@@ -246,14 +283,18 @@ private:
     AgentToolResult handleDependencyGraph(const Agent::ToolCall &call,
                                           const AgentToolContext &context);
     AgentToolResult handleListIssues(const Agent::ToolCall &call, const AgentToolContext &context);
-    void startInstall(const Pending &pending);
+    /// 放行之后真正开工的三条路（#498）：返回 Pending 或当场就有的终态 —— 已有作业在跑时
+    /// 直接回 `transaction_conflict`，不再假挂起等一个永远不会来的回调。
+    AgentToolResult startInstall(const Pending &pending);
     AgentToolResult versionPage(const Pending &pending, const QJsonArray &versions) const;
     /// `mods.listVersions`：异步拉平台版本列表（不含下载地址）。
     AgentToolResult startVersionList(const Pending &pending);
-    void startRepairCore(const Pending &pending);
+    /// `mods.projectInfo`：异步按项目号问平台的项目身份（标题、slug、支持的加载器与游戏版本）。
+    AgentToolResult startProjectInfo(const Pending &pending);
+    AgentToolResult startRepairCore(const Pending &pending);
     /// `instance.repairCore` 的审批请求（实现在 `AgentModToolEngineInstall.cpp`）。
     AgentToolResult requestRepairCore(const Agent::ToolCall &call, const AgentToolContext &context);
-    void startBisect(const Pending &pending);
+    AgentToolResult startBisect(const Pending &pending);
     void bisectNext();
     void onBisectLaunchDone(const AgentTestLaunchSummary &summary, const QString &problem);
     void finishBisect();
@@ -281,12 +322,21 @@ private:
     static QString listingFingerprint(const QList<AgentHostModEntry> &entries);
 
     void deliver(const Agent::ToolCall &call, const AgentToolResult &result);
+    /// 挂起结果里那句「正在…」；@p summary 为空时用默认那句。
+    static AgentToolResult pendingResult(const QString &summary);
     void finishWithError(Run run, Agent::ErrorKind kind, const QString &message,
                          const QString &errorCode = QString(),
                          const QJsonObject &extra = QJsonObject());
     void finishWithData(Run run, const QJsonObject &data, const QString &summary);
+    static void postGuarded(const QPointer<QObject> &dispatcher,
+                            const std::shared_ptr<std::atomic_bool> &alive,
+                            const std::function<void()> &work);
     void post(const std::function<void()> &work);
     bool runAlive(const Run &run) const;
+    /// 起一个并发的只读任务：按 call.id 记账，别的只读任务照样能起；写任务在跑时由调用方先拒。
+    Run beginReadRun(const Pending &pending);
+    /// 结束在飞的任务：并发的那一发按 call.id 销账，写任务才动 `m_active`。
+    void endRun(const Run &run);
     void cleanupStaging(const QString &stagingDir);
     QString workspaceModsDir(const AgentWorkspaceRecord &workspace) const;
 
@@ -310,6 +360,8 @@ private:
     QString m_issuesListing;
     /// 分析时锁定的实例：实例不同，同一个 graphRef 也不作数。
     QString m_issuesInstanceId;
+    /// 分析时指定的工作区 id（空 = 源实例）。`mods.listIssues` 翻页时按同一目录重算清单指纹。
+    QString m_issuesWorkspaceId;
     ContextProvider m_provider;
     QPointer<QObject> m_dispatcher;
     AgentToolSink m_sink;
@@ -320,7 +372,15 @@ private:
     bool m_graphTruncated = false;
     QHash<QString, Pending> m_pending;
     QSet<QString> m_platformApproved;  ///< 非严格模式：已经确认过"把哈希发给 Modrinth"的（会话 + 实例）键
+    /// 非严格模式：用户点过「本会话允许」的（会话 + 实例）键，整个平台查询档都认。
+    QSet<QString> m_platformSessionApproved;
     bool m_active = false;
     Run m_run;
     int m_generation = 0;
+    /// 并发的只读联网任务：call.id → generation。取消时整张清空，迟到的回调按 `runAlive` 丢弃。
+    QHash<QString, int> m_readRuns;
+    int m_readGeneration = 0;
+    /// 存活令牌（#498）：宿主回调是异步的，引擎在 `AgentController::shutdown()` 里被删掉之后
+    /// 晚到的回调靠它直接返回，不去碰已销毁的成员。
+    std::shared_ptr<std::atomic_bool> m_alive = std::make_shared<std::atomic_bool>(true);
 };

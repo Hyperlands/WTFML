@@ -4,7 +4,8 @@
  *
  * 【为什么不是完整实例备份】
  *
- * 换加载器只动一样东西：`versions/<实例>/<实例>.json`（那份薄壳 json 的 `inheritsFrom`）。
+ * 换加载器只动一样东西：实例解析到的那份版本 json（一般是 `versions/<实例>/<实例>.json`，
+ * 目录被外部改名后可能是 `versions/<实例>/<旧名>.json`，由 `InstanceFiles::jsonPath()` 解析）。
  * 归档整个实例（模组 + 存档 + 资源）只是为了改一行字，IO 和空间都不划算，而且会让"回滚"
  * 变成一件重活。所以这里只存**那一个文件**的原文与哈希，外加一份说明新旧加载器的清单。
  *
@@ -58,7 +59,8 @@ struct ExtraFile {
 struct Record {
     QString id;              ///< `loader-<uuid>`
     QString instanceId;
-    /// 被保护的文件，相对游戏根（`versions/<id>/<id>.json`），写进清单时**不带**盘符。
+    QString sessionId;       ///< 归属智能体会话；删会话时一并清理
+    /// 被保护的文件，相对游戏根（`versions/<id>/<解析到的 json 名>`），写进清单时**不带**盘符。
     QString relativeJsonPath;
     QString oldSha256;       ///< 改动前那份的 sha256（空 = 当时文件不存在）
     QString oldLoaderId;     ///< 旧的 `inheritsFrom`
@@ -83,14 +85,16 @@ QString transactionsRoot();
 /// @return 成功即表示"快照已落盘、哈希已核对"；此后才允许动真实文件。
 bool prepare(const QString &instanceId, const QString &relativeJsonPath,
              const QByteArray &originalBytes, bool existed, const QString &oldLoaderId,
-             const QString &newLoaderId, Record *recordOut, QString *problem);
+             const QString &newLoaderId, Record *recordOut, QString *problem,
+             const QString &sessionId = QString());
 
 /// 同上，但额外把 @p extraFiles 里那几份（`wtfml.meta`、客户端 jar）的 pre-image 一并落盘。
 /// 每一份都**回读核对哈希之后**才算成功；任何一份对不上就整条记录删掉、一行都不改。
 bool prepare(const QString &instanceId, const QString &relativeJsonPath,
              const QByteArray &originalBytes, bool existed,
              const QList<FilePreImage> &extraFiles, const QString &oldLoaderId,
-             const QString &newLoaderId, Record *recordOut, QString *problem);
+             const QString &newLoaderId, Record *recordOut, QString *problem,
+             const QString &sessionId = QString());
 
 /// 把记录里的快照写回文件（原子写）。**幂等**：目标内容已经一致时不算失败。
 /// @param alreadyMatchesOut 目标本来就一致（什么都没做）。

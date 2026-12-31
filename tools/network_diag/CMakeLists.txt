@@ -19,6 +19,7 @@ add_library(wtfml_network_diag_core STATIC
     # 「从别的游戏文件夹里借文件」：DownloadManager 会调它。
     ../../src/download/LocalFileReuse.cpp ../../src/download/LocalFileReuse.hpp
     ../../src/download/ResumableDownload.cpp ../../src/download/ResumableDownload.hpp
+    ../../src/util/RegionPolicy.cpp
     ../../src/util/DownloadDiagnostics.cpp)
 target_include_directories(wtfml_network_diag_core PUBLIC ../../src)
 target_link_libraries(wtfml_network_diag_core PUBLIC Qt6::Core Qt6::Network Qt6::Gui)

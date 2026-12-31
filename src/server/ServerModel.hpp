@@ -547,6 +547,63 @@ inline ServerInstall::Flavor inferFlavorFromPaths(const QStringList &relPaths) {
 }
 
 /**
+ * @brief 服务端包压缩包里「最外层只有一层目录」时那一层的前缀（带结尾 `/`）；
+ * 根目录直接摊开时回**空串**。
+ *
+ * CurseForge 的服务端包多数把 `server.jar` / `mods/` 直接摊在根上，也有的套了一层
+ * （`PackName/server.jar`）。套着的那一层必须剥掉 —— 不剥的话建出来的服务端目录里只有一个
+ * 子目录，启动入口一个都找不到（界面上那一句「未安装」）。
+ *
+ * 判据（**三条都满足才剥**）：所有条目都在**同一个**第一层目录底下、根上没有任何文件、
+ * 剥完之后还剩至少一个文件。根上有文件、或者第一层目录不止一个 ⇒ 一律不剥（宁可多一层
+ * 目录，也不要把混着的东西摆错位置）。`__MACOSX/` 与 `.DS_Store` 这类垃圾条目不参与判断
+ * （Mac 上打的包永远多这么一层）。
+ *
+ * @param entries `ZipUtil::listEntries()` 的原样输出。
+ */
+inline QString archiveWrapperPrefix(const QStringList &entries) {
+    QString prefix;
+    bool rootHasFile = false;
+    bool hasFileBelow = false;
+    for (const QString &raw : entries) {
+        QString name = raw;
+        name.replace(QLatin1Char('\\'), QLatin1Char('/'));
+        while (name.startsWith(QLatin1Char('/'))) {
+            name.remove(0, 1);
+        }
+        if (name.isEmpty()) {
+            continue;
+        }
+        const QString lower = name.toLower();
+        if (lower.startsWith(QStringLiteral("__macosx/")) || lower == QStringLiteral(".ds_store")) {
+            continue;
+        }
+        const int slash = name.indexOf(QLatin1Char('/'));
+        if (slash < 0) {
+            rootHasFile = true;  // 根上的文件（或没带 `/` 的目录条目）：不剥
+            continue;
+        }
+        const QString head = name.left(slash);
+        if (head.isEmpty() || head == QLatin1String(".") || head == QLatin1String("..")) {
+            rootHasFile = true;
+            continue;
+        }
+        if (prefix.isEmpty()) {
+            prefix = head + QLatin1Char('/');
+        } else if (!name.startsWith(prefix)) {
+            return QString();  // 第一层目录不止一个：这就是摊在根上的那种包
+        }
+        if (slash + 1 < name.size() && !name.endsWith(QLatin1Char('/'))) {
+            hasFileBelow = true;  // 剥完之后确实还有文件（纯目录条目不算）
+        }
+    }
+    if (rootHasFile || prefix.isEmpty() || !hasFileBelow) {
+        return QString();
+    }
+    return prefix;
+}
+
+/**
  * @brief 这个目录**装好了没有**。
  *
  * 判据是 `ServerInstall::Plan::installedMarkers` 里的每一条都在（见那一段：Forge/NeoForge

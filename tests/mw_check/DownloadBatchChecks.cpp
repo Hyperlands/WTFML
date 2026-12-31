@@ -9,8 +9,65 @@
 #include "presets/PresetTargetSnapshot.hpp"
 #include "server/ServerInstallController.hpp"
 #include "server/ServerRegistry.hpp"
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
 #include <QScopeGuard>
 #include <QThread>
+#include <cstring>
+
+// #193 只模拟发布方的摘要响应。下载器仍须用它验证本地安装器，不能请求公网。
+class LoaderChecksumFixture final : public QNetworkAccessManager {
+public:
+    LoaderChecksumFixture(VersionManager &manager, QUrl checksumUrl, const QByteArray &jar)
+        : QNetworkAccessManager(&manager), m_url(std::move(checksumUrl)),
+          m_digest(QCryptographicHash::hash(jar, QCryptographicHash::Sha1).toHex()) {
+        Q_ASSERT(!manager.loaderNetwork);
+        manager.loaderNetwork = this;
+    }
+    QList<QUrl> requests;
+    bool verifiedOnce() const { return requests == QList<QUrl>{m_url}; }
+
+private:
+    class Reply final : public QNetworkReply {
+    public:
+        Reply(QObject *owner, const QNetworkRequest &request, QByteArray digest)
+            : QNetworkReply(owner), m_body(std::move(digest)) {
+            setRequest(request);
+            setUrl(request.url());
+            setOperation(QNetworkAccessManager::GetOperation);
+            setAttribute(QNetworkRequest::HttpStatusCodeAttribute, 200);
+            open(QIODevice::ReadOnly);
+            QTimer::singleShot(0, this, [this] {
+                if (isFinished()) return;
+                setFinished(true);
+                emit readyRead();
+                emit finished();
+            });
+        }
+        void abort() override {
+            if (isFinished()) return;
+            setError(OperationCanceledError, QStringLiteral("cancelled"));
+            setFinished(true);
+            emit finished();
+        }
+        qint64 bytesAvailable() const override { return m_body.size() + QNetworkReply::bytesAvailable(); }
+        qint64 readData(char *data, qint64 size) override {
+            if (m_body.isEmpty()) return -1;
+            const auto n = qMin<qint64>(size, m_body.size());
+            std::memcpy(data, m_body.constData(), size_t(n));
+            m_body.remove(0, n);
+            return n;
+        }
+    private:
+        QByteArray m_body;
+    };
+    QNetworkReply *createRequest(Operation op, const QNetworkRequest &request, QIODevice *) override {
+        requests.append(op == GetOperation ? request.url() : QUrl());
+        return new Reply(this, request, m_digest);
+    }
+    QUrl m_url;
+    QByteArray m_digest;
+};
 
 int runDownloadBatchChecks(QApplication &app) {
     const auto childAt = app.arguments().indexOf("--batch-resume-root");
@@ -813,6 +870,11 @@ int runDownloadBatchChecks(QApplication &app) {
     {
         const auto previousRoot = AppPaths::minecraftDir();
         const auto root = fixture.filePath("vm-root"); QDir().mkpath(root); AppPaths::setMinecraftDir(root);
+        // 内容寻址缓存：`VersionManager::downloadResourceFiles()` 命中 `<cache>/objects/<sha1>` 时
+        // 整批不出网，直接复制到落点并当场收尾 —— 没有可暂停 / 停放 / 取消的批次。下面三节要的正是
+        // 网络那一趟，而同一份 payload 的 sha1 全程一样、上一节下完就写进了缓存，所以每节开跑前
+        // 先把这一份缓存清掉（不清的话这几节在同一个 root 里第二次起就成了「秒完成」）。
+        const auto dropObjectCache = [&sha1] { QFile::remove(AppPaths::downloadObjectCachePath(sha1)); };
         ActivityCenterController activity; activity.tasks()->setHistoryPath(root + "/tasks.json");
         auto id = activity.begin(Tasks::TaskKind::Download, QStringLiteral("实例资源文件"));
         VersionManager manager; manager.downloads()->setSegmentedDownloadEnabled(false);
@@ -820,6 +882,7 @@ int runDownloadBatchChecks(QApplication &app) {
         int terminals = 0; bool succeeded = false;
         QObject::connect(&manager, &VersionManager::resourceDownloadFinished, &manager,
             [&](const QString &, bool success, const QString &) { ++terminals; succeeded = success; activity.finish(id, success, {}, false); });
+        dropObjectCache();
         expect(manager.downloadResourceFiles(root + "/mods", "test-instance", "mods",
             {{url, "a.bin", sha1, payload.size(), {}}, {url, "b.bin", sha1, payload.size(), {}}}) && controller.pause(id),
             "real VersionManager resource executor pauses through the activity controller");
@@ -904,6 +967,8 @@ int runDownloadBatchChecks(QApplication &app) {
                     {"id", game}, {"url", metaUrl}, {"type", "release"}}}}}).toJson();
 
                 VersionManager named;
+                auto *checksum = new LoaderChecksumFixture(named,
+                    QUrl(LoaderMeta::neoforgeInstallerUrl(loader) + QStringLiteral(".sha1")), read(jarPath));
                 named.downloads()->setSegmentedDownloadEnabled(false);
                 named.downloads()->setUseMirror(false);
                 named.downloads()->setVersionManifestUrlOverride(
@@ -929,6 +994,7 @@ int runDownloadBatchChecks(QApplication &app) {
                                              loader, QCoreApplication::applicationFilePath());
                     const bool finished = wait([&] { return completions > 0; });
                     if (!installed) std::fprintf(stderr, "#193 install result: %s\n", qUtf8Printable(message));
+                    expect(checksum->verifiedOnce(), "#193 verifies the cached installer against its official SHA-1 URL");
                     expect(finished && completions == 1 && installed && named.installedVersions().contains(target),
                            "#193 named NeoForge install publishes one successful completion");
                     expect(message == QStringLiteral("实例「26.3-NeoForge」安装完成（基于 26.3 NeoForge 26.3.0.118）。"),
@@ -1069,6 +1135,7 @@ int runDownloadBatchChecks(QApplication &app) {
             AppPaths::setMinecraftDir(root);
         }
         id = activity.begin(Tasks::TaskKind::Download, QStringLiteral("取消已暂停资源"));
+        dropObjectCache();
         expect(manager.downloadResourceFiles(root + "/mods", "test-instance", "cancelled",
             {{url, "cancelled.bin", sha1, payload.size(), {}}}) && controller.pause(id), "resource cancellation fixture pauses");
         expect(manager.canCancelDownload() && manager.cancelActiveDownload() && !manager.isDownloading() && !controller.owns(id) &&
@@ -1133,6 +1200,7 @@ int runDownloadBatchChecks(QApplication &app) {
             id = activity.begin(Tasks::TaskKind::Download, QStringLiteral("让位后重启"));
             const auto first = root + "/mods/yield-a.bin", second = root + "/mods/yield-b.bin";
             const auto holdUrl = QString(url).replace("/file?", "/hold-yield?");
+            dropObjectCache();
             expect(manager.downloadResourceFiles(root + "/mods", "test-instance", "yield-restart",
                        {{url, "yield-a.bin", sha1, payload.size(), {}}, {holdUrl, "yield-b.bin", sha1, payload.size(), {}}}) &&
                    wait([&] { return QFileInfo(first).size() == payload.size() && requestPaths.contains("/hold-yield") &&

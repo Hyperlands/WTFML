@@ -5,6 +5,7 @@
  */
 
 #include "ResourceDetailPage.hpp"
+#include "util/RegionPolicy.hpp"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -114,6 +115,37 @@ QFrame *makeCard(QWidget *parent) {
 
 namespace ResourceDetailMarks {
 
+namespace {
+
+/// 画一枚字母方块（渠道那三档与服务端包那一枚**同一个形状**，只换颜色和字母）。
+QPixmap drawBadge(const QColor &color, const QString &letter, int size) {
+    if (size <= 0) {
+        return QPixmap();
+    }
+    QPixmap pixmap(size, size);
+    pixmap.fill(Qt::transparent);
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(color);
+    // 圆角半径 = 边长的八分之一（32 px 上是 4）：够圆润，又还看得出是个方块 ——
+    // 和 chip 那种"胶囊"是两回事，这一枚在列表里是个标记，不是按钮。
+    const qreal radius = qMax(2.0, size / 8.0);
+    painter.drawRoundedRect(QRectF(0, 0, size, size), radius, radius);
+    if (!letter.isEmpty()) {
+        QFont font = painter.font();
+        font.setBold(true);
+        // 半个方块高：32 px 上是 16 px 的字，方块里那一枚字母撑得开又不贴边。
+        font.setPixelSize(qMax(8, size / 2));
+        painter.setFont(font);
+        painter.setPen(channelLetterColor());
+        painter.drawText(QRect(0, 0, size, size), Qt::AlignCenter, letter);
+    }
+    return pixmap;
+}
+
+}  // namespace
+
 int badgeSize() {
     // **和下载页那四张表的缩略图同出一处**（见头文件）。改那边这一格跟着走 —— 两处都是
     // "列表行前面那一格"，不一样大的话并列看过去一眼就看得出来。
@@ -153,30 +185,18 @@ QColor channelLetterColor() {
 }
 
 QPixmap channelBadge(int channel, int size) {
-    if (size <= 0) {
-        return QPixmap();
-    }
-    QPixmap pixmap(size, size);
-    pixmap.fill(Qt::transparent);
-    QPainter painter(&pixmap);
-    painter.setRenderHint(QPainter::Antialiasing, true);
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(channelColor(channel));
-    // 圆角半径 = 边长的八分之一（32 px 上是 4）：够圆润，又还看得出是个方块 ——
-    // 和 chip 那种"胶囊"是两回事，这一枚在列表里是个标记，不是按钮。
-    const qreal radius = qMax(2.0, size / 8.0);
-    painter.drawRoundedRect(QRectF(0, 0, size, size), radius, radius);
-    const QString letter = channelLetter(channel);
-    if (!letter.isEmpty()) {
-        QFont font = painter.font();
-        font.setBold(true);
-        // 半个方块高：32 px 上是 16 px 的字，方块里那一枚字母撑得开又不贴边。
-        font.setPixelSize(qMax(8, size / 2));
-        painter.setFont(font);
-        painter.setPen(channelLetterColor());
-        painter.drawText(QRect(0, 0, size, size), Qt::AlignCenter, letter);
-    }
-    return pixmap;
+    return drawBadge(channelColor(channel), channelLetter(channel), size);
+}
+
+QColor serverPackColor() {
+    // 蓝：发布渠道那三档是绿 / 橙 / 红，认不出来的是灰 —— 这一枚要和它们都分得开。
+    return QColor(0x15, 0x65, 0xc0);
+}
+
+QString serverPackLetter() { return QStringLiteral("S"); }
+
+QPixmap serverPackBadge(int size) {
+    return drawBadge(serverPackColor(), serverPackLetter(), size);
 }
 
 }  // namespace ResourceDetailMarks
@@ -293,7 +313,11 @@ ResourceDetailPage::ResourceDetailPage(QWidget *parent) : QDialog(parent) {
     m_mcmod->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     m_mcmod->setVisible(false);
     connect(m_mcmod, &QPushButton::clicked, this,
-            [this] { emit openExternalRequested(m_header.mcmodUrl); });
+            [this] {
+                if (!RegionPolicy::restricted() && !m_header.mcmodUrl.isEmpty()) {
+                    emit openExternalRequested(m_header.mcmodUrl);
+                }
+            });
     buttonRow->addWidget(m_mcmod);
 
     m_copyName = new QPushButton(tr("复制名称"), card);
@@ -442,6 +466,7 @@ QString ResourceDetailPage::dependenciesLabelName() {
 }
 QString ResourceDetailPage::versionListName() { return QStringLiteral("resourceDetailVersions"); }
 int ResourceDetailPage::rowKeyRole() { return Qt::UserRole; }
+int ResourceDetailPage::rowServerPackRole() { return Qt::UserRole + 1; }
 
 QString ResourceDetailPage::titleText() const {
     return m_header.title.isEmpty() ? tr("资源详情") : m_header.title;
@@ -472,7 +497,7 @@ void ResourceDetailPage::setHeader(const Header &header) {
         // 子控件跟着一起 isVisible()=false，那样答出来的空串是假的。
         m_open->setText(QString());
     }
-    m_mcmod->setVisible(!header.mcmodUrl.isEmpty());
+    m_mcmod->setVisible(!RegionPolicy::restricted() && !header.mcmodUrl.isEmpty());
     m_mcmod->setText(header.mcmodDirect ? tr("转到 MC 百科") : tr("在 MC 百科搜索"));
     m_platformMenu->setVisible(header.platformLinks.size() > 1);
     m_copyName->setVisible(!header.nameToCopy.isEmpty());
@@ -664,9 +689,12 @@ void ResourceDetailPage::fillGroups(const QList<Group> &groups) {
             item->setText(0, row.title);
             item->setData(0, MainWindowUI::rowSubTextRole(), row.subText);
             item->setData(0, MainWindowUI::rowIconRole(),
-                          ResourceDetailMarks::channelBadge(row.channel,
-                                                            ResourceDetailMarks::badgeSize()));
+                          row.serverPack
+                              ? ResourceDetailMarks::serverPackBadge(ResourceDetailMarks::badgeSize())
+                              : ResourceDetailMarks::channelBadge(row.channel,
+                                                                  ResourceDetailMarks::badgeSize()));
             item->setData(0, rowKeyRole(), row.key);
+            item->setData(0, rowServerPackRole(), row.serverPack);
             if (!row.tooltip.isEmpty()) {
                 item->setToolTip(0, row.tooltip);
             }
@@ -737,6 +765,30 @@ int ResourceDetailPage::versionRowCount() const {
     return count;
 }
 
+int ResourceDetailPage::serverPackRowCount() const {
+    int count = 0;
+    for (int i = 0; i < m_list->topLevelItemCount(); ++i) {
+        const QTreeWidgetItem *group = m_list->topLevelItem(i);
+        for (int row = 0; row < group->childCount(); ++row) {
+            if (group->child(row)->data(0, rowServerPackRole()).toBool()) {
+                ++count;
+            }
+        }
+    }
+    return count;
+}
+
+bool ResourceDetailPage::rowIsServerPack(int group, int row) const {
+    if (group < 0 || group >= m_list->topLevelItemCount()) {
+        return false;
+    }
+    const QTreeWidgetItem *parent = m_list->topLevelItem(group);
+    if (row < 0 || row >= parent->childCount()) {
+        return false;
+    }
+    return parent->child(row)->data(0, rowServerPackRole()).toBool();
+}
+
 QString ResourceDetailPage::groupTitleAt(int index) const {
     QTreeWidgetItem *item = m_list->topLevelItem(index);
     return item != nullptr ? item->text(0) : QString();
@@ -758,6 +810,12 @@ void ResourceDetailPage::onRowActivated(QTreeWidgetItem *item) {
     }
     const QString key = item->data(0, rowKeyRole()).toString();
     if (!key.isEmpty()) {
+        // 服务端包那一行走**另一条信号**：它不是"下这一版"，是"把这一版的服务端包下回来
+        // 解压成一台服务端"（见 Row::serverPack）。
+        if (item->data(0, rowServerPackRole()).toBool()) {
+            emit serverPackActivated(key);
+            return;
+        }
         emit rowActivated(key);
     }
 }

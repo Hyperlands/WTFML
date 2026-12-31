@@ -1,6 +1,6 @@
 # Java 管理与启动参数
 
-给维护 Java 运行时扫描、下载和启动 JVM 参数的人看。这里写现行行为与边界。
+本文说明启动器怎样选择 Java、准备原生库，以及如何为实例设置 JVM 和游戏参数。
 
 ## Java 发现
 
@@ -20,7 +20,7 @@
 
 「Java 管理」页的「下载来源」下拉框决定逐行下载和「下载所有缺少的 Java」使用哪一家：
 
-- Temurin（Adoptium）：默认来源，沿用原有的 TUNA 镜像、Adoptium API 与 Microsoft OpenJDK 兜底。
+- Temurin（Adoptium）是默认来源。仅在中国大陆使用 TUNA 镜像，其他地区和未知地区从 Adoptium API 开始，保留 Microsoft OpenJDK 兜底。
 - Azul Zulu：查 Azul Metadata API 的最新稳定 Windows x64 JDK 包。
 - GraalVM CE：查 `graalvm-ce-builds` 的 GitHub release 资产；API 不可用时退回已知版本直链。
 - Oracle GraalVM（EE）：取 Oracle 官方 `download.oracle.com/graalvm/<主版本>/latest/` 归档。
@@ -39,10 +39,30 @@
   `LauncherManager::generateJvmArguments()` 在 `-Xms` / `-Xmx` 之后、额外参数之前写入对应选项；
   ZGC 需要 Java 15 及以上、ShenandoahGC 需要 Java 17 及以上，明确给了更低主版本时跳过该选项。
 - 「全局额外参数」存 `Java/ExtraArgs`，默认空，失焦或 Ctrl+Enter 保存。它排在回收器参数之后，
-  实例的追加参数 `wtfml.meta.jvmArgs` 再排在最后，后写的选项覆盖前面的。
+  实例的「追加 JVM 参数」`wtfml.meta.jvmArgs` 再排在最后，后写的选项覆盖前面的。
 
 读取旧配置时没有 `Java/GcMode` 键，会把 `Java/ExtraArgs` 里的 GC 选择挪进档位并清掉那一条，
 默认的 `-XX:+UseG1GC` 由此继续生效。
 
 限制：Oracle GraalVM（EE）与 GraalVM CE 的下载受第三方服务可达性影响，无法访问时页面只记失败并保留现有运行时；
 Zulu 与 GraalVM 的实际版本以各自接口当日返回为准。
+
+## 实例游戏参数
+
+打开「实例设置 → 启动设置 → 高级选项 → 追加游戏参数」。每行写一个选项，可用 `--选项`、`--选项 值` 或 `--选项=值`。值中的空格会保留，也可以用一对双引号包住整个值。按 Ctrl+Enter 或离开输入框保存，清空并保存可移除设置。
+
+例如，在支持这些选项的游戏版本中，可以分别禁用聊天和多人游戏。
+
+```text
+--disableChat
+--disableMultiplayer
+```
+
+- 这里的选项传给游戏主类。内存、系统属性等 JVM 选项请填在「追加 JVM 参数」里。
+- 账号、游戏目录、资源、窗口和快速进入等由启动器管理的选项不能重复指定。格式有误时，输入框下方提示行号，整组保留上次保存的值。
+- 每个实例单独保存到 `wtfml.meta` 的 `gameArgs` 字符串数组。不要在这里填写密码或密钥。启动和导出脚本共用同一组参数，导出的旧脚本需要重新生成。
+- 智能体的隔离测试启动使用独立的启动设置，不读取这组游戏参数。
+
+## 启动前的原生库检查
+
+启动器复用解压结果时，要求 `natives/` 下既有 `.wtfml-natives-ok` 完成标记，又有顶层 DLL 文件。查找时不排序，找到第一个匹配的文件就停止。只有同名目录、只有子目录内的 DLL 或缺少完成标记时会重新解压。

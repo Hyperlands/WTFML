@@ -21,7 +21,8 @@ namespace ToolboxInputState {
 inline QString key() { return QStringLiteral("Toolbox/RecentInputsV1"); }
 inline bool input(QWidget *widget) {
     if (widget->objectName().isEmpty() || widget->objectName().startsWith(QStringLiteral("qt_"))
-        || widget->objectName() == QStringLiteral("toolboxRememberInputs")) return false;
+        || widget->objectName() == QStringLiteral("toolboxRememberInputs")
+        || widget->objectName() == QStringLiteral("anvilBase")) return false;
     for (auto *parent = widget->parentWidget(); parent; parent = parent->parentWidget()) {
         if (qobject_cast<QTableWidget *>(parent)) return false; // Table rows have a separate stable representation.
         // 高速下载页的下载地址可能带签名凭据，保存目录 / 缓存上限由 DirectDownloadController 自己存：都不进「记住输入」。

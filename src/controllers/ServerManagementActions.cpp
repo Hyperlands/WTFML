@@ -9,6 +9,7 @@
 #include "manage/BackupFiles.hpp"
 #include "MainWindowUI.hpp"
 #include "ServerSettingsPage.hpp"
+#include "InstanceFilesPage.hpp"
 #include "InlineMessage.hpp"
 #include "OverlayHost.hpp"
 #include "controllers/ServerSettingsController.hpp"
@@ -347,6 +348,34 @@ void ServerManagementActions::refreshServerContent(MainWindow *owner) {
         rows.append(row);
     }
     page->setContentRows(rows);
+    // 模组用客户端同款文件页：目录 + 一个只认这一类的列目录函数，剩下的搜索 / 开关 /
+    // 删除都由那一页自己做，改盘交给 MainWindow（见 contentFileToggleRequested 那两条）。
+    if (kind == ServerContent::Kind::Mods) {
+        InstanceFilesPage *files = page->contentFilesPage();
+        if (files != nullptr) {
+            files->setDirectory(folder);
+            files->setFileLister([folder, kind] {
+                QList<InstanceFilesPage::ListedFile> listed;
+                const QDir dir(folder);
+                const QFileInfoList entries =
+                    dir.entryInfoList(QDir::Files | QDir::NoDotAndDotDot, QDir::Name);
+                for (const QFileInfo &info : entries) {
+                    if (!ServerContent::isContentFileName(kind, info.fileName())) continue;
+                    InstanceFilesPage::ListedFile file;
+                    file.info = info;
+                    listed.append(file);
+                }
+                return listed;
+            });
+            files->setCanFilterUpdates(true);
+            files->refresh();
+            // 这一页第一次露面就把更新检测跑起来（和客户端文件页开页即查同一条路）。
+            // 结果记在 `server:<id>` 键上，查过就不再重复起。
+            if (!owner->m_instanceOutdatedPaths.contains(QStringLiteral("server:") + serverId)) {
+                owner->checkServerModUpdates(serverId);
+            }
+        }
+    }
 }
 
 void ServerManagementActions::addServerContent(MainWindow *owner) {

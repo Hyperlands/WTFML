@@ -14,13 +14,16 @@
 #include <QDateTime>
 #include <QDebug>
 #include <QDir>
-#include <QDirIterator>
+#include <QDirListing>
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocale>
+#include <QProcessEnvironment>
+#include <QSaveFile>
 #include <QSet>
 #include <QStandardPaths>
 #include <QTimer>
@@ -48,6 +51,7 @@
 
 #include "../auth/AccountStore.hpp"
 #include "../auth/AuthManager.hpp"
+#include "../auth/TokenStore.hpp"
 #include "../manage/FolderManager.hpp"
 #include "../manage/InstanceFiles.hpp"
 #include "../settings/EffectiveJavaSettings.hpp"
@@ -121,7 +125,10 @@ QString nativesDirectory(const QString &versionId) {
  * @return 若目录存在且至少含一个 .dll 则返回 true.
  */
 bool hasNativeLibraries(const QString &dir) {
-    return !QDir(dir).entryList(QStringList() << QStringLiteral("*.dll"), QDir::Files).isEmpty();
+    // 只问有没有。找到第一个匹配文件就停，不收集或排序整个目录，也不跨启动缓存。
+    using Flag = QDirListing::IteratorFlag;
+    const QDirListing dlls(dir, {QStringLiteral("*.dll")}, Flag::FilesOnly | Flag::ResolveSymlinks);
+    return dlls.begin() != dlls.end();
 }
 
 /// "这一份 natives 是**整套**解出来的"那个标记文件（写在 natives 目录里）。
@@ -248,6 +255,263 @@ void applyProcessPriority(QProcess *process, ProcessPriority priority) {
     Q_UNUSED(priority);
 #endif
 }
+
+// ---------------------------------------------------------------------------
+// 会话账：启动器关掉之后游戏还在跑，重开时靠这本账把它接回来。
+//
+// 记录里**没有明文令牌**：只有进程号、进程创建时间、当初是哪个实例与身份、哪个游戏目录、
+// 哪个程序，以及（带模组启动的那几份）一张**加密后**的环境变量表（`environment` 一栏，
+// 见 `protectEnvironment()`）—— 那一栏里有游戏内提问的桥接端口与令牌，所以走的是登录凭据
+// 那一层的 DPAPI 封装，明文一个字节都不落盘。接回的判据是三道（进程活着、创建时间对得上、
+// 映像路径就是当初那个程序），少一道都不认 —— 进程号会被系统复用，只认进程号会把别人的
+// 进程当成游戏。
+// ---------------------------------------------------------------------------
+
+/// 账的格式标记。认不出来就当空账：宁可少接回几份，也别把别的版本写的账读成自己的。
+/// NOTE: 加了 `environment` 与 `agentConversation` 两栏之后**都没有升版本**：两栏都是可选的，
+/// 缺了就是"这一趟没带环境变量 / 这一局还没在游戏里问过"（旧账、没带模组的、没问过的那几份
+/// 都长这样），旧记录因此照样读得出来。
+QString sessionRecordsFormat() {
+    return QStringLiteral("wtfml-game-sessions/1");
+}
+
+struct SessionRecord {
+    qint64 processId = 0;
+    /// 进程创建时间（Unix 毫秒）。接回时拿它挡进程号复用。
+    qint64 createdAtMs = 0;
+    /// 启动器记的启动时刻（Unix 毫秒）。接回后按它排多开序号、算已运行时长。
+    qint64 startedAtMs = 0;
+    QString versionId;
+    QString displayName;
+    QString accountName;
+    QString accountUuid;
+    /// 这一个是在哪个游戏目录起的。接回只认当前游戏目录的那几条。
+    QString gameDir;
+    /// 实际启动的那个程序（配了包装器时是包装器）。
+    QString program;
+    int xmxMb = 0;
+    /// 启动那一趟交给游戏的环境变量，密文的 base64（见 `protectEnvironment()`）。空 = 那一趟
+    /// 没带（旧账也长这样）。**不是明文，也解不出明文以外的任何东西。**
+    QString environment;
+    /// 这一局的游戏内提问用的那条对话（`AgentController::sendFromGame()` 建的那一条）。空 = 这一局
+    /// 还没在游戏里问过（旧账也长这样）。**明文**：对话 id 不是密钥；重开启动器后接回这一局时
+    /// 接着用同一条对话。
+    QString agentConversation;
+};
+
+/// 环境变量表 → 账上那一栏。**加密失败就回空串**（调用方不存这一栏，游戏照常启动），
+/// 不退回明文、也不退回混淆；加密用的是 `TokenStore`（登录凭据那一层封装），因为这一栏
+/// 装着桥接令牌，和登录令牌同一条边界：当前 Windows 用户 + 这台机器。
+QString protectEnvironment(const QMap<QString, QString> &environment) {
+    if (environment.isEmpty()) {
+        return QString();
+    }
+    QJsonObject object;
+    for (auto it = environment.constBegin(); it != environment.constEnd(); ++it) {
+        object.insert(it.key(), it.value());
+    }
+    const QByteArray plain = QJsonDocument(object).toJson(QJsonDocument::Compact);
+    const QByteArray stored = TokenStore::protect(plain);
+    return stored.isEmpty() ? QString() : QString::fromLatin1(stored.toBase64());
+}
+
+/// 账上那一栏 → 环境变量表。解不开、认不出、值不是字符串都当没有：宁可这一局的提问恢复
+/// 不了，也别拿半张表去动桥。
+QMap<QString, QString> unprotectEnvironment(const QString &stored) {
+    QMap<QString, QString> environment;
+    if (stored.isEmpty()) {
+        return environment;
+    }
+    const QByteArray plain = TokenStore::unprotect(QByteArray::fromBase64(stored.toLatin1()));
+    if (plain.isEmpty()) {
+        return environment;
+    }
+    const QJsonDocument document = QJsonDocument::fromJson(plain);
+    if (!document.isObject()) {
+        return environment;
+    }
+    const QJsonObject object = document.object();
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it) {
+        if (it.value().isString()) {
+            environment.insert(it.key(), it.value().toString());
+        }
+    }
+    return environment;
+}
+
+QJsonObject sessionRecordToJson(const SessionRecord &record) {
+    QJsonObject object{{QStringLiteral("processId"), record.processId},
+                       {QStringLiteral("createdAtMs"), record.createdAtMs},
+                       {QStringLiteral("startedAtMs"), record.startedAtMs},
+                       {QStringLiteral("versionId"), record.versionId},
+                       {QStringLiteral("displayName"), record.displayName},
+                       {QStringLiteral("accountName"), record.accountName},
+                       {QStringLiteral("accountUuid"), record.accountUuid},
+                       {QStringLiteral("gameDir"), record.gameDir},
+                       {QStringLiteral("program"), record.program},
+                       {QStringLiteral("xmxMb"), record.xmxMb}};
+    // 没带环境变量的那一趟不写这一栏：旧版本读起来与旧格式逐字节一样。
+    if (!record.environment.isEmpty()) {
+        object.insert(QStringLiteral("environment"), record.environment);
+    }
+    // 游戏里没问过的那一局也不写这一栏（同 `environment`：可选栏，旧账缺了照读）。
+    if (!record.agentConversation.isEmpty()) {
+        object.insert(QStringLiteral("agentConversation"), record.agentConversation);
+    }
+    return object;
+}
+
+SessionRecord sessionRecordFromJson(const QJsonObject &object) {
+    SessionRecord record;
+    record.processId = object.value(QStringLiteral("processId")).toInteger();
+    record.createdAtMs = object.value(QStringLiteral("createdAtMs")).toInteger();
+    record.startedAtMs = object.value(QStringLiteral("startedAtMs")).toInteger();
+    record.versionId = object.value(QStringLiteral("versionId")).toString();
+    record.displayName = object.value(QStringLiteral("displayName")).toString();
+    record.accountName = object.value(QStringLiteral("accountName")).toString();
+    record.accountUuid = object.value(QStringLiteral("accountUuid")).toString();
+    record.gameDir = object.value(QStringLiteral("gameDir")).toString();
+    record.program = object.value(QStringLiteral("program")).toString();
+    record.xmxMb = object.value(QStringLiteral("xmxMb")).toInt();
+    record.environment = object.value(QStringLiteral("environment")).toString();
+    record.agentConversation = object.value(QStringLiteral("agentConversation")).toString();
+    return record;
+}
+
+QList<SessionRecord> loadSessionRecords() {
+    QList<SessionRecord> records;
+    QFile file(AppPaths::gameSessionRecordsPath());
+    if (!file.open(QIODevice::ReadOnly)) {
+        return records;
+    }
+    const QJsonDocument document = QJsonDocument::fromJson(file.readAll());
+    if (!document.isObject()) {
+        return records;
+    }
+    const QJsonObject root = document.object();
+    if (root.value(QStringLiteral("format")).toString() != sessionRecordsFormat()) {
+        return records;
+    }
+    for (const QJsonValue &value : root.value(QStringLiteral("records")).toArray()) {
+        if (!value.isObject()) {
+            continue;
+        }
+        const SessionRecord record = sessionRecordFromJson(value.toObject());
+        // 没有进程号或创建时间的条目接回时必然对不上，留在账上只会一直占着。
+        if (record.processId <= 0 || record.createdAtMs <= 0) {
+            continue;
+        }
+        records.append(record);
+    }
+    return records;
+}
+
+bool saveSessionRecords(const QList<SessionRecord> &records) {
+    const QString path = AppPaths::gameSessionRecordsPath();
+    // 写启动器目录里的账要先过目录锁（见 docs/features/DIRECTORY_SESSION_LOCK.md 第 5 节）：
+    // 另一份启动器持着这把锁时不能改这份文件 —— 两边各读各写会把对方的记录盖掉。
+    QString lockProblem;
+    if (!WriteDirectoryGuard::acquire(path, &lockProblem)) {
+        return false;
+    }
+    const QFileInfo info(path);
+    if (!info.absoluteDir().exists() && !QDir().mkpath(info.absolutePath())) {
+        return false;
+    }
+    QJsonArray array;
+    for (const SessionRecord &record : records) {
+        array.append(sessionRecordToJson(record));
+    }
+    const QJsonObject root{{QStringLiteral("format"), sessionRecordsFormat()},
+                           {QStringLiteral("records"), array}};
+    const QByteArray bytes = QJsonDocument(root).toJson(QJsonDocument::Indented);
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        return false;
+    }
+    if (file.write(bytes) != bytes.size()) {
+        file.cancelWriting();
+        return false;
+    }
+    return file.commit();
+}
+
+#if defined(Q_OS_WIN)
+qint64 fileTimeToMs(const FILETIME &time) {
+    const quint64 ticks = (quint64(time.dwHighDateTime) << 32) | quint64(time.dwLowDateTime);
+    return qint64(ticks / 10000) - 11644473600000LL;
+}
+
+/// 进程的创建时间（Unix 毫秒）；读不到返回 0 —— 读不到就记不了账，接回时也没有判据。
+qint64 processCreationMs(qint64 pid) {
+    if (pid <= 0) {
+        return 0;
+    }
+    HANDLE handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, static_cast<DWORD>(pid));
+    if (handle == nullptr) {
+        return 0;
+    }
+    FILETIME creation{}, exited{}, kernel{}, user{};
+    const bool ok = GetProcessTimes(handle, &creation, &exited, &kernel, &user) != 0;
+    CloseHandle(handle);
+    return ok ? fileTimeToMs(creation) : 0;
+}
+
+/// 按记录核对那个进程：通过时返回句柄（调用方负责关），`canTerminate` 说明能不能强杀。
+struct VerifiedProcess {
+    HANDLE handle = nullptr;
+    bool canTerminate = false;
+};
+
+VerifiedProcess openVerified(const SessionRecord &record) {
+    VerifiedProcess verified;
+    if (record.processId <= 0 || record.createdAtMs <= 0) {
+        return verified;
+    }
+    const DWORD pid = static_cast<DWORD>(record.processId);
+    HANDLE handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE | PROCESS_TERMINATE,
+                                FALSE, pid);
+    bool canTerminate = handle != nullptr;
+    if (handle == nullptr) {
+        // 要不到终止权（权限不足）时退一步：只读活着与创建时间仍然够接回，只是停不了。
+        handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid);
+    }
+    if (handle == nullptr) {
+        return verified;
+    }
+    const auto reject = [handle] {
+        CloseHandle(handle);
+    };
+    FILETIME creation{}, exited{}, kernel{}, user{};
+    if (GetProcessTimes(handle, &creation, &exited, &kernel, &user) == 0 ||
+        fileTimeToMs(creation) != record.createdAtMs) {
+        reject();  // 创建时间对不上：这个进程号已经被别的进程用了
+        return verified;
+    }
+    if (WaitForSingleObject(handle, 0) == WAIT_OBJECT_0) {
+        reject();  // 进程已经退了
+        return verified;
+    }
+    if (!record.program.isEmpty()) {
+        // 第三道：映像得是当初那个程序。只比**文件名**、不比整条路径 —— 同一个文件在盘上
+        // 可以有长短名、大小写两种写法，整条路径比对会把好端端的进程判成"不是它"。
+        // 读不到映像名（权限不够）时不当对不上：创建时间已经对上了，那一道足够认人。
+        wchar_t buffer[4096];
+        DWORD size = 4096;
+        if (QueryFullProcessImageNameW(handle, 0, buffer, &size) != 0) {
+            const QString image = QString::fromWCharArray(buffer, int(size));
+            if (QFileInfo(image).fileName().compare(QFileInfo(record.program).fileName(),
+                                                     Qt::CaseInsensitive) != 0) {
+                reject();  // 同一个进程号、同一个创建时间，但不是当初那个程序
+                return verified;
+            }
+        }
+    }
+    verified.handle = handle;
+    verified.canTerminate = canTerminate;
+    return verified;
+}
+#endif
 
 }  // namespace
 
@@ -535,9 +799,7 @@ QStringList LauncherManager::generateJvmArguments(const QString &token, const QS
     const auto jarPath = [&]() {
         return roots != nullptr ? roots->jarPath : InstanceFiles::jarPath(versionId);
     };
-    const auto siblingJarDir = [&]() {
-        return roots != nullptr ? roots->siblingJarDir : versionDir();
-    };
+    // 兄弟 jar 的扫描目录现在只在 `buildClasspath()` 里用（那一层自己算一份，判据逐字相同）。
     // 分辨率那两个数**这一层不再自己判**：哪些数要发、发不发，全在 gameWindowArguments()
     // 那个纯函数里 —— 它是纯的，验证工程能直接把三档 + 屏幕尺寸喂进去看发出来什么。
     //
@@ -559,8 +821,21 @@ QStringList LauncherManager::generateJvmArguments(const QString &token, const QS
     const QString username = playerName.isEmpty() ? QString::fromLatin1(kDefaultPlayerName)
                                                    : playerName;
 
-    args << QStringLiteral("-Xms%1m").arg(settings.xms);
-    args << QStringLiteral("-Xmx%1m").arg(settings.xmx);
+    const QStringList extraArgs = settings.extraJvmArgs.isEmpty()
+                                      ? QStringList{}
+                                      : splitExtraJvmArgs(settings.extraJvmArgs);
+    const auto declaresHeapFlag = [](const QStringList &list, const QString &prefix) {
+        for (const QString &arg : list) {
+            if (arg.startsWith(prefix) && arg.size() > prefix.size()) return true;
+        }
+        return false;
+    };
+    const bool userDeclaresXms = declaresHeapFlag(extraArgs, QStringLiteral("-Xms")) ||
+                                 declaresHeapFlag(versionJvmArgs, QStringLiteral("-Xms"));
+    const bool userDeclaresXmx = declaresHeapFlag(extraArgs, QStringLiteral("-Xmx")) ||
+                                 declaresHeapFlag(versionJvmArgs, QStringLiteral("-Xmx"));
+    if (!userDeclaresXms) args << QStringLiteral("-Xms%1m").arg(settings.xms);
+    if (!userDeclaresXmx) args << QStringLiteral("-Xmx%1m").arg(settings.xmx);
 
     // 垃圾回收器档位排在额外参数前面：额外参数后写可覆盖它，实例的追加参数再排在最后。
     const QStringList gcArgs = javaGarbageCollectorJvmArgs(settings.garbageCollector, javaMajorVersion);
@@ -569,9 +844,9 @@ QStringList LauncherManager::generateJvmArguments(const QString &token, const QS
         args << gcArgs;
     }
 
-    if (!settings.extraJvmArgs.isEmpty()) {
+    if (!extraArgs.isEmpty()) {
         qDebug() << "Extra JVM args:" << settings.extraJvmArgs;
-        args << splitExtraJvmArgs(settings.extraJvmArgs);
+        args << extraArgs;
     }
 
     // 按版本的自定义参数，**排在全局之后**：JVM 对同一条可重复选项取后写的那个，
@@ -620,55 +895,6 @@ QStringList LauncherManager::generateJvmArguments(const QString &token, const QS
     // 两种地址都有时本来就先试 IPv4，这一条除了砍掉 IPv6 什么也没换到。用户自定义的、
     // 或 version.json 声明的 -Djava.net.prefer* 照常原样传（见下面的 declared）。
 
-    // NOTE: 去重按**路径**比，大小写不敏感 —— Windows 的路径本来就是大小写不敏感的，
-    // 而 BootstrapLauncher（Forge/NeoForge）拿 `java.class.path` 里的字符串去和
-    // JVM 模块路径里的**盘上路径**做 `Paths.get(a).equals(Paths.get(b))` 比较，
-    // `WindowsPath.equals` 也是忽略大小写的。这里跟着它保持一致。
-    //
-    // 判据改从一个跟着走的 `QSet`（键 = `toCaseFolded()`，和上面那句
-    // `Qt::CaseInsensitive` 同一套折叠规则）里查，不再每来一个库就把不断变长的
-    // `QStringList` 线性扫一遍 —— 一次启动约 200 个库，那就是约 200 次 O(n) 比较。
-    // `classpathSeen` 与 `classpath` **必须同时维护**，唯一写入口就是下面这个 lambda。
-    QStringList classpath;
-    QSet<QString> classpathSeen;
-    const auto addClasspathPath = [&](const QString &path) {
-        if (path.isEmpty()) {
-            return;
-        }
-        const QString key = path.toCaseFolded();
-        if (classpathSeen.contains(key)) {
-            return;
-        }
-        classpathSeen.insert(key);
-        classpath << path;
-    };
-
-    bool needsNativesDir = false;
-    // 先添加主版本 JAR 文件。NOTE: jar 的**名字和目录**都走 InstanceFiles 解析，而不是
-    // 直接写 versionId —— 两个坑：
-    // 1. 目录名被外部改过之后里面的 jar 还叫老名字，按 id 硬拼出来的 classpath 会指向一个
-    // 不存在的文件，表现是 JVM 一句 "Could not find or load main class" 就没了；
-    // 2. **带模组加载器的版本目录里根本没有 jar**（Fabric 装出来的只有一份 json），
-    // 客户端 jar 在原版那个目录里 —— jarRelativePath() 会顺着 inheritsFrom 链找到它。
-    //
-    // 必须发**绝对路径**：相对路径在这里
-    // 不是"风格问题"，是**实打实的启动失败**：
-    // Forge/NeoForge 的 version json 用 `${library_directory}`（绝对）拼了 `-p` 模块路径，
-    // 而 classpath 上是相对串 —— BootstrapLauncher 逐个比"这个 jar 是不是已经在 JVM 的
-    // 模块路径上了"，相对的 `Paths.get("libraries/cpw/...")` 和绝对路径
-    // cpw\\...")` 不相等，于是它认为同一个 jar 出现了两次并抛：
-    // IllegalStateException: Module named cpw.mods.bootstraplauncher was already on the
-    // JVMs module path loaded from D:\...\bootstraplauncher-2.0.2.jar but class-path
-    // contains it at location libraries\cpw\mods\bootstraplauncher\2.0.2\bootstraplauncher-2.0.2.jar
-    // 原版启动器发的也是绝对路径，这里与它一致。
-    //
-    // 绝对路径的基准是 AppPaths::minecraftDir()，和 startGame() 里那个 setWorkingDirectory
-    // 无关了 —— cwd 换成版本目录（PCL 那种）不再需要同时改这里。
-    const QString minecraftRoot = roots != nullptr ? roots->gameRoot : AppPaths::minecraftDir();
-    const auto absoluteEntry = [&minecraftRoot](const QString &relative) {
-        return QDir::toNativeSeparators(QDir(minecraftRoot).absoluteFilePath(relative));
-    };
-
     // ---------------- ASCII 别名（只对 Java 8 生效，见 AsciiPathAlias 那个文件） ----------
     // Java 8 打不开任何带非 ASCII 字符的路径（真机上 `20w14∞` 和中文名的 1.8 整合包都起不来，
     // 报的是 `找不到或无法加载主类`）。要换的那几条路径**共用这一个判据**：客户端 jar（进
@@ -696,84 +922,22 @@ QStringList LauncherManager::generateJvmArguments(const QString &token, const QS
         roots != nullptr ? QDir::toNativeSeparators(versionDir())
         : useAsciiAlias ? QDir::toNativeSeparators(asciiAlias.gameDir)
                         : QDir::toNativeSeparators(AppPaths::versionDir(versionId));
-    // 实例目录顶层某个 jar 在 classpath 上该用的路径（要不要走别名都在这里一处判）。
-    // `ownerId` 是**必填**的。这个 lambda 不能自己调
-    // `jarOwnerId(versionId)`：下面"兄弟 jar"那一圈读的是 `versionDir(versionId)` 里的
-    // 文件 —— 两处对同一个 `versionId` 问出了**不同**的目录：PCL 那种合并实例里客户端
-    // jar 在 `versions/<原版>`、兄弟 jar 在 `versions/<实例>`，于是兄弟 jar 的读取用实例
-    // 目录、拼出来的路径却指回原版目录。轻则那个 jar 不在 classpath 上（主类找不到，症状
-    // 和这个功能要修的 bug 一模一样），重则**同名不同物**：原版目录里恰好有个同名 jar 时
-    // 塞进 classpath 的是另一个文件。读取方和拼路径方必须是同一个目录。
-    const auto classpathJarFor = [&](const QString &ownerId, const QString &fileName,
-                                     bool sibling = false) {
-        if (roots != nullptr) {
-            if (sibling) {
-                return QDir::toNativeSeparators(
-                    QDir(siblingJarDir()).absoluteFilePath(fileName));
-            }
-            if (ownerId == versionId) return QDir::toNativeSeparators(roots->jarPath);
-        }
-        return useAsciiAlias ? QDir::toNativeSeparators(asciiAlias.jarFor(fileName))
-                             : absoluteEntry(
-                                   QStringLiteral("versions/%1/%2").arg(ownerId, fileName));
-    };
 
-    addClasspathPath(classpathJarFor(InstanceFiles::jarOwnerId(versionId),
-                                     InstanceFiles::jarName(versionId)));
-
-    // 根据 version.json library 依赖构建 classpath
-    if (!versionJson.isEmpty()) {
-        auto libs = versionJson[QStringLiteral("libraries")].toArray();
-        for (const auto &value : libs) {
-            auto libObj = value.toObject();
-            // 跳过不适用这个平台的库
-            if (!LibraryRules::libraryAllowed(libObj)) {
-                continue;
-            }
-
-            // 解析（含"只有 name+url"的 maven 风格库，加载器版本全是这种）在
-            // LibraryRules::artifactFor() —— 下载时挑库用的是同一个函数。
-            // NOTE: 加载器的库**必须**进 classpath，否则 Knot/Mixin 这些类找不到，
-            // 症状是 "Could not find or load main class net.fabricmc.loader..."。
-            //
-            // 判据用 hasPath() 而不是 valid()：valid() 要求有下载地址（那是"下得动"的意思，
-            // 下载列表用的是它），而 OptiFine 那两个库**没有地址**、jar 就在盘上 —— 拿
-            // valid() 当判据会把它们从 classpath 上漏掉，症状是启动时 launchwrapper 找不到。
-            const LibraryRules::Artifact artifact = LibraryRules::artifactFor(libObj);
-            if (artifact.hasPath()) {
-                addClasspathPath(
-                    absoluteEntry(QStringLiteral("libraries/%1").arg(artifact.path)));
-            }
-
-            // NOTE: 旧格式（1.18.2 及以下）的 natives classifier jar 不进 classpath ——
-            // 它们由 prepareNatives 解压到 versions/<id>/natives/，再通过
-            // -Djava.library.path 提供给 LWJGL。把不存在的 classifier 路径塞进
-            // classpath 会让这些版本崩在 UnsatisfiedLinkError。
-            // 1.19+ 的库没有 natives 字段，走上面的 artifact 分支留在 classpath 上，
-            // 由 LWJGL 自己从 jar 里提取。
-            //
-            // 判据**必须**和 prepareNatives()（决定"到底解压了没有"）以及
-            // checkPreLaunch()（决定"缺了要不要提前拦"）用的是**同一条**：
-            // LibraryRules::nativeClassifier(...).valid()。不能写成
-            // `!libObj["natives"].toObject().isEmpty()`：那只问"有没有
-            // natives 字段"，不问**这一台机器**用不用得上：1.12.2 的
-            // lwjgl-platform:2.9.2-nightly 在 Windows 上被 rules 禁掉、只有 Linux 的
-            // classifier 时，它照样让这里要一个 natives 目录，而 prepareNatives() 那份
-            // 一个 DLL 都不会解出来；两边对不上的表现是"verify 说这个版本没问题、启动时
-            // 只留一句 qWarning、进游戏崩在 UnsatisfiedLinkError"。
-            if (LibraryRules::nativeClassifier(libObj).valid()) {
-                needsNativesDir = true;
-            }
-        }
-    } else {
-        qDebug() << "Warning: versionJson is empty, classpath will include only the version JAR.";
-    }
+    // classpath 的拼装（客户端 jar / 库 / 兄弟 jar）**只有一处**：`buildClasspath()`。
+    // 只读诊断（`classpathEntries()`）走的是同一份，所以「体检说齐了、启动说缺了」这种
+    // 两套判据各说各话的事不会再发生。
+    const ClasspathPlan plan =
+        buildClasspath(versionId, versionJson, roots, useAsciiAlias, asciiAlias);
+    QStringList classpath;
+    classpath.reserve(plan.entries.size());
+    for (const ClasspathEntry &entry : plan.entries) classpath << entry.path;
+    const QString mainClass = plan.mainClass;
 
     // NOTE: 必须是绝对路径。JVM 在启动早期就读取并缓存 java.library.path，
     // 相对路径的解析基准是那一刻的工作目录，不可依赖；原版启动器传的也是绝对路径。
     // NOTE: 走了 ASCII 别名时这里换成别名里那一份（它是个联接，指的还是同一个目录）——
     // -Djava.library.path 是**递给 Java 看**的路径，非 ASCII 一样会被它认岔。
-    if (needsNativesDir) {
+    if (plan.needsNativesDir) {
         const QString nativesDir = useAsciiAlias ? asciiAlias.nativesDir : nativesDirFor();
         if (hasNativeLibraries(nativesDir)) {
             const QString nativePath = QDir::toNativeSeparators(nativesDir);
@@ -784,81 +948,6 @@ QStringList LauncherManager::generateJvmArguments(const QString &token, const QS
             qWarning() << "Natives directory is missing or empty, the game will most likely fail "
                           "with UnsatisfiedLinkError:"
                        << nativesDir;
-        }
-    }
-
-    // 主类**从 version.json 读**，不再硬编码。硬编码的后果是带模组加载器的版本
-    // "装上了但没生效"：Fabric 的 KnotClient / Forge 的 bootstrap 都在这个字段里，
-    // 不看它就是把原版主类跑起来，加载器一行都没执行。
-    //
-    // NOTE: 取不到字段时退回原版主类。这不是兜底"猜一个"：
-    // 没有这个字段的版本（老版本、手写的 json）本来就是跑原版主类。
-    //
-    // NOTE: 这里（拼 classpath 的时候）就把它读出来，是因为下面那段"主类是不是装在
-    // 实例目录里另一个 jar 里"要用它判；发到命令行上是后面的事（位置见那里的 NOTE）。
-    const QString mainClass = versionJson.value(QStringLiteral("mainClass")).toString();
-    const QString mainClassEntry = mainClass.isEmpty()
-                                       ? QString()
-                                       : QString(mainClass).replace(QLatin1Char('.'), QLatin1Char('/')) +
-                                             QStringLiteral(".class");
-
-    // 主类既不在客户端 jar、也不在 libraries 那 107 条里时，最后在**实例目录**里找一找：
-    // 把"真的装着主类"的那个 jar 加进 classpath。
-    //
-    // NOTE: 真机上就这么一例（`GTNH 2.8.4`）—— 它用 lwjgl3ify 重生启动，主类
-    // `me.eigenraven.lwjgl3ify.relauncherstub.RelauncherStubMain` 装在版本目录里那个
-    // 和客户端 jar 并排的 `lwjgl3ify-forgePatches.jar` 里，而**那个 jar 不在
-    // libraries 里**（json 那 51 个库一个都不提它，arguments.jvm 也是空的）。
-    // PCL 的做法是把版本目录下**所有** jar 都塞进 classpath，那也能起来，但代价是
-    // 随便一个躺在版本目录里的 jar 都会进 classpath（可能带进同名类）。
-    // 这里只加"真的装着主类"的那一个：
-    // - `GTNH 2.8.4` 的那个 jar 里有这个类 ⇒ 加上（这正是它起不来的原因）；
-    // - `Hyperlands` 目录里也有第二个 jar（`hyperlands.jar`），那一个是模组、
-    // 里面没有主类 ⇒ 一个都不加，classpath 与不处理时逐字节相同。
-    // `魔改版ATT2-…` 那个重复的客户端 jar 同理（里面有主类，但它本来就在 classpath
-    // 上 —— 上面那句 contains 会把它挡掉）。
-    //
-    // 判据是"jar 的原始字节里有没有这条 `xxx/yyy/Main.class` 这个字符串"。zip 的条目名是
-    // **明文**存在文件里的（本地头 + 中央目录各一份），所以不需要解压、也不需要 zip 库
-    // （工程里没有引入 —— 读 zip 一律借 PowerShell，而这里每次启动都要查，不能再起进程）。
-    // 万一某个 jar 的**内容**里恰好有这串字节，后果也只是多加一个无害的 jar。
-    if (!mainClassEntry.isEmpty()) {
-        const QString instanceDir = siblingJarDir();
-        QStringList siblingJars;
-        if (roots != nullptr) {
-            siblingJars =
-                QDir(instanceDir).entryList(QStringList{QStringLiteral("*.jar")}, QDir::Files);
-            // 工作区副本里的客户端 jar 是源客户端的复制；classpath 已经用了源 jar，
-            // 不能再把副本当兄弟 jar 加一遍（同名类进两次）。
-            siblingJars.removeAll(versionId + QStringLiteral(".jar"));
-            const QString sourceJarName = QFileInfo(roots->jarPath).fileName();
-            if (!sourceJarName.isEmpty()) siblingJars.removeAll(sourceJarName);
-        } else {
-            siblingJars = InstanceFiles::scanDir(versionId).jarNames;
-        }
-        // 循环不变量：主类那串字节只算一次（不能每轮 `toUtf8()` 重来一遍）。
-        const QByteArray mainClassBytes = mainClassEntry.toUtf8();
-        for (const QString &jar : siblingJars) {
-            // 读的还是**真实**那一份（别名里的是硬链接，字节一模一样，但真实那份肯定在）；
-            // 加进 classpath 的是要递给 Java 的那一个路径（Java 8 时是别名，见上面）。
-            const QString full = QDir::toNativeSeparators(instanceDir + QLatin1Char('/') + jar);
-            // 这些 jar 就在**实例自己**的目录里（`instanceDir` 上面那句），owner 传 versionId。
-            const QString jarPath = classpathJarFor(versionId, jar, /*sibling=*/true);
-            if (classpathSeen.contains(jarPath.toCaseFolded())) {
-                continue;  // 已经在 classpath 上了（客户端 jar 自己，或者别的路径已经把
-                           // 同一个文件加过一遍）—— 别再进一遍
-            }
-            QFile file(full);
-            if (!file.open(QIODevice::ReadOnly)) {
-                continue;
-            }
-            const QByteArray bytes = file.readAll();
-            file.close();
-            if (bytes.contains(mainClassBytes)) {
-                qDebug() << "Main class" << mainClass << "is in a sibling jar of the instance:"
-                         << jar;
-                addClasspathPath(jarPath);
-            }
         }
     }
 
@@ -892,12 +981,26 @@ QStringList LauncherManager::generateJvmArguments(const QString &token, const QS
     placeholders[QStringLiteral("classpath_separator")] = QStringLiteral(";");
     placeholders[QStringLiteral("version_name")] = versionId;
 
-    QStringList declared =
-        VersionArguments::expand(versionJson.value(QStringLiteral("arguments"))
-                                     .toObject()
-                                     .value(QStringLiteral("jvm"))
-                                     .toArray(),
+    const QJsonObject versionArguments = versionJson.value(QStringLiteral("arguments")).toObject();
+    // `default-user-jvm` 是版本推荐的**默认** JVM 参数（26.x 在这里写了 ZGC / Win10 老构建
+    // 的 G1）。以前只读 `jvm`，等于把版本自己的推荐整段丢掉：26.x 于是落回启动器默认的
+    // G1，而 JDK 25.0.1 的 G1「按时间回收已提交堆」有已知崩溃（g1HeapRegionManager 断言）。
+    // 顺序与 Mojang 一致：默认在前，`jvm` 在后（后者覆盖前者）。
+    // 过滤 default-user-jvm 里的 -Xms/-Xmx：启动器或用户自定义参数已明确提供堆大小，
+    // 保留其余推荐参数（如 ZGC、UseCompactObjectHeaders），避免命令行出现重复或覆盖玩家内存设置。
+    QStringList defaultUserJvm =
+        VersionArguments::expand(versionArguments.value(QStringLiteral("default-user-jvm")).toArray(),
                                  placeholders);
+    defaultUserJvm.erase(
+        std::remove_if(defaultUserJvm.begin(), defaultUserJvm.end(),
+                       [](const QString &arg) {
+                           return (arg.startsWith(QLatin1String("-Xms")) && arg.size() > 4) ||
+                                  (arg.startsWith(QLatin1String("-Xmx")) && arg.size() > 4);
+                       }),
+        defaultUserJvm.end());
+    QStringList declared = defaultUserJvm;
+    declared += VersionArguments::expand(versionArguments.value(QStringLiteral("jvm")).toArray(),
+                                         placeholders);
 
     // BootstrapLauncher 构建转换后的 Minecraft 模块时须忽略原版客户端。
     // 继承或改名实例的实际 JAR 不一定叫 <versionId>.jar；只补真实文件名，不改实例身份。
@@ -948,6 +1051,37 @@ QStringList LauncherManager::generateJvmArguments(const QString &token, const QS
     }
     qDebug() << "Declared JVM arguments from version.json:" << declared;
     args << declared;
+
+    // 版本自己声明了 GC 就以它为准：把启动器档位那一发撤掉。否则 `-XX:+UseG1GC` 会跟
+    // default-user-jvm 里的 `-XX:+UseZGC` 同时出现在命令行上，JVM 取后写的那个 —— 后写的
+    // 是版本声明，本来能赢；但一旦顺序变化（或别的入口追加参数）就会退回 G1，而 JDK
+    // 25.0.1/25.0.2 的 G1 在空闲回收时有崩溃缺陷。只撤 GC 这一格，别的档位参数不动。
+    const auto declaresGc = [](const QStringList &list) {
+        for (const QString &arg : list) {
+            if (arg == QLatin1String("-XX:+UseG1GC") || arg == QLatin1String("-XX:+UseZGC") ||
+                arg == QLatin1String("-XX:+UseShenandoahGC") ||
+                arg == QLatin1String("-XX:+UseParallelGC") ||
+                arg == QLatin1String("-XX:+UseSerialGC") ||
+                arg == QLatin1String("-XX:+UseEpsilonGC")) {
+                return true;
+            }
+        }
+        return false;
+    };
+    if (!gcArgs.isEmpty() && declaresGc(declared)) {
+        for (const QString &arg : gcArgs) {
+            // 「解锁诊断参数」不是只有我们这一处在用：26.3 的 default-user-jvm 自己就带它
+            // （给 `-XX:-UseBASE64Intrinsics` 用）。版本或用户参数里已经有的那一份别一起删掉，
+            // 否则别的诊断参数会变成 Unrecognized VM option 起不来。
+            if (arg == QLatin1String("-XX:+UnlockDiagnosticVMOptions") &&
+                (declared.contains(arg) || versionJvmArgs.contains(arg) ||
+                 settings.extraJvmArgs.contains(arg))) {
+                continue;
+            }
+            args.removeAll(arg);
+        }
+        qDebug() << "Version declares its own GC; dropped launcher GC args:" << gcArgs;
+    }
 
     // 声明的参数引用了 natives 目录就把它建出来：26.3 把它的 /lwjgl /jna /netty /java
     // 子目录当作 LWJGL/JNA/netty 的提取目录，原版启动器在启动前总会创建这个目录。
@@ -1004,7 +1138,7 @@ QStringList LauncherManager::generateJvmArguments(const QString &token, const QS
         argToken = QStringLiteral("0");
         argUserType = QStringLiteral("legacy");
 
-        qDebug() << "Offline mode - Player:" << username << "UUID:" << fakeUuid;
+        qDebug() << "Offline mode";
 
         args << QStringLiteral("--username") << username << QStringLiteral("--version")
              << versionId << QStringLiteral("--gameDir") << gameDirForJava
@@ -1157,7 +1291,7 @@ QStringList LauncherManager::generateJvmArguments(const QString &token, const QS
     // 那条规矩：LauncherManager 只问纯函数要参数、拼上去）。
     if (!quickPlay.isEmpty()) {
         const QStringList quickPlayArgs = QuickPlay::arguments(quickPlay);
-        qDebug() << "Quick play args:" << quickPlayArgs;
+        qDebug() << "Quick play enabled";
         args << quickPlayArgs;
     }
 
@@ -1165,10 +1299,237 @@ QStringList LauncherManager::generateJvmArguments(const QString &token, const QS
     return args;
 }
 
+LauncherManager::ClasspathPlan LauncherManager::buildClasspath(
+    const QString &versionId, const QJsonObject &versionJson, const LaunchRoots *roots,
+    bool useAsciiAlias, const AsciiPathAlias::Paths &asciiAlias) const {
+    // 这一层的路径根和 generateJvmArguments() 里那一份**逐字相同**（测试启动把
+    // versionDir 指到工作区，其余仍走当前游戏根），派生路径都从这里取。
+    const auto versionDir = [&]() {
+        return roots != nullptr ? roots->versionDir : AppPaths::versionDir(versionId);
+    };
+    const auto siblingJarDir = [&]() {
+        return roots != nullptr ? roots->siblingJarDir : versionDir();
+    };
+
+    ClasspathPlan plan;
+
+    // NOTE: 去重按**路径**比，大小写不敏感 —— Windows 的路径本来就是大小写不敏感的，
+    // 而 BootstrapLauncher（Forge/NeoForge）拿 `java.class.path` 里的字符串去和
+    // JVM 模块路径里的**盘上路径**做 `Paths.get(a).equals(Paths.get(b))` 比较，
+    // `WindowsPath.equals` 也是忽略大小写的。这里跟着它保持一致。
+    //
+    // 判据改从一个跟着走的 `QSet`（键 = `toCaseFolded()`，和上面那句
+    // `Qt::CaseInsensitive` 同一套折叠规则）里查，不再每来一个库就把不断变长的
+    // `QStringList` 线性扫一遍 —— 一次启动约 200 个库，那就是约 200 次 O(n) 比较。
+    // `classpathSeen` 与 `classpath` **必须同时维护**，唯一写入口就是下面这个 lambda。
+    QSet<QString> classpathSeen;
+    const auto addClasspathPath = [&](const QString &path, const QString &kind,
+                                     const QString &label) {
+        if (path.isEmpty()) {
+            return;
+        }
+        const QString key = path.toCaseFolded();
+        if (classpathSeen.contains(key)) {
+            return;
+        }
+        classpathSeen.insert(key);
+        plan.entries.append(ClasspathEntry{path, kind, label});
+    };
+
+    // 先添加主版本 JAR 文件。NOTE: jar 的**名字和目录**都走 InstanceFiles 解析，而不是
+    // 直接写 versionId —— 两个坑：
+    // 1. 目录名被外部改过之后里面的 jar 还叫老名字，按 id 硬拼出来的 classpath 会指向一个
+    // 不存在的文件，表现是 JVM 一句 "Could not find or load main class" 就没了；
+    // 2. **带模组加载器的版本目录里根本没有 jar**（Fabric 装出来的只有一份 json），
+    // 客户端 jar 在原版那个目录里 —— jarRelativePath() 会顺着 inheritsFrom 链找到它。
+    //
+    // 必须发**绝对路径**：相对路径在这里
+    // 不是"风格问题"，是**实打实的启动失败**：
+    // Forge/NeoForge 的 version json 用 `${library_directory}`（绝对）拼了 `-p` 模块路径，
+    // 而 classpath 上是相对串 —— BootstrapLauncher 逐个比"这个 jar 是不是已经在 JVM 的
+    // 模块路径上了"，相对的 `Paths.get("libraries/cpw/...")` 和绝对路径
+    // cpw\\...")` 不相等，于是它认为同一个 jar 出现了两次并抛：
+    // IllegalStateException: Module named cpw.mods.bootstraplauncher was already on the
+    // JVMs module path loaded from D:\...\bootstraplauncher-2.0.2.jar but class-path
+    // contains it at location libraries\cpw\mods\bootstraplauncher\2.0.2\bootstraplauncher-2.0.2.jar
+    // 原版启动器发的也是绝对路径，这里与它一致。
+    //
+    // 绝对路径的基准是 AppPaths::minecraftDir()，和 startGame() 里那个 setWorkingDirectory
+    // 无关了 —— cwd 换成版本目录（PCL 那种）不再需要同时改这里。
+    const QString minecraftRoot = roots != nullptr ? roots->gameRoot : AppPaths::minecraftDir();
+    const auto absoluteEntry = [&minecraftRoot](const QString &relative) {
+        return QDir::toNativeSeparators(QDir(minecraftRoot).absoluteFilePath(relative));
+    };
+
+    // 实例目录顶层某个 jar 在 classpath 上该用的路径（要不要走别名都在这里一处判）。
+    // `ownerId` 是**必填**的。这个 lambda 不能自己调
+    // `jarOwnerId(versionId)`：下面"兄弟 jar"那一圈读的是 `versionDir(versionId)` 里的
+    // 文件 —— 两处对同一个 `versionId` 问出了**不同**的目录：PCL 那种合并实例里客户端
+    // jar 在 `versions/<原版>`、兄弟 jar 在 `versions/<实例>`，于是兄弟 jar 的读取用实例
+    // 目录、拼出来的路径却指回原版目录。轻则那个 jar 不在 classpath 上（主类找不到，症状
+    // 和这个功能要修的 bug 一模一样），重则**同名不同物**：原版目录里恰好有个同名 jar 时
+    // 塞进 classpath 的是另一个文件。读取方和拼路径方必须是同一个目录。
+    const auto classpathJarFor = [&](const QString &ownerId, const QString &fileName,
+                                     bool sibling = false) {
+        if (roots != nullptr) {
+            if (sibling) {
+                return QDir::toNativeSeparators(
+                    QDir(siblingJarDir()).absoluteFilePath(fileName));
+            }
+            if (ownerId == versionId) return QDir::toNativeSeparators(roots->jarPath);
+        }
+        return useAsciiAlias ? QDir::toNativeSeparators(asciiAlias.jarFor(fileName))
+                             : absoluteEntry(
+                                   QStringLiteral("versions/%1/%2").arg(ownerId, fileName));
+    };
+
+    addClasspathPath(classpathJarFor(InstanceFiles::jarOwnerId(versionId),
+                                     InstanceFiles::jarName(versionId)),
+                     QStringLiteral("clientJar"), InstanceFiles::jarName(versionId));
+
+    // 根据 version.json library 依赖构建 classpath
+    if (!versionJson.isEmpty()) {
+        auto libs = versionJson[QStringLiteral("libraries")].toArray();
+        for (const auto &value : libs) {
+            auto libObj = value.toObject();
+            // 跳过不适用这个平台的库
+            if (!LibraryRules::libraryAllowed(libObj)) {
+                continue;
+            }
+
+            // 解析（含"只有 name+url"的 maven 风格库，加载器版本全是这种）在
+            // LibraryRules::artifactFor() —— 下载时挑库用的是同一个函数。
+            // NOTE: 加载器的库**必须**进 classpath，否则 Knot/Mixin 这些类找不到，
+            // 症状是 "Could not find or load main class net.fabricmc.loader..."。
+            //
+            // 判据用 hasPath() 而不是 valid()：valid() 要求有下载地址（那是"下得动"的意思，
+            // 下载列表用的是它），而 OptiFine 那两个库**没有地址**、jar 就在盘上 —— 拿
+            // valid() 当判据会把它们从 classpath 上漏掉，症状是启动时 launchwrapper 找不到。
+            const LibraryRules::Artifact artifact = LibraryRules::artifactFor(libObj);
+            if (artifact.hasPath()) {
+                addClasspathPath(
+                    absoluteEntry(QStringLiteral("libraries/%1").arg(artifact.path)),
+                    QStringLiteral("library"),
+                    libObj.value(QStringLiteral("name")).toString().isEmpty()
+                        ? artifact.path
+                        : libObj.value(QStringLiteral("name")).toString());
+            }
+
+            // NOTE: 旧格式（1.18.2 及以下）的 natives classifier jar 不进 classpath ——
+            // 它们由 prepareNatives 解压到 versions/<id>/natives/，再通过
+            // -Djava.library.path 提供给 LWJGL。把不存在的 classifier 路径塞进
+            // classpath 会让这些版本崩在 UnsatisfiedLinkError。
+            // 1.19+ 的库没有 natives 字段，走上面的 artifact 分支留在 classpath 上，
+            // 由 LWJGL 自己从 jar 里提取。
+            //
+            // 判据**必须**和 prepareNatives()（决定"到底解压了没有"）以及
+            // checkPreLaunch()（决定"缺了要不要提前拦"）用的是**同一条**：
+            // LibraryRules::nativeClassifier(...).valid()。不能写成
+            // `!libObj["natives"].toObject().isEmpty()`：那只问"有没有
+            // natives 字段"，不问**这一台机器**用不用得上：1.12.2 的
+            // lwjgl-platform:2.9.2-nightly 在 Windows 上被 rules 禁掉、只有 Linux 的
+            // classifier 时，它照样让这里要一个 natives 目录，而 prepareNatives() 那份
+            // 一个 DLL 都不会解出来；两边对不上的表现是"verify 说这个版本没问题、启动时
+            // 只留一句 qWarning、进游戏崩在 UnsatisfiedLinkError"。
+            if (LibraryRules::nativeClassifier(libObj).valid()) {
+                plan.needsNativesDir = true;
+            }
+        }
+    } else {
+        qDebug() << "Warning: versionJson is empty, classpath will include only the version JAR.";
+    }
+
+    // 主类**从 version.json 读**，不再硬编码。硬编码的后果是带模组加载器的版本
+    // "装上了但没生效"：Fabric 的 KnotClient / Forge 的 bootstrap 都在这个字段里，
+    // 不看它就是把原版主类跑起来，加载器一行都没执行。
+    //
+    // NOTE: 取不到字段时退回原版主类。这不是兜底"猜一个"：
+    // 没有这个字段的版本（老版本、手写的 json）本来就是跑原版主类。
+    //
+    // NOTE: 这里（拼 classpath 的时候）就把它读出来，是因为下面那段"主类是不是装在
+    // 实例目录里另一个 jar 里"要用它判；发到命令行上是后面的事（位置见那里的 NOTE）。
+    plan.mainClass = versionJson.value(QStringLiteral("mainClass")).toString();
+    const QString mainClassEntry = plan.mainClass.isEmpty()
+                                       ? QString()
+                                       : QString(plan.mainClass)
+                                             .replace(QLatin1Char('.'), QLatin1Char('/')) +
+                                             QStringLiteral(".class");
+
+    // 主类既不在客户端 jar、也不在 libraries 那 107 条里时，最后在**实例目录**里找一找：
+    // 把"真的装着主类"的那个 jar 加进 classpath。
+    //
+    // NOTE: 真机上就这么一例（`GTNH 2.8.4`）—— 它用 lwjgl3ify 重生启动，主类
+    // `me.eigenraven.lwjgl3ify.relauncherstub.RelauncherStubMain` 装在版本目录里那个
+    // 和客户端 jar 并排的 `lwjgl3ify-forgePatches.jar` 里，而**那个 jar 不在
+    // libraries 里**（json 那 51 个库一个都不提它，arguments.jvm 也是空的）。
+    // PCL 的做法是把版本目录下**所有** jar 都塞进 classpath，那也能起来，但代价是
+    // 随便一个躺在版本目录里的 jar 都会进 classpath（可能带进同名类）。
+    // 这里只加"真的装着主类"的那一个：
+    // - `GTNH 2.8.4` 的那个 jar 里有这个类 ⇒ 加上（这正是它起不来的原因）；
+    // - `Hyperlands` 目录里也有第二个 jar（`hyperlands.jar`），那一个是模组、
+    // 里面没有主类 ⇒ 一个都不加，classpath 与不处理时逐字节相同。
+    // `魔改版ATT2-…` 那个重复的客户端 jar 同理（里面有主类，但它本来就在 classpath
+    // 上 —— 上面那句 contains 会把它挡掉）。
+    //
+    // 判据是"jar 的原始字节里有没有这条 `xxx/yyy/Main.class` 这个字符串"。zip 的条目名是
+    // **明文**存在文件里的（本地头 + 中央目录各一份），所以不需要解压、也不需要 zip 库
+    // （工程里没有引入 —— 读 zip 一律借 PowerShell，而这里每次启动都要查，不能再起进程）。
+    // 万一某个 jar 的**内容**里恰好有这串字节，后果也只是多加一个无害的 jar。
+    if (!mainClassEntry.isEmpty()) {
+        const QString instanceDir = siblingJarDir();
+        QStringList siblingJars;
+        if (roots != nullptr) {
+            siblingJars =
+                QDir(instanceDir).entryList(QStringList{QStringLiteral("*.jar")}, QDir::Files);
+            // 工作区副本里的客户端 jar 是源客户端的复制；classpath 已经用了源 jar，
+            // 不能再把副本当兄弟 jar 加一遍（同名类进两次）。
+            siblingJars.removeAll(versionId + QStringLiteral(".jar"));
+            const QString sourceJarName = QFileInfo(roots->jarPath).fileName();
+            if (!sourceJarName.isEmpty()) siblingJars.removeAll(sourceJarName);
+        } else {
+            siblingJars = InstanceFiles::scanDir(versionId).jarNames;
+        }
+        // 循环不变量：主类那串字节只算一次（不能每轮 `toUtf8()` 重来一遍）。
+        const QByteArray mainClassBytes = mainClassEntry.toUtf8();
+        for (const QString &jar : siblingJars) {
+            // 读的还是**真实**那一份（别名里的是硬链接，字节一模一样，但真实那份肯定在）；
+            // 加进 classpath 的是要递给 Java 的那一个路径（Java 8 时是别名，见上面）。
+            const QString full = QDir::toNativeSeparators(instanceDir + QLatin1Char('/') + jar);
+            // 这些 jar 就在**实例自己**的目录里（`instanceDir` 上面那句），owner 传 versionId。
+            const QString jarPath = classpathJarFor(versionId, jar, /*sibling=*/true);
+            if (classpathSeen.contains(jarPath.toCaseFolded())) {
+                continue;  // 已经在 classpath 上了（客户端 jar 自己，或者别的路径已经把
+                           // 同一个文件加过一遍）—— 别再进一遍
+            }
+            QFile file(full);
+            if (!file.open(QIODevice::ReadOnly)) {
+                continue;
+            }
+            const QByteArray bytes = file.readAll();
+            file.close();
+            if (bytes.contains(mainClassBytes)) {
+                qDebug() << "Main class" << plan.mainClass << "is in a sibling jar of the instance:"
+                         << jar;
+                addClasspathPath(jarPath, QStringLiteral("siblingJar"), jar);
+            }
+        }
+    }
+    return plan;
+}
+
+QList<ClasspathEntry> LauncherManager::classpathEntries(
+    const QString &versionId, const QJsonObject &versionJson, const LaunchRoots *roots) const {
+    // 只读诊断用：**不做** Java 8 的 ASCII 别名 —— 别名里是联接/硬链接，指回同一批文件，
+    // 而"这个文件在不在"问真实路径才准（别名那一份是启动时才建的，诊断时可能还没建）。
+    return buildClasspath(versionId, versionJson, roots, false, AsciiPathAlias::Paths{})
+        .entries;
+}
+
 int LauncherManager::startGame(const QStringList &arguments, const EffectiveJavaSettings &settings,
                                const QString &versionId, const QString &displayName,
                                const QString &accountName, const QString &accountUuid,
-                               ProcessPriority priority, const LaunchWrapper::Command &wrapper) {
+                               ProcessPriority priority, const LaunchWrapper::Command &wrapper,
+                               const QMap<QString, QString> &extraEnvironment) {
     // 返回值 = 这次会话的 id（> 0 就等于"进程真的起来了"）。三条早退路径都必须 return 0：
     // 调用方拿非零当"这次算不算启动成功"的判据（据此记住上次启动的版本），任何一条漏掉
     // 都会把失败当成功记下来。这个函数里**每一条 return 都要想一遍返回值**。
@@ -1310,6 +1671,18 @@ int LauncherManager::startGame(const QStringList &arguments, const EffectiveJava
     process->setProgram(invocation.program);
     process->setArguments(invocation.arguments);
 
+    // 只属于这一趟的环境变量（现在是游戏内提问的桥接端口与令牌）。与 generateJvmArguments()
+    // 的 `agentJvmArgs` 同一个做法：由调用方传进来，空表就把环境原样交下去。
+    // 注意：值里有令牌，不要往日志里打。
+    if (!extraEnvironment.isEmpty()) {
+        QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+        for (auto it = extraEnvironment.constBegin(); it != extraEnvironment.constEnd(); ++it) {
+            environment.insert(it.key(), it.value());
+        }
+        process->setProcessEnvironment(environment);
+        qDebug() << "Per-launch environment variables:" << extraEnvironment.keys();
+    }
+
     // 相对配置和模组资源必须在 --gameDir 下解析，不能让 FancyMenu/MCEF 读共享根中的文件。
     const int gameDirIndex = arguments.indexOf(QStringLiteral("--gameDir"));
     QString isolatedPath = gameDirIndex >= 0 && gameDirIndex + 1 < arguments.size()
@@ -1370,30 +1743,9 @@ int LauncherManager::startGame(const QStringList &arguments, const EffectiveJava
     // 所以下面这两笔只可能落在**活着**的会话上。
     m_sessions[sessionId].info.processId = static_cast<qint64>(process->processId());
     m_sessions[sessionId].info.startedAtMs = QDateTime::currentMSecsSinceEpoch();
-    {
-        QList<int> activeIds;
-        QList<RunningProcesses::InstanceSlot> activeSlots;
-        for (auto it = m_sessions.constBegin(); it != m_sessions.constEnd(); ++it) {
-            if (it.key() == sessionId) {
-                continue;
-            }
-            const Entry &other = it.value();
-            if (other.process != nullptr && other.process->state() != QProcess::NotRunning) {
-                activeIds.append(it.key());
-                activeSlots.append({other.info.versionId, other.info.instanceNumber,
-                                    other.info.instanceNumbered});
-            }
-        }
-        const RunningProcesses::InstanceNumberAssignment assignment =
-            RunningProcesses::assignNextInstanceNumber(activeSlots, versionId);
-        for (int i = 0; i < activeIds.size(); ++i) {
-            Entry &target = m_sessions[activeIds.at(i)];
-            target.info.instanceNumber = activeSlots.at(i).instanceNumber;
-            target.info.instanceNumbered = activeSlots.at(i).instanceNumbered;
-        }
-        m_sessions[sessionId].info.instanceNumber = assignment.instanceNumber;
-        m_sessions[sessionId].info.instanceNumbered = assignment.instanceNumbered;
-    }
+    assignInstanceNumber(sessionId, versionId);
+    // 账上记一条：启动器关掉之后这个进程还会跑，重开时靠它接回来（见 adoptRecordedSessions）。
+    rememberSessionRecord(sessionId, invocation.program, extraEnvironment);
     emit gameStarted(sessionId);
     emit processOutput(sessionId, tr("游戏已启动（进程 ID：%1）").arg(process->processId()));
     return sessionId;
@@ -1405,8 +1757,7 @@ QList<LauncherManager::GameSession> LauncherManager::runningGames() const {
     QList<int> ids;
     ids.reserve(m_sessions.size());
     for (auto it = m_sessions.constBegin(); it != m_sessions.constEnd(); ++it) {
-        const Entry &entry = it.value();
-        if (entry.process != nullptr && entry.process->state() != QProcess::NotRunning) {
+        if (entryRunning(it.value())) {
             ids.append(it.key());
         }
     }
@@ -1444,8 +1795,23 @@ LauncherManager::GameSession LauncherManager::session(int sessionId) const {
 
 bool LauncherManager::stopGame(int sessionId) {
     const auto it = m_sessions.constFind(sessionId);
-    if (it == m_sessions.constEnd() || it->process == nullptr ||
-        it->process->state() == QProcess::NotRunning) {
+    if (it == m_sessions.constEnd()) {
+        return false;
+    }
+#if defined(Q_OS_WIN)
+    if (it->process == nullptr) {
+        // 接回来的会话只有进程句柄：强杀走 TerminateProcess，退出由轮询那一趟收（见
+        // pollAdoptedSessions）。句柄没要到终止权时停不了，如实报 false。
+        if (it->adoptedHandle == nullptr || !it->adoptedCanTerminate ||
+            TerminateProcess(static_cast<HANDLE>(it->adoptedHandle), 1) == 0) {
+            return false;
+        }
+        qInfo() << "用户要求停止接回的实例:" << it->info.displayName // i18n-ignore
+                << "PID:" << it->info.processId;
+        return true;
+    }
+#endif
+    if (it->process == nullptr || it->process->state() == QProcess::NotRunning) {
         return false;  // 已经结束了（或者刚被交出去）：没有可停的东西
     }
     qInfo() << "用户要求停止实例:" << it->info.displayName
@@ -1464,7 +1830,19 @@ void LauncherManager::detachRunningGame() {
     }
     for (const GameSession &game : games) {
         const auto it = m_sessions.find(game.sessionId);
-        if (it == m_sessions.end() || it->process == nullptr) {
+        if (it == m_sessions.end()) {
+            continue;
+        }
+        if (it->process == nullptr) {
+            // 接回来的那一份：账上那条记录**留着**（下次重开还要靠它接回），只把句柄放掉。
+            qInfo() << "接回来的游戏还在跑：交出去，会话账上那条记录留着。实例:" // i18n-ignore
+                    << game.displayName << "PID:" << game.processId;
+#if defined(Q_OS_WIN)
+            if (it->adoptedHandle != nullptr) {
+                CloseHandle(static_cast<HANDLE>(it->adoptedHandle));
+                it->adoptedHandle = nullptr;
+            }
+#endif
             continue;
         }
         qInfo() << "游戏还在跑：把进程交出去，关掉启动器不会把它杀掉。实例:"
@@ -1481,6 +1859,308 @@ void LauncherManager::detachRunningGame() {
         // （这条路只在退出前走一次）。清表只是本类不再认它们。
     }
     m_sessions.clear();
+    if (m_adoptedPoll != nullptr) {
+        m_adoptedPoll->stop();
+    }
+}
+
+bool LauncherManager::entryRunning(const Entry &entry) const {
+    if (entry.process != nullptr) {
+        return entry.process->state() != QProcess::NotRunning;
+    }
+    // 接回来的会话：句柄在就当它在跑（真退出了由 pollAdoptedSessions 那一趟收）。
+    return entry.adoptedHandle != nullptr;
+}
+
+void LauncherManager::assignInstanceNumber(int sessionId, const QString &versionId) {
+    QList<int> activeIds;
+    QList<RunningProcesses::InstanceSlot> activeSlots;
+    for (auto it = m_sessions.constBegin(); it != m_sessions.constEnd(); ++it) {
+        if (it.key() == sessionId || !entryRunning(it.value())) {
+            continue;
+        }
+        activeIds.append(it.key());
+        activeSlots.append({it->info.versionId, it->info.instanceNumber, it->info.instanceNumbered});
+    }
+    const RunningProcesses::InstanceNumberAssignment assignment =
+        RunningProcesses::assignNextInstanceNumber(activeSlots, versionId);
+    for (int i = 0; i < activeIds.size(); ++i) {
+        Entry &target = m_sessions[activeIds.at(i)];
+        target.info.instanceNumber = activeSlots.at(i).instanceNumber;
+        target.info.instanceNumbered = activeSlots.at(i).instanceNumbered;
+    }
+    m_sessions[sessionId].info.instanceNumber = assignment.instanceNumber;
+    m_sessions[sessionId].info.instanceNumbered = assignment.instanceNumbered;
+}
+
+void LauncherManager::rememberSessionRecord(int sessionId, const QString &program,
+                                            const QMap<QString, QString> &extraEnvironment) {
+#if defined(Q_OS_WIN)
+    const auto it = m_sessions.constFind(sessionId);
+    if (it == m_sessions.constEnd() || it->info.processId <= 0) {
+        return;
+    }
+    SessionRecord record;
+    record.processId = it->info.processId;
+    record.createdAtMs = processCreationMs(record.processId);
+    if (record.createdAtMs <= 0) {
+        // 读不到创建时间就记不了账：接回时没有判据，宁可不记（那一份重开后就是看不见的）。
+        qWarning() << "读不到游戏进程的创建时间，这一趟不记会话账。PID:" << record.processId; // i18n-ignore
+        return;
+    }
+    record.startedAtMs = it->info.startedAtMs;
+    record.versionId = it->info.versionId;
+    record.displayName = it->info.displayName;
+    record.accountName = it->info.accountName;
+    record.accountUuid = it->info.accountUuid;
+    record.gameDir = AppPaths::minecraftDir();
+    record.program = program;
+    record.xmxMb = it->info.xmxMb;
+    // 这一趟带了环境变量（游戏内提问的桥接端口与令牌）就把整张表加密记下来：重开启动器、
+    // 接回这一局之后桥要按**当初那个端口与令牌**回去听，模组才连得上（见 restoreSession）。
+    // 加密失败就不存这一栏 —— 游戏照常启动，代价只是重开之后这一局的提问接不回来。
+    // NOTE: 明文令牌不进账文件、不进日志、不进报错（`protectEnvironment()` 只回密文的 base64）。
+    record.environment = protectEnvironment(extraEnvironment);
+    if (!extraEnvironment.isEmpty() && record.environment.isEmpty()) {
+        qWarning() << "游戏会话的环境变量加密失败，这一趟不记它（重开启动器后游戏内提问不会恢复）。"; // i18n-ignore
+    }
+    QList<SessionRecord> records = loadSessionRecords();
+    for (int i = records.size() - 1; i >= 0; --i) {
+        if (records.at(i).processId == record.processId &&
+            records.at(i).createdAtMs == record.createdAtMs) {
+            records.removeAt(i);
+        }
+    }
+    records.append(record);
+    if (!saveSessionRecords(records)) {
+        qWarning() << "会话账写不进去：" << AppPaths::gameSessionRecordsPath(); // i18n-ignore
+        return;
+    }
+    m_sessions[sessionId].recordProcessId = record.processId;
+    m_sessions[sessionId].recordCreatedAtMs = record.createdAtMs;
+#else
+    Q_UNUSED(sessionId);
+    Q_UNUSED(program);
+    Q_UNUSED(extraEnvironment);
+#endif
+}
+
+void LauncherManager::forgetSessionRecord(const Entry &entry) {
+    if (entry.recordProcessId <= 0 || entry.recordCreatedAtMs <= 0) {
+        return;
+    }
+    QList<SessionRecord> records = loadSessionRecords();
+    bool changed = false;
+    for (int i = records.size() - 1; i >= 0; --i) {
+        if (records.at(i).processId == entry.recordProcessId &&
+            records.at(i).createdAtMs == entry.recordCreatedAtMs) {
+            records.removeAt(i);
+            changed = true;
+        }
+    }
+    if (changed && !saveSessionRecords(records)) {
+        qWarning() << "会话账上那条记录删不掉：" << AppPaths::gameSessionRecordsPath(); // i18n-ignore
+    }
+}
+
+void LauncherManager::pollAdoptedSessions() {
+#if defined(Q_OS_WIN)
+    QList<int> finished;
+    for (auto it = m_sessions.constBegin(); it != m_sessions.constEnd(); ++it) {
+        if (it->adoptedHandle == nullptr) {
+            continue;
+        }
+        if (WaitForSingleObject(static_cast<HANDLE>(it->adoptedHandle), 0) == WAIT_OBJECT_0) {
+            finished.append(it.key());
+        }
+    }
+    for (const int sessionId : finished) {
+        const auto it = m_sessions.constFind(sessionId);
+        if (it == m_sessions.constEnd()) {
+            continue;
+        }
+        DWORD code = 0;
+        GetExitCodeProcess(static_cast<HANDLE>(it->adoptedHandle), &code);
+        const QString displayName = it->info.displayName;
+        const qint64 startedAtMs = it->info.startedAtMs;
+        discardSession(sessionId);  // 账上那条记录跟着删
+        // 启动时刻随信号带出去：那一份已经从表里摘掉了，界面拿它去「上一次启动」那本账上
+        // 把这一笔的结局与时长写下来。
+        emit adoptedSessionFinished(sessionId, displayName, int(code), startedAtMs);
+    }
+    bool anyAdopted = false;
+    for (auto it = m_sessions.constBegin(); it != m_sessions.constEnd(); ++it) {
+        if (it->adoptedHandle != nullptr) {
+            anyAdopted = true;
+            break;
+        }
+    }
+    if (!anyAdopted && m_adoptedPoll != nullptr) {
+        m_adoptedPoll->stop();
+    }
+#else
+    if (m_adoptedPoll != nullptr) {
+        m_adoptedPoll->stop();
+    }
+#endif
+}
+
+int LauncherManager::adoptRecordedSessions() {
+#if defined(Q_OS_WIN)
+    const QList<SessionRecord> records = loadSessionRecords();
+    if (records.isEmpty()) {
+        return 0;
+    }
+    const QString gameDir = QDir::cleanPath(AppPaths::minecraftDir());
+    QList<SessionRecord> kept;
+    QList<QPair<SessionRecord, VerifiedProcess>> candidates;
+    for (const SessionRecord &record : records) {
+        const VerifiedProcess verified = openVerified(record);
+        if (verified.handle == nullptr) {
+            continue;  // 进程没了、进程号被复用、或者根本不是当初那个程序：这条记录当场作废
+        }
+        kept.append(record);
+        // 同一个目录在盘上有大小写两种写法（用户自己加的那一条、盘符大小写），Windows 认的是
+        // 同一条路径 —— 按大小写不敏感比，和 FolderManager 判"是不是同一个文件夹"用同一把尺。
+        if (QDir::cleanPath(record.gameDir).compare(gameDir, Qt::CaseInsensitive) != 0) {
+            CloseHandle(verified.handle);  // 别的游戏目录起的：账留着，等用户切过去再接
+            continue;
+        }
+        bool known = false;
+        for (auto it = m_sessions.constBegin(); it != m_sessions.constEnd(); ++it) {
+            if (it->recordProcessId == record.processId &&
+                it->recordCreatedAtMs == record.createdAtMs) {
+                known = true;
+                break;
+            }
+        }
+        if (known) {
+            CloseHandle(verified.handle);  // 已经在表里（这一趟自己起的，或者上次接回的）
+            continue;
+        }
+        candidates.append({record, verified});
+    }
+    if (kept.size() != records.size() && !saveSessionRecords(kept)) {
+        qWarning() << "会话账清理写不进去：" << AppPaths::gameSessionRecordsPath(); // i18n-ignore
+    }
+    // 多开序号按**启动时间**重排：先起的排前面（会话号也按这个顺序给，runningGames() 才稳定）。
+    std::sort(candidates.begin(), candidates.end(), [](const auto &left, const auto &right) {
+        if (left.first.startedAtMs != right.first.startedAtMs) {
+            return left.first.startedAtMs < right.first.startedAtMs;
+        }
+        if (left.first.createdAtMs != right.first.createdAtMs) {
+            return left.first.createdAtMs < right.first.createdAtMs;
+        }
+        return left.first.processId < right.first.processId;
+    });
+    int adopted = 0;
+    // 带回了环境变量的那几份：表插完再逐个发信号（收信号的那一头要在表里查得到这一份）。
+    QList<int> restored;
+    for (const auto &candidate : candidates) {
+        const SessionRecord &record = candidate.first;
+        bool duplicate = false;
+        for (auto it = m_sessions.constBegin(); it != m_sessions.constEnd(); ++it) {
+            if (it->recordProcessId == record.processId &&
+                it->recordCreatedAtMs == record.createdAtMs) {
+                duplicate = true;
+                break;
+            }
+        }
+        if (duplicate) {
+            CloseHandle(candidate.second.handle);  // 账上同一个进程写了两条：只认一份
+            continue;
+        }
+        if (m_nextSessionId <= 0) {
+            m_nextSessionId = 1;
+        }
+        const int sessionId = m_nextSessionId++;
+        Entry entry;
+        entry.info.sessionId = sessionId;
+        entry.info.versionId = record.versionId;
+        entry.info.displayName = record.displayName.isEmpty() ? record.versionId : record.displayName;
+        entry.info.accountName = record.accountName;
+        entry.info.accountUuid = record.accountUuid;
+        entry.info.processId = record.processId;
+        entry.info.startedAtMs = record.startedAtMs;
+        entry.info.xmxMb = record.xmxMb;
+        entry.info.adopted = true;
+        entry.adoptedHandle = candidate.second.handle;
+        entry.adoptedCanTerminate = candidate.second.canTerminate;
+        entry.recordProcessId = record.processId;
+        entry.recordCreatedAtMs = record.createdAtMs;
+        // 当初带模组启动的那几份把环境表（桥接端口 + 令牌）解出来放回这一份会话上：界面层
+        // 收到 `adoptedSessionRestored` 之后交给 `GameBridge::restoreSession()`。
+        entry.sessionEnvironment = unprotectEnvironment(record.environment);
+        if (!entry.sessionEnvironment.isEmpty()) {
+            restored.append(sessionId);
+        }
+        entry.agentConversation = record.agentConversation;
+        m_sessions.insert(sessionId, entry);
+        assignInstanceNumber(sessionId, record.versionId);
+        ++adopted;
+        qInfo() << "接回仍在运行的游戏进程。实例:" << record.displayName // i18n-ignore
+                << "PID:" << record.processId;
+    }
+    if (adopted > 0) {
+        if (m_adoptedPoll == nullptr) {
+            m_adoptedPoll = new QTimer(this);
+            m_adoptedPoll->setInterval(1000);
+            connect(m_adoptedPoll, &QTimer::timeout, this, &LauncherManager::pollAdoptedSessions);
+        }
+        m_adoptedPoll->start();
+    }
+    for (const int sessionId : restored) {
+        emit adoptedSessionRestored(sessionId);
+    }
+    return adopted;
+#else
+    return 0;
+#endif
+}
+
+QMap<QString, QString> LauncherManager::adoptedEnvironment(int sessionId) const {
+    const auto it = m_sessions.constFind(sessionId);
+    return it == m_sessions.constEnd() ? QMap<QString, QString>() : it->sessionEnvironment;
+}
+
+QString LauncherManager::adoptedAgentConversation(int sessionId) const {
+    const auto it = m_sessions.constFind(sessionId);
+    return it == m_sessions.constEnd() ? QString() : it->agentConversation;
+}
+
+QList<qint64> LauncherManager::recordedStartTimes() const {
+    QList<qint64> times;
+    for (const SessionRecord &record : loadSessionRecords()) {
+        if (record.startedAtMs > 0) times.append(record.startedAtMs);
+    }
+    return times;
+}
+
+bool LauncherManager::rememberAgentConversation(int sessionId, const QString &conversationId) {
+    const auto known = m_sessions.find(sessionId);
+    const bool tracked = known != m_sessions.end() && known->recordProcessId > 0 &&
+                         known->recordCreatedAtMs > 0;
+    if (!tracked) {
+        return false;
+    }
+    QList<SessionRecord> records = loadSessionRecords();
+    bool found = false;
+    for (SessionRecord &record : records) {
+        if (record.processId == known->recordProcessId &&
+            record.createdAtMs == known->recordCreatedAtMs) {
+            record.agentConversation = conversationId;
+            found = true;
+        }
+    }
+    if (!found) {
+        return false;  // 账上那条记录已经没了（这一份刚结束）：没什么可写的
+    }
+    if (!saveSessionRecords(records)) {
+        qWarning() << "会话账上那一局的对话 id 写不进去：" << AppPaths::gameSessionRecordsPath(); // i18n-ignore
+        return false;
+    }
+    known->agentConversation = conversationId;
+    return true;
 }
 
 bool LauncherManager::commandDeclaresUtf8Output(const QStringList &arguments) {
@@ -1528,6 +2208,14 @@ void LauncherManager::discardSession(int sessionId, bool abandoned) {
         return;
     }
     QProcess *process = it->process;
+    // 账上那条记录跟着这份会话一起走：进程结束了，重开时就没有可接的东西。
+    forgetSessionRecord(*it);
+#if defined(Q_OS_WIN)
+    if (it->adoptedHandle != nullptr) {
+        CloseHandle(static_cast<HANDLE>(it->adoptedHandle));
+        it->adoptedHandle = nullptr;
+    }
+#endif
     m_sessions.erase(it);
     if (process != nullptr) {
         // 先断信号再删：deleteLater() 是"回到事件循环再释放"，这中间那个进程对象还活着，

@@ -292,11 +292,21 @@ void AgentExecutionController::recordEvidence(const Agent::ToolCall &call,
             if (!result.data.contains(key)) continue;
             diagnosis.insert(key, result.data.value(key));
         }
+        // `diagnostics.crashSnapshot` 把 `phase` 放在 `data.crash.phase` 里（#501 第 7 节）。
+        if (!diagnosis.contains(QStringLiteral("phase"))) {
+            const QString crashPhase = result.data.value(QStringLiteral("crash"))
+                                           .toObject()
+                                           .value(QStringLiteral("phase"))
+                                           .toString();
+            if (!crashPhase.isEmpty()) diagnosis.insert(QStringLiteral("phase"), crashPhase);
+        }
         if (!diagnosis.isEmpty()) {
             m_repairState.diagnosis = diagnosis;
             const QString faultType = AgentRepairState::faultTypeOf(diagnosis);
+            const QString stage = diagnosis.value(QStringLiteral("stage")).toString();
             m_repairState.requiredMilestone = AgentRepairState::milestoneForFault(
-                faultType, diagnosis.value(QStringLiteral("stage")).toString());
+                faultType,
+                stage.isEmpty() ? diagnosis.value(QStringLiteral("phase")).toString() : stage);
         }
     }
     if (onRepairStateChanged) onRepairStateChanged(m_repairState);
@@ -327,11 +337,11 @@ bool AgentExecutionController::reuseValidEvidence(const Agent::ToolCall &call,
     result.summary = inferredFromKnownChange
         ? QCoreApplication::translate(
               "AgentExecutionController",
-              "上一步只改了「%1」，%2 这类证据不受影响；直接沿用当时采的那份，没有重新采集。")
+              "上一步仅修改了「%1」，%2 类证据不受影响；已沿用此前采集的证据，未重新采集。")
               .arg(m_lastStateChange, internal)
         : QCoreApplication::translate(
               "AgentExecutionController",
-              "现场未变（%1 当时采的），直接沿用那份证据，没有重新采集。")
+              "现场未变，已沿用 %1 此前采集的证据，未重新采集。")
               .arg(internal);
     result.data = QJsonObject{{QStringLiteral("reusedEvidence"), true},
                               {QStringLiteral("tool"), internal},
@@ -359,6 +369,8 @@ void AgentExecutionController::beginIncident() {
     m_batchCache.clear();
     m_batchEpoch = -1;
     m_hardFailures.clear();
+    m_hardFailureFingerprints.clear();
+    m_retryableFailures.clear();
     m_planRejects = 0;
     m_planSynced = false;
     m_pendingNewIncident = false;
@@ -369,6 +381,7 @@ void AgentExecutionController::beginIncident() {
     m_approvalCalls.clear();
     m_approvalPlanIndex.clear();
     m_pendingPlanIndex.clear();
+    m_argumentNotes.clear();
     m_lastStateChange.clear();
     m_lastStateChangeFingerprint.clear();
     m_evidence.clear();
@@ -415,6 +428,9 @@ void AgentExecutionController::noteStateChange(const QString &reason) {
     m_batchCache.clear();
     m_batchEpoch = -1;
     m_hardFailures.clear();
+    m_hardFailureFingerprints.clear();
+    m_retryableFailures.clear();
+    m_planRejects = 0;
     m_rewriteOrigin.clear();
     m_lastStateChange = reason;
     m_lastStateChangeFingerprint = m_fingerprint ? m_fingerprint() : QString();
@@ -470,6 +486,25 @@ void AgentExecutionController::countUse(const QString &internal) {
         return;
     }
     m_used[internal] = m_used.value(internal, 0) + 1;
+}
+
+void AgentExecutionController::attachBudget(const QString &internal, AgentToolResult *result) const {
+    if (result == nullptr) return;
+    const int limit = budgetFor(internal);
+    if (limit <= 0) return;  // 不限次的工具不带这一份
+    const int used = usedFor(internal);
+    result->data.insert(QStringLiteral("budget"),
+                        QJsonObject{{QStringLiteral("tool"), internal},
+                                    {QStringLiteral("used"), used},
+                                    {QStringLiteral("limit"), limit},
+                                    {QStringLiteral("remaining"), qMax(0, limit - used)}});
+}
+
+bool AgentExecutionController::autoGrantsBudget(const QString &tool) const {
+    if (m_permissionMode == AgentPermissionMode::Ask) return false;
+    const AgentToolSpec spec = AgentToolRegistry::find(tool);
+    if (spec.name.isEmpty()) return false;  // 注册表里没有的（含 MCP）不算只读
+    return spec.risk == AgentRisk::ReadOnly || spec.risk == AgentRisk::NetworkRead;
 }
 
 QStringList AgentExecutionController::knownEvidenceIds() const {

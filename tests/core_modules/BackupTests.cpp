@@ -104,6 +104,48 @@ void runBackupTests() {
           "★★ ZQ1 认不出的档（既不是 world 也不是 instance）→ 整份不认，不猜");
 
     check(!BackupFiles::Manifest().isValid(), "ZQ1 空清单不算数（前缀和时间都得有）");
+    {
+        const auto accepted = [](const BackupFiles::Manifest &manifest) {
+            bool parsed = false;
+            BackupFiles::manifestFromJson(BackupFiles::manifestToJson(manifest), &parsed);
+            return parsed;
+        };
+        auto invalid = sample;
+        invalid.files.clear();
+        check(!accepted(invalid), "ZQ1 整树备份必须列明文件");
+        invalid = sample;
+        invalid.files[0].sha1.clear();
+        check(!accepted(invalid), "ZQ1 整树备份拒绝缺少摘要的记录");
+        invalid.files[0].sha1 = QString(40, 'z');
+        check(!accepted(invalid), "ZQ1 摘要必须是十六进制");
+        invalid = sample;
+        invalid.files[0].size = -1;
+        check(!accepted(invalid), "ZQ1 备份拒绝负数文件大小");
+        invalid = sample;
+        invalid.files[1].path = invalid.files[0].path.toUpper();
+        check(!accepted(invalid), "ZQ1 整树备份拒绝大小写不同的同名文件");
+        invalid.files[1].path = QStringLiteral("../outside");
+        check(!accepted(invalid), "ZQ1 只允许根目录内的相对路径");
+        constexpr ZipUtil::ExtractLimits limits{};
+        constexpr auto maxManifest = ZipUtil::kDefaultReadEntryBytes;
+        auto entry = sample.files.first();
+        entry.size = limits.maxEntryBytes;
+        QList<BackupFiles::FileRecord> files;
+        for (int i = 0; i < limits.maxTotalBytes / limits.maxEntryBytes; ++i) files.append(entry);
+        check(BackupFiles::fitsArchiveLimits(files, maxManifest) &&
+                  !BackupFiles::fitsArchiveLimits(files, maxManifest + 1),
+              "ZQ1 备份允许还原上限边界，拒绝过大清单");
+        ++entry.size;
+        check(!BackupFiles::fitsArchiveLimits({entry}, 32) &&
+                  BackupFiles::fitsArchiveLimits({entry}, 32, BackupFiles::BackupPurpose::UpgradeSnapshot),
+              "ZQ1 普通备份拒绝超大文件，原地升级允许在同一事务内校验大快照");
+        entry.size = 1;
+        files.append(entry);
+        check(!BackupFiles::fitsArchiveLimits(files, 32) &&
+                  BackupFiles::fitsArchiveLimits(files, 32, BackupFiles::BackupPurpose::UpgradeSnapshot) &&
+                  !BackupFiles::fitsArchiveLimits(files, maxManifest + 1, BackupFiles::BackupPurpose::UpgradeSnapshot),
+              "ZQ1 普通备份累计大小受限，升级回滚也必须能读回清单");
+    }
     BackupFiles::Manifest escape = sample;
     escape.root = QStringLiteral("../别人的目录");
     check(!escape.isValid(), "★★ ZQ1 前缀里带 `..` 的清单不认（还原的落点是拼出来的）");
@@ -636,6 +678,19 @@ void runBackupTests() {
         check(QDir(work).entryList({QStringLiteral(".wtfml-restore-*")},
                   QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot).isEmpty(),
               "ZQ4 校验失败清理私有还原暂存");
+        lying.files[0].sha1 = sha1Of(realBytes);
+        writeFileAt(lyingJson, BackupFiles::manifestToJson(lying));
+        const QString extraZip = work + QStringLiteral("/extra.zip");
+        const QString sourceLevel = tamper + QStringLiteral("/云存档/level.dat");
+        check(ZipUtil::createZip(extraZip, {{BackupFiles::manifestEntryName(), lyingJson},
+                                           {QStringLiteral("云存档/level.dat"), sourceLevel},
+                                           {QStringLiteral("云存档/extra.txt"), sourceLevel}}, &lyingZipError),
+              "ZQ4 生成包含清单之外文件的备份", lyingZipError);
+        const auto extra = BackupFiles::restoreBackup(extraZip, work);
+        check(!extra.ok && extra.stage == BackupFiles::RestoreResult::Stage::Verify &&
+                  extra.mismatched > 0 && readAll(oldFile) == QByteArrayLiteral("PRESERVE-ORIGINAL") &&
+                  !QFileInfo::exists(work + QStringLiteral("/云存档/extra.txt")),
+              "ZQ4 不发布含清单外文件的整树备份，旧目录保持原样", extra.problem);
     }
 
     // ⑤ **安全快照做不成就不许动** —— 这一整套里唯一不可接受的结果是"先把旧的删了、

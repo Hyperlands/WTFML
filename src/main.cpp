@@ -38,8 +38,10 @@
 #include "util/SecretRedactor.hpp"
 #include "util/DownloadDiagnostics.hpp"
 #include "util/DirectorySessionLock.hpp"
+#include "util/LauncherInstance.hpp"
 #include "manage/FolderManager.hpp"
 #include "settings/LauncherSettings.hpp"
+#include "server/ServerProcess.hpp"
 
 namespace {
 
@@ -191,6 +193,7 @@ void openFileLog() {
 } // namespace
 
 int main(int argc, char *argv[]) {
+    if (const auto result = ServerRun::runServerSessionCommand(argc, argv)) return *result;
     // 管理员副本：只给一个文件夹加一条写权限，做完立刻退出（见 src/util/Elevation.hpp）。
     //
     // 必须排在最前面：这个进程是用 `ShellExecuteEx(runas)` 拉起来的，如果走到下面的
@@ -316,26 +319,20 @@ int main(int argc, char *argv[]) {
         }
     }
 
-    // 旧版本把 `.nbt` / `.litematic` / `.schematic` / `.schem` / `.mrpack` 设成了默认打开方式，
-    // 并把 `.jar` / `.zip` 挂进「打开方式」候选。现在不注册关联了，启动时把本程序写下的那几条
-    // 清掉：只认 ProgID 是本程序的那几个键/值，别的程序和用户自己设的默认值一律不动。
-    // 验收档不碰真实的 HKCU\Software\Classes：要连清理一起验，就把 WTFML_ASSOC_CLASSES_ROOT
-    // 指到临时子键（和自检同一条缝）。
-    if (firstRunRoot.isEmpty() &&
-        (!acceptance.enabled() || !qEnvironmentVariableIsEmpty("WTFML_ASSOC_CLASSES_ROOT"))) {
-        QStringList associationProblems;
-        const int removed = FileAssociations::cleanupLegacyAssociations(&associationProblems);
-        if (removed > 0) {
-            qInfo() << "[WTFML] 清掉了旧版注册的文件关联" << removed << "项";
-        }
-        for (const QString &problem : associationProblems) {
-            qWarning().noquote() << "[WTFML] 清理旧版文件关联时出错：" << problem;
-        }
-    }
-
     DirectorySessionLock::enabled = true;
     LauncherSettings startupSettings;
     FolderManager startupFolders(&startupSettings);
+    // 关联/命令行带进来的文件：第一个"存在且能打开"的普通参数就是它。
+    // 排在取锁之前算好：被另一份启动器挡住时要把它转交给那一扇窗口（见下面那段）。
+    QString externalFile;
+    for (int i = 1; i < argc; ++i) {
+        const QString argument = QString::fromLocal8Bit(argv[i]);
+        if (argument.startsWith(QStringLiteral("--")) || !QFileInfo::exists(argument)) continue;
+        if (FileAssociations::isOpenable(QLatin1Char('.') + QFileInfo(argument).suffix())) {
+            externalFile = argument;
+            break;
+        }
+    }
     QString lockProblem;
     for (;;) {
         QString failedRoot;
@@ -348,18 +345,42 @@ int main(int argc, char *argv[]) {
         } else {
             break;
         }
+        // 另一份启动器还活着：先请它把界面摆出来（主窗关掉、只剩日志窗时它能把窗口叫回来）。
+        // 对方答上来了这一份就直接退出 —— 不建窗口、不碰盘，锁一个字节都不动。
+        const LauncherInstance::Owner owner = LauncherInstance::lockOwner(failedRoot);
+        if (owner.known && owner.alive && LauncherInstance::requestShow(failedRoot, externalFile)) return 0;
+
         Theme::setSpec(Theme::load());
         Theme::apply(app);
         StartupAcceptance::dismissRefusal(acceptance);
         // 主窗还没建：开一扇小窗当提示卡的底，和主窗里的提示长一个样（自绘窄条，不带系统标题栏；
         // 提示卡摆在条下面那块，条上的 × 和拖动照常能用）。
+        const QString refusalTitle =
+            QCoreApplication::translate("main", "启动器已在运行或目录不可用");
         ChromeDialog host;  // surface-registry-ignore: 主窗建不起来时的拒开提示小窗，进程随即退出，sweep 够不到
-        host.setWindowTitle(QStringLiteral("启动器已在运行或目录不可用"));
+        host.setWindowTitle(refusalTitle);
         host.resize(OverlayHost::promptWidth() + 80, 400 + ChromeDialog::stripHeight());
         auto *overlay = new OverlayHost(host.body(), host.body());
         host.show();
+        if (owner.known && owner.alive) {
+            // 活着的那一份把锁文件开着（QLockFile 只给读共享），这一份删不掉它 —— 所以这一档
+            // 不给「删除锁文件」那颗按钮，也不让人去托盘找（只剩日志窗时托盘是收起来的）。
+            const QString text =
+                owner.pid > 0
+                    ? QCoreApplication::translate("main",
+                          "另一份启动器仍在运行（进程号 %1），它占着这个数据目录。\n\n"
+                          "本程序已经请它把窗口摆出来，但没有收到应答。请在任务栏或游戏日志窗口里找到它；"
+                          "它若已经卡死，可在任务管理器结束进程 %1 后重试。")
+                          .arg(owner.pid)
+                    : QCoreApplication::translate("main",
+                          "另一份启动器仍在运行，它占着这个数据目录。\n\n"
+                          "本程序已经请它把窗口摆出来，但没有收到应答。请在任务栏或游戏日志窗口里找到它。");
+            InlineMessage::ask(overlay, MessageKind::Warning, refusalTitle, text,
+                               {QCoreApplication::translate("main", "退出")}, 0, -1, true);
+            return 1;
+        }
         const int choice = InlineMessage::ask(
-            overlay, MessageKind::Warning, QStringLiteral("启动器已在运行或目录不可用"), lockProblem,
+            overlay, MessageKind::Warning, refusalTitle, lockProblem,
             {QCoreApplication::translate("main", "删除锁文件并重试"),
              QCoreApplication::translate("main", "退出")},
             1, -1, true);
@@ -374,6 +395,24 @@ int main(int argc, char *argv[]) {
         }
         // 删除成功后回到循环里重新取锁；如果另一份启动器还在跑，
         // 下一次 acquire 会再次失败并重新显示这条提示。
+    }
+
+    // 旧版本把 `.nbt` / `.litematic` / `.schematic` / `.schem` / `.mrpack` 设成了默认打开方式，
+    // 并把 `.jar` / `.zip` 挂进「打开方式」候选。现在不注册关联了，启动时把本程序写下的那几条
+    // 清掉：只认 ProgID 是本程序的那几个键/值，别的程序和用户自己设的默认值一律不动。
+    // **排在取锁之后**：被另一份启动器挡住（转交或拒开）的进程一个字节都不该改注册表。
+    // 验收档不碰真实的 HKCU\Software\Classes：要连清理一起验，就把 WTFML_ASSOC_CLASSES_ROOT
+    // 指到临时子键（和自检同一条缝）。
+    if (firstRunRoot.isEmpty() &&
+        (!acceptance.enabled() || !qEnvironmentVariableIsEmpty("WTFML_ASSOC_CLASSES_ROOT"))) {
+        QStringList associationProblems;
+        const int removed = FileAssociations::cleanupLegacyAssociations(&associationProblems);
+        if (removed > 0) {
+            qInfo() << "[WTFML] 清掉了旧版注册的文件关联" << removed << "项";
+        }
+        for (const QString &problem : associationProblems) {
+            qWarning().noquote() << "[WTFML] 清理旧版文件关联时出错：" << problem;
+        }
     }
 
     // 主题（背景 / 字色 / 文字不透明度 / 语义色）从盘上读回来铺开。
@@ -422,16 +461,6 @@ int main(int argc, char *argv[]) {
     if (acceptance.enabled() && acceptance.windowWidth > 0) {
         window.resize(acceptance.windowWidth, acceptance.windowHeight);
     }
-    // 关联/命令行带进来的文件：第一个"存在且能打开"的普通参数就是它。
-    QString externalFile;
-    for (int i = 1; i < argc; ++i) {
-        const QString argument = QString::fromLocal8Bit(argv[i]);
-        if (argument.startsWith(QStringLiteral("--")) || !QFileInfo::exists(argument)) continue;
-        if (FileAssociations::isOpenable(QLatin1Char('.') + QFileInfo(argument).suffix())) {
-            externalFile = argument;
-            break;
-        }
-    }
     // 设置里「启动时打开」选了 HUD：只开 HUD。首次使用测试、验收档、带着文件打开时
     // 仍开完整界面（那几条都要在完整界面里接着走）。
     if (window.startsInHud() && firstRunRoot.isEmpty() && !acceptance.enabled() && externalFile.isEmpty()) {
@@ -448,6 +477,12 @@ int main(int argc, char *argv[]) {
     openFileLog();
     qInfo() << "[WTFML] version" << app.applicationVersion();
     StartupAcceptance::attach(acceptance, window);
+
+    // 别的启动器实例再启动时被目录锁挡住，会走这条通道请我们把界面摆出来
+    // （见 util/LauncherInstance.hpp）。窗口立起来之后才起：这一发要开的就是它。
+    LauncherInstance::listen({startupFolders.currentFolder(), FolderManager::defaultFolder(),
+                              AppPaths::launcherDataDir()},
+                             [&window](const QString &file) { window.showFromAnotherInstance(file); });
 
     if (!externalFile.isEmpty()) {
         QTimer::singleShot(0, &window, [&window, externalFile] { window.openExternalFile(externalFile); });

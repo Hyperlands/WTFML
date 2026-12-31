@@ -10,17 +10,29 @@ $null = New-Item -ItemType Directory -Path $report -Force
 
 function Read-Tests([string]$Group, [string[]]$Filter) {
     $arguments = @('--test-dir', $build, '--show-only=json-v1', '-LE', 'visual') + $Filter
-    $quoted = @($arguments | ForEach-Object { '"' + $_.Replace('"', '\"') + '"' })
     $output = Join-Path $report "$Group.json"
-    $process = Start-Process ctest -ArgumentList $quoted -WindowStyle Hidden -PassThru `
-        -RedirectStandardOutput $output -RedirectStandardError (Join-Path $report "$Group.stderr.log")
+    $startInfo = [Diagnostics.ProcessStartInfo]::new()
+    $startInfo.FileName = 'ctest'
+    $startInfo.UseShellExecute = $false
+    $startInfo.CreateNoWindow = $true
+    $startInfo.RedirectStandardOutput = $true
+    $startInfo.RedirectStandardError = $true
+    foreach ($argument in $arguments) { $startInfo.ArgumentList.Add($argument) }
+    $process = [Diagnostics.Process]::Start($startInfo)
     try {
+        # Start draining both streams before waiting for CTest. ReadToEndAsync
+        # also waits for EOF so JSON parsing cannot race with pipe redirection.
+        $stdout = $process.StandardOutput.ReadToEndAsync()
+        $stderr = $process.StandardError.ReadToEndAsync()
         if (-not $process.WaitForExit(15000)) {
             $process.Kill($true)
             throw "CTest enumeration timed out: $Group"
         }
+        $json = $stdout.GetAwaiter().GetResult()
+        [IO.File]::WriteAllText($output, $json)
+        [IO.File]::WriteAllText((Join-Path $report "$Group.stderr.log"), $stderr.GetAwaiter().GetResult())
         if ($process.ExitCode -ne 0) { throw "CTest enumeration failed: $Group" }
-        $catalog = Get-Content -LiteralPath $output -Raw | ConvertFrom-Json
+        $catalog = $json | ConvertFrom-Json
         return @($catalog.tests | ForEach-Object { $_.name })
     } finally {
         if (-not $process.HasExited) { $process.Kill($true) }

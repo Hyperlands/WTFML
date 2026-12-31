@@ -1,7 +1,7 @@
 {
   "id": "shared-library-conflict",
   "title": "共享库冲突",
-  "rootCause": "SHARED_LIBRARY_CONFLICT",
+  "rootCause": "MODULE_EXPORT_CONFLICT",
   "phase": "startup",
   "expectedAction": "remove_duplicate_library",
   "mods": [],

@@ -9,6 +9,7 @@
 #include "../util/AppPaths.hpp"
 
 #include <QCryptographicHash>
+#include <QDebug>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -28,13 +29,25 @@ constexpr char kAgentSha256[] =
     "9c7f4343e6c82034958ffb48c14a2cb0c85928be7283103ce17da00c6d5a7b10";
 // 350 KB 左右；给一个上限，避免"上游把地址卖了"之后把几百 MB 读进内存。
 constexpr int kMaxAgentBytes = 8 * 1024 * 1024;
+// 元数据、validate、refresh 这几发最多发几次（瞬时失败时）。登录那一发不走这条，见 postAuth()。
+constexpr int kAuthAttempts = 3;
 
 // 登录与续期可能返回多个角色，留出比服务器元数据更大的限额。
 // 成功时取角色，失败时只取错误详情，两条分支各自解析一次。
-HttpClient::Reply postAuth(QNetworkAccessManager *manager, const QUrl &url, const QJsonObject &body) {
+//
+// `retry` = 瞬时失败（超时、连接被掐、5xx）时再试几次。密码那一发（authenticate）**不重试**：
+// 重发一次密码可能让服务器把它算成又一次失败尝试，凭空多一次锁号风险。
+HttpClient::Reply postAuth(QNetworkAccessManager *manager, const QUrl &url, const QJsonObject &body,
+                           bool retry = false) {
     constexpr int maxBytes = 2 * 1024 * 1024;
-    return HttpClient::send(manager, url, HttpClient::Verb::Post,
-                            QJsonDocument(body).toJson(QJsonDocument::Compact),
+    const QByteArray payload = QJsonDocument(body).toJson(QJsonDocument::Compact);
+    if (retry) {
+        return HttpClient::sendWithRetries(manager, url, HttpClient::Verb::Post, payload,
+                                           QByteArrayLiteral("application/json"), {},
+                                           HttpClient::kDefaultTimeoutMs, kAuthAttempts, {}, maxBytes,
+                                           HttpClient::ResponseFormat::Raw);
+    }
+    return HttpClient::send(manager, url, HttpClient::Verb::Post, payload,
                             QByteArrayLiteral("application/json"), {}, HttpClient::kDefaultTimeoutMs,
                             {}, maxBytes, HttpClient::ResponseFormat::Raw);
 }
@@ -49,7 +62,16 @@ QByteArray headerValue(const HttpClient::Reply &reply, const QByteArray &name) {
     return {};
 }
 
-/// 元数据里那个开关的键名。**只有一处**写它：门槛、日志、报错都用这一个常量。
+/// 网络层失败那句给用户的话。Qt 的英文原文（`reply.networkError`）只进日志 —— 和
+/// `AuthManager::httpFailureText()` 同一个口径：端给用户的是「卡在哪台机器、接下来查什么」。
+/// 少了这一行的话，第三方登录失败时日志里连一句原因都没有，用户报上来只有一句中文。
+QString networkFailure(const HttpClient::Reply &reply, const QUrl &url, const QString &what) {
+    const QString tag = QStringLiteral("网络层失败：");  // i18n-ignore
+    qWarning().noquote() << what << tag << reply.networkError;
+    return HttpClient::networkFailureText(reply, url, what);
+}
+
+/// 元数据里那个开关的键名。**只有一处**写它，避免标准字段与兼容字段拼错。
 constexpr char kAntiFeaturesKey[] = "feature.enable_mojang_anti_features";
 
 QString jsonDetail(const QByteArray &raw) {
@@ -127,31 +149,42 @@ bool AuthlibClient::parseServerMetadata(const QUrl &apiRoot, const QByteArray &r
 
     // 签名公钥：authlib-injector 拿它校验服务器签发的 profile 属性。没有它的服务器不是
     // 一台可用的认证服务器（后面换皮肤、立档案都会失败），当场拒掉比启动时再炸好。
-    const QString publicKey = object.value(QStringLiteral("signaturePublickey")).toString().trimmed();
+    QString publicKey = object.value(QStringLiteral("signaturePublickey")).toString().trimmed();
+    if (publicKey.isEmpty()) {
+        // MUA 的历史接口使用了 JavaScript 常见的 `PublicKey` 大写写法，SJMC / Blessing
+        // Skin 则使用 authlib-injector 文档里的 `Publickey`。两种字段含义相同。
+        publicKey = object.value(QStringLiteral("signaturePublicKey")).toString().trimmed();
+    }
     if (!publicKey.startsWith(QStringLiteral("-----BEGIN PUBLIC KEY-----"))) {
         return fail(tr("认证服务器没有提供签名公钥，无法使用。"));
     }
 
-    // 硬门槛。authlib-injector 在服务器**没**声明这个字段时会默认在本地代答
-    // Minecraft 的多人游戏 / Realms 权限并关掉 Mojang 的服务器黑名单 —— 那等于替 Mojang
-    // 回答"这个人有没有权限"。我们只支持声明了它的服务器：那种服务器上这些请求仍然走
-    // Mojang 自己的接口，本程序不参与判断。
-    if (object.value(QLatin1String(kAntiFeaturesKey)).toBool(false) != true) {
-        return fail(tr("该认证服务器未声明 %1，本启动器暂不支持。").arg(QLatin1String(kAntiFeaturesKey)));
-    }
-
+    // authlib-injector 的标准元数据把展示字段放在 meta 中，但 MUA 等较早的服务只返回
+    // 签名公钥，或者把字段放在根对象。两种写法都兼容，安全边界由调用方在未声明时提示。
+    const QJsonObject meta = object.value(QStringLiteral("meta")).toObject();
+    const auto stringField = [&meta, &object](const QString &key) {
+        const QString nested = meta.value(key).toString().trimmed();
+        return nested.isEmpty() ? object.value(key).toString().trimmed() : nested;
+    };
+    const auto arrayField = [&meta, &object](const QString &key) {
+        const QJsonArray nested = meta.value(key).toArray();
+        return nested.isEmpty() ? object.value(key).toArray() : nested;
+    };
     AuthlibServer server;
     server.apiRoot = apiRoot;
-    server.serverName = object.value(QStringLiteral("serverName")).toString().trimmed();
+    server.serverName = stringField(QStringLiteral("serverName"));
     if (server.serverName.isEmpty()) {
         server.serverName = apiRoot.host();
     }
-    for (const QJsonValue &value : object.value(QStringLiteral("skinDomains")).toArray()) {
+    for (const QJsonValue &value : arrayField(QStringLiteral("skinDomains"))) {
         const QString domain = value.toString().trimmed();
         if (!domain.isEmpty()) {
             server.skinDomains.append(domain);
         }
     }
+    server.antiFeaturesEnabled =
+        meta.value(QLatin1String(kAntiFeaturesKey)).toBool(false) ||
+        object.value(QLatin1String(kAntiFeaturesKey)).toBool(false);
     if (out != nullptr) {
         *out = server;
     }
@@ -159,7 +192,8 @@ bool AuthlibClient::parseServerMetadata(const QUrl &apiRoot, const QByteArray &r
 }
 
 bool AuthlibClient::resolveServer(QNetworkAccessManager *manager, const QString &input,
-                                  AuthlibServer *out, QString *error, Failure *failure) {
+                                  AuthlibServer *out, QString *error, Failure *failure,
+                                  Resolution mode) {
     const auto fail = [error, failure](const QString &message, Failure kind) {
         if (error != nullptr) {
             *error = message;
@@ -186,14 +220,15 @@ bool AuthlibClient::resolveServer(QNetworkAccessManager *manager, const QString 
     // 逐跳校验（每一跳都重新过 normalizeApiRoot 那套规则），最多 3 跳 —— 正常只有一跳，
     // 有环或者被人摆了一串跳转时在这里停住。
     for (int hop = 0; hop < 3; ++hop) {
-        const HttpClient::Reply reply = HttpClient::send(
+        const HttpClient::Reply reply = HttpClient::sendWithRetries(
             manager, current, HttpClient::Verb::Get, {}, {}, {}, HttpClient::kDefaultTimeoutMs,
-            {}, kMaxMetadataBytes, HttpClient::ResponseFormat::Raw);
+            kAuthAttempts, {}, kMaxMetadataBytes, HttpClient::ResponseFormat::Raw);
         if (reply.bodyTooLarge) {
             return fail(tr("认证服务器返回的内容过大，已停止读取。"), Failure::Other);
         }
         if (!reply.networkError.isEmpty()) {
-            return fail(tr("连不上认证服务器：%1").arg(reply.networkError), Failure::Network);
+            return fail(networkFailure(reply, current, tr("无法连接认证服务器")),
+                        Failure::Network);
         }
         if (reply.status == HttpClient::kStatusTooManyRequests || reply.status >= 500) {
             return fail(errorText(reply.status, reply.raw, failure), Failure::Network);
@@ -208,6 +243,9 @@ bool AuthlibClient::resolveServer(QNetworkAccessManager *manager, const QString 
                     *failure = Failure::Other;
                 }
                 return false;
+            }
+            if (mode == Resolution::Confirmed && QUrl(nextRoot) != current) {
+                return fail(tr("认证服务器地址已变更，请重新确认地址并登录。"), Failure::Other);
             }
             current = QUrl(nextRoot);
             continue;
@@ -256,7 +294,7 @@ bool AuthlibClient::login(QNetworkAccessManager *manager, const AuthlibServer &s
     }
     if (!reply.networkError.isEmpty()) {
         if (error != nullptr) {
-            *error = tr("连不上认证服务器：%1").arg(reply.networkError);
+            *error = networkFailure(reply, url, tr("无法连接认证服务器"));
         }
         if (failure != nullptr) {
             *failure = Failure::Network;
@@ -278,6 +316,7 @@ bool AuthlibClient::login(QNetworkAccessManager *manager, const AuthlibServer &s
 
     const QJsonObject answer = QJsonDocument::fromJson(reply.raw).object();
     AuthlibSession session;
+    session.apiRoot = server.apiRoot;
     session.accessToken = answer.value(QStringLiteral("accessToken")).toString();
     session.clientToken = answer.value(QStringLiteral("clientToken")).toString();
     if (session.clientToken.isEmpty()) {
@@ -291,7 +330,7 @@ bool AuthlibClient::login(QNetworkAccessManager *manager, const AuthlibServer &s
         if (error != nullptr) {
             *error = (answer.contains(QStringLiteral("availableProfiles")) &&
                       answer.value(QStringLiteral("availableProfiles")).toArray().isEmpty())
-                         ? tr("该账号在这个认证服务器上还没有角色，请先到服务器网页创建角色。")
+                         ? tr("该账号在此认证服务器上尚无角色，请先到服务器网页创建角色。")
                          : tr("认证服务器返回的登录信息不完整。");
         }
         if (failure != nullptr) {
@@ -305,9 +344,21 @@ bool AuthlibClient::login(QNetworkAccessManager *manager, const AuthlibServer &s
     return true;
 }
 
+bool AuthlibClient::matchesSession(const AuthlibServer &server, const AuthlibSession &session,
+                                   QString *error, Failure *failure) {
+    if (server.isValid() && session.apiRoot.scheme() == QLatin1String("https") &&
+        server.apiRoot == session.apiRoot) {
+        return true;
+    }
+    if (failure) *failure = Failure::Other;
+    if (error) *error = tr("认证服务器地址已变更，请重新确认地址并登录。");
+    return false;
+}
+
 bool AuthlibClient::refresh(QNetworkAccessManager *manager, const AuthlibServer &server,
                             const AuthlibSession &session, AuthlibSession *out, QString *error,
                             Failure *failure) {
+    if (!matchesSession(server, session, error, failure)) return false;
     if (failure != nullptr) {
         *failure = Failure::None;
     }
@@ -318,7 +369,7 @@ bool AuthlibClient::refresh(QNetworkAccessManager *manager, const AuthlibServer 
 
     QUrl url = server.apiRoot;
     url.setPath(server.apiRoot.path() + QStringLiteral("/authserver/refresh"));
-    const HttpClient::Reply reply = postAuth(manager, url, body);
+    const HttpClient::Reply reply = postAuth(manager, url, body, /*retry=*/true);
     if (reply.bodyTooLarge) {
         if (error != nullptr) *error = tr("认证服务器返回的内容过大，已停止读取。");
         if (failure != nullptr) *failure = Failure::Other;
@@ -326,7 +377,7 @@ bool AuthlibClient::refresh(QNetworkAccessManager *manager, const AuthlibServer 
     }
     if (!reply.networkError.isEmpty()) {
         if (error != nullptr) {
-            *error = tr("连不上认证服务器：%1").arg(reply.networkError);
+            *error = networkFailure(reply, url, tr("无法连接认证服务器"));
         }
         if (failure != nullptr) {
             *failure = Failure::Network;
@@ -381,13 +432,14 @@ bool AuthlibClient::validate(QNetworkAccessManager *manager, const AuthlibServer
     if (valid != nullptr) {
         *valid = false;
     }
+    if (!matchesSession(server, session, error, failure)) return false;
     QJsonObject body;
     body.insert(QStringLiteral("accessToken"), session.accessToken);
     body.insert(QStringLiteral("clientToken"), session.clientToken);
 
     QUrl url = server.apiRoot;
     url.setPath(server.apiRoot.path() + QStringLiteral("/authserver/validate"));
-    const HttpClient::Reply reply = postAuth(manager, url, body);
+    const HttpClient::Reply reply = postAuth(manager, url, body, /*retry=*/true);
     if (reply.bodyTooLarge) {
         if (error != nullptr) *error = tr("认证服务器返回的内容过大，已停止读取。");
         if (failure != nullptr) *failure = Failure::Other;
@@ -395,7 +447,7 @@ bool AuthlibClient::validate(QNetworkAccessManager *manager, const AuthlibServer
     }
     if (!reply.networkError.isEmpty()) {
         if (error != nullptr) {
-            *error = tr("连不上认证服务器：%1").arg(reply.networkError);
+            *error = networkFailure(reply, url, tr("无法连接认证服务器"));
         }
         if (failure != nullptr) {
             *failure = Failure::Network;
@@ -423,7 +475,7 @@ bool AuthlibClient::validate(QNetworkAccessManager *manager, const AuthlibServer
 
 void AuthlibClient::invalidate(QNetworkAccessManager *manager, const AuthlibServer &server,
                                const AuthlibSession &session) {
-    if (!server.isValid() || session.accessToken.isEmpty()) {
+    if (!matchesSession(server, session, nullptr, nullptr) || session.accessToken.isEmpty()) {
         return;
     }
     QJsonObject body;
@@ -483,10 +535,12 @@ QJsonObject AuthlibClient::payload(const AuthlibServer &server, const AuthlibSes
 }
 
 bool AuthlibClient::sessionFromPayload(const QJsonObject &payload, AuthlibSession *out) {
-    if (!isAuthlibPayload(payload)) {
+    AuthlibServer server;
+    if (!isAuthlibPayload(payload) || !serverFromPayload(payload, &server)) {
         return false;
     }
     AuthlibSession session;
+    session.apiRoot = server.apiRoot;
     session.accessToken = payload.value(QStringLiteral("access_token")).toString();
     session.clientToken = payload.value(QStringLiteral("client_token")).toString();
     session.name = payload.value(QStringLiteral("name")).toString();
@@ -502,7 +556,9 @@ bool AuthlibClient::sessionFromPayload(const QJsonObject &payload, AuthlibSessio
 
 bool AuthlibClient::serverFromPayload(const QJsonObject &payload, AuthlibServer *out) {
     AuthlibServer server;
-    server.apiRoot = QUrl(payload.value(QStringLiteral("api_root")).toString());
+    const QString address = payload.value(QStringLiteral("api_root")).toString();
+    if (QUrl(address).scheme() != QLatin1String("https")) return false;
+    server.apiRoot = QUrl(normalizeApiRoot(address));
     server.serverName = payload.value(QStringLiteral("server_name")).toString();
     if (!server.apiRoot.isValid() || server.apiRoot.scheme() != QLatin1String("https")) {
         return false;
@@ -527,28 +583,40 @@ QString AuthlibClient::agentJarPath() {
                                            .arg(agentVersion());
 }
 
-QString AuthlibClient::ensureAgentJar(QNetworkAccessManager *manager, QString *error) {
-    const auto fail = [error](const QString &message) {
+QString AuthlibClient::localAgentJar() {
+    const QString path = agentJarPath();
+    const QByteArray want = agentSha256().toLatin1();
+    // 盘上那份先按哈希认：改过 / 下了一半的文件都不能拿去当 agent。
+    QFile existing(path);
+    // 先按大小挡一道：盘上那个位置放着一个大文件时（不是我们下的），整份读进内存算哈希
+    // 没有任何意义 —— 超过上限的一律当"不是这个版本的 agent"。
+    if (!existing.exists() || existing.size() > kMaxAgentBytes || !existing.open(QIODevice::ReadOnly)) {
+        return QString();
+    }
+    const QByteArray digest = QCryptographicHash::hash(existing.readAll(), QCryptographicHash::Sha256).toHex();
+    return digest == want ? path : QString();
+}
+
+QString AuthlibClient::ensureAgentJar(QNetworkAccessManager *manager, QString *error,
+                                      Failure *failure) {
+    if (failure != nullptr) {
+        *failure = Failure::None;
+    }
+    const auto fail = [error, failure](const QString &message, Failure kind) {
         if (error != nullptr) {
             *error = message;
+        }
+        if (failure != nullptr) {
+            *failure = kind;
         }
         return QString();
     };
 
     const QString path = agentJarPath();
     const QByteArray want = agentSha256().toLatin1();
-    // 盘上那份先按哈希认：改过 / 下了一半的文件都不能拿去当 agent。
-    {
-        QFile existing(path);
-        // 先按大小挡一道：盘上那个位置放着一个大文件时（不是我们下的），整份读进内存算哈希
-        // 没有任何意义 —— 超过上限的一律当"不是这个版本的 agent"，重新下载。
-        if (existing.exists() && existing.size() <= kMaxAgentBytes && existing.open(QIODevice::ReadOnly)) {
-            const QByteArray digest =
-                QCryptographicHash::hash(existing.readAll(), QCryptographicHash::Sha256).toHex();
-            if (digest == want) {
-                return path;
-            }
-        }
+    const QString cached = localAgentJar();
+    if (!cached.isEmpty()) {
+        return cached;
     }
 
     // 下载地址是 GitHub 的 release 资源，会 302 到 objects.githubusercontent.com。
@@ -567,7 +635,8 @@ QString AuthlibClient::ensureAgentJar(QNetworkAccessManager *manager, QString *e
             if (!location.isEmpty()) {
                 const QUrl next = url.resolved(QUrl(QString::fromUtf8(location)));
                 if (next.scheme() != QLatin1String("https")) {
-                    return fail(tr("下载 authlib-injector 失败：跳转到了非 HTTPS 地址。"));
+                    return fail(tr("下载 authlib-injector 失败：跳转到了非 HTTPS 地址。"),
+                                Failure::Other);
                 }
                 url = next;
                 continue;
@@ -576,30 +645,32 @@ QString AuthlibClient::ensureAgentJar(QNetworkAccessManager *manager, QString *e
         break;
     }
     if (!reply.networkError.isEmpty()) {
-        return fail(tr("下载 authlib-injector 失败：%1").arg(reply.networkError));
+        // 下载不下来是网络类（可以重试、可以先沿用现有凭据），不是账号或配置问题。
+        return fail(networkFailure(reply, url, tr("下载 authlib-injector 失败")),
+                    Failure::Network);
     }
     if (reply.status != 200) {
-        return fail(tr("下载 authlib-injector 失败（HTTP %1）。").arg(reply.status));
+        return fail(tr("下载 authlib-injector 失败（HTTP %1）。").arg(reply.status), Failure::Network);
     }
     if (reply.raw.size() <= 0 || reply.raw.size() > kMaxAgentBytes) {
-        return fail(tr("下载到的 authlib-injector 大小不对。"));
+        return fail(tr("下载到的 authlib-injector 大小不对。"), Failure::Other);
     }
     const QByteArray digest =
         QCryptographicHash::hash(reply.raw, QCryptographicHash::Sha256).toHex();
     if (digest != want) {
-        return fail(tr("下载到的 authlib-injector 校验和不符，已停止使用。"));
+        return fail(tr("下载到的 authlib-injector 校验和不符，已停止使用。"), Failure::Other);
     }
 
     if (!QDir().mkpath(QFileInfo(path).absolutePath())) {
-        return fail(tr("无法创建 authlib-injector 目录。"));
+        return fail(tr("无法创建 authlib-injector 目录。"), Failure::Other);
     }
     // 半截文件绝不能让下一次启动拿去当 agent：先写临时文件，最后一次改名。
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly)) {
-        return fail(tr("无法写入 authlib-injector（%1）。").arg(file.errorString()));
+        return fail(tr("无法写入 authlib-injector（%1）。").arg(file.errorString()), Failure::Other);
     }
     if (file.write(reply.raw) != reply.raw.size() || !file.commit()) {
-        return fail(tr("写入 authlib-injector 失败（%1）。").arg(file.errorString()));
+        return fail(tr("写入 authlib-injector 失败（%1）。").arg(file.errorString()), Failure::Other);
     }
     return path;
 }

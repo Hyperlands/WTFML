@@ -5,12 +5,18 @@
 
 #include "Support.hpp"
 
+#include "agent/AgentLoaderInstall.hpp"
+#include "agent/AgentLoaderTransaction.hpp"
 #include "agent/AgentRepairState.hpp"
+#include "agent/AgentRepairTransaction.hpp"
 #include "agent/AgentSessionLog.hpp"
 #include "agent/AgentSessionStore.hpp"
+#include "agent/AgentWorkspaceStore.hpp"
+#include "util/AppPaths.hpp"
 
 #include <QDir>
 #include <QFile>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTemporaryDir>
@@ -243,5 +249,268 @@ void runAgentSessionStoreTests() {
         check(md.contains(QStringLiteral("- ")) && md.contains(QStringLiteral("shot.png")) &&
                   !md.contains(QStringLiteral("data:image/")),
               "#389 会话：导出写附件元数据，不写内容", md);
+    }
+
+    // ---------- 会话删除联动清理（artifacts / attachments / cache / transactions / workspaces / staging） ----------
+    {
+        QTemporaryDir delFixture;
+        check(delFixture.isValid(), "会话联动清理：临时目录可用");
+        const QString agentRoot = delFixture.filePath(QStringLiteral("agent"));
+        const QString gameDir = delFixture.filePath(QStringLiteral("game"));
+        const QString prevMinecraft = AppPaths::minecraftDirOverride();
+        AppPaths::setMinecraftDir(gameDir);
+
+        AgentSessionStore delStore(agentRoot);
+        AgentSession victim;
+        AgentSession survivor;
+        check(delStore.create(&victim, &problem) && delStore.create(&survivor, &problem),
+              "会话联动清理：创建目标与保留会话", problem);
+
+        const auto writeText = [](const QString &path, const QByteArray &data) {
+            QDir().mkpath(QFileInfo(path).absolutePath());
+            QFile f(path);
+            if (!f.open(QIODevice::WriteOnly)) return false;
+            f.write(data);
+            f.close();
+            return true;
+        };
+
+        const QString vId = victim.meta.id;
+        const QString sId = survivor.meta.id;
+        const QString txId = AgentRepairTransactionStore::newId();
+        const QString survivorTxId = AgentRepairTransactionStore::newId();
+        const QString wsId = AgentWorkspaceStore::newId();
+        const QString survivorWsId = AgentWorkspaceStore::newId();
+        const QString loaderId = QStringLiteral("loader-victim-1");
+        const QString installId = QStringLiteral("install-victim-1");
+        const QString stagingDir = agentRoot + QStringLiteral("/staging/") + txId + QStringLiteral("-tmp");
+        const QString bisectStaging =
+            agentRoot + QStringLiteral("/staging/bisect-") + txId + QStringLiteral("-tmp");
+        const QString backupFile = agentRoot + QStringLiteral("/backups/maintenance/keep/original.enc");
+
+        AgentRepairTransactionStore txStore(agentRoot + QStringLiteral("/transactions"));
+        AgentRepairTransactionRecord tx;
+        tx.id = txId;
+        tx.instanceId = QStringLiteral("inst-1");
+        tx.workspaceId = wsId;
+        tx.sessionId = vId;
+        tx.state = QStringLiteral("committing");
+        check(txStore.create(tx, &problem), "会话联动清理：创建提交中事务", problem);
+
+        AgentRepairTransactionRecord survivorTx;
+        survivorTx.id = survivorTxId;
+        survivorTx.instanceId = QStringLiteral("inst-1");
+        survivorTx.workspaceId = survivorWsId;
+        survivorTx.sessionId = sId;
+        survivorTx.state = QStringLiteral("rolled_back");
+        check(txStore.create(survivorTx, &problem), "会话联动清理：创建保留会话事务", problem);
+
+        AgentWorkspaceStore wsStore(agentRoot + QStringLiteral("/workspaces"),
+                                    AppPaths::agentWorkspacesDir());
+        AgentWorkspaceRecord ws;
+        ws.id = wsId;
+        ws.sourceInstanceId = QStringLiteral("inst-1");
+        ws.sessionId = vId;
+        ws.versionId = AgentWorkspaceStore::newVersionId(wsId);
+        ws.rootPath = wsStore.workspaceRoot(wsId);
+        ws.status = QStringLiteral("done");
+        check(wsStore.create(ws, &problem), "会话联动清理：创建目标工作区", problem);
+        check(writeText(ws.rootPath + QStringLiteral("/marker.txt"), "ws"),
+              "会话联动清理：写入目标工作区物理文件");
+
+        AgentWorkspaceRecord survivorWs;
+        survivorWs.id = survivorWsId;
+        survivorWs.sourceInstanceId = QStringLiteral("inst-1");
+        survivorWs.sessionId = sId;
+        survivorWs.versionId = AgentWorkspaceStore::newVersionId(survivorWsId);
+        survivorWs.rootPath = wsStore.workspaceRoot(survivorWsId);
+        survivorWs.status = QStringLiteral("done");
+        check(wsStore.create(survivorWs, &problem), "会话联动清理：创建保留会话工作区", problem);
+
+        check(writeText(agentRoot + QStringLiteral("/artifacts/") + vId + QStringLiteral("/a.enc"), "a") &&
+                  writeText(agentRoot + QStringLiteral("/attachments/") + vId + QStringLiteral("/i.img"), "i") &&
+                  writeText(agentRoot + QStringLiteral("/cache/") + vId + QStringLiteral("/nested/h.json"), "{}") &&
+                  writeText(agentRoot + QStringLiteral("/transactions/") + txId + QStringLiteral("/audit.json"), "{}") &&
+                  writeText(stagingDir + QStringLiteral("/f.jar"), "x") &&
+                  writeText(bisectStaging + QStringLiteral("/f.jar"), "x") &&
+                  writeText(agentRoot + QStringLiteral("/logs/") + vId + QStringLiteral(".log"), "l") &&
+                  writeText(agentRoot + QStringLiteral("/logs/") + vId + QStringLiteral(".log.1"), "l1") &&
+                  writeText(agentRoot + QStringLiteral("/sessions/") + vId + QStringLiteral(".json.corrupt-1"), "bad") &&
+                  writeText(backupFile, "keep-backup") &&
+                  writeText(agentRoot + QStringLiteral("/cache/") + sId + QStringLiteral("/nested/h.json"), "{}") &&
+                  writeText(agentRoot + QStringLiteral("/artifacts/") + sId + QStringLiteral("/s.enc"), "s"),
+              "会话联动清理：准备目标与保留会话附属文件");
+
+        AgentLoaderTransaction::Record loaderRec;
+        loaderRec.id = loaderId;
+        loaderRec.instanceId = QStringLiteral("inst-1");
+        loaderRec.sessionId = vId;
+        loaderRec.state = QStringLiteral("applied");
+        check(writeText(agentRoot + QStringLiteral("/transactions/") + loaderId +
+                            QStringLiteral("/manifest.json"),
+                        QJsonDocument(loaderRec.toJson()).toJson()),
+              "会话联动清理：准备加载器切换事务");
+
+        AgentLoaderInstall::Record installRec;
+        installRec.id = installId;
+        installRec.instanceId = QStringLiteral("inst-1");
+        installRec.sessionId = vId;
+        installRec.state = QStringLiteral("installed");
+        check(writeText(agentRoot + QStringLiteral("/transactions/installs/") + installId +
+                            QStringLiteral("/manifest.json"),
+                        QJsonDocument(installRec.toJson()).toJson()),
+              "会话联动清理：准备加载器安装记录");
+
+        // committing 事务必须拦住删除。
+        QString stage;
+        check(delStore.requestDeletion(vId, &problem), "会话联动清理：标记目标会话待删", problem);
+        check(!delStore.completeDeletion(vId, &problem, &stage) &&
+                  stage == QStringLiteral("transactions"),
+              "会话联动清理：关联事务处于 committing 时拒绝删除", stage);
+
+        // 事务结束后，删会话应连带清除所有附属目录，但不碰保留会话与维护备份。
+        check(txStore.updateState(txId, QStringLiteral("committed"), QString(), &problem),
+              "会话联动清理：事务改为已提交", problem);
+        check(delStore.completeDeletion(vId, &problem, &stage),
+              "会话联动清理：删除目标会话成功", problem);
+        check(!QFileInfo::exists(agentRoot + QStringLiteral("/artifacts/") + vId) &&
+                  !QFileInfo::exists(agentRoot + QStringLiteral("/attachments/") + vId) &&
+                  !QFileInfo::exists(agentRoot + QStringLiteral("/cache/") + vId) &&
+                  !QFileInfo::exists(agentRoot + QStringLiteral("/transactions/") + txId + QStringLiteral(".json")) &&
+                  !QFileInfo::exists(agentRoot + QStringLiteral("/transactions/") + txId) &&
+                  !QFileInfo::exists(stagingDir) && !QFileInfo::exists(bisectStaging) &&
+                  !QFileInfo::exists(agentRoot + QStringLiteral("/transactions/") + loaderId) &&
+                  !QFileInfo::exists(agentRoot + QStringLiteral("/transactions/installs/") + installId) &&
+                  !QFileInfo::exists(wsStore.recordPath(wsId)) &&
+                  !QFileInfo::exists(wsStore.recordDir(wsId)) &&
+                  !QFileInfo::exists(ws.rootPath) &&
+                  !QFileInfo::exists(agentRoot + QStringLiteral("/logs/") + vId + QStringLiteral(".log")) &&
+                  !QFileInfo::exists(agentRoot + QStringLiteral("/logs/") + vId + QStringLiteral(".log.1")) &&
+                  !QFileInfo::exists(agentRoot + QStringLiteral("/sessions/") + vId + QStringLiteral(".json.corrupt-1")),
+              "会话联动清理：目标会话关联文件与物理工作区均已删除");
+        check(QFileInfo::exists(backupFile) &&
+                  QFileInfo::exists(agentRoot + QStringLiteral("/artifacts/") + sId + QStringLiteral("/s.enc")) &&
+                  QFileInfo::exists(agentRoot + QStringLiteral("/cache/") + sId + QStringLiteral("/nested/h.json")) &&
+                  QFileInfo::exists(txStore.recordPath(survivorTxId)) &&
+                  QFileInfo::exists(wsStore.recordPath(survivorWsId)),
+              "会话联动清理：维护备份与保留会话数据不受影响");
+
+        // 旧版无 sessionId 的事务与工作区，经 state.json 关联后同样随会话删除。
+        AgentSession legacy;
+        check(delStore.create(&legacy, &problem), "会话联动清理：创建旧版关联会话", problem);
+        const QString legacyTxId = AgentRepairTransactionStore::newId();
+        const QString legacyWsId = AgentWorkspaceStore::newId();
+        AgentRepairTransactionRecord legacyTx;
+        legacyTx.id = legacyTxId;
+        legacyTx.instanceId = QStringLiteral("inst-1");
+        legacyTx.workspaceId = legacyWsId;
+        legacyTx.state = QStringLiteral("rolled_back");
+        check(txStore.create(legacyTx, &problem), "会话联动清理：创建无 sessionId 的旧事务", problem);
+        AgentWorkspaceRecord legacyWs;
+        legacyWs.id = legacyWsId;
+        legacyWs.sourceInstanceId = QStringLiteral("inst-1");
+        legacyWs.versionId = AgentWorkspaceStore::newVersionId(legacyWsId);
+        legacyWs.rootPath = wsStore.workspaceRoot(legacyWsId);
+        legacyWs.status = QStringLiteral("done");
+        check(wsStore.create(legacyWs, &problem), "会话联动清理：创建无 sessionId 的旧工作区", problem);
+        AgentRepairState::State legacyState =
+            AgentRepairState::fresh(legacy.meta.id, QStringLiteral("inst-1"), QStringLiteral("crash-rescue"));
+        legacyState.transactionId = legacyTxId;
+        check(AgentRepairState::Store(agentRoot).save(legacy.meta.id, legacyState, &problem),
+              "会话联动清理：写入旧会话处置状态", problem);
+        check(delStore.requestDeletion(legacy.meta.id, &problem) &&
+                  delStore.completeDeletion(legacy.meta.id, &problem, &stage),
+              "会话联动清理：删除旧版关联会话", problem);
+        check(!QFileInfo::exists(txStore.recordPath(legacyTxId)) &&
+                  !QFileInfo::exists(wsStore.recordPath(legacyWsId)) &&
+                  !QFileInfo::exists(legacyWs.rootPath),
+              "会话联动清理：旧版无 sessionId 的事务与工作区已按 state.json 联动删除");
+
+        // 启动孤立残留清理：删掉已无对应会话的孤立目录，保留现存会话、损坏会话与活动事务。
+        const QString orphanId = QStringLiteral("dead-session-1");
+        const QString corruptId = QStringLiteral("corrupt-session-1");
+        const QString orphanEndedTxId = AgentRepairTransactionStore::newId();
+        const QString orphanActiveTxId = AgentRepairTransactionStore::newId();
+        const QString orphanWsId = AgentWorkspaceStore::newId();
+        const QString orphanLoaderId = QStringLiteral("loader-orphan-1");
+        const QString orphanInstallId = QStringLiteral("install-orphan-1");
+        check(writeText(agentRoot + QStringLiteral("/sessions/") + corruptId + QStringLiteral(".meta.json"), "{broken") &&
+                  writeText(agentRoot + QStringLiteral("/artifacts/") + corruptId + QStringLiteral("/c.enc"), "c") &&
+                  writeText(agentRoot + QStringLiteral("/artifacts/") + orphanId + QStringLiteral("/o.enc"), "o") &&
+                  writeText(agentRoot + QStringLiteral("/attachments/") + orphanId + QStringLiteral("/o.img"), "o") &&
+                  writeText(agentRoot + QStringLiteral("/cache/") + orphanId + QStringLiteral("/nested/o.json"), "{}") &&
+                  writeText(agentRoot + QStringLiteral("/cache/nested/legacy.json"), "{}") &&
+                  writeText(agentRoot + QStringLiteral("/sessions/.recovery/") + orphanId + QStringLiteral("/snap/m.json"), "{}") &&
+                  writeText(agentRoot + QStringLiteral("/sessions/") + orphanId + QStringLiteral(".state.json"), "{}") &&
+                  writeText(agentRoot + QStringLiteral("/logs/") + orphanId + QStringLiteral(".log"), "o"),
+              "孤立清理：准备孤立残留与损坏会话夹具");
+
+        AgentRepairTransactionRecord orphanEndedTx;
+        orphanEndedTx.id = orphanEndedTxId;
+        orphanEndedTx.instanceId = QStringLiteral("inst-1");
+        orphanEndedTx.workspaceId = orphanWsId;
+        orphanEndedTx.sessionId = orphanId;
+        orphanEndedTx.state = QStringLiteral("rolled_back");
+        check(txStore.create(orphanEndedTx, &problem), "孤立清理：创建已结束孤立事务", problem);
+
+        AgentRepairTransactionRecord orphanActiveTx;
+        orphanActiveTx.id = orphanActiveTxId;
+        orphanActiveTx.instanceId = QStringLiteral("inst-1");
+        orphanActiveTx.workspaceId = AgentWorkspaceStore::newId();
+        orphanActiveTx.sessionId = orphanId;
+        orphanActiveTx.state = QStringLiteral("ready");
+        check(txStore.create(orphanActiveTx, &problem), "孤立清理：创建活动孤立事务", problem);
+
+        AgentWorkspaceRecord orphanWs;
+        orphanWs.id = orphanWsId;
+        orphanWs.sourceInstanceId = QStringLiteral("inst-1");
+        orphanWs.sessionId = orphanId;
+        orphanWs.versionId = AgentWorkspaceStore::newVersionId(orphanWsId);
+        orphanWs.rootPath = wsStore.workspaceRoot(orphanWsId);
+        orphanWs.status = QStringLiteral("done");
+        check(wsStore.create(orphanWs, &problem), "孤立清理：创建孤立工作区", problem);
+
+        AgentLoaderTransaction::Record orphanLoader;
+        orphanLoader.id = orphanLoaderId;
+        orphanLoader.instanceId = QStringLiteral("inst-1");
+        orphanLoader.sessionId = orphanId;
+        orphanLoader.state = QStringLiteral("applied");
+        check(writeText(agentRoot + QStringLiteral("/transactions/") + orphanLoaderId +
+                            QStringLiteral("/manifest.json"),
+                        QJsonDocument(orphanLoader.toJson()).toJson()),
+              "孤立清理：创建孤立加载器事务");
+
+        AgentLoaderInstall::Record orphanInstall;
+        orphanInstall.id = orphanInstallId;
+        orphanInstall.instanceId = QStringLiteral("inst-1");
+        orphanInstall.sessionId = orphanId;
+        orphanInstall.state = QStringLiteral("installed");
+        check(writeText(agentRoot + QStringLiteral("/transactions/installs/") + orphanInstallId +
+                            QStringLiteral("/manifest.json"),
+                        QJsonDocument(orphanInstall.toJson()).toJson()),
+              "孤立清理：创建孤立加载器安装记录");
+
+        QStringList pruneProblems;
+        check(delStore.pruneOrphanedSessionData(&pruneProblems), "孤立清理：执行成功",
+              pruneProblems.join(QLatin1Char('\n')));
+        check(!QFileInfo::exists(agentRoot + QStringLiteral("/artifacts/") + orphanId) &&
+                  !QFileInfo::exists(agentRoot + QStringLiteral("/attachments/") + orphanId) &&
+                  !QFileInfo::exists(agentRoot + QStringLiteral("/cache/") + orphanId) &&
+                  !QFileInfo::exists(agentRoot + QStringLiteral("/cache/nested")) &&
+                  !QFileInfo::exists(agentRoot + QStringLiteral("/sessions/.recovery/") + orphanId) &&
+                  !QFileInfo::exists(agentRoot + QStringLiteral("/sessions/") + orphanId + QStringLiteral(".state.json")) &&
+                  !QFileInfo::exists(agentRoot + QStringLiteral("/logs/") + orphanId + QStringLiteral(".log")) &&
+                  !QFileInfo::exists(txStore.recordPath(orphanEndedTxId)) &&
+                  !QFileInfo::exists(agentRoot + QStringLiteral("/transactions/") + orphanLoaderId) &&
+                  !QFileInfo::exists(agentRoot + QStringLiteral("/transactions/installs/") + orphanInstallId) &&
+                  !QFileInfo::exists(wsStore.recordPath(orphanWsId)) &&
+                  !QFileInfo::exists(orphanWs.rootPath),
+              "孤立清理：所有孤立残留与旧版共享 cache/nested 均已清理");
+        check(QFileInfo::exists(agentRoot + QStringLiteral("/artifacts/") + corruptId + QStringLiteral("/c.enc")) &&
+                  QFileInfo::exists(txStore.recordPath(orphanActiveTxId)) &&
+                  QFileInfo::exists(agentRoot + QStringLiteral("/artifacts/") + sId + QStringLiteral("/s.enc")),
+              "孤立清理：保留损坏会话、活动事务与现存会话数据");
+
+        AppPaths::setMinecraftDir(prevMinecraft);
     }
 }

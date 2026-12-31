@@ -714,6 +714,34 @@ void runTaskLedgerTests() {
               "AM4 指回空串 = 回到默认那一份（不是「写到空路径去」）", lazy.historyPath());
     }
 
+    {
+        QTemporaryDir fixture;
+        check(fixture.isValid(), "AM4 创建旧版任务迁移测试目录");
+        if (fixture.isValid()) {
+            auto *app = QCoreApplication::instance();
+            const auto before = app->property("wtfml.testDefaultMinecraftDir");
+            const auto launcher = AppPaths::launcherDataRootOverride();
+            app->setProperty("wtfml.testDefaultMinecraftDir", fixture.filePath("old"));
+            AppPaths::setLauncherDataRootOverride(fixture.filePath("new"));
+            Tasks::TaskSnapshot task;
+            task.id = 7;
+            task.kind = Tasks::TaskKind::Other;
+            task.state = Tasks::TaskState::Succeeded;
+            task.title = QStringLiteral("legacy");
+            const auto old = AppPaths::legacyTaskHistoryPath();
+            const auto path = Tasks::defaultHistoryPath();
+            writeFileAt(old, "invalid");
+            check(Tasks::load(path).isEmpty() && !QFileInfo::exists(path), "AM4 不迁移损坏的旧账本");
+            check(Tasks::save(old, {task}) && Tasks::load(path).value(0).title == task.title &&
+                      QFileInfo::exists(path) && QFileInfo::exists(old), "AM4 迁移旧账本并保留原文件");
+            task.title = QStringLiteral("updated");
+            check(Tasks::save(path, {task}) && Tasks::load(path).value(0).title == task.title,
+                  "AM4 旧记录不会覆盖新版数据");
+            AppPaths::setLauncherDataRootOverride(launcher);
+            app->setProperty("wtfml.testDefaultMinecraftDir", before);
+        }
+    }
+
     section("AM5. 压力：几百项任务一起推进 / 收尾（大量下载 + 多实例 + 批量改文件）");
     // ---------------------------------------------------------------------
     // 玩家真实形状：一边下几十个文件、一边开几个实例、一边批量启用/禁用模组 ——

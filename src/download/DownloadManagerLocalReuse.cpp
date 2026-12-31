@@ -214,7 +214,8 @@ void DownloadManager::pumpPrecheckQueue() {
                 const bool valid = DownloadManager::fileBodyValid(
                     job.destinationPath, job.expectedSha1, job.expectedSize, job.mode, cancel.data());
                 QJsonObject original;
-                if (job.wantFingerprint) {
+                // 校验通过的文件直接跳过，不会写入恢复记录，也无需再读一遍算 SHA-256。
+                if (!valid && job.wantFingerprint) {
                     original = DownloadCheckpoint::fingerprint(job.destinationPath, cancel.data());
                 }
                 QMetaObject::invokeMethod(

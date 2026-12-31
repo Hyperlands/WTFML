@@ -22,6 +22,28 @@
 namespace {
 constexpr int kRawDetailMaxHeight = 220;
 constexpr int kRawDetailFramePadding = 18;
+
+/// 联网卡的明细：左列写做了什么，右列是搜索词或网页。标题来自网页，一律转义。
+QString webDetailHtml(const QList<AgentView::WebStep> &steps) {
+    const Theme::Tokens t = Theme::tokens();
+    const auto tinted = [](const QString &text, const QColor &ink) {
+        return QStringLiteral("<span style=\"color:%1\">%2</span>").arg(ink.name(QColor::HexArgb), text.toHtmlEscaped());
+    };
+    QString html = QStringLiteral("<table cellspacing=\"0\" cellpadding=\"0\">");
+    for (const AgentView::WebStep &step : steps) {
+        const bool unread = !step.search && !step.note.isEmpty();
+        const QString label = step.search ? AgentToolCard::tr("搜索")
+                              : unread    ? AgentToolCard::tr("未读到")
+                                          : AgentToolCard::tr("读取");
+        QString body = step.text.toHtmlEscaped();
+        if (!step.url.isEmpty()) body = QStringLiteral("<a href=\"%1\">%2</a>").arg(step.url.toHtmlEscaped(), body);
+        if (!step.note.isEmpty()) body += QStringLiteral("<p style=\"margin:2px 0 0 0\">%1</p>").arg(tinted(step.note, t.secondary));
+        html += QStringLiteral("<tr><td style=\"white-space:nowrap; padding:2px 14px 2px 0\">%1</td>"
+                               "<td style=\"padding:2px 0\">%2</td></tr>")
+                    .arg(tinted(label, unread ? Theme::textTone(t.warnInk, t.warn) : t.secondary), body);
+    }
+    return html + QStringLiteral("</table>");
+}
 }  // namespace
 
 AgentToolCard::AgentToolCard(const AgentView::ToolCard &card, QWidget *parent)
@@ -48,12 +70,17 @@ AgentToolCard::AgentToolCard(const AgentView::ToolCard &card, QWidget *parent)
     m_toggle->setText(tr("详情"));
     m_toggle->setCheckable(true);
     m_toggle->setAutoRaise(true);
+    // 还没有明细时也占着位置：结果回来按钮出现，卡片不变高。
+    QSizePolicy togglePolicy = m_toggle->sizePolicy();
+    togglePolicy.setRetainSizeWhenHidden(true);
+    m_toggle->setSizePolicy(togglePolicy);
     header->addWidget(m_toggle);
     layout->addLayout(header);
     m_detail = new QLabel(this);
     m_detail->setObjectName(QStringLiteral("agentToolDetail"));
     m_detail->setWordWrap(true);
-    m_detail->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_detail->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::LinksAccessibleByMouse);
+    m_detail->setOpenExternalLinks(true);
     m_detail->hide();
     layout->addWidget(m_detail);
     m_rawToggle = new QToolButton(this);
@@ -84,6 +111,10 @@ AgentToolCard::AgentToolCard(const AgentView::ToolCard &card, QWidget *parent)
     });
     connect(m_rawToggle, &QToolButton::toggled, this, [this](bool) { syncExpandedVisibility(); });
     refresh();
+    // 联网明细里嵌的是色值，换主题时重写一遍。
+    Theme::follow(this, [this] {
+        if (!m_card.web.isEmpty()) m_detail->setText(webDetailHtml(m_card.web));
+    });
 }
 
 void AgentToolCard::setCard(const AgentView::ToolCard &card) {
@@ -93,7 +124,7 @@ void AgentToolCard::setCard(const AgentView::ToolCard &card) {
 
 void AgentToolCard::syncExpandedVisibility() {
     const bool expanded = m_toggle->isChecked();
-    const bool hasDetail = !m_card.detail.isEmpty();
+    const bool hasDetail = !m_card.detail.isEmpty() || !m_card.web.isEmpty();
     const bool hasRaw = !m_card.rawDetail.isEmpty();
     m_detail->setVisible(expanded && hasDetail);
     m_rawToggle->setVisible(expanded && hasRaw);
@@ -115,13 +146,23 @@ void AgentToolCard::refresh() {
     if (!suffix.isEmpty() && !m_summary->text().endsWith(suffix)) {
         m_summary->setText(m_card.summary + suffix);
     }
-    m_detail->setText(m_card.detail);
+    // 联网卡只有一句话，做完、在做都写在那一句里；状态只在没做成时补上。
+    const bool web = m_card.id.startsWith(QLatin1String("web:"));
+    m_title->setWordWrap(web);
+    if (web) {
+        const bool stopped = m_card.status == AgentView::ToolCardStatus::Error ||
+                             m_card.status == AgentView::ToolCardStatus::Cancelled;
+        m_title->setText(stopped ? m_card.title + suffix : m_card.title);
+    }
+    m_summary->setVisible(!web);
+    m_detail->setTextFormat(m_card.web.isEmpty() ? Qt::AutoText : Qt::RichText);
+    m_detail->setText(m_card.web.isEmpty() ? m_card.detail : webDetailHtml(m_card.web));
     m_rawDetail->setPlainText(m_card.rawDetail);
     const int lineHeight = QFontMetrics(m_rawDetail->font()).lineSpacing();
     const int lines = qMax(2, m_rawDetail->document()->blockCount());
     m_rawDetail->setFixedHeight(qBound(lineHeight * 2 + kRawDetailFramePadding,
                                        lineHeight * lines + kRawDetailFramePadding, kRawDetailMaxHeight));
-    const bool hasAnyDetail = !m_card.detail.isEmpty() || !m_card.rawDetail.isEmpty();
+    const bool hasAnyDetail = !m_card.detail.isEmpty() || !m_card.web.isEmpty() || !m_card.rawDetail.isEmpty();
     m_toggle->setVisible(hasAnyDetail);
     if (!hasAnyDetail) m_toggle->setChecked(false);
     if (m_card.rawDetail.isEmpty()) m_rawToggle->setChecked(false);

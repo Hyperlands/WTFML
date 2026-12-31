@@ -18,6 +18,7 @@
   <a href="https://discord.gg/FUWDcnDGVp"><img src="https://img.shields.io/badge/Discord-5865F2?logo=discord&amp;logoColor=white" alt="Discord"></a>
   <a href="https://x.com/WTFML_mc"><img src="https://img.shields.io/badge/@WTFML__mc-000000?logo=x&amp;logoColor=white" alt="X: @WTFML_mc"></a>
   <a href="https://www.youtube.com/@WTFML-mc"><img src="https://img.shields.io/badge/YouTube-FF0000?logo=youtube&amp;logoColor=white" alt="YouTube"></a>
+  <a href="https://qm.qq.com/q/s9nXqNlyeI"><img src="https://img.shields.io/badge/QQ-12B7F5?logo=qq&logoColor=white" alt="QQ"></a>
 </p>
 
 <br>
@@ -34,10 +35,11 @@
 - **Accounts** — Microsoft, offline, or third-party accounts from a Yggdrasil authentication server such as LittleSkin; keep several and switch freely. Microsoft accounts can also change skins and capes.
 - **Modpacks** — Import ZIP, mrpack, CurseForge or MultiMC / Prism instances; RAR and 7z too with 7-Zip.
 - **Instances** — Group and favorite; mods, resource packs, shaders, data packs, worlds and servers in one place. Update mods one by one, or copy or move them to another instance.
-- **Safe upgrades** — Move to a new game version as a copy, or in place behind a verified full snapshot you can roll back to.
-- **Fast downloads** — Concurrent, resumable, speed limit and proxy; existing files verified and reused.
-- **Java** — Finds installed Java or fetches one from Adoptium.
-- **Servers** — Console, `server.properties` editor, whitelist / ops / bans, importing or creating worlds, backups.
+- **Safe upgrades** — Mods and their dependencies are checked before you move to a new game version, as a copy or in place behind a verified full snapshot you can roll back to.
+- **Fast downloads** — Concurrent, resumable, speed limit and proxy; existing files verified and reused. Mods can also be found by their Chinese names.
+- **Java** — Finds installed Java and downloads missing versions from Temurin, Azul Zulu or GraalVM.
+- **Servers** — Console, `server.properties` editor, whitelist / ops / bans, importing or creating worlds, backups. A server can keep running after you close the launcher, and its console comes back when you reopen it. Server packs of CurseForge modpacks install as a new server.
+- **Multiplayer** — Create a room and share the invite code to play together; share a LAN world or a local server over a direct connection, with no port forwarding.
 - **Toolbox** — Enchanting order, coordinates, beacons, brewing, banners, colored text, server ping and more.
 - **Agent** — Connect an OpenAI-compatible model, local ones included, to read logs, diagnose crashes, and find and install mods. Every change is backed up first; three permission tiers, Ask every time, Auto-approve and Full access, decide which steps need your approval. You can paste or drop images and long text into the composer; the model service is your own.
 - **HUD** — A compact window that is just an input bar: pick an instance, launch, or ask the agent. One sentence is enough for the agent to install a game and start it.
@@ -54,16 +56,19 @@
     <td width="50%"><img src="assets/readme/shot-download-en.webp" alt="Download page"><br><sub>Download — game versions and loaders</sub></td>
   </tr>
   <tr>
+    <td width="50%"><img src="assets/readme/shot-multiplayer-en.webp" alt="Multiplayer page"><br><sub>Multiplayer — room, invite code and members</sub></td>
     <td width="50%"><img src="assets/readme/shot-settings-en.webp" alt="Settings page"><br><sub>Settings — changes save as you go</sub></td>
-    <td width="50%"><img src="assets/readme/shot-toolbox-en.webp" alt="Toolbox"><br><sub>Toolbox — tools for play, plus game settings</sub></td>
   </tr>
   <tr>
+    <td width="50%"><img src="assets/readme/shot-toolbox-en.webp" alt="Toolbox"><br><sub>Toolbox — tools for play, plus game settings</sub></td>
     <td width="50%"><img src="assets/readme/shot-agent-en.webp" alt="Agent page"><br><sub>Agent — chat about the current instance</sub></td>
-    <td width="50%"><img src="assets/readme/themes-en.webp" alt="The home page in all three themes"><br><sub>Themes — the same home page in all three</sub></td>
   </tr>
   <tr>
     <td width="50%"><img src="assets/readme/shot-hud-en.webp" alt="HUD: confirming an install by the agent"><br><sub>HUD — install and start a game in one sentence</sub></td>
     <td width="50%"><img src="assets/readme/shot-account-en.webp" alt="Accounts and skins page"><br><sub>Accounts — Microsoft, third-party and offline</sub></td>
+  </tr>
+  <tr>
+    <td colspan="2"><img src="assets/readme/themes-en.webp" alt="The home page in all three themes"><br><sub>Themes — the same home page in all three</sub></td>
   </tr>
 </table>
 
@@ -80,21 +85,25 @@ Game files stay in the game folder you selected (default: `.minecraft` next to t
 
 **Where is the log?**
 
-`WTFML/logs/wtfml.log` next to the exe, rewritten on every start. The game's own output stays in the instance's `logs/` and a separate log window, not this file.
+`WTFML/logs/wtfml.log` sits next to the launcher. Each start rotates the log and keeps up to 10 previous files. The game's own logs are in the instance's `logs/` folder.
+
+**How do I clean up old backups and caches?**
+
+Settings → Game → Launcher data → Clean up cache lists the space used by category and asks before deleting each one. "Clean up old backups automatically" is on by default and removes backups the launcher made itself after 7 days. World backups are left alone.
 
 **Can I open two windows?**
 
-One launcher window per game folder at a time; a second one is refused before it opens. A different game folder works fine.
+One window per copy of the launcher and per game folder; opening the exe again brings up the window that is already open. To run two side by side, keep a second copy of the exe elsewhere and use a different game folder.
 
 **Where are agent conversations stored?**
 
-`%LOCALAPPDATA%\WTFML\agent`, independent of the game folder. Each conversation can be stored encrypted with DPAPI.
+`%LOCALAPPDATA%\WTFML\agent` is independent of the game folder. Enabling storage encryption uses Windows DPAPI for the current conversation body and new attachments. Titles and timestamps remain in plain text. Use **Storage and migration** to encrypt earlier attachments and recovery snapshots and optionally delete old logs.
 
 </details>
 
 ## <img src="assets/readme/h-contributing-en.svg" alt="Contributing" height="40">
 
-Issues and pull requests are welcome. When reporting a problem, attaching `WTFML/logs/wtfml.log` saves a lot of back-and-forth. The developer docs are written in Chinese.
+Issues and pull requests are welcome. To report a problem, export the log from **Settings → Launcher data → Launcher log** and attach it to the issue. For a game crash, also attach the error report exported from the crash report. The developer docs are written in Chinese.
 
 - Building, running and source layout: [docs/dev/BUILDING.md](docs/dev/BUILDING.md)
 - Running the tests: [docs/dev/TESTING.md](docs/dev/TESTING.md)

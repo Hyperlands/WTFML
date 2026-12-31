@@ -96,7 +96,7 @@ AgentToolResult AgentSkillToolEngine::invoke(const Agent::ToolCall &call) {
     if (!registered.contains(id)) {
         return errorResult(
             Agent::ErrorKind::ToolError,
-            QCoreApplication::translate("AgentSkillToolEngine", "没有这个 skill：%1。可用的：%2")
+            QCoreApplication::translate("AgentSkillToolEngine", "找不到该 skill：%1。可用的 skill：%2")
                 .arg(id, registered.isEmpty()
                               ? QCoreApplication::translate("AgentSkillToolEngine", "（没有注册任何 skill）")
                               : registered.join(QStringLiteral(", "))),
@@ -116,7 +116,7 @@ AgentToolResult AgentSkillToolEngine::invoke(const Agent::ToolCall &call) {
         // 这个对话里前面已经附上过或加载过：正文就在上文，再回一遍只是白花 token（#317 E5）。
         // 压缩之后不算：那段正文可能已经被摘要掉，模型需要真的一份来照着做。
         result.summary = QCoreApplication::translate(
-            "AgentSkillToolEngine", "skill %1（v%2）在本对话前面已经附上或加载过，见上文，不再重复正文。")
+            "AgentSkillToolEngine", "skill %1（v%2）已在本对话中附加或加载，请见上文，不再重复正文。")
                              .arg(doc.id)
                              .arg(doc.version);
         result.data = QJsonObject{{QStringLiteral("id"), doc.id},

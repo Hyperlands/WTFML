@@ -23,8 +23,6 @@ namespace Presets {
 
 namespace {
 
-[[maybe_unused]] QString packText(const char *source) { return QCoreApplication::translate("Presets", source); }
-
 constexpr auto kResourcePackPrefix = "resourcepacks/";
 constexpr auto kLocalIdPrefix = "file/";
 
@@ -129,8 +127,10 @@ ResourcePackOrderReport applyResourcePackOrdering(const QString &instanceRoot,
     ResourcePackOrderReport report;
     report.hasOrdering = resourcePackSectionHasOrdering(section);
     if (!report.hasOrdering) {
-        report.details.append(packText("这一份预设没有带启用顺序（提取时没读到 options.txt），"
-                                       "资源包只部署、不启用。"));
+        report.details.append(QCoreApplication::translate(
+            "Presets",
+            "此预设不包含资源包启用顺序（提取时未读取到 options.txt），"
+            "资源包仅部署，不启用。"));
         return report;
     }
 
@@ -184,8 +184,10 @@ ResourcePackOrderReport applyResourcePackOrdering(const QString &instanceRoot,
     }
     if (snapshot.exists && snapshot.document.valueOffset < 0) {
         // 老版本的 options.txt 里没有这一行 —— 写一个它不认识的键下去不算"启用成功"。
-        report.details.append(packText("目标实例的 options.txt 里没有资源包列表（可能是很老的"
-                                       "版本），资源包只部署、没有自动启用。"));
+        report.details.append(QCoreApplication::translate(
+            "Presets",
+            "目标实例的 options.txt 中没有资源包列表（可能是较早的游戏版本），"
+            "资源包仅部署，未自动启用。"));
         return report;
     }
 

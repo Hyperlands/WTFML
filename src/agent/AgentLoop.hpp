@@ -86,7 +86,8 @@ public:
     AgentContextCompactor::State compaction() const { return m_compaction; }
     /// 压缩时刻的程序状态块（#300）：控制器从会话锁、事务、计划、写入流水与封口签名现算一份。
     /// 压缩那一刻取一次、存进摘要状态，之后两次压缩之间不再变（保住前缀缓存）。
-    using StateBlockProvider = std::function<QString()>;
+    /// 形参是给这份状态块的 token 上限（0 = 不限）。
+    using StateBlockProvider = std::function<QString(int maxTokens)>;
     void setStateBlockProvider(StateBlockProvider provider) {
         m_stateBlockProvider = std::move(provider);
     }
@@ -111,6 +112,16 @@ public:
 
     /// 本轮内相同参数的只读工具可以复用最近的成功结果。连续整轮只复用达到此次数时停止循环。
     static constexpr int kRepeatReuseWindow = 3;
+    /// 连续整轮全部调用失败达到此次数时触发收尾轮并停止重试。
+    static constexpr int kMaxConsecutiveFailedRounds = 4;
+    /// 连续多轮未获得任何一条新的有效（Ok 且非复用）工具结果时触发收尾轮。
+    static constexpr int kMaxNoProgressRounds = 4;
+    /// 同一工具连续真实失败达到此次数（期间未成功）时触发收尾轮。
+    static constexpr int kMaxSameToolFailures = 4;
+
+    /// 同一批里最多同时发几发只读调用（#499 第 2 项）：同一轮发出多个互不依赖的联网查询时，
+    /// 总耗时不再是各次 RTT 之和。4 够盖住常见的三四发，超出就等前面回来。
+    static constexpr int kMaxConcurrentReads = 4;
 
     /// 在线校准记最近几次「服务端实际输入 token / 本机估算」的比值。
     static constexpr int kEstimateRatioWindow = 5;
@@ -126,6 +137,11 @@ public:
     /// 支持回读时，超限结果整份写入 artifact，上下文保留摘要与引用。
     /// @param calibration 在线校准系数（≥1）：本机估算偏低时按它收紧上限。
     static int toolResultTokenCap(int contextWindow, int maxOutput, double calibration = 1.0);
+
+    /// 同一份上限换算成 `artifact.read` 的 `length` 单位（UTF-16 字符）：token 上限直接当字符数用，
+    /// 英文 / JSON 每页缩水 2.5–3 倍，翻页轮次跟着翻倍（#502-5）。按本机估算口径（ASCII 0.3
+    /// token / 字符）取 3 倍，并夹在存储层单次读取上限内。
+    static int toolResultCharCap(int contextWindow, int maxOutput, double calibration = 1.0);
 
     /// 工具结果超限时把整份内容存成模型可读 artifact，返回 artifactId（空 = 没存成）。
     using ResultArtifactSink = std::function<QString(const QString &toolName, const QString &content)>;
@@ -155,6 +171,8 @@ signals:
     void toolCallFinished(const Agent::ToolCall &call, const AgentToolResult &result);
     void approvalRequested(const QString &approvalId, const Agent::ToolCall &call,
                            const QJsonObject &request);
+    /// 同一批里被上一张合并卡盖住的只读调用（审计逐条看得到放行来源）。
+    void batchApprovalApplied(const Agent::ToolCall &call, const QString &approvalId);
 
 private:
     void setState(State state);
@@ -169,6 +187,9 @@ private:
     void handleFailed(const QString &requestId, const Agent::Error &error);
     void deliverFailure(const Agent::Error &error);
     void appendAssistantToHistory();
+    /// #389：把 @p context 里各条消息的附件解析成请求里那一份（图片 = data URL，文本 = 正文）。
+    /// `context` 已是副本，不改 `m_history`；读不到的留空，请求构造时降级成占位文本。
+    void resolveAttachments(QList<Agent::Message> *context) const;
     /// 给这一条 assistant 里还没回结果的 `tool_calls` 逐条补一条 tool 消息。
     ///
     /// 为什么一定要补：OpenAI 兼容端点要求 `tool_calls` 的每个 id 都有对应的 tool 消息，
@@ -176,14 +197,41 @@ private:
     /// 失败收尾时如果只丢掉 `toolCalls`，历史里就留下一个“拿不到结果的调用”，
     /// 下一次发消息直接撞到服务端的校验上。
     void closePendingToolCalls(const QString &reason, const QString &interruptedId = {});
+    /// 终止条件命中时先发一次**不带工具表**的收尾请求：要模型用现有证据给出结论与待办，
+    /// 拿到答复才结束；收尾请求自己失败（或已经收过一次尾）才 `deliverFailure()`。
+    void startClosingRound(const Agent::Error &error);
+    void finishClosingRound(const Agent::ModelReply &reply);
+    /// 这一发能不能并进「本批只读调用一张卡」：只读/联网读、不是底线清单、所在档位不禁止批量。
+    static bool batchMergeableCall(const Agent::ToolCall &call);
+    /// 本批里除 @p currentSlot 之外还能并进同一张卡的那几条（卡面上列出来，按槽位升序去重）。
+    /// 覆盖尚未派发的槽位、已排队等审批的并发结果、以及仍在飞的并发只读调用。
+    QJsonArray batchMergeablePeers(int currentSlot) const;
+    /// 工具结果要一张审批卡时的统一出口：同步派发（`processToolCalls()`）、异步回来
+    /// （`onAsyncToolDone()`）与队列补弹（`showNextQueuedApproval()`）走同一套 ——
+    /// 本批已批准就直接放行，否则挂起并弹卡。
+    /// @return true = 这一发已经收尾（结果已记账或重新入在飞表）；false = 挂起等审批。
+    bool handleApprovalRequired(int slot, const Agent::ToolCall &call,
+                                const AgentToolResult &result);
     void processToolCalls();
+    /// 这一发能不能和还在跑的那几发并发派发：只读/联网读、引擎按 call.id 记账、没超上限、
+    /// 且与在飞/待写回的那几发不同参。写一类工具一律 false —— 那就是写操作前的串行屏障。
+    bool canDispatchConcurrently(const Agent::ToolCall &call) const;
+    /// 结果按槽位记账：前面还有槽位没回来时先存着，不直接写回历史。
+    void deliverSlotResult(int slot, const AgentToolResult &result, bool recordForReuse = true);
+    /// 处理排队的审批卡：前一张并卡批准时自动放行队列里所有可合并只读调用。
+    /// @return true = 已弹出一张新审批卡并停在 AwaitingApproval；false = 队列已清空，可继续推进。
+    bool showNextQueuedApproval();
+    /// 按槽位顺序把已经回来的结果写回历史（端点要求 tool 消息与调用同序）。
+    void flushSlots();
+    /// 整批收尾：清队列、算终止条件、起下一轮请求。
+    void finishToolRound();
     void handleToolOutcome(const Agent::ToolCall &call, const AgentToolResult &result,
                            bool recordForReuse = true);
     /// 上面那次工具调用的签名（工具名 + 规范化参数）在最近几次里有没有成功过；有就把结果
     /// 抄一份回来，summary 标一句「重复调用，已复用上次结果」。
-    bool reuseRepeatedResult(const Agent::ToolCall &call);
+    bool reuseRepeatedResult(const Agent::ToolCall &call, AgentToolResult *reused);
     /// 同一批里（同一个 assistant 消息）同参的调用已经执行过：直接复用它的结果，成功失败都算。
-    bool reuseBatchResult(const Agent::ToolCall &call);
+    bool reuseBatchResult(const Agent::ToolCall &call, AgentToolResult *reused);
     static bool canReuseResult(const Agent::ToolCall &call);
     static QString callSignature(const Agent::ToolCall &call);
     void invalidateRequest();
@@ -211,6 +259,8 @@ private:
     QString m_compactRequestId;
     /// 本次压缩定稿的状态块：压缩请求里带一份，摘要生效后拼在摘要前面。
     QString m_pendingStateBlock;
+    /// 本次压缩定下的前缀预算（token）：随摘要状态一起存，两次压缩之间不再变（#502-4）。
+    int m_pendingPrefixBudget = 0;
     qsizetype m_compactionStart = 0;
     int m_overflowCompactions = 0;
     QMap<QStringList, QStringList> m_toolInventories;
@@ -244,13 +294,42 @@ private:
     QList<QPair<QString, AgentToolResult>> m_recentResults;
     int m_reusedToolRounds = 0;
     bool m_invokedToolThisRound = false;
+    int m_consecutiveFailedRounds = 0;
+    int m_noProgressRounds = 0;
+    bool m_hadOkThisRound = false;
+    bool m_hadFreshOkThisRound = false;
+    QHash<QString, int> m_toolFailureStreak;
+    QString m_trippedFailureTool;
     int m_nextToolCall = 0;
     QList<Agent::ToolCall> m_toolQueue;
+    /// 已派发、结果还没回来的异步调用：call.id → 槽位（队列下标）。
+    QHash<QString, int> m_inFlight;
+    /// 已经回来、等前面槽位写完的结果：槽位 → 结果与它的复用记账开关。
+    struct SlotResult {
+        AgentToolResult result;
+        bool recordForReuse = true;
+    };
+    QHash<int, SlotResult> m_slotResults;
+    /// 下一个要写回历史的槽位（<= m_nextToolCall）。
+    int m_commitIndex = 0;
     QString m_approvalId;
     Agent::ToolCall m_pendingCall;
+    /// 挂起审批的那一发的槽位（-1 = 没有）。
+    int m_pendingSlot = -1;
+    /// 已经在飞、结果回来时又要审批的那几发：卡一次只弹一张，别的先排队。
+    struct QueuedApproval {
+        int slot = -1;
+        Agent::ToolCall call;
+        AgentToolResult result;
+    };
+    QList<QueuedApproval> m_queuedApprovals;
+    /// 本批已经有一张卡盖住后续只读调用（用户批准后本批不再逐条弹卡）。
+    bool m_batchApproved = false;
+    /// 当前挂着的这张卡是不是本批只读调用的合并卡（批准后本批放行）。
+    bool m_batchCardCovers = false;
+    /// 收尾轮（不带工具的那一次请求）正在跑；它的原错误留给 `deliverFailure()` 兜底。
+    bool m_closingRound = false;
+    Agent::Error m_closingError;
     bool m_cancelled = false;
     bool m_assistantAppended = false;
-    /// 正在等一个异步工具的结果：期间不能再发请求，也不能按"同步完成"推进。
-    bool m_asyncPending = false;
-    int m_asyncGeneration = 0;
 };

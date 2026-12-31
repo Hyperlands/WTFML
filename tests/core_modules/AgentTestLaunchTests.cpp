@@ -58,6 +58,15 @@ void runAgentTestLaunchTests() {
           "测试启动：纹理图集日志不算主菜单");
     check(M::isWorldLoadedLine(QStringLiteral("Preparing spawn area: 100%")),
           "测试启动：世界加载标记");
+    check(M::isWorldLoadedLine(
+              QStringLiteral("Steve[/127.0.0.1:51234] logged in with entity id 42 at (0.0, 64.0, 0.0)")),
+          "测试启动：logged in with entity id 算进入世界");
+    check(M::isWorldLoadedLine(QStringLiteral("Steve joined the game")),
+          "测试启动：joined the game 算进入世界");
+    check(M::isWorldLoadedLine(QStringLiteral("Loaded 142 advancements")),
+          "测试启动：Loaded 142 advancements 算进入世界");
+    check(!M::isWorldLoadedLine(QStringLiteral("Loaded 142 recipes")),
+          "测试启动：recipes 日志不算进入世界");
     check(M::isCrashLine(QStringLiteral("---- Minecraft Crash Report ----")),
           "测试启动：崩溃报告标记");
     check(M::isCrashLine(QStringLiteral("java.lang.OutOfMemoryError: Java heap space")),
@@ -95,6 +104,15 @@ void runAgentTestLaunchTests() {
     check(options.milestone == QStringLiteral("world_loaded") && options.expectCrash,
           "测试启动：枚举参数生效");
     check(options.quickPlayWorld == QStringLiteral("TestWorld"), "测试启动：世界名生效");
+    check(!options.keepWorkspace, "测试启动：默认不留临时工作区");
+    check(AgentTestLaunchToolEngine::parseOptions(
+              QJsonObject{{QStringLiteral("keepWorkspace"), true}}, &options, &problem) &&
+              options.keepWorkspace,
+          "测试启动：keepWorkspace 生效", problem);
+    check(!AgentTestLaunchToolEngine::parseOptions(
+              QJsonObject{{QStringLiteral("keepWorkspace"), QStringLiteral("yes")}}, &options,
+              &problem),
+          "测试启动：keepWorkspace 必须是布尔值");
 
     check(!AgentTestLaunchToolEngine::parseOptions(
               QJsonObject{{QStringLiteral("timeoutSeconds"), 0}}, &options, &problem),
@@ -353,5 +371,110 @@ void runAgentTestLaunchTests() {
                   evidence.first().toObject().value(QStringLiteral("excerpt")).toString().contains(
                       QStringLiteral("Invalid paths argument")),
               "测试启动：evidence.excerpt 优先使用 failureSummary");
+
+        // 达到目标里程碑且未崩溃/未超时的一轮，即使日志里有非致命 stderr NPE 也不记成 failureSummary。
+        AgentTestLaunchSummary passedSummary;
+        passedSummary.ok = true;
+        passedSummary.launchId = QStringLiteral("launch-pass");
+        AgentTestLaunchRunResult passedRun;
+        passedRun.processStarted = true;
+        passedRun.milestoneReached = true;
+        passedRun.crashed = false;
+        passedRun.timedOut = false;
+        passedRun.logTail = QStringLiteral(
+            "[stderr] java.lang.NullPointerException: in is null\n"
+            "[Render thread/INFO]: Created: 1024x1024 textures-atlas\n");
+        passedSummary.runs.append(passedRun);
+        const QJsonObject passedJson = AgentTestLaunchToolEngine::summaryJson(passedSummary);
+        check(passedJson.value(QStringLiteral("failureSummary")).toString().isEmpty() &&
+                  passedJson.value(QStringLiteral("failureSignals")).toArray().isEmpty() &&
+                  !passedJson.contains(QStringLiteral("logTail")) &&
+                  !passedJson.value(QStringLiteral("runs")).toArray().first().toObject()
+                       .contains(QStringLiteral("logTail")),
+              "测试启动：达标通过的试启动不把非致命 stderr 噪音记成 failureSummary 且省略 logTail",
+              passedJson.value(QStringLiteral("failureSummary")).toString());
+
+        // A6：顶层带 nonFatalSignals、preExistingCrashFiles 与 targetSymptomResolved。
+        AgentTestLaunchSummary noiseSummary;
+        noiseSummary.ok = false;
+        noiseSummary.launchId = QStringLiteral("launch-noise");
+        AgentTestLaunchRunResult noiseRun;
+        noiseRun.processStarted = true;
+        noiseRun.milestoneReached = true;
+        noiseRun.startupPhase = QStringLiteral("main_menu");
+        noiseRun.logTail = QStringLiteral(
+            "[12:00:01] [Render thread/ERROR]: Failed to fetch user properties\n"
+            "[12:00:02] [main/INFO]: Sound engine started\n");
+        noiseRun.preExistingCrashFiles = {QStringLiteral("hs_err_pid71360.log")};
+        noiseSummary.runs.append(noiseRun);
+        const QJsonObject noiseJson = AgentTestLaunchToolEngine::summaryJson(noiseSummary);
+        check(!noiseJson.value(QStringLiteral("nonFatalSignals")).toArray().isEmpty() &&
+                  noiseJson.value(QStringLiteral("failureSignals")).toArray().isEmpty() &&
+                  noiseJson.value(QStringLiteral("preExistingCrashFiles")).toArray() ==
+                      QJsonArray{QStringLiteral("hs_err_pid71360.log")},
+              "A6：summaryJson 顶层带非致命信号与跑之前就有的崩溃文件");
+
+        // 症状键还在致命信号里 → targetSymptomResolved=false；换成别的症状键 → true。
+        AgentTestLaunchSummary symptomSummary;
+        symptomSummary.ok = false;
+        symptomSummary.launchId = QStringLiteral("launch-symptom");
+        AgentTestLaunchRunResult symptomRun;
+        symptomRun.processStarted = true;
+        symptomRun.startupPhase = QStringLiteral("main_menu");
+        symptomRun.logTail = QStringLiteral(
+            "[12:00:01] [main/ERROR] [mixin/]: Mixin apply failed\n"
+            "org.spongepowered.asm.mixin.transformer.throwables.MixinApplyError: "
+            "examplemod.mixins.json:ExampleMixin\n");
+        symptomSummary.runs.append(symptomRun);
+        const QJsonObject hitJson = AgentTestLaunchToolEngine::summaryJson(
+            symptomSummary, QStringLiteral("MixinApplyError"));
+        const QJsonObject goneJson = AgentTestLaunchToolEngine::summaryJson(
+            symptomSummary, QStringLiteral("OutOfMemoryError"));
+        check(!hitJson.value(QStringLiteral("targetSymptomResolved")).toBool() &&
+                  goneJson.value(QStringLiteral("targetSymptomResolved")).toBool(),
+              "A6：症状键与致命信号比对决定 targetSymptomResolved");
+
+        // PR1：summaryJson 顶层与 runs[] 带 crashTriggers，顶层带 testAccountMode=offline_dummy；
+        // 无日志异常但命中崩溃触发源时 failureSummary 与 tool result summary 透出原因。
+        AgentTestLaunchSummary hsErrSummary;
+        hsErrSummary.ok = false;
+        hsErrSummary.launchId = QStringLiteral("launch-hserr");
+        AgentTestLaunchRunResult hsErrRun;
+        hsErrRun.processStarted = true;
+        hsErrRun.crashed = true;
+        hsErrRun.startupPhase = QStringLiteral("exited");
+        hsErrRun.detail = QStringLiteral("出现 hs_err_pid 日志。");
+        hsErrRun.crashTriggers = {QStringLiteral("new_hs_err_pid")};
+        hsErrRun.logTail = QStringLiteral("[12:00:01] [Render thread/INFO]: Sound engine started\n");
+        hsErrSummary.runs.append(hsErrRun);
+        const QJsonObject hsErrJson = AgentTestLaunchToolEngine::summaryJson(hsErrSummary);
+        const QJsonObject hsErrRunJson =
+            hsErrJson.value(QStringLiteral("runs")).toArray().first().toObject();
+        check(hsErrJson.value(QStringLiteral("testAccountMode")).toString() ==
+                  QStringLiteral("offline_dummy") &&
+                  hsErrJson.value(QStringLiteral("crashTriggers")).toArray() ==
+                      QJsonArray{QStringLiteral("new_hs_err_pid")} &&
+                  hsErrRunJson.value(QStringLiteral("crashTriggers")).toArray() ==
+                      QJsonArray{QStringLiteral("new_hs_err_pid")} &&
+                  hsErrJson.value(QStringLiteral("failureSummary")).toString() ==
+                      QStringLiteral("出现 hs_err_pid 日志。") &&
+                  hsErrJson.value(QStringLiteral("failureSignals")).toArray().isEmpty() &&
+                  hsErrJson.contains(QStringLiteral("logTail")) &&
+                  !hsErrRunJson.contains(QStringLiteral("logTail")),
+              "PR1/PR3：summaryJson 透出触发详情且仅在顶层保留 logTail（runs[] 不重复）",
+              hsErrJson.value(QStringLiteral("failureSummary")).toString());
+
+        result = engine.invoke(call);
+        result = engine.resolveApproval(
+            result.approval.value(QStringLiteral("approvalId")).toString(), true);
+        deliveredResult = {};
+        host.completion(hsErrSummary);
+        check(deliveredResult.status == AgentToolResult::Status::Error &&
+                  deliveredResult.summary == QStringLiteral("出现 hs_err_pid 日志。") &&
+                  deliveredResult.data.value(QStringLiteral("crashTriggers")).toArray() ==
+                      QJsonArray{QStringLiteral("new_hs_err_pid")} &&
+                  deliveredResult.data.value(QStringLiteral("testAccountMode")).toString() ==
+                      QStringLiteral("offline_dummy"),
+              "PR1：instance.testLaunch 失败摘要透出崩溃触发详情", deliveredResult.summary);
     }
 }

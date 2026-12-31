@@ -4,6 +4,7 @@
  */
 
 #include "ModrinthCompatibility.hpp"
+#include "net/CurseForgeAuth.hpp"
 #include <QCoreApplication>
 #include "download/ResourceCatalog.hpp"
 #include "net/ControlGet.hpp"
@@ -105,7 +106,7 @@ void PlatformCompatibilityProvider::setCurseForge(const QUrl &base, const QByteA
         root.chop(1);
     }
     m_curseForgeBase = QUrl(root);
-    m_curseForgeKey = apiKey.trimmed();
+    m_curseForgeKey = CurseForgeAuth::allowsKey(m_curseForgeBase) ? apiKey.trimmed() : QByteArray();
     // Official API requires the user's key; the configured public mirror does not.
     m_curseForgeAvailable = !root.isEmpty() && (!m_curseForgeKey.isEmpty()
         || base.host().compare(QStringLiteral("api.curseforge.com"), Qt::CaseInsensitive) != 0);
@@ -303,7 +304,8 @@ void PlatformCompatibilityProvider::queryCurseForge(const ModReference &referenc
                          QNetworkRequest::SameOriginRedirectPolicy);
     request.setRawHeader("User-Agent", "WTFML (Minecraft launcher)");
     request.setRawHeader("Accept", "application/json");
-    request.setRawHeader("x-api-key", m_curseForgeKey);
+    if (!m_curseForgeKey.isEmpty() && CurseForgeAuth::allowsKey(request.url()))
+        request.setRawHeader("x-api-key", m_curseForgeKey);
     // 和 Modrinth 那条同口径：共用 Control 名额，排队 + 传输一个截止。
     state->job = RequestBudget::ControlGet::start(
         this, m_network, request, m_transferTimeoutMs,

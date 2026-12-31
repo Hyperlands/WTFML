@@ -14,6 +14,8 @@
 #include <QStringList>
 #include <QUrl>
 
+#include <optional>
+
 #include "AuthlibClient.hpp"
 
 class QTimer;
@@ -81,7 +83,7 @@ public:
      */
     void cancelLogin();
 
-    /// 空串表示已配置；只检查构建配置，不连接网络、不打开浏览器。
+    /// 空串表示已配置；缺少配置时按本机离线资格提示，不连接网络、不打开浏览器。
     static QString loginConfigurationError();
 
     /// 当前账号是哪一种。
@@ -152,6 +154,14 @@ public:
 
     /// 最近一次刷新失败的分类（成功或跳过刷新时为 None）。
     RefreshFailureKind lastRefreshFailureKind() const { return m_lastRefreshFailureKind; }
+
+    /**
+     * @brief 最近一次 loadSavedToken() 是不是**沿用了盘上那份会话**（刷新失败但没降级）。
+     *
+     * NOTE: 只在网络类失败、盘上那份还够用时为 true（见 canReuseStoredSession()）。
+     * 调用方拿它补一句提示：令牌没换成新的，但游戏照常能进。
+     */
+    bool usedExistingToken() const { return m_usedExistingToken; }
 
     /// 当前账号是否因刷新令牌失效而被标记为「需要重新登录」。
     bool needsRelogin() const { return m_needsRelogin; }
@@ -366,14 +376,18 @@ private:
 
     bool storeMicrosoftTokenData(const QJsonObject &tokenData);
 
-    /// 第三方账号的启动前检查：重验服务器（含 anti-features 门槛）→ validate → 必要时
+    /// 第三方账号的启动前检查：重验服务器元数据 → validate → 必要时
     /// refresh → 准备 agent。
     bool refreshAuthlibSession(QString *errorMessage);
 
+    /// 刷新失败时能不能沿用盘上那份会话（只认网络类失败，见 .cpp）。
+    bool canReuseStoredSession() const;
+
     /// 下载（或者按哈希复用）authlib-injector，并把 `-javaagent:` 那一发参数准备好。
-    bool prepareAuthlibAgent(const AuthlibServer &server, QString *errorMessage);
+    bool prepareAuthlibAgent(const AuthlibServer &server, QString *errorMessage,
+                             AuthlibClient::Failure *failure = nullptr);
     bool storeMinecraftTokenData(const QString &mcToken, int expiresIn, const QString &name,
-                                 const QString &uuid);
+                                 const QString &uuid, std::optional<bool> ownsJava);
     QJsonObject loadMicrosoftTokenData() const;
     QJsonObject loadMinecraftTokenData() const;
     /// 把盘上那份 Minecraft 令牌应用到成员上（含档案名）。**不碰网络** ——
@@ -422,4 +436,6 @@ private:
     quint64 m_loginGeneration = 0;
     RefreshFailureKind m_lastRefreshFailureKind = RefreshFailureKind::None;
     bool m_needsRelogin = false;
+    /// 最近一次 loadSavedToken() 沿用了盘上那份会话（见 usedExistingToken()）。
+    bool m_usedExistingToken = false;
 };

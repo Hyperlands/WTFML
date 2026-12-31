@@ -63,7 +63,7 @@ void AgentController::applySkillToLoop() {
             m_attachmentReadNotified = true;
             if (m_page != nullptr) {
                 m_page->showNotice(QCoreApplication::translate(
-                    "AgentController", "有附件读不到，本轮没有发给模型。"));
+                    "AgentController", "无法读取附件「%1」，本轮没有发送该附件。").arg(attachment.fileName));
             }
         }
         return ok;
@@ -88,7 +88,7 @@ void AgentController::applySkillToLoop() {
     }
 }
 
-void AgentController::refreshChipBar() {
+void AgentController::refreshComposerChips() {
     if (m_page == nullptr) return;
     refreshReasoningUi();
     refreshPermissionModeUi();
@@ -115,7 +115,7 @@ void AgentController::beginCrashIncidentForTest(const QString &crashKey) {
     startIncident(AgentRepairState::Reason::kNewCrash, crashKey);
     m_pendingAttachSkills << QStringLiteral("crash-rescue") << QStringLiteral("repair-plan");
     applySkillToLoop();
-    refreshChipBar();
+    refreshComposerChips();
 }
 
 void AgentController::setPermissionMode(AgentPermissionMode mode) {
@@ -172,6 +172,8 @@ void AgentController::refreshPermissionModeUi() {
 void AgentController::syncAutoSafeForPermissionMode() {
     if (m_compositeEngine != nullptr) m_compositeEngine->setPermissionMode(m_permissionMode);
     if (m_playTools != nullptr) m_playTools->setPermissionMode(m_permissionMode);
+    // 执行控制器按同一份档位决定只读工具的追加预算申不申请（#B3）。
+    if (m_execution != nullptr) m_execution->setPermissionMode(m_permissionMode);
     const QString sessionId = m_session.meta.id;
     const QString instanceId = m_session.meta.instanceLock.clientId();
     if (m_permissionMode == AgentPermissionMode::Ask) {
@@ -221,7 +223,7 @@ QPair<QString, QString> AgentController::incidentTransaction() const {
     return {m_execution->repairState().transactionId, ws};
 }
 
-QString AgentController::stateBlockForCompaction() const {
+QString AgentController::stateBlockForCompaction(int maxTokens) const {
     AgentSessionStateBlock::Input input;
     const AgentInstanceLock &lock = m_session.meta.instanceLock;
     input.instanceId = lock.id;
@@ -238,10 +240,10 @@ QString AgentController::stateBlockForCompaction() const {
         input.writes = state.writes;
         input.resolvedProjects = state.resolvedProjects;
         input.loadedSkills = state.loadedSkills;
-        input.evidenceIds = m_execution->evidenceIds();
+        input.evidenceIds = m_execution->knownEvidenceIds();
         input.sealedCalls = m_execution->sealedSignatures();
     }
-    return AgentSessionStateBlock::render(input);
+    return AgentSessionStateBlock::render(input, maxTokens);
 }
 
 void AgentController::startIncident(const char *reason, const QString &crashKey) {
@@ -315,7 +317,7 @@ void AgentController::applyPendingNewCrash() {
     m_pendingAttachSkills << QStringLiteral("crash-rescue") << QStringLiteral("repair-plan");
     applySkillToLoop();
     flushSave(false);
-    refreshChipBar();
+    refreshComposerChips();
     if (m_page != nullptr) {
         m_page->showNotice(AgentExecutionController::crashNoticeText(true));
     }
@@ -326,7 +328,7 @@ void AgentController::applyNewIncidentFromTool() {
     startIncident(AgentRepairState::Reason::kUserNewProblem);
     applySkillToLoop();
     flushSave(false);
-    refreshChipBar();
+    refreshComposerChips();
     if (m_page != nullptr) {
         m_page->showNotice(QCoreApplication::translate(
             "AgentController", "已按新问题处理；之前的对话保留。"));

@@ -38,18 +38,13 @@ constexpr int kFlavorIconSize = 26;
 /// 图标自己在格里已经靠右 3 px，这里补 10）。做在图标左侧的透明留白里，不碰列表的样式。
 constexpr int kFlavorRowPad = 10;
 
-/// 一档的头像：原版是草方块，Fabric / Forge / NeoForge 用各自的标志，
-/// 认不出来的（Quilt / Paper / Purpur / Spigot）用拼图 —— 和列表里"这一份是什么"
-/// 同一个记号（见 VersionIcons::puzzleMark 那段）。
+/// 一档的头像：八档各有各的标志（原版是草方块，其余是各家自己的图，见
+/// VersionIcons::serverFlavorMark）。认不出来的键（资源没编进来、以后新加的档）用拼图 ——
+/// 和列表里"这一份是什么"同一个记号（见 VersionIcons::puzzleMark 那段）。
 QIcon flavorMark(const NewServerPage::FlavorOption &option) {
-    QPixmap mark;
-    if (option.token == QLatin1String("vanilla")) {
-        mark = VersionIcons::grassBlock(kFlavorIconSize);
-    } else {
-        mark = VersionIcons::iconMarkForKey(option.token, kFlavorIconSize);
-        if (mark.isNull()) {
-            mark = VersionIcons::puzzleMark(kFlavorIconSize, QApplication::palette().color(QPalette::WindowText));
-        }
+    QPixmap mark = VersionIcons::serverFlavorMark(option.token, kFlavorIconSize);
+    if (mark.isNull()) {
+        mark = VersionIcons::puzzleMark(kFlavorIconSize, QApplication::palette().color(QPalette::WindowText));
     }
     // 左边补透明留白（kFlavorRowPad），图标按设备像素比整张重画。
     const qreal dpr = mark.devicePixelRatio();

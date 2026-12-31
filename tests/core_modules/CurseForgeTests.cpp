@@ -1,7 +1,26 @@
 #include "Support.hpp"
 #include "manage/ModpackInstallReport.hpp"
+#include "settings/LauncherSettings.hpp"
+#include "support/RegionScope.hpp"
 
 void runCurseForgeTests() {
+    {
+        const QString name = QStringLiteral("Launcher/CurseForgeApiKey");
+        const QString secret = QStringLiteral("test-curseforge-personal-key");
+        QSettings isolated;
+        const QVariant previous = isolated.value(name);
+        isolated.setValue(name, secret);
+        LauncherSettings settings;
+        const QByteArray stored = isolated.value(name).toByteArray();
+        check(settings.curseForgeApiKey() == secret && !stored.isEmpty() &&
+                  !stored.contains(secret.toUtf8()) && LauncherSettings().curseForgeApiKey() == secret,
+              "CurseForge：旧密钥迁移成受保护的二进制值，可重新读取");
+        isolated.setValue(name, stored.left(12));
+        check(LauncherSettings().curseForgeApiKey().isEmpty(), "CurseForge：损坏的密文不可当作密钥");
+        check(settings.setCurseForgeApiKey(QString()) && !isolated.contains(name),
+              "CurseForge：清除密钥后无残留");
+        if (previous.isValid()) isolated.setValue(name, previous);
+    }
     {
         ModpackImport::FileIssue issue; issue.ref = {396246, 8769267};
         issue.projectWebUrl = QStringLiteral("https://www.curseforge.com/minecraft/modpacks/fabulously-optimized");
@@ -726,6 +745,18 @@ void runCurseForgeTests() {
         // 只有空白的 key 等于没填（从网页上复制很容易带一个尾随空格）。
         check(ModpackImport::curseForgeApiBase(QStringLiteral("   ")) == noKeyBase,
               "ZG5 只有空白的 key 当没填（带空格的 key 会一路变成 403）");
+
+        const RegionScope region(u"US");
+        const QString official = QStringLiteral("https://api.curseforge.com/v1");
+        const QString custom = QStringLiteral("https://example.invalid/v1");
+        check(noKeyBase == QStringLiteral("https://mod.mcimirror.top/curseforge/v1") &&
+                  ModpackImport::curseForgeApiBase({}) == noKeyBase &&
+                  ModpackImport::curseForgeApiBase(QStringLiteral("   "), custom) == noKeyBase &&
+                  ModpackImport::curseForgeApiBase(QStringLiteral("abc"), custom) == official,
+              "ZG5 非大陆地区无密钥使用 MCIM，有密钥优先官方，仍忽略旧的自定义接口");
+        const QString hint = ModpackImport::curseForgeKeyHint(false);
+        check(hint.contains(QStringLiteral("密钥")) && hint.contains(QStringLiteral("镜像")),
+              "ZG5 非大陆地区也可使用社区镜像，提示可改用官方接口", hint);
     }
 
     // --- ZG6. 「这个格式还没支持」那句话里不许再有 CurseForge -----------------
@@ -881,7 +912,7 @@ void runCurseForgeTests() {
                       QStringLiteral("files %1 / mods %2").arg(api.filesHits).arg(api.modsHits));
             }
 
-            // ---- ZG7b 填了 key：那一发必须带 x-api-key（不带 = 官方 403）----
+            // ---- ZG7b 自定义接口不能收到用户的官方密钥 ----
             {
                 FakeCurseForgeApi keyed;
                 keyed.filesBody = api.filesBody;
@@ -896,11 +927,9 @@ void runCurseForgeTests() {
                     const QString problem = manager.resolveCurseForgeFiles(&pack);
                     check(problem.isEmpty() && keyed.filesHits == 1,
                           "ZG7b 带了 key 的那一发照旧问得成", problem);
-                    check(keyed.apiKeyForPath(QStringLiteral("/v1/mods/files")) ==
-                              QStringLiteral("只有这一份的 key"),
-                          "ZG7b 发出去的 x-api-key 就是用户填的那一份（一个字都不能变，"
-                          "多一个空格就是 403）",
-                          keyed.apiKeyForPath(QStringLiteral("/v1/mods/files")));
+                    check(keyed.apiKeyForPath(QStringLiteral("/v1/mods/files")).isEmpty() &&
+                              keyed.apiKeyForPath(QStringLiteral("/v1/mods")).isEmpty(),
+                          "ZG7b 自定义接口不携带官方密钥");
                 }
             }
 

@@ -12,6 +12,7 @@
 #include "AgentControllerInternals.hpp"
 
 #include "agent/AgentContextBuilder.hpp"
+#include "agent/AgentGameAsk.hpp"
 #include "agent/AgentRedaction.hpp"
 #include "agent/AgentSessionLog.hpp"
 #include "agent/AgentSettings.hpp"
@@ -36,7 +37,7 @@ void AgentController::sendFromHud(const QString &text) {
     const QString trimmed = text.trimmed();
     if (trimmed.isEmpty() || m_loop->busy()) return;
     // #317 E6：HUD 跟随智能体页当前会话。无会话时新建一条；当前会话不可用（加密未解锁、
-    // 已归档、损坏等）时另建空会话并切过去，在 HUD 出一行「已新建对话。」。
+    // 已归档、损坏等）时另建空会话并切过去，在 HUD 出一行「已新建会话。」。
     if (m_session.meta.id.isEmpty()) {
         if (!ensureBlankSession(/*resetHud=*/false)) return;
         updateHeader();
@@ -46,7 +47,7 @@ void AgentController::sendFromHud(const QString &text) {
         if (!ensureBlankSession(/*resetHud=*/false)) return;
         updateHeader();
         refreshSessions();
-        emit hudNotice(QCoreApplication::translate("AgentController", "已新建对话。"));
+        emit hudNotice(QCoreApplication::translate("AgentController", "已新建会话。"));
     }
     // 去模式之后 HUD 不再切技能：同一套工具、同一份系统提示。常驻提示词不可用时照旧报错。
     if (!m_workflow.skill().promptAvailable()) {
@@ -60,8 +61,71 @@ void AgentController::sendFromHud(const QString &text) {
     // HUD 的每条消息都带 Surface 提示；play 手册只在没加载过时附一次（#317 E3）。
     m_pendingHudMessage = true;
     m_pendingAttachSkills.append(QStringLiteral("play"));
-    refreshChipBar();
+    refreshComposerChips();
     onSend(trimmed, {});
+}
+
+QString AgentController::sendFromGame(const QString &gameSessionKey, const QString &instanceId,
+                                      const QString &text, const QJsonObject &context) {
+    const QString trimmed = text.trimmed();
+    if (trimmed.isEmpty()) return {};
+    // 先查能不能发：不能发就回一句原因（由调用方发回游戏聊天栏），不建会话、不发消息、
+    // 不打开设置页 —— 玩家在游戏里要看到原因，而不是悄无声息地没有反应。
+    if (m_loop->busy()) {
+        return QCoreApplication::translate("AgentController", "智能体正忙，请稍候再试。");
+    }
+    if (m_imageProbePending) {
+        return QCoreApplication::translate("AgentController",
+                                           "正在确认当前模型是否支持图片输入，请稍候再试。");
+    }
+    const QString problem = configurationProblem();
+    if (!problem.isEmpty()) return problem;
+    if (!m_workflow.skill().promptAvailable()) {
+        logPromptProblem(m_workflow.skill());
+        return QCoreApplication::translate("AgentController",
+                                           "智能体提示词不可用，请重启启动器后再试。");
+    }
+    // 一次游戏一条对话：这次游戏已经有一条就接着用；玩家中途在启动器里切去了别的对话，
+    // 切回那条再发；那条已不可用（归档、损坏、加密未解锁）就另起一条。
+    const QString mapped = m_gameSessions.value(gameSessionKey);
+    bool usable = false;
+    if (!mapped.isEmpty()) {
+        AgentSession probe;
+        usable = m_store.load(mapped, &probe, nullptr) && !probe.meta.corrupt &&
+                 !probe.meta.archived && probe.meta.deletionState == QLatin1String("none");
+        if (usable && mapped != m_session.meta.id) selectSession(mapped);
+        usable = usable && m_session.meta.id == mapped;
+    }
+    if (!usable) {
+        if (!ensureBlankSession(/*resetHud=*/false)) {
+            return QCoreApplication::translate("AgentController", "无法新建会话，请稍后再试。");
+        }
+        updateHeader();
+        refreshSessions();
+        // 这里不再发「已新建会话。」：游戏里那一问的对话框底部会一直挂着它，和答案无关。
+        m_gameSessions.insert(gameSessionKey, m_session.meta.id);
+        // 会话账上那一栏跟着换：重开启动器之后这一局接着用同一条对话。
+        emit gameSessionMapped(gameSessionKey, m_session.meta.id);
+    }
+    // 锁到这一次游戏的实例（与文件缺失转发同一个写法）。
+    lockInstanceForHandoff(findInstance(instanceId, false));
+    // 游戏内只答不改：`in-game` 手册只在没加载过时附一次（去重由 loadedSkills 管）。
+    // 现场只进 `modelContext`：用户气泡里还是玩家问的那句话。
+    m_pendingGameContext = AgentGameAsk::contextLine(context);
+    m_pendingAttachSkills.append(QStringLiteral("in-game"));
+    refreshComposerChips();
+    emit gameTurnStarting(gameSessionKey);
+    onSend(trimmed, {});
+    return {};
+}
+
+void AgentController::forgetGameSession(const QString &gameSessionKey) { m_gameSessions.remove(gameSessionKey); }
+
+void AgentController::rememberGameSession(const QString &gameSessionKey, const QString &conversationId) {
+    if (gameSessionKey.isEmpty() || conversationId.isEmpty()) return;
+    // 这个 id 就是从会话账上读出来的（`MainWindow::restoreGameAsk()` 递进来的），装回去就完事：
+    // **不发 `gameSessionMapped`** —— 那会让主窗口把它原样再写一遍盘。
+    m_gameSessions.insert(gameSessionKey, conversationId);
 }
 
 void AgentController::onSend(const QString &text,
@@ -69,9 +133,11 @@ void AgentController::onSend(const QString &text,
     if (m_loop->busy() || m_imageProbePending) return;
     const QString trimmed = text.trimmed();
     if (trimmed.isEmpty() && attachments.isEmpty()) return;
-    // 这两个标记只对**这一条**消息有效：HUD 的 Surface 行与待附带的 skill（#317 E3）。
+    // 这三个标记只对**这一条**消息有效：HUD 的 Surface 行、待附带的 skill（#317 E3）
+    // 与游戏内提问的现场（#204）。
     const bool fromHud = std::exchange(m_pendingHudMessage, false);
     QStringList attachSkills = std::exchange(m_pendingAttachSkills, QStringList{});
+    const QString gameContext = std::exchange(m_pendingGameContext, QString());
 
     refreshApiState();
     const QString problem = configurationProblem();
@@ -100,22 +166,26 @@ void AgentController::onSend(const QString &text,
             m_page->showNotice(QCoreApplication::translate("AgentController",
                                                           "正在确认当前模型是否支持图片输入…"));
         }
+        // #498：发起时的会话记下来；实测回来时已经换过会话就作废，不能把旧会话的消息与附件
+        // 发进新打开的那一条。
+        const QString probeSessionId = m_session.meta.id;
         requestImageProbe(
             m_profile.baseUrl, m_profile.model, m_profile.authMode, currentApiKey(),
             qMin(m_profile.timeoutSec, 30),
-            [this, trimmed, encoded, fromHud, attachSkills](bool ok, bool supported,
-                                                           const QString &summary) {
+            [this, trimmed, encoded, fromHud, attachSkills, gameContext, probeSessionId](
+                bool ok, bool supported, const QString &summary) {
                 Q_UNUSED(supported);  // 结论已经记进缓存，预检那边按缓存判
                 m_imageProbePending = false;
+                if (!probeSessionId.isEmpty() && probeSessionId != m_session.meta.id) return;
                 if (!ok) {
                     showImageProbeBlocked(summary);
                     return;
                 }
-                proceedSend(trimmed, encoded, fromHud, attachSkills);
+                proceedSend(trimmed, encoded, fromHud, attachSkills, gameContext);
             });
         return;
     }
-    proceedSend(trimmed, encoded, fromHud, attachSkills);
+    proceedSend(trimmed, encoded, fromHud, attachSkills, gameContext);
 }
 
 bool AgentController::needsImageProbe(const QList<EncodedAttachment> &encoded) const {
@@ -135,8 +205,8 @@ bool AgentController::needsImageProbe(const QList<EncodedAttachment> &encoded) c
 void AgentController::showImageProbeBlocked(const QString &reason) const {
     const QString text =
         QCoreApplication::translate("AgentController",
-                                    "没能确认当前模型收不收图片，附件已保留在输入框。\n原因：%1\n"
-                                    "可以稍后重试，或在「API 与模型设置」里把「图片输入」改成「支持」。")
+                                    "未能确认当前模型是否支持图片输入，附件已保留在输入框。\n原因：%1\n"
+                                    "可稍后重试，或在「API 与模型设置」中将「图片输入」改为「支持」。")
             .arg(reason);
     const QString title = QCoreApplication::translate("AgentController", "附件不能发送");
     if (m_overlay != nullptr) {
@@ -147,7 +217,8 @@ void AgentController::showImageProbeBlocked(const QString &reason) const {
 }
 
 void AgentController::proceedSend(const QString &trimmed, const QList<EncodedAttachment> &encoded,
-                                  bool fromHud, const QStringList &attachSkills) {
+                                  bool fromHud, const QStringList &attachSkills,
+                                  const QString &gameContext) {
     if (m_loop->busy()) return;
     if (!encoded.isEmpty()) {
         AgentAttachmentPolicy::Request request;
@@ -229,6 +300,25 @@ void AgentController::proceedSend(const QString &trimmed, const QList<EncodedAtt
                                 .arg(QString::fromUtf8(QJsonDocument(m_workflow.statusJson())
                                                            .toJson(QJsonDocument::Compact)));
     }
+    // 服务端会话没有客户端实例：需要实例的工具这次不下发，把这件事告诉模型，
+    // 免得它先去撞 `instance.context` 拿一句「会话尚未锁定实例」再换路。
+    const QStringList unavailable = AgentToolRegistry::unavailableGroups(toolAvailability());
+    if (!unavailable.isEmpty()) {
+        user.modelContext += QStringLiteral(
+            "\nTools not available in this session (server session, no client instance): %1. "
+            "Server evidence: logs.tail, logs.search, logs.readRange, crash.list, crash.readFull, "
+            "diagnostics.crashSnapshot.")
+            .arg(unavailable.join(QStringLiteral(", ")));
+    }
+    // 首轮带上锁定实例的概况（#499 第 4 项）：非崩溃提问的第一轮必跑一次 `instance.context`
+    // 才能拿到 MC 版本与加载器。只在本会话的第一条用户消息上给一次，读不到实例事实就不给。
+    // 严格模式只接受用户在实例菜单中预览并加入输入框的文字，包括从 HUD 发起的会话。
+    if (m_session.messages.isEmpty() && !AgentSettings::strictEgress()) {
+        const QString summary = lockedInstanceSummary();
+        if (!summary.isEmpty()) {
+            user.modelContext += QLatin1Char('\n') + summary;
+        }
+    }
     // 上一次处置还没收尾（重启过、或者用户隔了一会儿又说"继续"）：把已知状态带给模型，
     // 它就不必靠聊天记忆猜下一步，也不会把同一份证据重采一遍。这段只进 `modelContext`，
     // 用户气泡里看到的还是他自己写的那句话；发一次就清，之后的消息不再重复带（#221 第 4 项）。
@@ -238,10 +328,19 @@ void AgentController::proceedSend(const QString &trimmed, const QList<EncodedAtt
                                              transaction.second);
         m_pendingResume = AgentRepairState::State{};
     }
+    // 孤儿事务（别的会话留下的、或工作区登记已失效的）：给一行，模型直接 repair.recover。
+    const QString orphan = orphanTransactionNotice();
+    if (!orphan.isEmpty() && !user.modelContext.contains(orphan)) {
+        user.modelContext += QLatin1Char('\n') + orphan;
+    }
     // HUD 的固定提示：只进 `modelContext`，不动系统提示，对前缀缓存无影响（#317 A.2）。
     if (fromHud) {
         user.modelContext += QStringLiteral(
             "\nSurface: HUD (small window). Keep replies to at most two short sentences.");
+    }
+    // 游戏内提问（#204）：游戏报来的现场（版本、加载器、维度、手持物品）也只进 `modelContext`。
+    if (!gameContext.isEmpty()) {
+        user.modelContext += QLatin1Char('\n') + gameContext;
     }
     // 旧会话：处置有 crashKey、但 crash-rescue 还没加载过（卡片转发前建的会话、或旧版本写下的
     // 会话）。附一次就记进 loadedSkills，之后不再重复（#317 E3）。
@@ -301,7 +400,25 @@ void AgentController::proceedSend(const QString &trimmed, const QList<EncodedAtt
 }
 
 void AgentController::onStop() {
+    // #498：实测没回来之前循环并不忙（看门狗最长 35 秒），停止键要收掉这次实测，
+    // 否则附件会自己发出去。
+    if (m_imageProbePending) {
+        cancelImageProbe();
+        const QString notice = QCoreApplication::translate(
+            "AgentController", "已取消图片输入检测，附件仍保留在输入框。");
+        if (m_page != nullptr) m_page->showNotice(notice);
+        emit hudNotice(notice);
+        return;
+    }
     if (!m_loop->busy()) return;
+    // #498：提交正在写回实例文件时拒绝停止（引擎那一侧也拒），强杀会留下半份事务。
+    if (m_compositeEngine != nullptr && m_compositeEngine->committing()) {
+        const QString notice = QCoreApplication::translate(
+            "AgentController", "文件正在提交，无法安全停止；提交结束后会照常给出结果。");
+        if (m_page != nullptr) m_page->showNotice(notice);
+        emit hudNotice(notice);
+        return;
+    }
     m_loop->cancel();
     m_saveTimer->stop();
     flushSave(true);
@@ -363,4 +480,53 @@ void AgentController::onRetry(const QString &messageId) {
     m_loop->setSessionToolCalls(m_session.meta.toolCalls);
     m_loop->setHistory(m_session.messages);
     m_loop->start();
+}
+
+void AgentController::onContinue(const QString &messageId) {
+    if (m_loop->busy()) return;
+    if (m_session.messages.isEmpty()) return;
+    qsizetype assistantIndex = m_session.messages.size() - 1;
+    while (assistantIndex >= 0 && m_session.messages.at(assistantIndex).role == Agent::Role::Tool) {
+        --assistantIndex;
+    }
+    if (assistantIndex < 0) return;
+    const Agent::Message last = m_session.messages.at(assistantIndex);
+    // 只接「流中断、且已经收到一段正文」的那一条：没正文可接的只能重试。
+    if (last.id != messageId || last.role != Agent::Role::Assistant ||
+        last.status != Agent::MessageStatus::Interrupted || last.content.trimmed().isEmpty()) {
+        return;
+    }
+    // 已收到的正文留在历史里当断点；已经跑完的工具调用连同结果一起留着，不重放。
+    Agent::Message resume;
+    resume.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    resume.role = Agent::Role::User;
+    resume.status = Agent::MessageStatus::Complete;
+    resume.createdAt = QDateTime::currentDateTimeUtc();
+    resume.content = QCoreApplication::translate("AgentController", "继续");
+    resume.modelContext = QStringLiteral(
+        "Launcher note, not a user message: the previous reply was cut off mid-stream. The text "
+        "already received is kept above as the prefix: continue from where it stopped, do not "
+        "repeat it, and do not re-run tool calls that already have results.");  // i18n-ignore
+    m_session.messages.append(resume);
+    if (m_page != nullptr) upsertPageMessage(viewMessageOf(resume));
+    AgentSessionLog::append(m_session.meta.id, QStringLiteral("send"),
+                            QStringLiteral("continue after stream interruption"));
+    flushSave(true);
+    applySkillToLoop();
+    m_loop->setSessionToolCalls(m_session.meta.toolCalls);
+    m_loop->setHistory(m_session.messages);
+    m_loop->start();
+}
+
+void AgentController::noteUnfinishedIncident() {
+    // 轮次收尾时还开着事务 = 这次处置没收尾：状态落盘、下一条消息带恢复说明、会话列表标「未收尾」。
+    const QPair<QString, QString> transaction = liveTransaction();
+    const bool unfinished = !transaction.first.isEmpty();
+    if (unfinished && m_execution != nullptr) {
+        saveRepairState(m_execution->repairState());
+        m_pendingResume = m_execution->repairState();
+    }
+    if (m_session.meta.unfinished == unfinished) return;
+    m_session.meta.unfinished = unfinished;
+    flushSave(true);
 }

@@ -245,13 +245,19 @@ void AgentTaskLedger::onToolStarted(const Agent::ToolCall &call) {
             m_tasks->setStepState(m_planTask, m_workflow->nextStepIndex(), Tasks::TaskStepState::Running);
     }
     if (name == QStringLiteral("repair.finish")) {
-        m_committing = true;
-        setCancelBlocked(m_planTask, tr("正在写回实例文件，完成后才能取消。"));
+        // #498：是否「正在写回」由引擎的 committing() 现答 —— 停在审批卡上、或回滚时照样能取消。
+        syncCancelBlocked();
     }
     if (!planStep && policyFor(name) == Policy::Long) {
         m_standalone = beginTask(kindFor(name), titleFor(call, name), {});
         m_standaloneCall = call.id;
     }
+}
+
+void AgentTaskLedger::syncCancelBlocked() {
+    const bool committing = m_committing && m_committing();
+    setCancelBlocked(m_planTask,
+                     committing ? tr("正在写回实例文件，完成后才能取消。") : QString());
 }
 
 void AgentTaskLedger::onApprovalRequested(const Agent::ToolCall &call) {
@@ -285,6 +291,8 @@ void AgentTaskLedger::onApprovalResolved(bool approved) {
     if (approved) {
         if (isActive(m_standalone)) setWaiting(m_standalone, false, QString());
         if (planWaiting) setWaiting(m_planTask, false, m_workflow->planGoal());
+        // 放行之后提交才真的开始写盘：按引擎此刻的状态重算「能不能取消」。
+        syncCancelBlocked();
         return;
     }
     m_rejected = true;
@@ -303,8 +311,7 @@ void AgentTaskLedger::onToolFinished(const Agent::ToolCall &call, const AgentToo
     if (m_tasks == nullptr) return;
     const QString name = tool(call);
     if (name == QStringLiteral("repair.finish")) {
-        m_committing = false;
-        setCancelBlocked(m_planTask, QString());
+        syncCancelBlocked();
     }
     if (isActive(m_standalone) && m_standaloneCall == call.id && !m_rejected) {
         if (result.status == AgentToolResult::Status::Ok) {
@@ -345,7 +352,7 @@ void AgentTaskLedger::onLoopState(AgentLoop::State state) {
         break;
     case AgentLoop::State::Cancelled:
         m_awaitingApproval = false;
-        m_committing = false;
+        syncCancelBlocked();
         cancelWith(&m_standalone, tr("已离开智能体页或已停止，操作未继续。"));
         cancelWith(&m_planTask, tr("已离开智能体页或已停止，操作未继续。"));
         break;
@@ -381,7 +388,8 @@ void AgentTaskLedger::onWorkflowReset() {
 
 bool AgentTaskLedger::canCancel(Tasks::TaskId id) const {
     if (!isActive(id) || (id != m_planTask && id != m_standalone)) return false;
-    return !(m_committing && id == m_planTask);
+    if (id != m_planTask) return true;
+    return !(m_committing && m_committing());
 }
 
 bool AgentTaskLedger::cancelFromTaskCenter(Tasks::TaskId id) {

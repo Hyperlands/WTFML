@@ -31,8 +31,6 @@ namespace Presets {
 
 namespace {
 
-[[maybe_unused]] QString applyText(const char *source) { return QCoreApplication::translate("Presets", source); }
-
 /// `options.txt` 的读取上限（同 `PresetCapture.cpp`）：真机上几十 KB，超过这个数不猜。
 constexpr qint64 kOptionsMaxBytes = 32LL * 1024 * 1024;
 
@@ -191,8 +189,8 @@ TargetSnapshot readTargetSnapshot(const QString &instanceRoot, QString *problemO
         }
         if (optionsInfo.size() > kOptionsMaxBytes) {
             if (problemOut != nullptr) {
-                *problemOut = applyText("「%1」大到不像是 options.txt（%2 字节），"
-                                        "不敢拿预设去改它。")
+                *problemOut = QCoreApplication::translate(
+                                  "Presets", "「%1」大小异常（%2 字节），可能不是有效的 options.txt，未修改。")
                                   .arg(optionsPath)
                                   .arg(optionsInfo.size());
             }
@@ -508,8 +506,7 @@ PresetApplyResult applyPresetToInstance(const QString &presetsRoot, const Preset
                                        : request.instanceId;
         const QString backupDir = makeBackupDir(presetsRoot, instanceId);
         if (backupDir.isEmpty()) {
-            result.problem = applyText("无法建立备份目录，本次未修改这个实例"
-                                       "（没有备份时不改动实例）。");
+            result.problem = QCoreApplication::translate("Presets", "无法创建备份目录，未修改该实例。");
             return finish();
         }
         QStringList ordered = backupPaths.values();
@@ -673,8 +670,9 @@ PresetApplyResult applyPresetToInstance(const QString &presetsRoot, const Preset
             }
             if (!request.supportsDataPacks) {
                 row.blocked = true;
-                row.problem = applyText("这个实例的游戏版本还没有数据包（17w43a 之前），"
-                                        "这一段这一趟不动。");
+                row.problem = QCoreApplication::translate(
+                                  "Presets",
+                                  "该实例的游戏版本不支持数据包（需要 17w43a 或更高版本），已跳过此部分。");
                 result.rows.append(row); checkpoint(false);
                 continue;
             }

@@ -34,7 +34,13 @@ namespace AgentLauncherToolsInternals {
 constexpr int kLogTailLinesDefault = 120;
 constexpr int kLogTailLinesMax = 500;
 constexpr int kLogRangeLinesDefault = 50;
-constexpr int kLogRangeCharsDefault = 4096;
+/// `logs.readRange` 的默认字符预算：MC 日志一行 150–250 字，4096 会在 ~20 行就卡住，
+/// 模型第一发必定白耗一次翻页（#499 第 4 项）。16000 够一次读完常见的 50 行窗口。
+constexpr int kLogRangeCharsDefault = 16000;
+/// `logs.search` 正文预算：默认与上限 24000 字符（与 `AgentLogIndex::SearchOptions::maxChars` 一致），
+/// 下限 1000 —— 再小就只剩一两行，搜出来也读不出东西。
+constexpr int kLogSearchCharsMin = 1000;
+constexpr int kLogSearchCharsMax = 24000;
 constexpr int kEvidenceExcerpt = 400;
 
 inline QJsonArray evidenceJson(const QList<AgentDiagnosticProjection::Evidence> &evidence) {

@@ -462,6 +462,56 @@ int runInstanceFileTests(const QString &sandbox) {
               "N6 用例的沙盒目录删干净了");
     }
 
+    // ---- N7：自带 jar 的加载器实例也认得出 Minecraft 版本 ----
+    //
+    // `resolveInstance()` 只在目录里**没有 jar** 时才去读 json 的 inheritsFrom（每次刷新都要
+    // 过一遍全部实例，有 jar 就不看父版本），所以问「这个实例继承的是哪个版本」的时候，
+    // `minecraftVersionOf()` 得自己读那一份 json。少了这一下，带着同名 jar 的 Forge 目录
+    // 停在第一层，认出来的就只剩目录名里那串加载器名字。
+    {
+        const QString forge = QStringLiteral("N段-带jar的Forge");
+        const QString parent = QStringLiteral("1.20.1");
+        // 原版那个目录里本来就有东西时不动它（`versions/` 是整套用例共用的沙盒）。
+        const bool parentExisted = QDir(versionsRoot + "/" + parent).exists();
+        writeFileAt(versionsRoot + "/" + forge + "/" + forge + ".jar", "dummy");
+        writeFileAt(versionsRoot + "/" + forge + "/" + forge + ".json",
+                    "{\"id\":\"" + forge.toUtf8() +
+                        "\",\"inheritsFrom\":\"1.20.1\",\"mainClass\":"
+                        "\"cpw.mods.bootstraplauncher.BootstrapLauncher\"}");
+        writeFileAt(versionsRoot + "/" + parent + "/" + parent + ".jar", "dummy");
+        writeFileAt(versionsRoot + "/" + parent + "/" + parent + ".json",
+                    QByteArrayLiteral("{\"id\":\"1.20.1\"}"));
+
+        // 正确的解析没动：这个目录按自己那份同名 jar 认。
+        check(InstanceFiles::resolveInstance(forge).jarName == forge + QStringLiteral(".jar") &&
+                  InstanceFiles::resolveInstance(forge).inheritsFrom.isEmpty(),
+              "N7 自带 jar 的 Forge 目录照旧按自己那份 jar 认（resolveInstance 的行为不变）",
+              InstanceFiles::resolveInstance(forge).jarName);
+        check(InstanceFiles::minecraftVersionOf(forge) == parent,
+              "★★ N7 自带 jar、json 写着 inheritsFrom 1.20.1 的 Forge 目录认得出 1.20.1",
+              InstanceFiles::minecraftVersionOf(forge));
+
+        // 合并型（PCL / HMCL 那一种）：自带 jar、没有 inheritsFrom、目录名里揉着整合包名。
+        const QString merged = QStringLiteral("1.21.1-ATM10");
+        writeFileAt(versionsRoot + "/" + merged + "/" + merged + ".jar", "dummy");
+        writeFileAt(versionsRoot + "/" + merged + "/" + merged + ".json",
+                    QByteArrayLiteral("{\"id\":\"1.21.1-ATM10\",\"mainClass\":"
+                                      "\"net.fabricmc.loader.impl.launch.knot.KnotClient\"}"));
+        check(InstanceFiles::minecraftVersionOf(merged).isEmpty(),
+              "★ N7 合并型实例（自带 jar、没有 inheritsFrom）认不出来就留空，不拿目录名顶",
+              InstanceFiles::minecraftVersionOf(merged));
+
+        for (const QString &id : {forge, merged}) {
+            QDir(versionsRoot + "/" + id).removeRecursively();
+        }
+        if (!parentExisted) {
+            QDir(versionsRoot + "/" + parent).removeRecursively();
+        }
+        check(!QDir(versionsRoot + "/" + forge).exists() &&
+                  !QDir(versionsRoot + "/" + merged).exists(),
+              "N7 用例的沙盒目录删干净了");
+    }
+
     {
         // 解析不出来时退回老名字 —— 只想拿个名字去看看在不在的调用方在正常目录上逐字节不变。
         const QString missing = QStringLiteral("N段-不存在");

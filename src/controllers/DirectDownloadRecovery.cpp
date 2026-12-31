@@ -4,6 +4,7 @@
 #include "download/DownloadCheckpoint.hpp"
 #include "auth/TokenStore.hpp"
 #include "DownloadToolPanel.hpp"
+#include "util/AppPaths.hpp"
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -54,14 +55,25 @@ bool DirectDownloadController::saveRecovery() {
 void DirectDownloadController::loadRecovery() {
     if (!m_activity || m_stopping || m_recoveryLoaded) return;
     m_recoveryLoaded = true;
-    QFile file(m_recoveryPath);
-    if (!file.exists()) return;
+    const QString legacy = AppPaths::legacyDownloadRecoveryPath();
+    const bool migrate = m_recoveryPath == AppPaths::downloadRecoveryPath() &&
+                         legacy != m_recoveryPath && !QFileInfo::exists(m_recoveryPath) &&
+                         QFileInfo(legacy).isFile() && AppPaths::ordinaryMigrationPath(legacy);
+    if (!migrate && !QFileInfo::exists(m_recoveryPath)) return;
+    if (!AppPaths::ordinaryMigrationPath(m_recoveryPath) ||
+        (migrate && !QDir().mkpath(QFileInfo(m_recoveryPath).absolutePath())) ||
+        !safeParent(m_recoveryPath)) { m_recoveryReadable = false; return; }
     auto lock = std::make_unique<QLockFile>(m_recoveryPath + ".lock"); lock->setStaleLockTime(0);
     if (!lock->tryLock(0)) { m_recoveryReadable = false; return; }
     m_recoveryLock = std::move(lock);
-    if (!safeParent(m_recoveryPath) || QFileInfo(m_recoveryPath).isSymLink() ||
+    // 锁始终保护新路径。旧文件只读，完整解析后由 saveRecovery 重新加密到新目录。
+    const bool fromLegacy = migrate && !QFileInfo::exists(m_recoveryPath);
+    QFile file(fromLegacy ? legacy : m_recoveryPath);
+    if (!safeParent(file.fileName()) || QFileInfo(file).isSymLink() ||
         !file.open(QIODevice::ReadOnly) || file.size() > limit) { m_recoveryReadable = false; return; }
-    const auto doc = QJsonDocument::fromJson(TokenStore::unprotect(file.readAll()));
+    const auto bytes = file.read(limit + 1);
+    if (file.error() != QFile::NoError || bytes.size() > limit) { m_recoveryReadable = false; return; }
+    const auto doc = QJsonDocument::fromJson(TokenStore::unprotect(bytes));
     const auto object = doc.object();
     if (!doc.isObject() || object.value("format") != 1 || !object.value("jobs").isArray() ||
         object.value("jobs").toArray().size() > 64) { m_recoveryReadable = false; return; }

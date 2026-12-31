@@ -184,7 +184,7 @@ public:
     void setTransferActions(bool copy, bool move);
     /// 批量行里的「删除」（行尾不挂删除的页也能整批删）。行尾有删除的页（setCanDelete）自动带上。
     void setBatchDelete(bool enabled);
-    /// 批量行「更多」里那几条模组专用项（复制到其它实例、依赖与冲突、模组清单）。
+    /// 批量行「更多」里那几条模组专用项（复制到其它实例、前置与冲突、模组清单）。
     void setModMenu(bool enabled);
     /// 行尾「详情」打开这一条的信息（回放、结构、日志、原理图），发 detailRequested()。
     void setDetailAction(bool enabled);
@@ -201,7 +201,8 @@ public:
     };
     /// 列出实例目录和各存档中的数据包，存档条目的说明为存档目录名。
     static QList<ListedFile> listDataPacks(const QString &instancePacksDir, const QString &savesDir);
-    void setFileLister(std::function<QList<ListedFile>()> lister);
+    void setFileLister(std::function<QList<ListedFile>()> lister,
+                       std::function<QStringList()> additionalWatchPaths = {});
     /// 来源筛选片（日志页的「游戏日志 / 崩溃报告」）：每颗带条数，和搜索框同排。
     /// @p emptyTexts 和 @p labels 一一对应，选中的那一类一条都没有时居中说这一句；
     /// @p summaryFormats 同样一一对应，是常用行右边的计数（含 `%1`），空着就用 setSummaryText 那一句。
@@ -1260,6 +1261,9 @@ private:
     QSize m_iconSlot;
     QString m_summaryFormat;
     std::function<QList<ListedFile>()> m_lister;
+    std::function<QStringList()> m_additionalWatchPaths;
+    class DirectoryChangeWatch *m_directoryWatch = nullptr;
+    void updateDirectoryWatch();
     QStringList m_sourceEmptyTexts;
     QStringList m_sourceSummaryFormats;
     QList<QPushButton *> m_sourceButtons;

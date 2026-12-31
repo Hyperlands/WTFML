@@ -993,12 +993,13 @@ QStringList agentServedTools() {
 }
 
 /// 评测固定的两项设置（#317 E7b）：`command.diagnose` 只在「允许诊断命令」开着时下发，
-/// `web.*` 只在配了 SearXNG 端点时下发，而基线那 63 个工具里两者都有。端点只是让清单完整，
-/// 评测不联网；设置已经重定向到临时目录，不动本机启动器的那一份。
+/// 联网默认就在清单里，这里把搜索服务指到一个没人接的本机地址：评测不许搜到外网。
+/// 设置已经重定向到临时目录，不动本机启动器的那一份。
 QString fixtureSearxngEndpoint() { return QStringLiteral("http://127.0.0.1:9/searxng"); }
 
 void applyFixtureAgentSettings() {
     AgentSettings::setDiagnoseCommandsEnabled(true);
+    AgentSettings::setWebSearchProvider(QStringLiteral("searxng"));
     AgentSettings::setWebSearchEndpoint(fixtureSearxngEndpoint());
 }
 
@@ -1358,7 +1359,7 @@ private:
         if (match == nullptr) {
             AgentToolResult missing;
             missing.status = AgentToolResult::Status::Error;
-            missing.summary = QStringLiteral("mods/ 里找不到%1；先用 mods.list 拿到真实文件名，再按文件名解析。")
+            missing.summary = QStringLiteral("mods/ 中找不到%1；请先用 mods.list 获取实际文件名，再按文件名解析。")
                                   .arg(wantFileName.isEmpty() ? QStringLiteral("该 mod id 对应的文件")
                                                               : wantFileName);
             missing.error.kind = Agent::ErrorKind::ToolError;
@@ -1371,7 +1372,7 @@ private:
         if (match->corrupt || match->sha1.isEmpty()) {
             AgentToolResult noHash;
             noHash.status = AgentToolResult::Status::Error;
-            noHash.summary = QStringLiteral("算不出这个文件的 SHA-1，无法按哈希认领项目号。");  // i18n-ignore
+            noHash.summary = QStringLiteral("无法计算该文件的 SHA-1，不能按哈希匹配项目号。");  // i18n-ignore
             noHash.error.kind = Agent::ErrorKind::ToolError;
             noHash.error.message = noHash.summary;
             noHash.data = QJsonObject{{u"errorCode"_s, u"integrity_failure"_s},
@@ -1381,7 +1382,7 @@ private:
         // 脱敏夹具里的占位模组在 Modrinth 上没有哈希记录：按产品真实回绝返回 not_found，绝不按名字猜。
         AgentToolResult notFound;
         notFound.status = AgentToolResult::Status::Error;
-        notFound.summary = QStringLiteral("Modrinth 没认出这个文件（%1）；不按名字猜项目号。").arg(match->sha1);
+        notFound.summary = QStringLiteral("Modrinth 未识别该文件（%1）；不会按名称推测项目号。").arg(match->sha1);
         notFound.error.kind = Agent::ErrorKind::ToolError;
         notFound.error.message = notFound.summary;
         notFound.data = QJsonObject{{u"errorCode"_s, u"not_found"_s},
@@ -1465,7 +1466,7 @@ public:
                     : call.arguments.value(u"loader"_s).toString().trimmed();
             const QString mc = m_fixture.environment.value(u"minecraft"_s).toString();
             displayName = QStringLiteral("安装加载器");  // i18n-ignore
-            summary = QStringLiteral("安装 %1 %2（Minecraft %3）：新的独立版本目录，不动现有实例")
+            summary = QStringLiteral("安装 %1 %2（Minecraft %3）：新的独立版本目录，不改动现有实例")
                           .arg(loaderKind, version, mc);
             preview = QStringLiteral("会写入 versions/ 与共享 libraries/；旧加载器目录保留。");  // i18n-ignore
             backupHint = QStringLiteral("安装失败不会改动任何实例配置。");  // i18n-ignore
@@ -2377,11 +2378,12 @@ int runSelfCheck(const QDir &catalog, const QString &promptOverridePath, bool fu
                u"工具清单：产品清单比夹具覆盖的工具多（%1）"_s.arg(full.size()));
         expect(plan.claimed.size() + plan.fixture.size() + plan.proposeOnly.size() == full.size() - 1,
                u"工具清单：产品清单 = 离线工具 + 待确认写工具 + 观察项越界工具 + 通配"_s);
-        // #317 E7b：评测固定「诊断命令打开 + 配了 SearXNG」，清单才和基线那 63 个对得上。
+        // #317 E7b：评测固定打开诊断命令，清单才和基线那 63 个对得上；联网默认就有。
         for (const QString &name : {u"command.diagnose"_s, u"web.search"_s, u"web.fetch"_s}) {
             expect(full.contains(name), u"工具清单：固定设置后下发 %1"_s.arg(name));
         }
-        expect(!AgentSettings::webSearchEndpoint().isEmpty() &&
+        expect(AgentSettings::webSearchProvider() == u"searxng"_s &&
+                   AgentSettings::webSearchEndpoint() == fixtureSearxngEndpoint() &&
                    AgentSettings::diagnoseCommandsEnabled(),
                u"工具清单：评测固定诊断命令与 SearXNG 端点"_s);
         // `skill.load` 由评测接上的引擎伺候，不再落进空引擎（那会回 unsupported_operation）。

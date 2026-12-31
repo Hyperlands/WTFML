@@ -5,7 +5,10 @@
 #include "Support.hpp"
 #include "AgentApprovalCard.hpp"
 #include "Animations.hpp"
+#include "ElidedLabel.hpp"
+#include "InkProbe.hpp"
 #include "HudConversation.hpp"
+#include "HudScale.hpp"
 #include "HudWindow.hpp"
 #include "MicrosoftLoginPrompt.hpp"
 #include "OverlayHost.hpp"
@@ -16,6 +19,7 @@
 #include <QCloseEvent>
 #include <QDesktopServices>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QEnterEvent>
 #include <QImage>
 #include <QJsonObject>
@@ -27,6 +31,7 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPlainTextEdit>
 #include <QMouseEvent>
 #include <QPushButton>
 #include <QScreen>
@@ -34,6 +39,7 @@
 #include <QScrollBar>
 #include <QTimer>
 #include <QVariantAnimation>
+#include <QWheelEvent>
 #include <functional>
 
 namespace {
@@ -80,25 +86,6 @@ void placeDefault(HudWindow &hud) {
     hud.setAnchor(QPoint(a.center().x(), a.top() + a.height() / 3 + HudWindow::kHeight));
 }
 
-/// 实际画出来的字色：只画控件本身（不铺底）到透明图上，取最不透明的那个像素（抗锯齿边上半透明，笔画中间才是原色）。
-QColor inkOf(QWidget *w) {
-    QImage canvas(w->size(), QImage::Format_ARGB32_Premultiplied);
-    canvas.fill(Qt::transparent);
-    w->render(&canvas, QPoint(), QRegion(), QWidget::DrawChildren);
-    const QImage img = canvas.convertToFormat(QImage::Format_ARGB32);
-    QRgb best = 0;
-    for (int y = 0; y < img.height(); ++y)
-        for (int x = 0; x < img.width(); ++x)
-            if (qAlpha(img.pixel(x, y)) > qAlpha(best)) best = img.pixel(x, y);
-    return QColor::fromRgba(best);
-}
-
-bool sameColor(const QColor &a, const QColor &b) {
-    return qAbs(a.red() - b.red()) <= 16 && qAbs(a.green() - b.green()) <= 16 && qAbs(a.blue() - b.blue()) <= 16;
-}
-
-QString rgbText(const QColor &c) { return QStringLiteral("(%1,%2,%3)").arg(c.red()).arg(c.green()).arg(c.blue()); }
-
 /// 让事件循环转 @p ms 毫秒（等定时器用）。
 void waitMs(int ms) {
     QEventLoop loop;
@@ -124,6 +111,94 @@ QString rectText(const QRect &r) {
 }  // namespace
 
 int UiHudChecks(QApplication &app) {
+    // 离屏平台的屏幕只有 800×800：按 2560×1440 算大小，下面写死的尺寸才对得上。
+    const HudScale::Screen desk{QRect(0, 0, 2560, 1440), available()};
+    HudScale::setScreensForTest({desk});
+    // ---- 大小跟着屏幕走 ----
+    {
+        const std::pair<QSize, qreal> cases[] = {{{1920, 1080}, 0.85}, {{2560, 1440}, 1.0}, {{3840, 2160}, 1.5},
+                                                 {{1440, 2560}, 1.0},  {{960, 1536}, 0.85}, {{1280, 720}, 0.85},
+                                                 {{3440, 1440}, 1.0}};
+        for (const auto &[size, scale] : cases)
+            check(HudScale::forScreen(size) == scale, "HUD 大小：屏幕系数",
+                  QStringLiteral("%1x%2 → %3").arg(size.width()).arg(size.height()).arg(HudScale::forScreen(size)));
+
+        const auto fill = [](HudWindow &hud) {
+            hud.setInstances(sampleInstances(4), QStringLiteral("inst-0"));
+            hud.setAgentConfigured(true);
+            AgentView::Message m;
+            m.id = QStringLiteral("a");
+            m.content = QStringLiteral("### 标题\n正文一行。");
+            m.status = AgentView::MessageStatus::Complete;
+            hud.showAgentMessage(m);
+            hud.showApproval({{QStringLiteral("approvalId"), QStringLiteral("x")},
+                              {QStringLiteral("displayName"), QStringLiteral("写文件")},
+                              {QStringLiteral("target"), QStringLiteral("某处")},
+                              {QStringLiteral("summary"), QStringLiteral("一句说明")},
+                              {QStringLiteral("preview"), QStringLiteral("内容")}});
+        };
+        const auto look = [](HudWindow &hud) {
+            pump();
+            hud.instancePopup()->ensurePolished();
+            return std::pair{hud.grab().toImage(), hud.belowPanel()->grab().toImage()};
+        };
+        HudWindow fresh, moved;
+        for (HudWindow *hud : {&fresh, &moved}) {
+            fill(*hud);
+            hud->setAnchor({400, 300});
+            hud->show();
+        }
+        const auto plain = look(fresh);
+        {
+            HudWindow hud;
+            hud.setAnchor({400, 300});
+            hud.show();
+            AgentView::Message m;
+            m.id = QStringLiteral("u");
+            m.user = true;
+            m.content = QStringLiteral("一句话");
+            hud.showAgentMessage(m);
+            fill(hud);
+            waitMs(200);
+            const QLabel *line = hud.belowPanel()->findChild<QLabel *>(QStringLiteral("hudUserLine"));
+            check(line->height() == line->heightForWidth(line->width()), "确认卡的预览框定下高度后，上面那句话不被撑高",
+                  QStringLiteral("%1 / %2").arg(line->height()).arg(line->heightForWidth(line->width())));
+        }
+        // 右边接一块 4K：拖过去松手才变大，拖回来变回去，和没动过的一样。
+        HudScale::setScreensForTest({desk, {QRect(2560, 0, 3840, 2160), QRect(2560, 0, 3840, 2100)}});
+        const auto dragTo = [&moved](const QPoint &by, bool drop) {
+            const QPointF grip(4, moved.height() / 2.0), from = moved.mapToGlobal(grip), to = from + by;
+            QMouseEvent press(QEvent::MouseButtonPress, grip, from, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+            QApplication::sendEvent(&moved, &press);
+            QMouseEvent move(QEvent::MouseMove, grip + by, to, Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+            QApplication::sendEvent(&moved, &move);
+            if (!drop) return;
+            QMouseEvent release(QEvent::MouseButtonRelease, grip, to, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+            QApplication::sendEvent(&moved, &release);
+        };
+        dragTo({3600, 600}, false);
+        check(moved.width() == HudWindow::kWidth, "HUD 大小：拖着的时候不变", QString::number(moved.width()));
+        dragTo({}, true);
+        dragTo({1, 0}, true);
+        check(moved.size() == QSize(810, 78), "HUD 大小：拖到 4K 屏松手，换成那块屏幕的大小", rectText(moved.geometry()));
+        QStringList small;
+        for (const QWidget *w : moved.belowPanel()->findChildren<QWidget *>()) {
+            const bool text = qobject_cast<const QLabel *>(w) || qobject_cast<const QPushButton *>(w) || qobject_cast<const QPlainTextEdit *>(w);
+            if (text && !w->isHidden() && w->isVisibleTo(moved.belowPanel()) && w->font().pixelSize() < 20)
+                small << QStringLiteral("%1 %2").arg(w->objectName()).arg(w->font().pixelSize());
+        }
+        check(small.isEmpty(), "HUD 大小：浮层里的字、按钮、预览一起变，没有漏的", small.join(QLatin1String("；")));
+        check(HudWindow::capsuleAt({4000, 900}).size() == QSize(810, 78), "HUD 大小：还没摆出来就算得出多大");
+        moved.setAnchor({400, 300});
+        const auto back = look(moved);
+        check(back.first == plain.first && back.second == plain.second, "HUD 大小：回到 2K 屏，和没动过的逐像素一样");
+        HudScale::setScreensForTest({desk});
+        moved.setAnchor({400, 300});
+        HudScale::setScreensForTest({{QRect(0, 0, 1920, 1080), available()}});
+        check(moved.size() == QSize(459, 44) && moved.anchor().y() == 300, "HUD 大小：改分辨率当场跟着变", rectText(moved.geometry()));
+        HudScale::setScreensForTest({desk});
+    }
+
     // ---- 外框：窗口就是一条输入条，宽高恒定、置顶、不占任务栏按钮（§12.1 托盘） ----
     {
         HudWindow hud;
@@ -834,6 +909,18 @@ int UiHudChecks(QApplication &app) {
         pump();
         check(conv->statusIndicator()->isVisible() && conv->statusIndicator()->toolTip() == QStringLiteral("搜索整合包"),
               "指示器：工具名放进悬停提示（不写字）", conv->statusIndicator()->toolTip());
+        check(!conv->statusLine()->isVisible(), "指示器：普通工具旁边不写字");
+        conv->setStatusHoldMs(0);
+        const QString searching = QStringLiteral("正在搜索「%1」").arg(QString(200, QChar(0x94c1)));
+        hud.showToolStatus(searching, false, true);
+        pump();
+        check(conv->statusLine()->isVisible() && conv->statusLine()->text() == searching &&
+                  conv->statusLine()->geometry().right() <= conv->width(),
+              "指示器：联网时旁边写出在查什么，太长不撑宽", QString::number(conv->statusLine()->geometry().right()));
+        hud.showToolStatus(QStringLiteral("搜索整合包"));
+        pump();
+        check(!conv->statusLine()->isVisible(), "指示器：换成普通工具，那句收起");
+        conv->setStatusHoldMs(800);
         check(conv->findChildren<QWidget *>(QStringLiteral("agentToolCard")).isEmpty(), "不画工具卡");
         // 停止：Thinking 时点 ▷ 发 stopRequested，不发 launchRequested；模型停下后 Cancelled
         play->click();
@@ -940,7 +1027,7 @@ int UiHudChecks(QApplication &app) {
                 {QStringLiteral("source"), QStringLiteral("CurseForge")},
                 {QStringLiteral("downloadSize"), 205884168.0},
                 {QStringLiteral("java"), QStringLiteral("将自动下载 Java 21")},
-                {QStringLiteral("account"), QStringLiteral("未登录，装好后需登录才能启动")}};
+                {QStringLiteral("account"), QStringLiteral("未登录，安装完成后需登录才能启动")}};
             const auto captions = [&]() {
                 QStringList names;
                 auto *form = qobject_cast<QFormLayout *>(card->findChild<QWidget *>(QStringLiteral("agentApprovalPlayRows"))->layout());
@@ -966,7 +1053,7 @@ int UiHudChecks(QApplication &app) {
             auto *java = card->findChild<QLabel *>(QStringLiteral("agentApprovalPlay_java"));
             const Theme::Tokens tk = Theme::tokens();
             const QString warn = Theme::textTone(tk.warnInk, tk.warn).name(QColor::HexArgb);
-            check(account != nullptr && account->text() == QStringLiteral("未登录，装好后需登录才能启动") &&
+            check(account != nullptr && account->text() == QStringLiteral("未登录，安装完成后需登录才能启动") &&
                       account->styleSheet().contains(warn) && java != nullptr && java->styleSheet().isEmpty(),
                   "play 卡：账号行用警示色，其余行不染", account != nullptr ? account->styleSheet() : QString());
             QJsonObject bare = atm;
@@ -1801,6 +1888,11 @@ int UiHudChecks(QApplication &app) {
         hud.showToolStatus(QStringLiteral("搜索整合包"));
         pump();
         inkCheck(conv->findChild<QLabel *>(QStringLiteral("hudUserLine")), t.text, t.secondary, QStringLiteral("对话正文仍是正文色"));
+        // 换主题之后，联网时小方旁那句仍是次要字色。
+        conv->setStatusHoldMs(0);
+        hud.showToolStatus(QStringLiteral("正在读取 mcmod.cn"), false, true);
+        pump();
+        inkCheck(conv->statusLine(), t.secondary, t.text, QStringLiteral("联网状态画成次要字色"));
         conv->markStopRequested();
         hud.setAgentStreaming(false);
         hud.showNotice(QCoreApplication::translate("AgentController", "已停止生成，已保留收到的部分。"));
@@ -1963,6 +2055,77 @@ int UiHudChecks(QApplication &app) {
         } else {
             check(false, "未配置：HUD 输入框找得到（#336 那几条的前提）");
         }
+    }
+
+    // ---- 回归：HUD 对话浮层在流式更新期间向上滚轮不回弹、不被拉回底部 ----
+    {
+        const bool prevAnim = Anim::enabled();
+        Anim::setEnabled(false);
+        HudWindow hud;
+        hud.setInstances(sampleInstances(1), QStringLiteral("inst-0"));
+        hud.setAgentConfigured(true);
+        placeDefault(hud);
+        hud.show();
+        pump();
+        HudConversation *conv = hud.conversation();
+        QScrollArea *scroll = conv != nullptr ? conv->scrollArea() : nullptr;
+        QScrollBar *bar = scroll != nullptr ? scroll->verticalScrollBar() : nullptr;
+        check(conv != nullptr && scroll != nullptr && bar != nullptr,
+              "HUD 滚动回归：找得到对话滚动区");
+        if (conv != nullptr && scroll != nullptr && bar != nullptr) {
+            const auto msg = [](const QString &id, bool user, const QString &content,
+                                AgentView::MessageStatus status) {
+                AgentView::Message m;
+                m.id = id;
+                m.user = user;
+                m.content = content;
+                m.status = status;
+                return m;
+            };
+            conv->beginTurn();
+            QString text;
+            for (int i = 0; i < 40; ++i) {
+                text += QStringLiteral("第 %1 行助手输出用于撑满 HUD 对话滚动区。\n").arg(i);
+            }
+            hud.setAgentStreaming(true);
+            hud.showAgentMessage(msg(QStringLiteral("hud-scroll-a"), false, text,
+                                     AgentView::MessageStatus::Streaming));
+            for (int i = 0; i < 20 && bar->maximum() <= 0; ++i) pump();
+            check(bar->maximum() > 0 && bar->value() == bar->maximum(),
+                  "HUD 滚动回归：长回复后可以滚动且贴在底部",
+                  QStringLiteral("%1/%2").arg(bar->value()).arg(bar->maximum()));
+
+            Anim::setEnabled(true);
+            QWidget *viewport = scroll->viewport();
+            const QPointF center(viewport->width() / 2.0, viewport->height() / 2.0);
+            const int startBottom = bar->maximum();
+            int lastValue = bar->value();
+            bool rebounded = false;
+            QWheelEvent wheelUp(center, viewport->mapToGlobal(center), QPoint(), QPoint(0, 120),
+                                Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+            QApplication::sendEvent(viewport, &wheelUp);
+            for (int step = 0; step < 10; ++step) {
+                text += QStringLiteral("流式新行 %1 用于验证上滚时不抢回底部。\n").arg(step);
+                hud.showAgentMessage(msg(QStringLiteral("hud-scroll-a"), false, text,
+                                         AgentView::MessageStatus::Streaming));
+                QElapsedTimer wait;
+                wait.start();
+                while (wait.elapsed() < 25) {
+                    QApplication::processEvents(QEventLoop::AllEvents, 5);
+                    const int v = bar->value();
+                    if (v > lastValue) rebounded = true;
+                    lastValue = v;
+                }
+            }
+            check(!rebounded && bar->value() < startBottom,
+                  "HUD 滚动回归：流式更新时向上滚轮单调上移不回弹",
+                  QStringLiteral("start=%1 final=%2 max=%3 rebounded=%4")
+                      .arg(startBottom)
+                      .arg(bar->value())
+                      .arg(bar->maximum())
+                      .arg(rebounded ? 1 : 0));
+        }
+        Anim::setEnabled(prevAnim);
     }
 
     // ---- 开发用样张：只在设了 WTFML_HUD_SHOT_DIR 时存图（不进断言路径、不进启动器）。浮层里只有用户一句和小方，深 / 浅各一张 ----

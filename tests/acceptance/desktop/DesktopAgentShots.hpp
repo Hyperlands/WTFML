@@ -11,6 +11,7 @@
 #include "AgentSecretEdit.hpp"
 #include "AgentSettingsPage.hpp"
 #include "InlineMessage.hpp"
+#include "MainWindowPageLayout.hpp"
 #include "OverlayHost.hpp"
 #include "agent/AgentApprovalPolicy.hpp"
 #include "agent/AgentBackupIndex.hpp"
@@ -58,6 +59,7 @@ inline AgentPage *seededPage(MainWindow &w, const QString &state) {
     DesignShots::seedAgent(*page, state);
     page->setWorkflowStatus(QString());
     page->setPermissionMode(QStringLiteral("auto"));
+    page->setStrictEgressHint(false);
     page->setReasoningLevels({{QString(), QCoreApplication::translate("AgentController", "不发送")},
                               {QStringLiteral("low"), QCoreApplication::translate("AgentController", "低")}},
                              QString());
@@ -74,6 +76,7 @@ inline QWidget *rescueRunning(MainWindow &w) {
     w.ui()->getTabWidget()->setCurrentIndex(MainWindowUI::agentTabIndex());
     w.ui()->overlay()->evict();
     prepareController(w, true);
+    if (auto *page = w.findChild<AgentPage *>()) page->setStrictEgressHint(false);  // 底栏样张点亮过
     const QVariant suppressed = qApp->property("wtfml.suppressAgentPrompt");
     qApp->setProperty("wtfml.suppressAgentPrompt", true);
     w.agentController()->askAboutCrash(QStringLiteral("实例：机械动力 Create\n退出码：0xC0000005（内存访问冲突）"),
@@ -119,6 +122,24 @@ inline QWidget *e5AutoExecutedCard(MainWindow &w) {
         card.canUndo = true;
         page->upsertAutoExecutedCard(card);
     }
+    return &w;
+}
+
+/// 输入框底栏：权限档 + 思考档 + 「严格外发已开」同时在，按给定窗口大小拍；@p menu 为真展开思考档菜单。
+inline QWidget *composerBar(MainWindow &w, const QSize &size, bool menu) {
+    AgentPage *page = seededPage(w, QStringLiteral("chat"));
+    if (page == nullptr) return &w;
+    page->hideApproval();
+    page->setPermissionMode(QStringLiteral("full"));
+    page->setStrictEgressHint(true);
+    page->setReasoningLevels({{QString(), QCoreApplication::translate("AgentController", "不发送")},
+                              {QStringLiteral("low"), QCoreApplication::translate("AgentController", "低")},
+                              {QStringLiteral("medium"), QCoreApplication::translate("AgentController", "中")},
+                              {QStringLiteral("high"), QCoreApplication::translate("AgentController", "高")}},
+                             QStringLiteral("high"));
+    // run() 在 0 与 300ms 各摆一次 1280×800，改尺寸要排在它们之后。
+    QTimer::singleShot(600, &w, [&w, size] { w.resize(size); });
+    if (menu) QTimer::singleShot(900, page, [page] { page->openReasoningMenu(); });
     return &w;
 }
 
@@ -232,13 +253,13 @@ inline QWidget *approvalCard(MainWindow &w, const QString &kind) {
             QStringLiteral("mods.analyzeCompatibility"), QStringLiteral("模组兼容性分析"),
             QStringLiteral("机械动力 Create"),
             QStringLiteral("分析模组兼容性：212 个文件（1.20.1 Forge）"),
-            QStringLiteral("本地先读每个 JAR 的声明（不联网）；平台查询只发 "
-                           "SHA-1，不发文件名，结果按哈希缓存。"
-                           "加 offline=true / platform=false "
-                           "可只做本地分析。确认后，本会话内的平台查询不再询问。"),
-            QString(), QStringLiteral("平台查询只发 SHA-1；本地分析不写盘。"),
+            QStringLiteral("先在本地读取每个 JAR 的声明（不联网）；平台查询仅发送 "
+                           "SHA-1，不发送文件名，结果按哈希缓存。"
+                           "使用 offline=true / platform=false "
+                           "可仅做本地分析。确认后，本会话内的平台查询不再询问。"),
+            QString(), QStringLiteral("平台查询仅发送 SHA-1；本地分析不写入文件。"),
             egress("platform-query",
-                   QStringLiteral("把 212 个模组文件的 SHA-1 发给 Modrinth，不发文件名")));
+                   QStringLiteral("向 Modrinth 发送 212 个模组文件的 SHA-1，不发送文件名")));
     } else if (kind == QLatin1String("web")) {
         request = AgentApprovalPolicy::request(
             QStringLiteral("web.fetch"), QStringLiteral("抓取网页"),
@@ -412,7 +433,7 @@ inline QWidget *hudFixAgentToggle(MainWindow &w, bool toolCard, bool expanded) {
     return &w;
 }
 
-/// #525 界面小修样张：智能体设置「联网与诊断」分组。
+/// #525 界面小修样张：智能体设置「诊断」分组。
 inline QWidget *hudFixSettingsDiag(MainWindow &w) {
     w.ui()->getTabWidget()->setCurrentIndex(MainWindowUI::agentTabIndex());
     w.ui()->overlay()->evict();
@@ -676,6 +697,18 @@ inline QList<Shot> shots() {
             }
         }
     }
+    // 输入框底栏：默认与最小窗口，中英文、深浅色都拍。
+    for (const QString theme : {QStringLiteral("emerald"), QStringLiteral("dark")}) {
+        using namespace MainWindowPageLayout;
+        for (const QSize size : {QSize(kMainWindowDefaultWidth, kMainWindowDefaultHeight),
+                                 QSize(kMainWindowMinWidth, kMainWindowMinHeight)}) {
+            list.append({QStringLiteral("8-composer-%1").arg(size.width()) + suffix(theme), theme,
+                         [size](MainWindow &w) { return composerBar(w, size, false); }});
+        }
+        list.append({"8-composer-reasoning-menu" + suffix(theme), theme, [](MainWindow &w) {
+                         return composerBar(w, QSize(kMainWindowDefaultWidth, kMainWindowDefaultHeight), true);
+                     }});
+    }
     for (const QString theme : {QStringLiteral("emerald"), QStringLiteral("dark")}) {
         if (en && theme == QLatin1String("dark")) continue;
         list.append({"2-rescue-autosafe" + suffix(theme), theme, rescueRunning});
@@ -757,13 +790,13 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                     painter.drawPixmap(window.mapFromGlobal(iconMenu->mapToGlobal(QPoint(0, 0))), iconMenu->grab());
                     iconMenu->close();
                 }
-                if (auto *agentPage = window.findChild<AgentPage *>();
-                    agentPage != nullptr && agentPage->permissionMenu() != nullptr &&
-                    agentPage->permissionMenu()->isVisible()) {
-                    QWidget *permMenu = agentPage->permissionMenu();
-                    QPainter painter(&shotImage);
-                    painter.drawPixmap(window.mapFromGlobal(permMenu->mapToGlobal(QPoint(0, 0))), permMenu->grab());
-                    permMenu->close();
+                if (auto *agentPage = window.findChild<AgentPage *>()) {
+                    for (QWidget *menu : {agentPage->permissionMenu(), agentPage->reasoningMenu()}) {
+                        if (menu == nullptr || !menu->isVisible()) continue;
+                        QPainter painter(&shotImage);
+                        painter.drawPixmap(window.mapFromGlobal(menu->mapToGlobal(QPoint(0, 0))), menu->grab());
+                        menu->close();
+                    }
                 }
             }
             const bool saved = !shotImage.isNull() && shotImage.save(root + QLatin1Char('/') + shot.file);

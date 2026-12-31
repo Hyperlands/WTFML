@@ -63,7 +63,8 @@ void runLaunchHistoryTests() {
     bool keysRoundTrip = true;
     for (LaunchHistory::Result result :
          {LaunchHistory::Result::Running, LaunchHistory::Result::NormalExit,
-          LaunchHistory::Result::Crash, LaunchHistory::Result::StartFailed}) {
+          LaunchHistory::Result::Crash, LaunchHistory::Result::StartFailed,
+          LaunchHistory::Result::Unknown}) {
         keysRoundTrip = keysRoundTrip
                         && LaunchHistory::resultFromKey(LaunchHistory::resultKey(result)) == result;
     }
@@ -72,11 +73,18 @@ void runLaunchHistoryTests() {
         keysRoundTrip = keysRoundTrip
                         && LaunchHistory::targetFromKey(LaunchHistory::targetKey(target)) == target;
     }
-    check(keysRoundTrip, "★ ZR2 四个结局 + 三种目标：枚举 → 词 → 枚举，一格不差");
-    check(LaunchHistory::resultFromKey(QStringLiteral("以后加的档")) == LaunchHistory::Result::Running
+    check(keysRoundTrip,
+          "★ ZR2 五档结局 + 三种目标：枚举 → 词 → 枚举，一格不差（新加的 unknown 那一档也在里头）");
+    check(LaunchHistory::resultKey(LaunchHistory::Result::Unknown) == QStringLiteral("unknown"),
+          "ZR2 新那一档落盘写 unknown", LaunchHistory::resultKey(LaunchHistory::Result::Unknown));
+    check(LaunchHistory::resultFromKey(QStringLiteral("unknown")) == LaunchHistory::Result::Unknown,
+          "ZR2 `unknown` 读回来还是 Unknown");
+    check(LaunchHistory::resultFromKey(QStringLiteral("running")) == LaunchHistory::Result::Running,
+          "ZR2 `running` 照常认（不是只认新那一档）");
+    check(LaunchHistory::resultFromKey(QStringLiteral("以后加的档")) == LaunchHistory::Result::Unknown
               && LaunchHistory::targetFromKey(QStringLiteral("以后加的档"))
                      == LaunchHistory::Target::None,
-          "★ ZR2 认不出来的词落到**什么都没断言**的那一档（单条记录认不出来，不该让整本账作废）");
+          "★★ ZR2 认不出来的词落到 `Unknown`，不落到 `Running`（读不懂的记录不许写成「游玩中」）");
 
     // ---------- ZR3. 一条记录写下去读回来，逐格一样 ----------
     LaunchHistory::Record full = makeRecord(QStringLiteral("1.20.1-forge"), now);
@@ -328,6 +336,16 @@ void runLaunchHistoryTests() {
     note.result = LaunchHistory::Result::NormalExit;
     check(LaunchHistory::resultNote(note).isEmpty(),
           "ZR7 正常退出**不占一行**（绝大多数时候都正常，写出来只是噪音）");
+    // 启动器关着的时候结束的那一局：结局不知道，可它确实结束了 —— 卡片上不许写「游玩中」。
+    LaunchHistory::Record closedUnseen = makeRecord(QStringLiteral("启动器关着时退出的那一局"), now);
+    closedUnseen.result = LaunchHistory::Result::Unknown;
+    check(LaunchHistory::resultNote(closedUnseen).isEmpty(),
+          "★ ZR7 Unknown「已结束、当时启动器没开着」不写「游玩中」也不占一行",
+          LaunchHistory::resultNote(closedUnseen));
+    check(closedUnseen.durationSeconds < 0 && LaunchHistory::durationText(closedUnseen.durationSeconds).isEmpty(),
+          "ZR7 那一档的时长保持未知（不写时长、也不编）");
+    check(LaunchHistory::latestPlayable({closedUnseen}).instanceId == closedUnseen.instanceId,
+          "★ ZR7 Unknown 仍算「上一次玩的那一份」（确实玩过，只是没看到结局）");
 
     check(LaunchHistory::durationText(-1).isEmpty(), "ZR7 还没算出来 ⇒ 空串");
     check(LaunchHistory::durationText(0) == QStringLiteral("已游玩不到 1 分钟")

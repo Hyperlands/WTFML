@@ -457,6 +457,8 @@ AccountSkinDialog::AccountSkinDialog(QWidget *parent) : QDialog(parent) {
     m_addOfflineButton->setToolTip(addOfflineButtonText());
     m_addOfflineButton->setAccessibleName(addOfflineButtonText());
     Theme::markButton(m_addOfflineButton, Theme::ButtonKind::Neutral);
+    // 账号栏窄：左右 16 会把名字框挤到装不下 16 个字，这一颗只留 11（字到边 12）。
+    m_addOfflineButton->setStyleSheet(QStringLiteral("QPushButton { padding-left: 11px; padding-right: 11px; }"));
     offlineRow->addWidget(m_offlineNameEdit, 100);  // 拉伸比 100:1，框先长到上限，余宽才落到行尾
     offlineRow->addWidget(m_addOfflineButton);
     offlineRow->addStretch(1);
@@ -885,7 +887,7 @@ void AccountSkinDialog::addAccountRow(const AccountRow &row) {
     }
     if (row.offline) {
         // 离线账号没有"登录取自什么时候"这回事 —— 摆一个空的 tooltip 还不如说清它是哪一种。
-        item->setToolTip(offlineRowTooltip());
+        item->setToolTip(m_offlineUnavailable.isEmpty() ? offlineRowTooltip() : m_offlineUnavailable);
     } else if (!row.savedAt.isEmpty()) {
         const QDateTime savedAt = QDateTime::fromString(row.savedAt, Qt::ISODate);
         if (savedAt.isValid()) {
@@ -906,11 +908,22 @@ void AccountSkinDialog::clearOfflineNameDraft() {
 }
 
 void AccountSkinDialog::showOfflineAddRow() {
+    if (!m_offlineUnavailable.isEmpty()) return;
     m_offlineRow->show();
     if (isVisible()) m_offlineNameEdit->setFocus();
 }
 
 bool AccountSkinDialog::offlineAddRowShown() const { return !m_offlineRow->isHidden(); }
+
+void AccountSkinDialog::setOfflineLoginUnavailable(const QString &reason) {
+    m_offlineUnavailable = reason;
+    m_addAccountButton->setToolTip(reason.isEmpty() ? loginHintNote() : reason);
+    m_addOfflineAction->setText(reason.isEmpty() ? offlineAccountText() : tr("离线账号（需先验证微软账号）"));
+    m_addOfflineAction->setEnabled(reason.isEmpty());
+    m_addOfflineAction->setToolTip(reason);
+    if (!reason.isEmpty() && !m_offlineRow->isHidden()) clearOfflineNameDraft();
+    refreshButtonStates();
+}
 
 void AccountSkinDialog::setOnlineLoginUnavailable(const QString &reason) {
     m_addMicrosoftAction->setEnabled(reason.isEmpty());
@@ -1158,13 +1171,16 @@ void AccountSkinDialog::refreshButtonStates() {
     // setBusy(true) 里末尾那次调用会把它们重新点亮（见 .hpp 里 m_busy 那段）。
     const bool idle = !m_busy;
     const bool haveAccount = !selectedUuid().isEmpty();
-    m_switchButton->setEnabled(idle && haveAccount);
+    const bool locked = !m_offlineUnavailable.isEmpty() && haveAccount &&
+                        m_accountList->currentItem()->data(kOfflineRole).toBool();
+    m_switchButton->setEnabled(idle && haveAccount && !locked);
+    m_switchButton->setToolTip(locked ? m_offlineUnavailable : QString());
     m_removeButton->setEnabled(idle && haveAccount);
     m_applyCapeButton->setEnabled(idle && m_capeList->currentItem() != nullptr);
     // 加离线账号要跟着"忙不忙"灰：它一旦成功就会把活动槽清空（切到离线身份），而正飞着的
     // 那次登录回来还要往活动槽里写 —— 两个人会打架。
-    m_offlineNameEdit->setEnabled(idle);
-    m_addOfflineButton->setEnabled(idle);
+    m_offlineNameEdit->setEnabled(idle && m_offlineUnavailable.isEmpty());
+    m_addOfflineButton->setEnabled(idle && m_offlineUnavailable.isEmpty());
     // 离线那一档：露着的时候才按 idle 判；「恢复默认外观」还要**确实有东西可撤**。
     m_offlineSkinButton->setEnabled(idle && m_offlineSkin);
     m_offlineSkinResetButton->setEnabled(idle && m_offlineSkin && m_hasCustomSkin);

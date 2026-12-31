@@ -25,7 +25,11 @@
  * 这里只把"谁按了什么 → 调哪一个 / 界面上那颗按钮该写什么字"接起来。
  */
 
+#include "server/ServerContent.hpp"
+#include "manage/BackupFiles.hpp"
 #include "MainWindow.hpp"
+#include "InstanceFilesPage.hpp"
+#include "controllers/InstanceUpdateCheckController.hpp"
 
 #include "..\ui\InlineMessage.hpp"
 #include <QElapsedTimer>
@@ -57,10 +61,15 @@
 #include "server/ServerRun.hpp"
 #include "settings/GlobalJavaSettings.hpp"
 #include "util/AppPaths.hpp"
+#include "util/ZipUtil.hpp"
+#include "TextMarks.hpp"
 
 #include <QDesktopServices>
+#include <QCoreApplication>
 #include <QDir>
 #include <QEventLoop>
+#include <QFileInfo>
+#include <QFutureWatcher>
 #include <QJsonDocument>
 #include <QJsonParseError>
 #include <QLayout>
@@ -75,7 +84,9 @@
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
 #include <QUrl>
+#include <QtConcurrent/QtConcurrentRun>
 #include <algorithm>
+#include <memory>
 
 using namespace MainWindowViewData;
 
@@ -206,6 +217,9 @@ void MainWindow::refreshServerList() {
 
     tree->clear();
     const QList<ServerRegistry::Entry> entries = ServerRegistry::scanAll();
+    QStringList serverIds;
+    for (const auto &entry : entries) serverIds.append(entry.serverId);
+    m_serverWorkspace->restoreManaged(serverIds);
     const QSize rowSize(0, ListRowDelegate::rowHeight());
     QTreeWidgetItem *preferred = nullptr;
     for (const ServerRegistry::Entry &entry : entries) {
@@ -773,7 +787,17 @@ int MainWindow::serverJavaMajor(const QString &gameVersion) {
         if (!completed) loop.exec();
         leaveSyncWait();
     }
-    if (version.isEmpty()) return 0;
+    if (version.isEmpty()) {
+        // 没网 / 本地没有这份版本 json：退回 Mojang 官方对照表（唯一出处见
+        // GlobalJavaSettings::javaMajorForGameVersion）。表里查不到才返回 0。
+        const int fallback = GlobalJavaSettings::javaMajorForGameVersion(gameVersion);
+        if (fallback > 0) {
+            appendLog(tr("无法读取 Minecraft %1 的版本信息，已按官方对照表使用 Java %2。")
+                          .arg(gameVersion)
+                          .arg(fallback));
+        }
+        return fallback;
+    }
     const int major = version.value(QStringLiteral("javaVersion")).toObject()
         .value(QStringLiteral("majorVersion")).toInt(8);
     return major >= 8 && major <= 100 ? major : 0;
@@ -1008,6 +1032,75 @@ void MainWindow::toggleServerContent(const QString &name, bool enable) {
     ServerManagementActions::toggleServerContent(this, name, enable);
 }
 
+void MainWindow::toggleServerContentFile(const QString &path) {
+    const QString name = QFileInfo(path).fileName();
+    if (name.isEmpty()) return;
+    // 现在是禁用着 ⇒ 这次是启用；否则是禁用（和那一页开关的方向一致）。
+    const bool enable = ServerContent::isDisabledName(name);
+    toggleServerContent(name, enable);
+}
+
+void MainWindow::deleteServerContentFile(const QString &path) {
+    const QString name = QFileInfo(path).fileName();
+    const QString folder = serverContentFolder();
+    if (name.isEmpty() || folder.isEmpty()) return;
+    if (!m_serverSettings->editable()) {
+        InlineMessage::warning(m_ui->overlay(), tr("当前无法修改"),
+                               MainWindowUI::serverSettingsRunningNote());
+        return;
+    }
+    if (!QFileInfo(QDir(folder).filePath(name)).isFile()) {
+        refreshServerContent();
+        return;
+    }
+    if (!InlineMessage::question(m_ui->overlay(), tr("删除文件"),
+                                 tr("要从服务端「%1」里删除这个文件吗？\n\n%2").arg(
+                                     m_serverSettings->serverId(), name),
+                                 tr("删除"), tr("取消"), false)) {
+        return;
+    }
+    if (!QFile::remove(QDir(folder).filePath(name))) {
+        InlineMessage::warning(m_ui->overlay(), tr("删除失败"),
+                               tr("无法删除「%1」。请检查文件是否被占用。").arg(name));
+        return;
+    }
+    appendLog(tr("已从服务端内容里删除「%1」。").arg(name));
+    refreshServerContent();
+}
+
+void MainWindow::checkServerModUpdates(const QString &serverId) {
+    if (m_instanceUpdateCheck != nullptr && !serverId.isEmpty()) {
+        m_instanceUpdateCheck->checkServerUpdates(serverId);
+    }
+}
+
+void MainWindow::pushServerModUpdates(const QString &serverId) {
+    if (m_serverSettings == nullptr || serverId.isEmpty()) return;
+    ServerSettingsPage *page = m_serverSettings->settingsPage();
+    if (page == nullptr || page->contentFilesPage() == nullptr) return;
+    const QString key = QStringLiteral("server:") + serverId;
+    const auto it = m_instanceOutdatedPaths.constFind(key);
+    const bool checked = it != m_instanceOutdatedPaths.constEnd();
+    page->contentFilesPage()->setUpdateResult(checked ? it.value() : QStringList(), checked);
+}
+
+void MainWindow::showServerContentFileInfo(const QString &path) {
+    const QFileInfo info(path);
+    if (!info.isFile()) {
+        refreshServerContent();
+        return;
+    }
+    const QString name = info.fileName();
+    const bool disabled = ServerContent::isDisabledName(name);
+    QString text = tr("名称：%1\n大小：%2\n修改时间：%3\n状态：%4\n\n路径：%5")
+                       .arg(name, BackupFiles::sizeText(info.size()),
+                            info.lastModified().toLocalTime().toString(
+                                QStringLiteral("yyyy-MM-dd HH:mm")),
+                            disabled ? tr("已禁用") : tr("启用中"),
+                            QDir::toNativeSeparators(path));
+    InlineMessage::information(m_ui->overlay(), tr("文件信息"), text);
+}
+
 void MainWindow::openServerContentFolder() {
     ServerManagementActions::openServerContentFolder(this);
 }
@@ -1211,5 +1304,135 @@ void MainWindow::updateNewServerSummary(NewServerPage *page) {
     // 这里只把上一档留下的问题句清掉；真正拦人的那几句（填法不成立 / 这一档不支持）
     // 由上面那几处 `setSummary(…, problem)` 露出来。
     page->setSummary(QString(), QString());
+}
+
+// ---------- 整合包的服务端包：下完 → 解压成一台服务端 ----------
+
+void MainWindow::installServerPackArchive(const QString &archivePath, const QString &serverName,
+                                          const QString &packTitle, const QString &gameRoot,
+                                          Tasks::TaskId task) {
+    if (m_ui == nullptr) {
+        return;
+    }
+    const auto step = [this, task](int index, Tasks::TaskStepState state, const QString &note = QString()) {
+        if (task == Tasks::invalidTaskId() || !m_activityCenter->tasks()->has(task)) {
+            return;
+        }
+        m_activityCenter->tasks()->setStepState(task, index, state, note);
+    };
+    // 失败：任务中心那一项记失败（带原因）、日志一行、弹一句。**盘上那一份不删** ——
+    // 和服务端安装一个规矩：半成品永远停在「未安装」，不替用户删东西。
+    //
+    // NOTE: 这两个闭包都要**按值**收（`task` / `packTitle` 是形参）—— 解压是后台线程，
+    // 回调回到主线程时这个函数早就返回了，按引用收就是悬空。
+    const auto fail = [this, task, packTitle, step](int failedStep, const QString &why) {
+        appendLog(TextMarks::failed(tr("服务端包「%1」安装失败：%2").arg(packTitle, why)));
+        step(failedStep, Tasks::TaskStepState::Failed, why);
+        if (task != Tasks::invalidTaskId() && m_activityCenter->tasks()->has(task)) {
+            finishTask(task, false, why);
+        }
+        InlineMessage::warning(m_ui->overlay(), tr("服务端包安装失败"), why);
+        refreshServerList();
+    };
+
+    if (QDir(AppPaths::minecraftDir()) != QDir(gameRoot)) {
+        fail(1, tr("游戏目录已切换，未解压服务端包。"));
+        return;
+    }
+    if (!QFileInfo(archivePath).isFile()) {
+        fail(1, tr("服务端包文件不在：%1").arg(QDir::toNativeSeparators(archivePath)));
+        return;
+    }
+    QString problem;
+    if (!ServerRegistry::ensureRoot(&problem)) {
+        fail(1, problem);
+        return;
+    }
+    const QString desired = ServerRegistry::sanitizeId(serverName);
+    if (desired.isEmpty()) {
+        fail(1, tr("此名称不能用作目录名，请重新下载并更换名称。"));
+        return;
+    }
+    const QString serverId = ServerRegistry::uniqueServerId(desired);
+    ServerModel::Info info;
+    info.name = serverName;
+    // flavor **不替它猜**：`describe()` 按盘上的文件反推（和用户从外面拖进来一台服务端
+    // 同一条路），所以 `.wtfml-server` 里只记名字。
+    if (!ServerRegistry::createServer(serverId, info, &problem)) {
+        fail(1, problem);
+        return;
+    }
+
+    struct ExtractResult {
+        bool ok = false;
+        QString error;
+        int extracted = 0;
+    };
+    const auto result = std::make_shared<ExtractResult>();
+    const QString serverDir = AppPaths::serverDir(serverId);
+    const QString listWhat = tr("读取服务端包条目列表");
+    // 解压在**后台线程**（服务端包动辄几百 MB 到一两个 G，同步解会把界面钉死几分钟；
+    // 整合包导入那条路也是这么干的）。回调回到主线程再核对、收尾。
+    auto *watcher = new QFutureWatcher<void>(this);
+    connect(watcher, &QFutureWatcher<void>::finished, this,
+            [this, watcher, result, serverId, packTitle, task, step, fail] {
+        watcher->deleteLater();
+        if (!result->ok) {
+            fail(1, result->error.isEmpty() ? tr("解压服务端包失败。") : result->error);
+            return;
+        }
+        step(1, Tasks::TaskStepState::Done);
+        step(2, Tasks::TaskStepState::Running, tr("正在核对启动入口…"));
+        QString describeProblem;
+        const ServerRegistry::Entry entry = ServerRegistry::describe(serverId, &describeProblem);
+        if (!entry.installed) {
+            // 入口没找到：把 `describe()` 自己那句原因给出去（它分得清「缺哪个文件」和
+            // 「根下有好几个 JAR」），别自己另编一句。
+            const QString why = !entry.launchJarProblem.isEmpty()
+                                    ? entry.launchJarProblem
+                                    : (!entry.note.isEmpty() ? entry.note
+                                                             : tr("解压后没有找到可启动的服务端入口。"));
+            fail(2, why);
+            return;
+        }
+        step(2, Tasks::TaskStepState::Done);
+        appendLog(TextMarks::done(tr("服务端包「%1」已解压为服务端「%2」（%3 个文件）。")
+                                     .arg(packTitle, serverId)
+                                     .arg(result->extracted)));
+        refreshServerList();
+        // 装好的那一行就在「管理 → 服务端」里：切过去（和「新建服务端」建成之后同一条路）。
+        setInstanceMode(MainWindowUI::InstanceMode::Server);
+        if (QTabWidget *tabs = m_ui->getTabWidget()) {
+            const int tab = MainWindowUI::instancesTabIndex();
+            if (tab >= 0 && tab < tabs->count()) {
+                tabs->setCurrentIndex(tab);
+            }
+        }
+        if (task != Tasks::invalidTaskId() && m_activityCenter->tasks()->has(task)) {
+            finishTask(task, true, QString());
+        }
+        showStartNotice(tr("服务端包「%1」已解压为服务端「%2」。").arg(packTitle, serverId));
+    });
+    watcher->setFuture(QtConcurrent::run([result, archivePath, serverDir, listWhat] {
+        QStringList entries;
+        QString listProblem;
+        const ZipUtil::EntryStatus listed =
+            ZipUtil::listEntries(archivePath, &entries, &listProblem, listWhat);
+        if (listed != ZipUtil::EntryStatus::Ok) {
+            // 不是压缩包和读失败是两句话（`listEntries` 对前者一个字都不给）。
+            result->error = listed == ZipUtil::EntryStatus::NotAnArchive
+                                ? QCoreApplication::translate("MainWindow", "服务端包不是可读的压缩包。")
+                                : listProblem;
+            return;
+        }
+        // 套了一层目录的那种包要把那一层剥掉（判据见 ServerModel::archiveWrapperPrefix）。
+        const QString prefix = ServerModel::archiveWrapperPrefix(entries);
+        QString extractProblem;
+        result->ok = ZipUtil::extractSubtrees({archivePath}, serverDir, {prefix}, &result->extracted,
+                                              &extractProblem);
+        if (!result->ok) {
+            result->error = extractProblem;
+        }
+    }));
 }
 

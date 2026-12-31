@@ -13,6 +13,7 @@
 #include "agent/AgentSettings.hpp"
 #include "agent/AgentRepairHost.hpp"
 #include "agent/AgentRepairToolEngine.hpp"
+#include "agent/AgentRepairTransaction.hpp"
 #include "agent/AgentSkill.hpp"
 #include "agent/AgentTestLaunch.hpp"
 #include "agent/AgentWorkflow.hpp"
@@ -186,9 +187,56 @@ void runAgentRepairTests() {
               !loaded.settings.contains(QStringLiteral("java.autoSelect")),
           "事务：被拒的设置没有进记录");
 
+    // ---------- 暂存设置盖到验证启动用的那份全局值上 ----------
+    {
+        EffectiveJavaSettings java;
+        java.xmx = 4096;
+        java.xms = 1024;
+        java.autoMemory = false;
+        java.javaPath = QStringLiteral("C:/java/bin/java.exe");
+        java.extraJvmArgs = QStringLiteral("-XX:+UseG1GC");
+        bool autoSelect = true;
+        const QJsonObject staged{
+            {QStringLiteral("memory.auto"),
+             QJsonObject{{QStringLiteral("old"), false}, {QStringLiteral("new"), true}}},
+            {QStringLiteral("memory.xmx"),
+             QJsonObject{{QStringLiteral("old"), 4096}, {QStringLiteral("new"), 8192}}},
+            {QStringLiteral("memory.xms"),
+             QJsonObject{{QStringLiteral("old"), 1024}, {QStringLiteral("new"), 2048}}},
+            {QStringLiteral("java.path"),
+             QJsonObject{{QStringLiteral("old"), QStringLiteral("C:/java/bin/java.exe")},
+                         {QStringLiteral("new"), QStringLiteral("D:/jdk21/bin/java.exe")}}},
+            {QStringLiteral("java.autoSelect"),
+             QJsonObject{{QStringLiteral("old"), true}, {QStringLiteral("new"), false}}},
+            {QStringLiteral("args.extraJvm"),
+             QJsonObject{{QStringLiteral("old"), QStringLiteral("-XX:+UseG1GC")},
+                         {QStringLiteral("new"), QStringLiteral("-XX:+UseZGC")}}},
+            {QStringLiteral("launch.wrapper"),
+             QJsonObject{{QStringLiteral("old"), QString()},
+                         {QStringLiteral("new"), QStringLiteral("prime-run")}}}};
+        const bool applied = applyStagedJavaSettings(staged, &java, &autoSelect);
+        check(applied && java.xmx == 8192 && java.xms == 2048 && java.autoMemory &&
+                  java.javaPath == QStringLiteral("D:/jdk21/bin/java.exe") &&
+                  java.extraJvmArgs == QStringLiteral("-XX:+UseZGC") && !autoSelect &&
+                  java.launchWrapper.isEmpty(),
+              "验证启动：事务暂存的内存 / Java / JVM 参数盖到全局那一层");
+
+        EffectiveJavaSettings untouched;
+        untouched.xmx = 4096;
+        bool keepSelect = true;
+        const bool none = applyStagedJavaSettings(
+            QJsonObject{{QStringLiteral("memory.xmx"),
+                         QJsonObject{{QStringLiteral("old"), 4096}}},
+                        {QStringLiteral("memory.auto"),
+                         QJsonObject{{QStringLiteral("new"), QStringLiteral("yes")}}}},
+            &untouched, &keepSelect);
+        check(!none && untouched.xmx == 4096 && !untouched.autoMemory && keepSelect,
+              "验证启动：缺 new 或类型不对的条目不盖");
+    }
+
     for (const QString &name : {QStringLiteral("repair.begin"), QStringLiteral("repair.diff"),
                                 QStringLiteral("repair.verify"), QStringLiteral("repair.finish"),
-                                QStringLiteral("repair.status")}) {
+                                QStringLiteral("repair.recover"), QStringLiteral("repair.status")}) {
         check(!AgentToolRegistry::find(name).name.isEmpty(), "事务：工具已注册 " + name);
     }
 
@@ -362,6 +410,138 @@ void runAgentRepairTests() {
         check(codeStore.updateState(codeRecord.id, QStringLiteral("rolled_back"), QString(),
                                     &problem),
               "事务：验证码夹具收尾", problem);
+    }
+
+    // ---------- A6：验证没过但只剩环境噪音 → verificationOverridable；allowNonFatal 逐次确认后提交 ----------
+    {
+        AgentRepairTransactionRecord noiseRecord = record;
+        noiseRecord.id = AgentRepairTransactionStore::newId();
+        noiseRecord.workspaceId = QStringLiteral("ws-noise");
+        noiseRecord.state = QStringLiteral("ready");
+        noiseRecord.verification = {};
+        noiseRecord.symptomKey = QStringLiteral("MixinApplyError");
+        AgentRepairTransactionStore noiseStore;
+        check(noiseStore.create(noiseRecord, &problem), "A6：噪音夹具创建", problem);
+
+        FakeRepairHost noiseRepairHost;
+        FakeLaunchHost noiseLaunchHost;
+        AgentRepairToolEngine noiseEngine(&noiseRepairHost, &noiseLaunchHost,
+                                          [](QString *contextProblem) {
+                                              if (contextProblem != nullptr) contextProblem->clear();
+                                              return testContext();
+                                          });
+        bool noiseDelivered = false;
+        AgentToolResult noiseResult;
+        noiseEngine.setCompletionSink([&](const Agent::ToolCall &, const AgentToolResult &value) {
+            noiseDelivered = true;
+            noiseResult = value;
+        });
+        const AgentToolResult noiseStart = noiseEngine.invoke(callFor(
+            QStringLiteral("repair.verify"),
+            QJsonObject{{QStringLiteral("transactionId"), noiseRecord.id}}));
+        check(noiseStart.status == AgentToolResult::Status::Pending, "A6：噪音夹具进入等待");
+        AgentTestLaunchSummary noiseSummary;
+        noiseSummary.ok = false;
+        noiseSummary.launchId = QStringLiteral("launch-noise");
+        noiseSummary.workspaceId = QStringLiteral("ws-noise");
+        noiseSummary.problem = QStringLiteral("进程在达到观察窗口前退出。");
+        AgentTestLaunchRunResult noiseRun;
+        noiseRun.processStarted = true;
+        noiseRun.milestoneReached = true;
+        noiseRun.startupPhase = QStringLiteral("main_menu");
+        noiseRun.logTail = QStringLiteral(
+            "[12:00:01] [Render thread/ERROR]: Failed to fetch user properties\n"
+            "[12:00:02] [main/INFO]: Sound engine started\n");
+        noiseSummary.runs.append(noiseRun);
+        noiseLaunchHost.launchDone(noiseSummary);
+        check(noiseDelivered && noiseResult.status == AgentToolResult::Status::Error &&
+                  noiseResult.data.value(QStringLiteral("verificationOverridable")).toBool() &&
+                  noiseResult.data.value(QStringLiteral("targetSymptomResolved")).toBool() &&
+                  !noiseResult.data.value(QStringLiteral("nonFatalSignals")).toArray().isEmpty(),
+              "A6：失败但只剩环境噪音时给 verificationOverridable（状态仍为失败）",
+              noiseResult.summary);
+
+        // 不传 allowNonFatal：照旧拒。
+        const AgentToolResult refused = noiseEngine.invoke(callFor(
+            QStringLiteral("repair.finish"),
+            QJsonObject{{QStringLiteral("transactionId"), noiseRecord.id},
+                        {QStringLiteral("action"), QStringLiteral("commit")}}));
+        check(refused.status == AgentToolResult::Status::Error &&
+                  refused.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("transaction_conflict"),
+              "A6：没传 allowNonFatal 时提交照旧被拒", refused.summary);
+
+        // 传 allowNonFatal：出一张不归自动放行管的确认卡，放行后宿主收到提交。
+        const AgentToolResult asked = noiseEngine.invoke(callFor(
+            QStringLiteral("repair.finish"),
+            QJsonObject{{QStringLiteral("transactionId"), noiseRecord.id},
+                        {QStringLiteral("action"), QStringLiteral("commit")},
+                        {QStringLiteral("allowNonFatal"), true}}));
+        check(asked.status == AgentToolResult::Status::ApprovalRequired &&
+                  asked.approval.value(QStringLiteral("requiresUserConfirm")).toBool(),
+              "A6：allowNonFatal 提交出逐次确认卡", asked.summary);
+        const AgentToolResult committing = noiseEngine.resolveApproval(
+            asked.approval.value(QStringLiteral("approvalId")).toString(), true);
+        check(committing.status == AgentToolResult::Status::Pending &&
+                  noiseRepairHost.finishCommit &&
+                  noiseRepairHost.finishTransactionId == noiseRecord.id,
+              "A6：放行后提交传到宿主");
+        AgentRepairFinishResult noiseFinish;
+        noiseFinish.ok = true;
+        noiseFinish.committed = true;
+        noiseFinish.transactionId = noiseRecord.id;
+        noiseRepairHost.finishDone(noiseFinish);
+        check(noiseDelivered && noiseResult.data.value(QStringLiteral("committedWithNonFatal")).toBool(),
+              "A6：提交结果标 committedWithNonFatal");
+        AgentRepairTransactionRecord stored;
+        check(noiseStore.load(noiseRecord.id, &stored, &problem) &&
+                  stored.verification.value(QStringLiteral("committedWithNonFatal")).toBool() &&
+                  stored.verification.value(QStringLiteral("allowNonFatalCommit")).toBool(),
+              "A6：事务记录里留下带非致命信号提交的痕迹", problem);
+        check(noiseStore.updateState(noiseRecord.id, QStringLiteral("rolled_back"), QString(),
+                                    &problem),
+              "A6：噪音夹具收尾", problem);
+
+        // 提交没成：盘上不留「可以绕过验证」的标记，下一次提交仍要重新过闸。
+        AgentRepairTransactionRecord failedRecord = record;
+        failedRecord.id = AgentRepairTransactionStore::newId();
+        failedRecord.workspaceId = QStringLiteral("ws-noise-failed");
+        failedRecord.state = QStringLiteral("ready");
+        failedRecord.verification = {};
+        failedRecord.symptomKey = QStringLiteral("MixinApplyError");
+        check(noiseStore.create(failedRecord, &problem), "A6：提交失败夹具创建", problem);
+        noiseDelivered = false;
+        const AgentToolResult failedVerify = noiseEngine.invoke(callFor(
+            QStringLiteral("repair.verify"),
+            QJsonObject{{QStringLiteral("transactionId"), failedRecord.id}}));
+        check(failedVerify.status == AgentToolResult::Status::Pending, "A6：失败夹具进入等待");
+        AgentTestLaunchSummary failedSummary = noiseSummary;
+        failedSummary.launchId = QStringLiteral("launch-noise-failed");
+        failedSummary.workspaceId = QStringLiteral("ws-noise-failed");
+        noiseLaunchHost.launchDone(failedSummary);
+        const AgentToolResult failedAsked = noiseEngine.invoke(callFor(
+            QStringLiteral("repair.finish"),
+            QJsonObject{{QStringLiteral("transactionId"), failedRecord.id},
+                        {QStringLiteral("action"), QStringLiteral("commit")},
+                        {QStringLiteral("allowNonFatal"), true}}));
+        check(failedAsked.status == AgentToolResult::Status::ApprovalRequired,
+              "A6：失败夹具的提交出确认卡", failedAsked.summary);
+        noiseEngine.resolveApproval(failedAsked.approval.value(QStringLiteral("approvalId")).toString(),
+                                    true);
+        AgentRepairFinishResult failedFinish;
+        failedFinish.ok = false;
+        failedFinish.committed = false;
+        failedFinish.transactionId = failedRecord.id;
+        failedFinish.problem = QStringLiteral("提交失败夹具。");
+        noiseRepairHost.finishDone(failedFinish);
+        AgentRepairTransactionRecord failedStored;
+        check(noiseDelivered && noiseStore.load(failedRecord.id, &failedStored, &problem) &&
+                  !failedStored.verification.contains(QStringLiteral("allowNonFatalCommit")) &&
+                  !failedStored.verification.value(QStringLiteral("committedWithNonFatal")).toBool(),
+              "A6：提交没成时不留 allowNonFatalCommit", problem);
+        check(noiseStore.updateState(failedRecord.id, QStringLiteral("rolled_back"), QString(),
+                                    &problem),
+              "A6：提交失败夹具收尾", problem);
     }
 
     // ---------- 工具：finish commit 审批 ----------
@@ -575,6 +755,74 @@ void runAgentRepairTests() {
         check(autoResult.data.value(QStringLiteral("transactionState")).toString() ==
                   QStringLiteral("rolled_back"),
               "Auto-safe：结果里写事务已回滚");
+    }
+
+    // ---------- #500：自动回滚期间取消不双发结果 ----------
+    {
+        AgentRepairTransactionRecord cancelRecord = record;
+        cancelRecord.id = AgentRepairTransactionStore::newId();
+        cancelRecord.workspaceId = QStringLiteral("ws-auto-cancel");
+        cancelRecord.state = QStringLiteral("ready");
+        cancelRecord.verification = {};
+        AgentRepairTransactionStore cancelStore;
+        check(cancelStore.create(cancelRecord, &problem), "#500：自动回滚取消夹具创建", problem);
+
+        FakeRepairHost cancelRepairHost;
+        FakeLaunchHost cancelLaunchHost;
+        AgentRepairToolEngine cancelEngine(&cancelRepairHost, &cancelLaunchHost,
+                                           [](QString *contextProblem) {
+                                               if (contextProblem != nullptr) contextProblem->clear();
+                                               return testContext();
+                                           });
+        AgentAutoSafe::Authorizer cancelSafe;
+        cancelSafe.enable(QStringLiteral("inst-1"), QStringLiteral("session-1"),
+                          QDateTime::currentDateTimeUtc());
+        cancelEngine.setAutoSafe(&cancelSafe);
+        int deliveries = 0;
+        AgentToolResult lastResult;
+        cancelEngine.setCompletionSink([&](const Agent::ToolCall &, const AgentToolResult &value) {
+            ++deliveries;
+            lastResult = value;
+        });
+        const AgentToolResult pending = cancelEngine.invoke(callFor(
+            QStringLiteral("repair.verify"),
+            QJsonObject{{QStringLiteral("transactionId"), cancelRecord.id}}));
+        check(pending.status == AgentToolResult::Status::Pending, "#500：验证进入等待");
+        AgentTestLaunchSummary failed;
+        failed.ok = false;
+        failed.problem = QStringLiteral("没有达到里程碑");
+        AgentTestLaunchRunResult crashed;
+        crashed.processStarted = true;
+        crashed.crashed = true;
+        failed.runs.append(crashed);
+        cancelLaunchHost.launchDone(failed);
+        check(cancelRepairHost.finishTransactionId == cancelRecord.id &&
+                  !cancelRepairHost.finishCommit,
+              "#500：验证失败自动请求回滚");
+        // 回滚在飞时用户取消：不能再对同一 toolCallId 补一条取消结果。
+        cancelEngine.cancelPending();
+        check(deliveries == 0, "#500：自动回滚期间取消不发第二个结果",
+              QString::number(deliveries));
+        // 回滚期间也不能再开第二个事务操作。
+        const AgentToolResult busy = cancelEngine.invoke(callFor(
+            QStringLiteral("repair.verify"),
+            QJsonObject{{QStringLiteral("transactionId"), cancelRecord.id}}));
+        check(busy.status == AgentToolResult::Status::Error &&
+                  busy.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("transaction_conflict"),
+              "#500：自动回滚期间拒绝新的事务操作", busy.summary);
+        AgentRepairFinishResult rolledBack;
+        rolledBack.ok = true;
+        rolledBack.committed = false;
+        rolledBack.transactionId = cancelRecord.id;
+        cancelRepairHost.finishDone(rolledBack);
+        check(deliveries == 1 && lastResult.status == AgentToolResult::Status::Error &&
+                  lastResult.data.value(QStringLiteral("autoRollback"))
+                      .toObject()
+                      .value(QStringLiteral("ok"))
+                      .toBool(),
+              "#500：回滚收尾时交付唯一一条合并结果",
+              QStringLiteral("deliveries=%1").arg(deliveries));
     }
 
     // ---------- 工具：repair.diff 外发策略（非严格自动、严格确认） ----------
@@ -944,8 +1192,13 @@ void runAgentRepairTests() {
               "事务：verify 失败摘要直接给出核心库缺失真因", failureResult.summary);
         check(failureResult.data.value(QStringLiteral("failureSummary")).toString().contains(
                   QStringLiteral("Invalid paths argument")) &&
-                  !failureResult.data.value(QStringLiteral("failureSignals")).toArray().isEmpty(),
-              "事务：verify 结果 data 带 failureSummary/failureSignals");
+                  !failureResult.data.value(QStringLiteral("failureSignals")).toArray().isEmpty() &&
+                  failureResult.data.contains(QStringLiteral("logTail")) &&
+                  !failureResult.data.value(QStringLiteral("verification")).toObject()
+                       .contains(QStringLiteral("logTail")) &&
+                  !failureResult.data.value(QStringLiteral("verification")).toObject()
+                       .contains(QStringLiteral("evidence")),
+              "事务：verify 结果顶层保留 logTail/evidence，嵌套 verification 不再重复携带");
         check(defaultStore.updateState(failureRecord.id, QStringLiteral("rolled_back"), QString(),
                                        &problem),
               "事务：验证失败摘要夹具收尾", problem);
@@ -1000,6 +1253,7 @@ void runAgentRepairTests() {
 
         check(keepDelivered && keepResult.status == AgentToolResult::Status::Error &&
                   keepResult.data.value(QStringLiteral("workspaceKept")).toBool() &&
+                  keepResult.data.value(QStringLiteral("canContinueRepair")).toBool() &&
                   keepResult.data.value(QStringLiteral("autoRollback")).toObject()
                           .value(QStringLiteral("skipped")).toBool() &&
                   keepResult.data.value(QStringLiteral("autoRollback")).toObject()
@@ -1007,7 +1261,7 @@ void runAgentRepairTests() {
                       QStringLiteral("keepWorkspaceOnFailure") &&
                   keepResult.data.value(QStringLiteral("transactionState")).toString() ==
                       QStringLiteral("failed"),
-              "M7 keepWorkspace：失败结果标 workspaceKept 与 skipped 的自动回滚",
+              "M7 keepWorkspace：失败结果标 workspaceKept、canContinueRepair 与 skipped 的自动回滚",
               keepResult.summary);
         check(keepRepairHost.finishTransactionId.isEmpty(),
               "M7 keepWorkspace：显式保留工作区时不触发自动回滚",
@@ -1016,6 +1270,40 @@ void runAgentRepairTests() {
         check(keepStore.load(keepRecord.id, &keepStored, &problem) &&
                   keepStored.state == QStringLiteral("failed"),
               "M7 keepWorkspace：事务状态落 failed", keepStored.state);
+
+        // 保留工作区后可在同一笔事务里再次发起 repair.verify（支持 world_loaded + quickPlay），
+        // 二次验证通过后状态转回 ready_to_commit。
+        keepDelivered = false;
+        const AgentToolResult retryVerify = keepEngine.invoke(callFor(
+            QStringLiteral("repair.verify"),
+            QJsonObject{{QStringLiteral("transactionId"), keepRecord.id},
+                        {QStringLiteral("milestone"), QStringLiteral("world_loaded")},
+                        {QStringLiteral("quickPlay"),
+                         QJsonObject{{QStringLiteral("world"), QStringLiteral("test-world")}}},
+                        {QStringLiteral("keepWorkspaceOnFailure"), true}}));
+        check(retryVerify.status == AgentToolResult::Status::Pending,
+              "M7 keepWorkspace：failed 事务可在同工作区再次 repair.verify（含 world_loaded + quickPlay）",
+              retryVerify.summary);
+        AgentTestLaunchSummary keepPassed;
+        keepPassed.ok = true;
+        keepPassed.launchId = QStringLiteral("launch-keep-pass");
+        keepPassed.workspaceId = keepRecord.workspaceId;
+        AgentTestLaunchRunResult keepPassRun;
+        keepPassRun.processStarted = true;
+        keepPassRun.milestoneReached = true;
+        keepPassRun.logTail = QStringLiteral("[stderr] java.lang.NullPointerException: in is null\n");
+        keepPassed.runs.append(keepPassRun);
+        keepLaunchHost.launchDone(keepPassed);
+        check(keepDelivered && keepResult.status == AgentToolResult::Status::Ok &&
+                  keepResult.data.value(QStringLiteral("failureSummary")).toString().isEmpty() &&
+                  !keepResult.data.contains(QStringLiteral("logTail")) &&
+                  keepStore.load(keepRecord.id, &keepStored, &problem) &&
+                  keepStored.state == QStringLiteral("ready_to_commit"),
+              "M7 keepWorkspace：同工作区二次验证通过后转 ready_to_commit 且省略失败摘要与 logTail",
+              keepResult.summary);
+        check(keepStore.updateState(keepRecord.id, QStringLiteral("failed"), QStringLiteral("reset"),
+                                    &problem),
+              "M7 keepWorkspace：恢复 failed 以继续验证 rollback", problem);
 
         // failed 但工作区仍在的事务随后能用 repair.finish(rollback) 收尾。
         keepDelivered = false;
@@ -1040,5 +1328,245 @@ void runAgentRepairTests() {
               "M7 keepWorkspace：夹具收尾", problem);
     }
 
+    // ---------- 遗留事务：repair.begin 报结构化冲突，repair.recover 认领或收尾 ----------
+    {
+        AgentRepairTransactionStore orphanStore;
+        AgentRepairTransactionRecord orphan;
+        orphan.id = AgentRepairTransactionStore::newId();
+        orphan.instanceId = QStringLiteral("orphan-instance");
+        orphan.workspaceId = QStringLiteral("ws-orphan");
+        orphan.state = QStringLiteral("ready");
+        orphan.scopes = {QStringLiteral("mods")};
+        orphan.sessionId = QStringLiteral("session-old");
+        check(orphanStore.create(orphan, &problem), "遗留事务：夹具创建", problem);
 
+        FakeRepairHost orphanHost;
+        FakeLaunchHost orphanLaunch;
+        AgentRepairToolEngine orphanEngine(&orphanHost, &orphanLaunch,
+                                           [](QString *contextProblem) {
+                                               if (contextProblem != nullptr) contextProblem->clear();
+                                               AgentToolContext context;
+                                               context.instanceId = QStringLiteral("orphan-instance");
+                                               context.instanceName = QStringLiteral("遗留实例");
+                                               context.sessionId = QStringLiteral("session-repair");
+                                               return context;
+                                           });
+
+        const AgentToolResult conflict = orphanEngine.invoke(callFor(
+            QStringLiteral("repair.begin"),
+            QJsonObject{{QStringLiteral("scopes"), QJsonArray{QStringLiteral("mods")}}}));
+        const QJsonObject active = conflict.data.value(QStringLiteral("activeTransaction")).toObject();
+        check(conflict.status == AgentToolResult::Status::Error &&
+                  conflict.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("transaction_conflict") &&
+                  conflict.data.value(QStringLiteral("suggestedAction")).toString() ==
+                      QStringLiteral("repair.recover") &&
+                  active.value(QStringLiteral("transactionId")).toString() == orphan.id &&
+                  !active.value(QStringLiteral("sameSession")).toBool() &&
+                  active.value(QStringLiteral("draft")).toBool(),
+              "遗留事务：repair.begin 报结构化冲突并指向 repair.recover", conflict.summary);
+
+        const AgentToolResult adopted = orphanEngine.invoke(callFor(
+            QStringLiteral("repair.recover"),
+            QJsonObject{{QStringLiteral("transactionId"), orphan.id},
+                        {QStringLiteral("action"), QStringLiteral("adopt")}}));
+        AgentRepairTransactionRecord adoptedRecord;
+        check(adopted.status == AgentToolResult::Status::Ok &&
+                  adopted.data.value(QStringLiteral("adopted")).toBool() &&
+                  orphanStore.load(orphan.id, &adoptedRecord, &problem) &&
+                  adoptedRecord.sessionId == QStringLiteral("session-repair"),
+              "遗留事务：adopt 把它绑到当前会话", adopted.summary);
+
+        bool recoveredDelivered = false;
+        AgentToolResult recoveredResult;
+        orphanEngine.setCompletionSink([&](const Agent::ToolCall &, const AgentToolResult &value) {
+            recoveredDelivered = true;
+            recoveredResult = value;
+        });
+        const AgentToolResult rolling = orphanEngine.invoke(callFor(
+            QStringLiteral("repair.recover"),
+            QJsonObject{{QStringLiteral("transactionId"), orphan.id},
+                        {QStringLiteral("action"), QStringLiteral("rollback")}}));
+        check(rolling.status == AgentToolResult::Status::Pending &&
+                  orphanHost.finishTransactionId == orphan.id && !orphanHost.finishCommit,
+              "遗留事务：草稿事务的 rollback 交给宿主收尾", rolling.summary);
+        AgentRepairFinishResult recovered;
+        recovered.ok = true;
+        recovered.transactionId = orphan.id;
+        orphanHost.finishDone(recovered);
+        check(recoveredDelivered && recoveredResult.status == AgentToolResult::Status::Ok &&
+                  recoveredResult.data.value(QStringLiteral("recovered")).toBool(),
+              "遗留事务：rollback 结果交付", recoveredResult.summary);
+        check(orphanStore.updateState(orphan.id, QStringLiteral("rolled_back"), QString(), &problem),
+              "遗留事务：夹具收尾", problem);
+    }
+
+    // ---------- PR1：未提交事务判定、recover(rollback) 清理 failed、verify 透出 crashTriggers ----------
+    {
+        AgentRepairTransactionRecord tx;
+        tx.id = AgentRepairTransactionStore::newId();
+        tx.instanceId = QStringLiteral("pr1-uncommitted-instance");
+        tx.workspaceId = QStringLiteral("ws-pr1-uncommitted");
+        tx.state = QStringLiteral("ready");
+        check(tx.isUncommitted(), "PR1：ready 无备份为未提交");
+        tx.state = QStringLiteral("failed");
+        check(tx.isUncommitted(), "PR1：failed 无备份为未提交");
+        check(!tx.isUncommitted(true), "PR1：failed 有旧备份不算未提交");
+        tx.backupPath = QStringLiteral("backup/files");
+        check(!tx.isUncommitted(), "PR1：failed 有 backupPath 不算未提交");
+        tx.backupPath.clear();
+        tx.state = QStringLiteral("committing");
+        check(!tx.isUncommitted(), "PR1：committing 不算未提交");
+        tx.state = QStringLiteral("committed");
+        check(!tx.isUncommitted(), "PR1：committed 不算未提交");
+        tx.state = QStringLiteral("rolled_back");
+        check(!tx.isUncommitted(), "PR1：rolled_back 不算未提交");
+
+        AgentRepairTransactionStore pr1Store;
+        AgentRepairTransactionRecord failedOrphan;
+        failedOrphan.id = AgentRepairTransactionStore::newId();
+        failedOrphan.instanceId = QStringLiteral("pr1-orphan-instance");
+        failedOrphan.workspaceId = QStringLiteral("ws-pr1-orphan");
+        failedOrphan.state = QStringLiteral("failed");
+        failedOrphan.scopes = {QStringLiteral("mods")};
+        failedOrphan.baseline = QJsonObject{{QStringLiteral("mods/a.jar"), QStringLiteral("hash")}};
+        failedOrphan.sessionId = QStringLiteral("session-old");
+        check(pr1Store.create(failedOrphan, &problem), "PR1：未提交 failed 遗留事务创建", problem);
+
+        FakeRepairHost pr1Host;
+        FakeLaunchHost pr1Launch;
+        AgentRepairToolEngine pr1Engine(&pr1Host, &pr1Launch, [](QString *contextProblem) {
+            if (contextProblem != nullptr) contextProblem->clear();
+            AgentToolContext context;
+            context.instanceId = QStringLiteral("pr1-orphan-instance");
+            context.instanceName = QStringLiteral("PR1 实例");
+            context.sessionId = QStringLiteral("session-pr1");
+            return context;
+        });
+
+        const AgentToolResult conflict = pr1Engine.invoke(callFor(
+            QStringLiteral("repair.begin"),
+            QJsonObject{{QStringLiteral("scopes"), QJsonArray{QStringLiteral("mods")}}}));
+        const QJsonObject active = conflict.data.value(QStringLiteral("activeTransaction")).toObject();
+        check(conflict.status == AgentToolResult::Status::Error &&
+                  conflict.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("transaction_conflict") &&
+                  active.value(QStringLiteral("draft")).toBool() &&
+                  active.value(QStringLiteral("uncommitted")).toBool(),
+              "PR1：未提交 failed 事务在 activeTransaction 中标 draft/uncommitted", conflict.summary);
+
+        bool pr1Delivered = false;
+        AgentToolResult pr1Result;
+        pr1Engine.setCompletionSink([&](const Agent::ToolCall &, const AgentToolResult &value) {
+            pr1Delivered = true;
+            pr1Result = value;
+        });
+        const AgentToolResult rolling = pr1Engine.invoke(callFor(
+            QStringLiteral("repair.recover"),
+            QJsonObject{{QStringLiteral("transactionId"), failedOrphan.id},
+                        {QStringLiteral("action"), QStringLiteral("rollback")}}));
+        check(rolling.status == AgentToolResult::Status::Pending &&
+                  pr1Host.finishTransactionId == failedOrphan.id && !pr1Host.finishCommit,
+              "PR1：未提交 failed 事务可直接 repair.recover rollback", rolling.summary);
+        AgentRepairFinishResult recovered;
+        recovered.ok = true;
+        recovered.transactionId = failedOrphan.id;
+        pr1Host.finishDone(recovered);
+        check(pr1Delivered && pr1Result.status == AgentToolResult::Status::Ok,
+              "PR1：未提交 failed 事务 rollback 交付成功");
+
+        // 带 backupPath 或 committing 状态的事务仍拒绝 repair.recover rollback。
+        failedOrphan.backupPath = QStringLiteral("backups/tx-backed");
+        check(pr1Store.save(failedOrphan, &problem), "PR1：写入 backupPath", problem);
+        const AgentToolResult backedRefused = pr1Engine.invoke(callFor(
+            QStringLiteral("repair.recover"),
+            QJsonObject{{QStringLiteral("transactionId"), failedOrphan.id},
+                        {QStringLiteral("action"), QStringLiteral("rollback")}}));
+        check(backedRefused.status == AgentToolResult::Status::Error &&
+                  backedRefused.data.value(QStringLiteral("suggestedAction")).toString() ==
+                      QStringLiteral("repair.finish"),
+              "PR1：带 backupPath 的事务仍拒绝 repair.recover rollback", backedRefused.summary);
+        failedOrphan.backupPath.clear();
+        failedOrphan.state = QStringLiteral("committing");
+        check(pr1Store.save(failedOrphan, &problem), "PR1：改 committing", problem);
+        const AgentToolResult committingRefused = pr1Engine.invoke(callFor(
+            QStringLiteral("repair.recover"),
+            QJsonObject{{QStringLiteral("transactionId"), failedOrphan.id},
+                        {QStringLiteral("action"), QStringLiteral("rollback")}}));
+        check(committingRefused.status == AgentToolResult::Status::Error &&
+                  committingRefused.data.value(QStringLiteral("suggestedAction")).toString() ==
+                      QStringLiteral("repair.finish"),
+              "PR1：committing 事务仍拒绝 repair.recover rollback", committingRefused.summary);
+        check(pr1Store.updateState(failedOrphan.id, QStringLiteral("rolled_back"), QString(),
+                                   &problem),
+              "PR1：遗留夹具收尾", problem);
+
+        // repair.verify 顶层透出 crashTriggers/testAccountMode/preExistingCrashFiles；
+        // 真实崩溃时 verificationOverridable 必为 false；纯 MC 26.2 噪音时为 true。
+        AgentRepairTransactionRecord verifyTx;
+        verifyTx.id = AgentRepairTransactionStore::newId();
+        verifyTx.instanceId = QStringLiteral("pr1-orphan-instance");
+        verifyTx.workspaceId = QStringLiteral("ws-pr1-verify");
+        verifyTx.state = QStringLiteral("ready");
+        verifyTx.symptomKey = QStringLiteral("MixinApplyError");
+        check(pr1Store.create(verifyTx, &problem), "PR1：verify 夹具创建", problem);
+
+        pr1Delivered = false;
+        pr1Engine.invoke(callFor(QStringLiteral("repair.verify"),
+                                 QJsonObject{{QStringLiteral("transactionId"), verifyTx.id}}));
+        AgentTestLaunchSummary crashSummary;
+        crashSummary.ok = false;
+        crashSummary.launchId = QStringLiteral("launch-pr1-crash");
+        crashSummary.workspaceId = verifyTx.workspaceId;
+        AgentTestLaunchRunResult crashRun;
+        crashRun.processStarted = true;
+        crashRun.milestoneReached = true;
+        crashRun.crashed = true;
+        crashRun.detail = QStringLiteral("出现 hs_err_pid 日志。");
+        crashRun.crashTriggers = {QStringLiteral("new_hs_err_pid")};
+        crashRun.preExistingCrashFiles = {QStringLiteral("old_hs_err_pid1.log")};
+        crashRun.logTail = QStringLiteral("[12:00:01] [Render thread/INFO]: Sound engine started\n");
+        crashSummary.runs.append(crashRun);
+        pr1Launch.launchDone(crashSummary);
+        check(pr1Delivered && pr1Result.status == AgentToolResult::Status::Error &&
+                  !pr1Result.data.value(QStringLiteral("verificationOverridable")).toBool() &&
+                  pr1Result.data.value(QStringLiteral("crashTriggers")).toArray() ==
+                      QJsonArray{QStringLiteral("new_hs_err_pid")} &&
+                  pr1Result.data.value(QStringLiteral("testAccountMode")).toString() ==
+                      QStringLiteral("offline_dummy") &&
+                  pr1Result.data.value(QStringLiteral("preExistingCrashFiles")).toArray() ==
+                      QJsonArray{QStringLiteral("old_hs_err_pid1.log")},
+              "PR1：真实崩溃时 verificationOverridable=false 且透出触发源/账号模式/旧崩溃文件",
+              pr1Result.summary);
+
+        pr1Delivered = false;
+        pr1Engine.invoke(callFor(QStringLiteral("repair.verify"),
+                                 QJsonObject{{QStringLiteral("transactionId"), verifyTx.id}}));
+        AgentTestLaunchSummary mc262NoiseSummary;
+        mc262NoiseSummary.ok = false;
+        mc262NoiseSummary.launchId = QStringLiteral("launch-pr1-noise");
+        mc262NoiseSummary.workspaceId = verifyTx.workspaceId;
+        AgentTestLaunchRunResult mc262NoiseRun;
+        mc262NoiseRun.processStarted = true;
+        mc262NoiseRun.milestoneReached = true;
+        mc262NoiseRun.crashed = false;
+        mc262NoiseRun.startupPhase = QStringLiteral("main_menu");
+        mc262NoiseRun.logTail = QStringLiteral(
+            "[11:00:12] [Render thread/WARN]: Error reading pack metadata, attempting fallback type\n"
+            "com.google.gson.JsonParseException: Pack declares support for version newer than 64\n"
+            "[11:00:13] [Download-2/INFO]: Could not authorize you against Realms server: "
+            "java.lang.RuntimeException: Failed to parse into SignedJWT: 0\n"
+            "[11:00:13] [Download-2/ERROR]: Failed to fetch Realms feature flags\n"
+            "com.mojang.realmsclient.exception.RealmsServiceException: Realms authentication error\n"
+            "[11:00:15] [Render thread/ERROR]: io exception while checking versions: Online mod data expired!\n");
+        mc262NoiseSummary.runs.append(mc262NoiseRun);
+        pr1Launch.launchDone(mc262NoiseSummary);
+        check(pr1Delivered && pr1Result.status == AgentToolResult::Status::Error &&
+                  pr1Result.data.value(QStringLiteral("verificationOverridable")).toBool() &&
+                  pr1Result.data.value(QStringLiteral("failureSignals")).toArray().isEmpty(),
+              "PR1：仅剩 MC 26.2 噪音且无真实崩溃时 verificationOverridable=true",
+              pr1Result.summary);
+        check(pr1Store.updateState(verifyTx.id, QStringLiteral("rolled_back"), QString(), &problem),
+              "PR1：verify 夹具收尾", problem);
+    }
 }

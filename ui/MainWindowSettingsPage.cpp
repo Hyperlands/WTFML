@@ -3,6 +3,7 @@
 // 输入失焦或回车即存，右上淡出「已保存」；折叠行用于「高级」和关于页的详细信息。
 // 部件在 SettingsPageParts.*；这里只摆控件。
 #include "MainWindowUI.hpp"
+#include "util/RegionPolicy.hpp"
 #include "HomeQuickLimit.hpp"
 #include <QCoreApplication>
 #include "InputSizing.hpp"
@@ -49,6 +50,7 @@ using SettingsParts::ExpandSection;
 using SettingsParts::Placement;
 using SettingsParts::RowSpec;
 using SettingsParts::SettingsGroup;
+using SettingsParts::sliderWithValue;
 
 QWidget *MainWindowUI::setupSettingsTab() {
     QWidget *settingsTab = new ThemeBackground(Theme::Part::PageBackground, tabWidget);
@@ -122,26 +124,6 @@ SettingsParts::SettingsRow *addSwitch(SettingsGroup *group, QCheckBox *check, co
     Theme::markSwitch(check);
     check->setAccessibleDescription(help.isEmpty() ? tip : help);  // 给读屏与测试：这一项的按需说明
     return addRow(group, label, check, Placement::Natural, help, tip);
-}
-
-/// 「滑块 + 数值」：滑块吃剩余宽度，数值 44px 右对齐。
-QWidget *sliderWithValue(QSlider *slider, QLabel *value, QWidget *parent) {
-    auto *box = new QWidget(parent);
-    auto *layout = new QHBoxLayout(box);
-    layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(10);
-    slider->setMinimumWidth(0);
-    slider->setMaximumWidth(QWIDGETSIZE_MAX);
-    slider->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    layout->addWidget(slider, 1);
-    value->setFixedWidth(44);
-    value->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    QFont font = value->font();
-    font.setPixelSize(Theme::textSize(Theme::TextRole::Caption));
-    value->setFont(font);
-    markTextRole(value, Theme::secondaryTextRoleValue());
-    layout->addWidget(value, 0);
-    return box;
 }
 
 /// 按行摆一串控件（无外边距横排）。
@@ -499,12 +481,36 @@ void MainWindowUI::setupSettingsLaunchPanel(QStackedWidget *stack) {
                                        "在 Java 命令前插入。含空格的路径要加双引号，留空表示不包装。"));
 
     SettingsGroup *data = addGroup(panel, QCoreApplication::translate("MainWindowSettingsPage", "启动器数据"));
+    exportLauncherLogButton = new QPushButton(QCoreApplication::translate("MainWindowSettingsPage", "导出日志…"), form);
+    exportLauncherLogButton->setObjectName(QStringLiteral("exportLauncherLogButton"));
+    Theme::markButton(exportLauncherLogButton, Theme::ButtonKind::Accent);
+    addRow(data, QCoreApplication::translate("MainWindowSettingsPage", "启动器日志"), exportLauncherLogButton,
+           Placement::Natural, QCoreApplication::translate("MainWindowSettingsPage",
+               "反馈问题时请附上此文件。"));
     clearLauncherCacheButton = new QPushButton(QCoreApplication::translate("MainWindowSettingsPage", "清除缓存…"), form);
     clearLauncherCacheButton->setObjectName(QStringLiteral("clearLauncherCacheButton"));
+    Theme::markButton(clearLauncherCacheButton, Theme::ButtonKind::Accent);
     addRow(data, QCoreApplication::translate("MainWindowSettingsPage", "本地缓存"), clearLauncherCacheButton,
            Placement::Natural, QCoreApplication::translate("MainWindowSettingsPage", "清除外观、图标和服务器状态的缓存。"));
+    clearGameDirCacheButton = new QPushButton(QCoreApplication::translate("MainWindowSettingsPage", "清理缓存…"), form);
+    clearGameDirCacheButton->setObjectName(QStringLiteral("clearGameDirCacheButton"));
+    Theme::markButton(clearGameDirCacheButton, Theme::ButtonKind::Accent);
+    addRow(data, QCoreApplication::translate("MainWindowSettingsPage", "游戏目录缓存"), clearGameDirCacheButton,
+           Placement::Natural,
+           QCoreApplication::translate("MainWindowSettingsPage", "清理智能体工作区副本、过期暂存和旧报告；实例快照与智能体备份会单独询问。"));
+    {
+        // 「自动清理旧备份」（#519）：默认开。checked 状态由 MainWindow 灌（值在 LauncherSettings）。
+        auto *autoClean = new QCheckBox(
+            QCoreApplication::translate("MainWindowSettingsPage", "自动清理旧备份"), form);
+        autoClean->setObjectName(QStringLiteral("autoCleanProgramBackupsCheck"));
+        addSwitch(data, autoClean, QCoreApplication::translate("MainWindowSettingsPage", "自动清理旧备份"),
+                  QCoreApplication::translate("MainWindowSettingsPage",
+                                              "启动时删除程序自己创建且超过 7 天的备份（还原前、升级前和智能体操作前的那几份）。"));
+        autoCleanProgramBackupsCheck = autoClean;
+    }
     firstRunTestButton = new QPushButton(QCoreApplication::translate("MainWindowSettingsPage", "打开测试窗口"), form);
     firstRunTestButton->setObjectName(QStringLiteral("firstRunTestButton"));
+    Theme::markButton(firstRunTestButton, Theme::ButtonKind::Accent);
     addRow(data, QCoreApplication::translate("MainWindowSettingsPage", "首次使用测试"), firstRunTestButton,
            Placement::Natural, QCoreApplication::translate("MainWindowSettingsPage", "在独立窗口中使用空白设置、账号和游戏目录。"));
     panel.layout->addStretch(1);
@@ -643,6 +649,7 @@ void MainWindowUI::setupSettingsLookPanel(QStackedWidget *stack) {
         widgets.partKey = key;
         widgets.choose = new QPushButton(themeImageChooseText(), form);
         widgets.choose->setObjectName(themeImageChooseName(key));
+        Theme::markButton(widgets.choose, Theme::ButtonKind::Accent);
         widgets.choose->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
         widgets.clear = new QPushButton(themeImageClearText(), form);
         widgets.clear->setObjectName(themeImageClearName(key));
@@ -672,7 +679,7 @@ void MainWindowUI::setupSettingsLookPanel(QStackedWidget *stack) {
             const auto fit = static_cast<Theme::ImageFit>(i);
             widgets.fit->addItem(Theme::imageFitName(fit), Theme::imageFitKey(fit));
         }
-        addRow(group, QCoreApplication::translate("MainWindowSettingsPage", "窗口布局"), widgets.fit);
+        addRow(group, QCoreApplication::translate("MainWindowSettingsPage", "显示方式"), widgets.fit);
         widgets.opacity = new QSlider(Qt::Horizontal, form);
         widgets.opacity->setObjectName(themeImageOpacityName(key));
         widgets.opacity->setRange(0, 100);
@@ -848,8 +855,11 @@ void MainWindowUI::setupSettingsDownloadPanel(QStackedWidget *stack) {
     downloadSourceCombo->setObjectName(downloadSourceComboName());
     WheelGuard::install(downloadSourceCombo);
     addRow(source, QCoreApplication::translate("MainWindowSettingsPage", "来源"), downloadSourceCombo, Placement::Column,
-           QCoreApplication::translate("MainWindowSettingsPage", "优先源速度缓慢时，自动改用另一个源。"),
-           QCoreApplication::translate("MainWindowSettingsPage", "镜像服务由 BMCLAPI 提供。"));
+           RegionPolicy::restricted()
+               ? QCoreApplication::translate("MainWindowSettingsPage", "游戏版本使用官方源，模组等资源仍可使用 MCIM 镜像。")
+               : QCoreApplication::translate("MainWindowSettingsPage", "优先源速度缓慢时，自动改用另一个源。"),
+           RegionPolicy::restricted() ? QString()
+               : QCoreApplication::translate("MainWindowSettingsPage", "镜像服务由 BMCLAPI 提供。"));
     downloadConcurrencyCombo = new QComboBox(form);
     downloadConcurrencyCombo->setObjectName(downloadConcurrencyComboName());
     WheelGuard::install(downloadConcurrencyCombo);
@@ -877,7 +887,7 @@ void MainWindowUI::setupSettingsDownloadPanel(QStackedWidget *stack) {
         boxLayout->addWidget(downloadProxyManualEdit);
         addRow(source, downloadProxyRowText(), box, Placement::Column, QCoreApplication::translate("MainWindowSettingsPage", "对之后发起的请求生效。"));
     }
-    // CurseForge API key：明文显示（贴错了要能一眼看见；它本来就明文躺在配置里），可以留空（走社区镜像）。
+    // CurseForge 官方密钥可留空，所有地区均可使用社区镜像。
     curseForgeApiKeyEdit = new QLineEdit(form);
     curseForgeApiKeyEdit->setObjectName(curseForgeApiKeyEditName());
     InputSizing::longValue(curseForgeApiKeyEdit, QStringLiteral("API 密钥：约 60 个字符，明文显示便于核对"));  // i18n-ignore
@@ -930,7 +940,7 @@ void MainWindowUI::setupSettingsDownloadPanel(QStackedWidget *stack) {
     warnMissingDependenciesCheck = new QCheckBox(warnMissingDependenciesCheckText(), form);
     warnMissingDependenciesCheck->setObjectName(warnMissingDependenciesCheckName());
     addSwitch(onDownload, warnMissingDependenciesCheck, warnMissingDependenciesRowText(),
-              QCoreApplication::translate("MainWindowSettingsPage", "关闭依赖检查后，安装的模组可能因缺少依赖而无法运行。"));
+              QCoreApplication::translate("MainWindowSettingsPage", "关闭前置检查后，安装的模组可能因缺少前置而无法运行。"));
     panel.layout->addStretch(1);
 }
 
@@ -1015,8 +1025,13 @@ void MainWindowUI::setupSettingsAboutPanel(QStackedWidget *stack) {
     addRow(runtime, QCoreApplication::translate("MainWindowSettingsPage", "许可证"),
            linkButton(viewLicense, aboutLicenseButtonName(), aboutLicenseUrl()), Placement::Natural,
            QCoreApplication::translate("MainWindowSettingsPage", "以 GNU GPL v3 发布。"));
-    auto *encyclopedia = linkButton(QCoreApplication::translate("MainWindowSettingsPage", "MC 百科"),
-        QStringLiteral("aboutModNameSource"), QStringLiteral("https://www.mcmod.cn/"));
+    const QString credit = QCoreApplication::translate("MainWindowSettingsPage", "MC 百科");
+    QWidget *encyclopedia = nullptr;
+    if (RegionPolicy::restricted()) {
+        encyclopedia = new QLabel(credit, form);
+    } else {
+        encyclopedia = linkButton(credit, QStringLiteral("aboutModNameSource"), QStringLiteral("https://www.mcmod.cn/"));
+    }
     auto *nameLicense = linkButton(QStringLiteral("CC BY-NC-SA 3.0"),
         QStringLiteral("aboutModNameLicense"), QStringLiteral("https://creativecommons.org/licenses/by-nc-sa/3.0/"));
     addRow(runtime, QCoreApplication::translate("MainWindowSettingsPage", "模组名称"),

@@ -94,21 +94,30 @@ QString formatVersionName(const VersionDisplayParts &parts) {
 }
 
 InstanceListRowText formatInstanceListRow(const VersionDisplayParts &parts) {
-    const QString id = sanitizeComponent(parts.id);
     const QString gameVersion = sanitizeComponent(parts.realVersion);
+    const QString title = instanceTitle(parts);
+    // 第二行是游戏版本号 —— 标题已经就是版本号（默认目录名的实例）时不重复写一遍。
+    return {title, title == gameVersion ? QString() : gameVersion};
+}
+
+QString instanceTitle(const VersionDisplayParts &parts) {
+    const QString id = sanitizeComponent(parts.id);
+    const QString name = sanitizeComponent(parts.customName);
+    if (!name.isEmpty()) {
+        return name;
+    }
+
+    const QString gameVersion = sanitizeComponent(parts.realVersion);
+    if (gameVersion.isEmpty()) {
+        return id;
+    }
+
+    // 没重命名过的实例：目录名是安装页自动生成的默认名就显示游戏版本，其余沿用目录名
+    // —— 目录名是用户自己起的名字（`hyperlands`、`海波篮子`），不能因为 meta 里补了
+    // `realVersion` / `loaderName` 就把它换成「版本号-加载器名」。
     const QString loader = sanitizeComponent(parts.loaderName);
     const QString loaderVersion = sanitizeComponent(parts.loaderVersion);
     const QString loaderText = loaderVersion.isEmpty() ? loader : loader + QLatin1Char(' ') + loaderVersion;
-
-    const QString name = sanitizeComponent(parts.customName);
-    if (!name.isEmpty()) {
-        return {name, gameVersion};
-    }
-    if (gameVersion.isEmpty()) {
-        return {id, {}};
-    }
-
-    // 旧实例的名字可能只在目录里。识别常见的默认目录名，其余目录名沿用为标题。
     static const QRegularExpression separators(QStringLiteral("[ _-]+"));
     const auto normalized = [](QString text) { return text.replace(separators, QStringLiteral("-")).toCaseFolded(); };
     const QString folder = normalized(id);
@@ -119,38 +128,20 @@ InstanceListRowText formatInstanceListRow(const VersionDisplayParts &parts) {
         && loaderVersion.startsWith(QLatin1String("HD_U_"), Qt::CaseInsensitive)
         && folder == normalized(gameVersion + QLatin1Char('-') + loader + QLatin1Char('-') + loaderVersion.mid(5));
     if (folder == version || folder == versionWithLoader || folder == versionWithLoaderBuild || shortOptiFineId) {
-        return {gameVersion, {}};
+        return gameVersion;
     }
-    return {id, gameVersion};
+    return id;
 }
 
 QString launchStatusName(const VersionDisplayParts &parts) {
-    const QString customName = sanitizeComponent(parts.customName);
-    // 有名字就**只用名字**（理由见 .hpp 里那两条）。
-    if (!customName.isEmpty()) {
-        return customName;
+    // 和列表、主页、下拉框同一个出处 —— 这一句里的名字必须和界面上那个实例的名字一字不差。
+    const QString title = instanceTitle(parts);
+    if (!title.isEmpty()) {
+        return title;
     }
-
-    // 没有名字才轮到"版本号-加载器名"。实际版本那条兜底和 formatVersionName() 一模一样
-    // （realVersion 为空就退化成目录名）—— 两处必须一致，否则同一个实例在"启动中"这一句
-    // 和下拉框里会报出两个不同的版本号。
-    //
-    // 两处**都要先清洗再判空**：`parts.realVersion.isEmpty() ? id : sanitizeComponent(...)`
-    // 那种写法在 realVersion 非空但清洗完为空（只有空白 / 控制字符，wtfml.meta
-    // 是能手改的文本文件）时会和 formatVersionName() **当场分开** —— 列表里显示目录名
-    // `1.20.1`，底栏"启动中"那一句显示加载器名（或者干脆空白）。
-    const QString id = sanitizeComponent(parts.id);
-    QString base = sanitizeComponent(parts.realVersion);
-    if (base.isEmpty()) {
-        base = id;
-    }
-    const QString loaderName = sanitizeComponent(parts.loaderName);
-    if (base.isEmpty()) {
-        // 目录名也是空的（理论上不会，id 的注释说它永远非空）—— 有什么给什么，
-        // 别拼出 "-Forge" 这种以分隔符打头的东西。
-        return loaderName;
-    }
-    return loaderName.isEmpty() ? base : QStringLiteral("%1-%2").arg(base, loaderName);
+    // 目录名也是空的（理论上不会，id 的注释说它永远非空）—— 有什么给什么，
+    // 别让底栏那一格空着，也别拼出以分隔符打头的东西。
+    return sanitizeComponent(parts.loaderName);
 }
 
 QString releaseDateText(const QString &releaseTime) {

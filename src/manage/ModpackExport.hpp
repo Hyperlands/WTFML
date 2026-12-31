@@ -148,6 +148,7 @@ quint32 curseForgeFingerprintOfBytes(const QByteArray &bytes);
 struct IncludeOptions {
     bool saves = false;        ///< `saves/`（存档）
     bool screenshots = false;  ///< `screenshots/`（截图）
+    bool countSkippedFiles = true;  ///< 只有展示排除数量的界面才需要遍历这些目录。
 };
 
 /// 要打进包的一个文件。`path` 用 `/` 分隔、相对实例目录 —— 正好就是两份清单里
@@ -164,7 +165,7 @@ struct CollectResult {
     /// 被排除掉的目录名（去重、保持顺序），以及**没进包的文件个数**。
     /// 这两个数只为了在结果里**如实说**："`logs/`、`natives/`、存档没进包（共 N 个文件）"。
     /// NOTE: `skippedFileCount` 的**口径是"没进包的文件"**，不只是"被排除表拦下来的文件"：
-    /// 被排除掉的目录**里面的**文件也数进去（一个 `saves/` 是三百个文件，不是 0 个）。
+    /// 开启计数时包含排除目录内部的文件。链接只计自身，始终不进入链接目标。
     /// 那个数是给用户看"少了多少东西"的，只数直接命中的那些等于把大头漏掉。
     QStringList skippedDirs;
     int skippedFileCount = 0;

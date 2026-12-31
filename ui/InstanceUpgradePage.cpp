@@ -377,6 +377,7 @@ void InstanceUpgradePage::setFabricApiChoices(bool visible, const QStringList &l
 }
 
 void InstanceUpgradePage::setCheckPending(bool pending) {
+    if (m_checkPending == pending) return;
     m_checkPending = pending;
     if (m_report != nullptr) {
         m_report->setEnabled(!pending);
@@ -476,13 +477,10 @@ void InstanceUpgradePage::rebuildSummary() {
                        .arg(m_amountFiles)
                        .arg(humanBytes(m_amountBytes));
     }
-    if (m_checkPending) {
+    if (m_checkPending && !m_state.target.gameVersion.isEmpty() && !m_state.targetOlder) {
         summary += QCoreApplication::translate("InstanceUpgradePage", " · 正在检查兼容性…");
     }
     m_summary->setText(summary);
-    // 「预览并确认」不跟检查中挂钩：向导里那一步才有「停止查询」，挡在这儿就停不了了；
-    // 检查没完时向导自己不让往下翻（见 InstanceUpdateFlow 的 checksReady）。
-
     const UpgradePageState::Blocker blocker = UpgradePageState::firstBlocker(m_state);
     m_blocker->setText(blocker == UpgradePageState::Blocker::InstanceBusy
                            && !m_state.instanceBusyReason.isEmpty()

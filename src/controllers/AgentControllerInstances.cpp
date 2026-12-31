@@ -15,6 +15,8 @@
 #include "AgentComposer.hpp"
 
 #include "agent/AgentContextBuilder.hpp"
+#include "agent/AgentGameHost.hpp"
+#include "agent/AgentGameToolEngine.hpp"
 #include "agent/AgentLaunchHost.hpp"
 #include "agent/AgentModHost.hpp"
 #include "agent/AgentModToolEngine.hpp"
@@ -26,6 +28,7 @@
 #include "agent/AgentInstanceLock.hpp"
 #include "agent/AgentRepairState.hpp"
 #include "agent/AgentSessionLog.hpp"
+#include "agent/AgentWorkspaceStore.hpp"
 
 #include "AgentViewTypes.hpp"
 #include "InlineMessage.hpp"
@@ -107,7 +110,7 @@ bool AgentController::askAboutCrash(const QString &context, const QString &insta
     if (!server) m_pendingAttachSkills << QStringLiteral("crash-rescue") << QStringLiteral("repair-plan");
     flushSave(true);
     refreshSessions();
-    refreshChipBar();
+    refreshComposerChips();
     updateHeader();
 
     const QString prompt = server
@@ -143,11 +146,14 @@ bool AgentController::askAboutMissingFiles(const QString &context, const QString
     // 提示是哪个实例弹的，就锁哪个：用户点的是这一条，算他认了这个实例。
     lockInstanceForHandoff(findInstance(instanceId, false));
     startIncident(AgentRepairState::Reason::kUserNewProblem);
-    // 首条用户消息附上模组维护与修复计划两份手册：系统提示不变，正文随这条消息进 modelContext。
-    m_pendingAttachSkills << QStringLiteral("mod-maintenance") << QStringLiteral("repair-plan");
+    // 首条用户消息附上模组维护、升级与修复计划三份手册：系统提示不变，正文随这条消息进
+    // modelContext。升级失败（回滚后缺文件、启动校验不过）也走这一条，没有 upgrade 那一份
+    // 模型只会把用户推回向导（#467）。
+    m_pendingAttachSkills << QStringLiteral("mod-maintenance") << QStringLiteral("upgrade")
+                          << QStringLiteral("repair-plan");
     flushSave(true);
     refreshSessions();
-    refreshChipBar();
+    refreshComposerChips();
     updateHeader();
 
     // 三处入口（启动前校验、补全失败、完整性报告页）共用这一句：报告页那一条用户只跑过体检、
@@ -156,6 +162,42 @@ bool AgentController::askAboutMissingFiles(const QString &context, const QString
         tr("「%1」的文件有缺失。按修复流程直接开工：先核对完整性证据，"
            "再提交修复计划，批准后补齐并复查；能自己做的不要只给我人工步骤。"
            "全部做完再汇报结论、回退方式和未解决项。\n\n%2")
+            .arg(instanceLabel(instanceId), handoffContext(context));
+    m_page->composer()->setPlainText(prompt);
+    m_page->composer()->setFocus(Qt::OtherFocusReason);
+    onSend(prompt, {});
+    return true;
+}
+
+bool AgentController::askAboutUpgradeFailure(const QString &context, const QString &instanceId) {
+    if (m_page == nullptr || m_page->composer() == nullptr) return false;
+    const QString problem = configurationProblem();
+    if (!problem.isEmpty()) {
+        m_page->showNotice(problem);
+        openSettings();
+        return false;
+    }
+    if (!ensureBlankSession()) return false;
+    if (!m_workflow.skill().promptAvailable()) {
+        logPromptProblem(m_workflow.skill());
+        m_page->showNotice(QCoreApplication::translate(
+            "AgentController", "智能体提示词不可用，请重启启动器后再试。"));
+        return false;
+    }
+    lockInstanceForHandoff(findInstance(instanceId, false));
+    startIncident(AgentRepairState::Reason::kUserNewProblem);
+    m_pendingAttachSkills << QStringLiteral("mod-maintenance") << QStringLiteral("upgrade")
+                          << QStringLiteral("repair-plan");
+    flushSave(true);
+    refreshSessions();
+    refreshComposerChips();
+    updateHeader();
+
+    const QString prompt =
+        tr("「%1」的实例升级流程失败。请先核对升级阶段、失败原因、模组兼容性和文件状态，"
+           "再给出可执行的修复计划。失败明细请用 operations.report 按正文中的 reportId 读取，"
+           "无法读取时先调用 operations.list；不要用 fs.read 读取实例外的路径。"
+           "需要修改文件时先备份并取得确认，完成后汇报原因、回退方式和未解决项。\n\n%2")
             .arg(instanceLabel(instanceId), handoffContext(context));
     m_page->composer()->setPlainText(prompt);
     m_page->composer()->setFocus(Qt::OtherFocusReason);
@@ -174,8 +216,8 @@ QString AgentController::handoffContext(const QString &context) {
         !m_artifacts.putModelReadable(m_session.meta.id, context, &artifactId, &artifactProblem)) {
         return context;
     }
-    return tr("完整清单共 %1 个字符，已整份存成模型可读 artifact（id：%2），"
-              "用 artifact.read 按 offset / length 分页读完再动手。\n\n开头一段：\n%3")
+    return tr("完整清单共 %1 个字符，已完整保存为模型可读 artifact（id：%2），"
+              "请用 artifact.read 按 offset / length 分页读完后再操作。\n\n开头一段：\n%3")
         .arg(context.size())
         .arg(artifactId, context.left(2000));
 }
@@ -223,6 +265,19 @@ void AgentController::setInstanceContextForTest(const QString &rootPath,
 }
 
 void AgentController::approveToolForTest(bool approved) { onApproval(approved); }
+
+AgentToolAvailability AgentController::toolAvailability() const {
+    AgentToolAvailability availability;
+    const AgentInstanceLock &lock = m_session.meta.instanceLock;
+    if (lock.server) {
+        // 服务端会话：工具上下文只给 serverPath，客户端实例工具永远拿不到 instanceId。
+        availability.serverSession = true;
+        return availability;
+    }
+    // 没锁实例的普通会话不算不可用：第一次实例工具调用会自动锁定主页当前实例。
+    availability.instanceLocked = lock.isValid() && AgentInstanceLocks::isUsable(lock, lockedInstance());
+    return availability;
+}
 
 AgentToolContext AgentController::toolContext(QString *problem) {
     AgentToolContext context;
@@ -364,6 +419,23 @@ void AgentController::onInstanceMenuRequested() {
     m_page->showInstanceMenu(options, selected);
 }
 
+void AgentController::onInstanceSummaryRequested() {
+    if (m_page == nullptr || m_overlay == nullptr || !AgentSettings::strictEgress()) return;
+    const QString sessionId = m_session.meta.id;
+    const QString instanceId = lockedClientId();
+    const QString summary = lockedInstanceSummary();
+    if (summary.isEmpty()) {
+        m_page->showNotice(tr("无法读取关联实例的概况。"));
+        return;
+    }
+    // 把预览过的原文放进草稿，允许逐项删改。取消或切换会话都不改输入框。
+    if (!InlineMessage::question(m_overlay, tr("预览实例概况"), summary,
+                                 tr("加入输入框"), tr("取消"), false)) return;
+    if (m_page == nullptr || sessionId != m_session.meta.id || instanceId != lockedClientId()) return;
+    m_page->composer()->appendPlainText(summary);
+    m_page->composer()->setFocus();
+}
+
 void AgentController::onInstanceChosen(const QString &key) {
     if (m_page == nullptr) return;
     if (m_loop->busy() || !m_session.pendingApproval.isEmpty()) {
@@ -441,6 +513,10 @@ void AgentController::setPlayHost(AgentPlayHost *host) {
     if (m_playTools != nullptr) m_playTools->setHost(host);
 }
 
+void AgentController::setGameHost(AgentGameHost *host) {
+    if (m_gameTools != nullptr) m_gameTools->setHost(host);
+}
+
 QString AgentController::instanceFingerprint() const {
     // 现场指纹：实例目录里的模组清单、版本 json、日志尾、崩溃报告、config 顶层文件。
     // 任何一个变了就说明现场变了，旧证据不能当"仍然有效"。
@@ -502,4 +578,71 @@ QString AgentController::resumeBriefing() const {
     const QPair<QString, QString> transaction = liveTransaction();
     return AgentRepairState::resumeBriefing(m_pendingResume, transaction.first,
                                             transaction.second);
+}
+
+QString AgentController::orphanTransactionNotice() const {
+    // 孤儿事务：同实例的活动事务，所属会话已经结束（不是本会话开的），或者工作区登记已经失效。
+    // 下一条用户消息里给模型一行，它直接走 repair.recover，不必先撞 repair.begin 的
+    // transaction_conflict、再靠 amendPlan + 重新审批去回滚。
+    // 这一行每条消息都要算，所以只查事务记录与工作区登记，不去比工作区差异（那要哈希整份副本）。
+    const QString instanceId = lockedClientId();
+    if (instanceId.isEmpty()) return {};
+    AgentRepairTransactionRecord record;
+    if (!m_transactions.activeForInstance(instanceId, &record) || !record.active()) return {};
+    const bool sameSession = !record.sessionId.isEmpty() && record.sessionId == m_session.meta.id;
+    AgentWorkspaceStore workspaces;
+    AgentWorkspaceRecord workspace;
+    const bool loadable = workspaces.load(record.workspaceId, &workspace, nullptr);
+    if (sameSession && loadable) return {};
+
+    const QString detail = QStringLiteral("state=%1, draft=%2")
+                              .arg(record.state,
+                                   record.state == QStringLiteral("ready") &&
+                                           record.backupPath.isEmpty() && record.settings.isEmpty()
+                                       ? QStringLiteral("yes")
+                                       : QStringLiteral("no"));
+    // 固定英文、不走翻译：这一行只进 `modelContext`，不进用户气泡（同 `resumeBriefing`）。
+    return sameSession
+               ? QStringLiteral("Open transaction %1 has an unreadable workspace registration "
+                                "(%2). Call repair.recover to roll it back or adopt it.")
+                     .arg(record.id, detail)
+               : QStringLiteral("Open transaction from an earlier session: %1 (%2). "
+                                "Call repair.recover to roll it back or adopt it.")
+                     .arg(record.id, detail);
+}
+
+QString AgentController::lockedInstanceSummary() const {
+    const QString instanceId = lockedClientId();
+    if (instanceId.isEmpty() || m_launcherHost == nullptr) return {};
+    AgentDiagnosticProjection::InstanceFacts facts;
+    QString problem;
+    // 读不到实例事实就不给这一行：一份全 0 的摘要会被读成「没装模组」。
+    if (!m_launcherHost->instanceFacts(instanceId, &facts, &problem)) return {};
+    QStringList parts;
+    if (!facts.instanceName.isEmpty()) {
+        parts.append(QStringLiteral("name=%1").arg(facts.instanceName));
+    }
+    parts.append(QStringLiteral("minecraft=%1")
+                     .arg(facts.minecraftVersion.isEmpty() ? QStringLiteral("unknown")
+                                                           : facts.minecraftVersion));
+    parts.append(facts.loaderName.isEmpty()
+                     ? QStringLiteral("loader=vanilla-or-unknown")
+                     : QStringLiteral("loader=%1 %2").arg(facts.loaderName, facts.loaderVersion));
+    if (facts.xmxMb > 0) {
+        parts.append(QStringLiteral("Xmx=%1 MB (%2)")
+                         .arg(facts.xmxMb)
+                         .arg(facts.autoMemory ? QStringLiteral("auto")
+                                               : QStringLiteral("manual")));
+    }
+    parts.append(QStringLiteral("mods=%1 enabled, %2 disabled")
+                     .arg(facts.modCount)
+                     .arg(facts.disabledModCount));
+    if (facts.requiredJavaMajor > 0) {
+        parts.append(QStringLiteral("requiredJava=%1").arg(facts.requiredJavaMajor));
+    }
+    if (facts.usedJavaMajor > 0) {
+        parts.append(QStringLiteral("javaInUse=%1").arg(facts.usedJavaMajor));
+    }
+    // 标准模式写入 modelContext，严格模式预览同一份英文原文。
+    return QStringLiteral("Locked instance: %1.").arg(parts.join(QStringLiteral(", ")));
 }

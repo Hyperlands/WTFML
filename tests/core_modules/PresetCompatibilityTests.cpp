@@ -334,8 +334,13 @@ void runPresetCompatibilityTests() {
         check(context.cacheKey() != releaseKey, "metadata schema version isolates compatibility cache entries");
         Presets::PlatformCompatibilityProvider network(QUrl("http://127.0.0.1:1"));
         network.setCurseForge(QUrl("http://127.0.0.1:2"), "first-test-key");
-        const auto scope = network.cacheScope();
+        const auto anonymousScope = network.cacheScope();
         network.setCurseForge(QUrl("http://127.0.0.1:2"), "second-test-key");
+        check(anonymousScope == network.cacheScope(), "custom endpoints always use anonymous cache scope");
+        const QUrl official(QStringLiteral("https://api.curseforge.com/v1"));
+        network.setCurseForge(official, "first-test-key");
+        const auto scope = network.cacheScope();
+        network.setCurseForge(official, "second-test-key");
         check(scope != network.cacheScope() && !scope.contains("first-test-key"),
               "changing API credentials invalidates provider cache scope without embedding the credential");
     }
@@ -343,10 +348,12 @@ void runPresetCompatibilityTests() {
         QTcpServer server;
         check(server.listen(QHostAddress::LocalHost), "compatibility retry cancellation fixture listens");
         int requests = 0, replies = 0, responseMode = 0;
+        QByteArray customRequest;
         QObject::connect(&server, &QTcpServer::newConnection, &server, [&] {
             while (auto *socket = server.nextPendingConnection()) {
-                QObject::connect(socket, &QTcpSocket::readyRead, socket, [socket, &requests, &responseMode] {
-                    socket->readAll();
+                QObject::connect(socket, &QTcpSocket::readyRead, socket, [socket, &requests, &responseMode, &customRequest] {
+                    const QByteArray bytes = socket->readAll();
+                    if (responseMode == 2) customRequest += bytes;
                     if (socket->property("answered").toBool()) return;
                     socket->setProperty("answered", true); ++requests;
                     const QByteArray body = responseMode == 1 ? "[{}]" : responseMode == 2 ? "{\"data\":{}}" : "";
@@ -380,6 +387,9 @@ void runPresetCompatibilityTests() {
             check(answered && state == Presets::CompatibilityState::Unknown,
                   "malformed nonempty version metadata is unknown, never matched or cached as missing");
         }
+        check(customRequest.contains("\r\n\r\n") && !customRequest.toLower().contains("x-api-key") &&
+                  !customRequest.contains("fixture-key"),
+              "custom CurseForge endpoint receives no API key in headers or URL");
     }
 
     section("PH5. 模组引用进 manifest：往返 / 旧版仍读得回 / 类别对不上");

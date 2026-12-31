@@ -127,6 +127,8 @@ set(SOURCE_FILES
     ${REPO_ROOT}/src/MainWindowSessionEvents.cpp
     ${REPO_ROOT}/src/MainWindowDropImport.cpp
     ${REPO_ROOT}/src/util/FileAssociations.cpp
+    # 启动器实例之间的本地通道（关窗那一节要量「第二份进程把界面叫回来」）。
+    ${REPO_ROOT}/src/util/LauncherInstance.cpp
     ${REPO_ROOT}/src/MainWindowUpdateCenter.cpp
     ${REPO_ROOT}/src/MainWindowBottomBar.cpp
     ${REPO_ROOT}/src/MainWindowHud.cpp
@@ -182,7 +184,25 @@ set(SOURCE_FILES
     ${REPO_ROOT}/src/controllers/ServerManagementActions.cpp
     ${REPO_ROOT}/src/controllers/ThemeSettingsController.cpp
     ${REPO_ROOT}/src/controllers/AgentController.cpp
+    ${REPO_ROOT}/src/controllers/MultiplayerController.cpp
+    # 联机后端：MultiplayerController 直接持有会话控制器。
+    ${REPO_ROOT}/src/network/NetworkBackend.hpp
+    ${REPO_ROOT}/src/network/NetworkSecurityPolicy.cpp
+    ${REPO_ROOT}/src/network/NetworkStatusMonitor.cpp
+    ${REPO_ROOT}/src/network/EasyTierBackend.cpp
+    ${REPO_ROOT}/src/network/NetworkRuntimeManager.cpp
+    ${REPO_ROOT}/src/network/NetworkRoomStore.cpp
+    ${REPO_ROOT}/src/network/NetworkServerBridge.cpp
+    ${REPO_ROOT}/src/network/NetworkManager.cpp
+    ${REPO_ROOT}/src/network/ScaffoldingCode.cpp
+    ${REPO_ROOT}/src/network/ScaffoldingProtocol.cpp
+    ${REPO_ROOT}/src/network/MultiplayerSession.cpp
+    ${REPO_ROOT}/src/network/MultiplayerSessionController.cpp
+    ${REPO_ROOT}/src/network/MultiplayerConfig.cpp
+    ${REPO_ROOT}/src/network/LanDiscovery.cpp
+    ${REPO_ROOT}/src/network/NetworkServerLink.cpp
     ${REPO_ROOT}/src/controllers/AgentControllerSessions.cpp
+    ${REPO_ROOT}/src/controllers/AgentWebCard.cpp
     ${REPO_ROOT}/src/controllers/AgentControllerInstances.cpp
     ${REPO_ROOT}/src/controllers/AgentControllerSend.cpp
     ${REPO_ROOT}/src/controllers/AgentControllerAttachments.cpp
@@ -197,6 +217,9 @@ set(SOURCE_FILES
     # 「启动游戏」（HUD 的 play 技能）的宿主与「装完就启动」：主窗口在这里建它们。
     ${REPO_ROOT}/src/controllers/AgentPlayHostImpl.cpp
     ${REPO_ROOT}/src/controllers/PlayAfterInstall.cpp
+    # 游戏内提问的界面（#204）：主窗口建它，小方跟着前台的游戏窗口。
+    ${REPO_ROOT}/src/controllers/GameAskController.cpp
+    ${REPO_ROOT}/src/controllers/GameWindowTracker.cpp
     ${REPO_ROOT}/src/controllers/AgentModPlatform.cpp
     ${REPO_ROOT}/src/controllers/AgentTestLaunchRunner.cpp
     ${REPO_ROOT}/src/controllers/AgentTestLaunchRunner.hpp
@@ -503,6 +526,7 @@ set(SOURCE_FILES
     # exe 当"服务端"跑一整趟（`--fake-server`）。少了这一个文件会在链接那一步报一串
     # `ServerProcess::…` 的 undefined reference（判据那一半 `ServerRun.hpp` 是纯头，不用列）。
     ${REPO_ROOT}/src/server/ServerProcess.cpp
+    ${REPO_ROOT}/src/server/ServerSession.cpp
     # 服务端设置那两张表 + 那一次真监听：MainWindow.cpp 里那
     # 几条路（摆表单 / 保存 / 体检）直接调它们。少了这两个文件会在链接那一步报一串
     # `ServerPropertiesForm::…` / `ServerPortCheck::…` 的 undefined reference
@@ -634,6 +658,9 @@ function(add_mw_module target source)
 endfunction()
 add_mw_module(mw_check_agent modules/MwAgentCheck.cpp MwAgentChecks)
 add_mw_module(mw_check_hud modules/MwHudChecks.cpp MwHudChecks)
+target_sources(mw_check_hud_case PRIVATE GameAskChecks.cpp)
+# 联机：真 MainWindow + 假网络引擎，页面、命令、确认框、剪贴板和退出确认。
+add_mw_module(mw_check_multiplayer modules/MwMultiplayerCheck.cpp MwMultiplayerCheck)
 add_mw_module(mw_check_high_speed_download modules/MwHighSpeedDownloadCheck.cpp MwHighSpeedDownloadCheck)
 target_sources(mw_check_high_speed_download_case PRIVATE DownloadBatchChecks.cpp)
 add_mw_module(mw_check_download_retry modules/MwDownloadRetryCheck.cpp MwDownloadRetryCheck)
@@ -673,6 +700,12 @@ set_tests_properties(wtfml.main-window-agent PROPERTIES
 wtfml_add_test(NAME wtfml.hud-window COMMAND mw_check_hud)
 set_tests_properties(wtfml.hud-window PROPERTIES
     LABELS "ui;integration"
+    TIMEOUT 90
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;${WTFML_TEST_RUNTIME_ENVIRONMENT}"
+)
+wtfml_add_test(NAME wtfml.multiplayer-window COMMAND mw_check_multiplayer)
+set_tests_properties(wtfml.multiplayer-window PROPERTIES
+    LABELS "ui;network;integration"
     TIMEOUT 90
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;${WTFML_TEST_RUNTIME_ENVIRONMENT}"
 )
@@ -745,10 +778,11 @@ set_tests_properties(wtfml.workspace PROPERTIES
     TIMEOUT 30
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;${WTFML_TEST_RUNTIME_ENVIRONMENT}"
 )
-# TIMEOUT 480：单独跑约 200 秒，和其他套件并行或机器忙时会超过 240 秒。
+# TIMEOUT 600：本机单独跑约 290 秒（3799 条断言），CI 那台更慢；原来 480 只够
+# 一次"机器空着"的量法，两个新用例组进来之后没有余量了。
 set_tests_properties(wtfml.main-window PROPERTIES
     LABELS "ui;integration"
-    TIMEOUT 480
+    TIMEOUT 600
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;${WTFML_TEST_RUNTIME_ENVIRONMENT}"
 )
 

@@ -117,6 +117,11 @@ QString selectedVersionId(const QComboBox *combo);
 QList<Tasks::TaskStep> taskStepsFromNames(const QStringList &names, int runningIndex);
 /// 下载页整合包一键安装任务在任务中心的 6 步清单（初始状态：第 0 步运行中，其余待办）。
 QList<Tasks::TaskStep> modpackOneClickSteps();
+/// 整合包**服务端包**那一单在任务中心的 3 步清单（初始状态：第 0 步运行中，其余待办）。
+///
+/// 三步各自有主：下载（共享下载器）、解压到服务端目录（后台线程）、核对启动入口
+/// （`ServerRegistry::describe()`）。收尾时按这三格推（见 `MainWindow::installServerPackArchive()`）。
+QList<Tasks::TaskStep> serverPackSteps();
 void fillVersionCombo(QComboBox *combo, const QList<VersionDisplayParts> &parts);
 QString instanceIdOf(const QTreeWidgetItem *item);
 void fillInstanceTree(QTreeWidget *tree, const QList<InstanceGroupBucket> &buckets,

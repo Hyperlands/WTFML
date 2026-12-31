@@ -3321,13 +3321,17 @@ int main(int argc, char *argv[]) {
         page.resize(900, 560);
         page.showTool(ToolboxPage::Tool::Anvil);
         page.setEnchantmentChoices({{QStringLiteral("sharpness"), QStringLiteral("锋利"), 5},
-                                    {QStringLiteral("mending"), QStringLiteral("经验修补"), 1}});
+                                    {QStringLiteral("mending"), QStringLiteral("经验修补"), 1}},
+                                   {{QStringLiteral("diamond_sword"), QStringLiteral("钻石剑"),
+                                     {QStringLiteral("sharpness"), QStringLiteral("mending")}}});
+        auto *base = page.findChild<QComboBox *>(QStringLiteral("anvilBase"));
         auto *addItem = page.findChild<QPushButton *>(QStringLiteral("anvilAddItem"));
         auto *addBook = page.findChild<QPushButton *>(QStringLiteral("anvilAddBook"));
         auto *rename = page.findChild<QCheckBox *>(QStringLiteral("anvilRename"));
-        check(addItem && addBook && rename && !page.anvilRename(), "U40c 可分别添加物品和书，重命名默认关闭");
-        if (addItem && addBook && rename) {
-            addItem->click();
+        check(base && addItem && addBook && rename && !page.anvilRename(),
+              "U40c 可选基底，重命名默认关闭");
+        if (base && addItem && addBook && rename) {
+            base->setCurrentIndex(base->findData(QStringLiteral("diamond_sword")));
             addBook->click();
             const auto cards = page.findChildren<QWidget *>(QStringLiteral("anvilMaterial"));
             check(cards.size() == 2, "U40c 每件材料有独立输入");
@@ -3345,10 +3349,12 @@ int main(int argc, char *argv[]) {
                           && page.anvilMaterials().last().isBook,
                       "U40c 多个附魔共享材料的铁砧次数，书的状态独立");
                 auto *goal = page.findChild<QWidget *>(QStringLiteral("anvilGoal"));
-                goal->findChild<QComboBox *>(QStringLiteral("anvilEnchantment"))->setCurrentIndex(2);
-                auto *rank = goal->findChild<QSpinBox *>(QStringLiteral("anvilLevel"));
-                check(rank->maximum() == 1 && page.anvilGoal().value(QStringLiteral("mending")) == 1,
-                      "U40c 目标单独选择，等级不超过附魔上限");
+                const auto targetBoxes = goal->findChildren<QCheckBox *>();
+                check(targetBoxes.size() == 2 && page.anvilGoal().isEmpty(), "U40c 目标来自已填附魔，默认未勾选");
+                if (!targetBoxes.isEmpty()) targetBoxes.first()->click();
+                check(page.anvilGoal().size() == 1, "U40c 目标能单独勾选");
+                page.findChild<QPushButton *>(QStringLiteral("anvilSelectAllGoals"))->click();
+                check(page.anvilGoal().size() == 2, "U40c 支持全选可用目标");
             }
             page.findChild<QComboBox *>(QStringLiteral("anvilObjective"))->setCurrentIndex(1);
             rename->setChecked(true);

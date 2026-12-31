@@ -7,6 +7,7 @@
 
 #include "AgentRedaction.hpp"
 
+#include <QCoreApplication>
 #include <QFileInfo>
 #include <QRegularExpression>
 #include <QSet>
@@ -74,7 +75,8 @@ QJsonObject InstanceFacts::toJson() const {
                        {QStringLiteral("autoMemory"), autoMemory},
                        {QStringLiteral("modCount"), modCount},
                        {QStringLiteral("disabledModCount"), disabledModCount},
-                       {QStringLiteral("running"), running}};
+                       {QStringLiteral("running"), running},
+                       {QStringLiteral("installing"), installing}};
     if (requiredJavaMajor > 0) object.insert(QStringLiteral("requiredJavaMajor"), requiredJavaMajor);
     if (usedJavaMajor > 0) object.insert(QStringLiteral("usedJavaMajor"), usedJavaMajor);
     // 来源与冲突跟版本一起给：模型不必猜这个数字是用户确认过的还是从目录名推出来的。
@@ -240,24 +242,27 @@ QString valueAfterMarker(const QString &logText, const QString &marker) {
     return {};
 }
 
-/// `Fix:` 行里 `add [` / `remove [` / `replace [` 后面那一段的顶层条目。
-QStringList fixList(const QString &fixLine, const QString &key) {
+}  // namespace
+
+FixLineGroups fixLineGroups(const QString &fixLine) {
+    FixLineGroups groups;
     // 每个操作自带列表边界。半开版本区间可以用方括号开、圆括号闭。
     static const QRegularExpression group(
         QStringLiteral(R"((?:^|,\s*)(add|remove|replace)\s*\[)"));
     auto matches = group.globalMatch(fixLine);
     while (matches.hasNext()) {
         const auto match = matches.next();
-        if (match.captured(1) != key) continue;
         const qsizetype end = matches.hasNext() ? matches.peekNext().capturedStart() : fixLine.size();
         QString content = fixLine.mid(match.capturedEnd(), end - match.capturedEnd()).trimmed();
         if (content.endsWith(QLatin1Char(']'))) content.chop(1);
-        return splitTopLevel(content);
+        QStringList *target = &groups.replace;
+        if (match.captured(1) == QStringLiteral("add")) target = &groups.add;
+        else if (match.captured(1) == QStringLiteral("remove")) target = &groups.remove;
+        // 同一个动词写了两组就都收下（Fabric 的 Fix 行偶尔会把一组拆成两段）。
+        target->append(splitTopLevel(content));
     }
-    return {};
+    return groups;
 }
-
-}  // namespace
 
 QString ModResolutionFindings::firstConflict() const {
     const QStringList fromReason = splitTopLevel(reason);
@@ -286,11 +291,88 @@ ModResolutionFindings modResolutionFindings(const QString &logText) {
     findings.reason = stripOuterBrackets(valueAfterMarker(logText, QStringLiteral("Reason:")));
     const QString fix = valueAfterMarker(logText, QStringLiteral("Fix:"));
     if (!fix.isEmpty()) {
-        findings.add = fixList(fix, QStringLiteral("add"));
-        findings.remove = fixList(fix, QStringLiteral("remove"));
-        findings.replace = fixList(fix, QStringLiteral("replace"));
+        const FixLineGroups groups = fixLineGroups(fix);
+        findings.add = groups.add;
+        findings.remove = groups.remove;
+        findings.replace = groups.replace;
     }
     return findings;
+}
+
+QString logLineLevel(const QString &line) {
+    static const QRegularExpression tag(
+        QStringLiteral(R"(\[\s*(?:[^\]\r\n]+/)?(FATAL|ERROR|WARN|INFO|DEBUG|TRACE)\s*\])"),
+        QRegularExpression::CaseInsensitiveOption);
+    const auto match = tag.match(line);
+    return match.hasMatch() ? match.captured(1).toUpper() : QString();
+}
+
+bool isCriticalExceptionType(const QString &exceptionType, const QString &line) {
+    if (exceptionType.contains(QStringLiteral("InjectionError")) ||
+        exceptionType.contains(QStringLiteral("MixinTransformerError")) ||
+        exceptionType.contains(QStringLiteral("MixinApplyError")) ||
+        exceptionType.contains(QStringLiteral("InvalidMixinException")) ||
+        exceptionType.contains(QStringLiteral("ModLoadingException")) ||
+        exceptionType.contains(QStringLiteral("OutOfMemoryError")) ||
+        exceptionType.contains(QStringLiteral("NoClassDefFoundError")) ||
+        exceptionType.contains(QStringLiteral("NoSuchMethodError")) ||
+        exceptionType.contains(QStringLiteral("NoSuchFieldError")) ||
+        exceptionType.contains(QStringLiteral("VerifyError")) ||
+        exceptionType.contains(QStringLiteral("LinkageError")) ||
+        exceptionType.contains(QStringLiteral("BootstrapMethodError"))) {
+        return true;
+    }
+    return line.contains(QStringLiteral("Critical injection failure"), Qt::CaseInsensitive) ||
+           line.contains(QStringLiteral("has class loading errors"), Qt::CaseInsensitive);
+}
+
+QString nonFatalLaunchKind(const QString &line, bool authlibNoise, bool realmsNoise) {
+    const QString lower = line.toLower();
+    if (lower.contains(QStringLiteral("failed to fetch user properties"))) {
+        return QStringLiteral("authlib_auth");
+    }
+    if (lower.contains(QStringLiteral("authlib"))) {
+        if (lower.contains(QStringLiteral("401")) || lower.contains(QStringLiteral("403")) ||
+            lower.contains(QStringLiteral("unauthorized")) || lower.contains(QStringLiteral("forbidden"))) {
+            return QStringLiteral("authlib_auth");
+        }
+        if (authlibNoise && lower.contains(QStringLiteral("com.mojang.authlib"))) {
+            return QStringLiteral("authlib_auth");
+        }
+    }
+    if (lower.contains(QStringLiteral("could not authorize you against realms")) ||
+        lower.contains(QStringLiteral("failed to fetch realms feature flags")) ||
+        lower.contains(QStringLiteral("couldn't connect to realms")) ||
+        lower.contains(QStringLiteral("could not connect to realms")) ||
+        lower.contains(QStringLiteral("realms authentication error")) ||
+        lower.contains(QStringLiteral("failed to parse into signedjwt")) ||
+        (realmsNoise && lower.contains(QStringLiteral("com.mojang.realmsclient")))) {
+        return QStringLiteral("realms_auth");
+    }
+    if (lower.contains(QStringLiteral("can't ping")) || lower.contains(QStringLiteral("cant ping"))) {
+        return QStringLiteral("ping");
+    }
+    static const QStringList networkMarkers{
+        QStringLiteral("unknownhostexception"), QStringLiteral("unknownhosterror"),
+        QStringLiteral("name resolution"), QStringLiteral("getaddrinfo failed"),
+        QStringLiteral("temporary failure in name resolution"),
+        QStringLiteral("sockettimeoutexception"), QStringLiteral("connecttimeoutexception"),
+        QStringLiteral("httptimeoutexception"), QStringLiteral("connect timed out"),
+        QStringLiteral("connection timed out"), QStringLiteral("read timed out"),
+        QStringLiteral("network is unreachable"), QStringLiteral("no route to host")};
+    for (const QString &marker : networkMarkers) {
+        if (lower.contains(marker)) return QStringLiteral("network");
+    }
+    static const QStringList updateMarkers{
+        QStringLiteral("failed to check for updates"), QStringLiteral("update check failed"),
+        QStringLiteral("could not check for updates"), QStringLiteral("error checking for updates"),
+        QStringLiteral("failed to fetch update"), QStringLiteral("mod update check"),
+        QStringLiteral("while checking versions"), QStringLiteral("while checking patreon"),
+        QStringLiteral("online mod data expired")};
+    for (const QString &marker : updateMarkers) {
+        if (lower.contains(marker)) return QStringLiteral("mod_update_check");
+    }
+    return {};
 }
 
 namespace {
@@ -312,10 +394,35 @@ const QStringList &nativeCrashMarkers() {
     return markers;
 }
 
-bool isInfoLogLine(const QString &line) {
-    static const QRegularExpression infoTag(
-        QStringLiteral(R"(\[\s*(?:[^\]\s]+/)?INFO\s*\])"));
-    return infoTag.match(line).hasMatch();
+// 级别判定统一走 `logLineLevel()`：崩溃解析（AgentCrashSnapshot）按同一份标签给异常行分档。
+bool isInfoLogLine(const QString &line) { return logLineLevel(line) == QStringLiteral("INFO"); }
+
+bool isWarnLogLine(const QString &line) { return logLineLevel(line) == QStringLiteral("WARN"); }
+
+bool isFatalOrErrorLogLine(const QString &line) {
+    const QString level = logLineLevel(line);
+    return level == QStringLiteral("FATAL") || level == QStringLiteral("ERROR");
+}
+
+bool isLogEntryHeaderLine(const QString &line) {
+    if (isInfoLogLine(line) || isWarnLogLine(line) || isFatalOrErrorLogLine(line)) return true;
+    static const QRegularExpression timestampHeader(
+        QStringLiteral(R"(^\s*(?:\[(?:stdout|stderr)\]\s*)?\[\d{2}:\d{2}:\d{2}\])"));
+    if (timestampHeader.match(line).hasMatch()) return true;
+    return line.startsWith(QStringLiteral("[stderr]")) ||
+           line.startsWith(QStringLiteral("[Game Error]")) ||
+           line.startsWith(QStringLiteral("Exception in thread"));
+}
+
+bool isBenignWarnHeaderLine(const QString &line) {
+    if (!isWarnLogLine(line) || isFatalOrErrorLogLine(line)) return false;
+    const QString lower = line.toLower();
+    if (lower.contains(QStringLiteral("error reading pack metadata")) ||
+        lower.contains(QStringLiteral("attempting fallback type"))) {
+        return true;
+    }
+    return lower.contains(QStringLiteral("error loading class:")) &&
+           lower.contains(QStringLiteral("classnotfoundexception"));
 }
 
 /// 失败信号里不能留盘符、用户名或任何目录结构：整段路径先换成 <path>，再走通用脱敏。
@@ -406,6 +513,36 @@ QStringList extractMissingPaths(const QString &text, QString *lineOut, QString *
     return found;
 }
 
+/// 游戏自己报的「classpath 上有文件不存在」：`Class path entries reference missing files: a, b`。
+/// 这一句是**根因**（后面那句 `NoClassDefFoundError` 只是症状），所以单独立一条信号。
+/// 路径一律过 `normalizeMissingPath()`：只留 `libraries/...` 相对路径或纯文件名。
+QStringList extractClasspathMissingPaths(const QString &text, QString *lineOut) {
+    static const QString phrase = QStringLiteral("Class path entries reference missing files");
+    const int phraseAt = text.indexOf(phrase, 0, Qt::CaseInsensitive);
+    if (phraseAt < 0) return {};
+    int lineStart = text.lastIndexOf(QLatin1Char('\n'), phraseAt);
+    if (lineStart < 0) lineStart = 0;
+    else ++lineStart;
+    int lineEnd = text.indexOf(QLatin1Char('\n'), phraseAt);
+    if (lineEnd < 0) lineEnd = text.size();
+    const QString line = text.mid(lineStart, lineEnd - lineStart).trimmed();
+    if (lineOut != nullptr) *lineOut = line;
+    const int colon = line.indexOf(QLatin1Char(':'), phraseAt - lineStart + phrase.size());
+    if (colon < 0) return {};
+    const QString listText = line.mid(colon + 1).trimmed();
+    if (listText.isEmpty()) return {};
+    QStringList found;
+    const QStringList parts =
+        listText.split(QRegularExpression(QStringLiteral("[,;]")), Qt::SkipEmptyParts);
+    for (const QString &part : parts) {
+        const QString normalized = normalizeMissingPath(part);
+        if (normalized.isEmpty() || found.contains(normalized)) continue;
+        found.append(normalized);
+        if (found.size() >= 20) break;
+    }
+    return found;
+}
+
 QJsonObject launchSignal(const QString &kind, const QString &headline,
                          const QString &exceptionType, const QStringList &missingPaths,
                          const QString &excerpt) {
@@ -426,6 +563,30 @@ LaunchFailureFindings launchFailureFindings(const QString &text) {
     LaunchFailureFindings result;
     if (text.trimmed().isEmpty()) return result;
 
+    // 先把环境噪音挑出去：它们既进 nonFatalSignals，也不参与下面的致命信号挑选。
+    const bool authlibNoise =
+        text.contains(QStringLiteral("Failed to fetch user properties"), Qt::CaseInsensitive) ||
+        (text.contains(QStringLiteral("authlib"), Qt::CaseInsensitive) &&
+         (text.contains(QStringLiteral("401")) || text.contains(QStringLiteral("403"))));
+    const bool realmsNoise =
+        text.contains(QStringLiteral("Could not authorize you against Realms"), Qt::CaseInsensitive) ||
+        text.contains(QStringLiteral("Failed to parse into SignedJWT"), Qt::CaseInsensitive) ||
+        text.contains(QStringLiteral("Realms authentication error"), Qt::CaseInsensitive) ||
+        text.contains(QStringLiteral("Failed to fetch Realms feature flags"), Qt::CaseInsensitive) ||
+        text.contains(QStringLiteral("Couldn't connect to realms"), Qt::CaseInsensitive);
+    QStringList nonFatalSeen;
+    for (const QString &rawLine : text.split(QLatin1Char('\n'))) {
+        const QString line = rawLine.trimmed();
+        if (line.isEmpty()) continue;
+        const QString kind = nonFatalLaunchKind(line, authlibNoise, realmsNoise);
+        if (kind.isEmpty()) continue;
+        const QString key = kind + QLatin1Char('|') + line;
+        if (nonFatalSeen.contains(key)) continue;
+        nonFatalSeen.append(key);
+        result.nonFatalSignals.append(launchSignal(kind, line.left(240), QString(), {}, line));
+        if (result.nonFatalSignals.size() >= 4) break;
+    }
+
     QString missingLine;
     QString missingException;
     const QStringList missingPaths = extractMissingPaths(text, &missingLine, &missingException);
@@ -437,12 +598,23 @@ LaunchFailureFindings launchFailureFindings(const QString &text) {
             if (!name.isEmpty() && !fileNames.contains(name)) fileNames.append(name);
         }
         const QString filesText = fileNames.isEmpty()
-                                      ? QStringLiteral("缺失运行期核心库")  // i18n-ignore
+                                      ? QCoreApplication::translate("AgentDiagnosticProjection", "缺失运行期核心库")
                                       : fileNames.join(QStringLiteral(", "));
-        result.summary = QStringLiteral("核心库缺失：%1（Invalid paths argument）").arg(filesText);  // i18n-ignore
+        result.summary = QCoreApplication::translate("AgentDiagnosticProjection", "核心库缺失：%1（Invalid paths argument）").arg(filesText);
         result.failureSignals.append(launchSignal(QStringLiteral("missing_loader_libraries"),
                                            QStringLiteral("Invalid paths argument, contained no existing paths"),
                                            missingException, missingPaths, missingLine));
+    }
+
+    QString classpathLine;
+    const QStringList classpathMissing = extractClasspathMissingPaths(text, &classpathLine);
+    if (!classpathMissing.isEmpty()) {
+        result.failureSignals.append(launchSignal(QStringLiteral("classpath_missing"),
+                                           QStringLiteral("Class path entries reference missing files"),
+                                           QString(), classpathMissing, classpathLine));
+        if (result.summary.isEmpty()) {
+            result.summary = QCoreApplication::translate("AgentDiagnosticProjection", "类路径条目缺失：%1").arg(classpathMissing.join(QStringLiteral(", ")));
+        }
     }
 
     const ModResolutionFindings resolution = modResolutionFindings(text);
@@ -462,7 +634,7 @@ LaunchFailureFindings launchFailureFindings(const QString &text) {
         }
         result.failureSignals.append(launchSignal(QStringLiteral("mod_resolution"), headline, QString(), {}, excerpt));
         if (result.summary.isEmpty()) {
-            result.summary = QStringLiteral("模组解析失败：%1").arg(headline);  // i18n-ignore
+            result.summary = QCoreApplication::translate("AgentDiagnosticProjection", "模组解析失败：%1").arg(headline);
         }
     }
 
@@ -483,47 +655,87 @@ LaunchFailureFindings launchFailureFindings(const QString &text) {
             exceptionType = marker;
         }
         result.failureSignals.append(launchSignal(QStringLiteral("native_crash"), marker, exceptionType, {}, line));
-        if (result.summary.isEmpty()) result.summary = QStringLiteral("原生崩溃：%1").arg(marker);  // i18n-ignore
+        if (result.summary.isEmpty()) result.summary = QCoreApplication::translate("AgentDiagnosticProjection", "原生崩溃：%1").arg(marker);
         break;
     }
 
-    // 首条异常行：排除正常 INFO 行里的 Exception 字样与栈帧。
-    QString firstExceptionType;
-    QString firstExceptionLine;
+    // 按严重度挑最具代表性的异常行：致命/根因（FATAL、Mixin/ModLoading/OOM/Caused by）
+    // 优先于普通 ERROR/stderr，普通 ERROR 又优先于无害可选兼容 WARN（如 mixin 找不到未装模组的类）。
+    struct ExceptionCandidate {
+        int tier = 99;  // 0 = 根因/致命，1 = ERROR/stderr，2 = WARN 兜底
+        QString type;
+        QString line;
+    };
+    ExceptionCandidate best;
     bool sawOom = false;
+    bool inNonFatalBlock = false;
+    bool inWarnBlock = false;
+    bool inBenignWarnBlock = false;
     for (const QString &rawLine : text.split(QLatin1Char('\n'))) {
         const QString line = rawLine.trimmed();
-        if (line.isEmpty() || line.startsWith(QStringLiteral("at ")) ||
+        if (line.isEmpty()) {
+            inNonFatalBlock = false;
+            inWarnBlock = false;
+            inBenignWarnBlock = false;
+            continue;
+        }
+        const QString nonFatalKind = nonFatalLaunchKind(line, authlibNoise, realmsNoise);
+        const bool isHeader = isLogEntryHeaderLine(line);
+        if (isHeader) {
+            inNonFatalBlock = !nonFatalKind.isEmpty();
+            inWarnBlock = isWarnLogLine(line) && !isFatalOrErrorLogLine(line);
+            inBenignWarnBlock = isBenignWarnHeaderLine(line);
+        } else if (!nonFatalKind.isEmpty()) {
+            inNonFatalBlock = true;
+        }
+        if (line.startsWith(QStringLiteral("at ")) ||
             line.startsWith(QStringLiteral("... ")) || line.startsWith(QLatin1Char('-'))) {
             continue;
         }
         if (isInfoLogLine(line)) continue;
         if (line.contains(QStringLiteral("caught an exception"), Qt::CaseInsensitive)) continue;
+        // 环境噪音不参与致命异常的挑选（已在上面归进 nonFatalSignals）。
+        if (!nonFatalKind.isEmpty()) continue;
+        QString foundType;
         const auto match = launchExceptionPattern().match(line);
-        if (!match.hasMatch()) {
-            if (line.contains(QStringLiteral("OutOfMemoryError"), Qt::CaseInsensitive)) {
-                sawOom = true;
-                if (firstExceptionType.isEmpty()) {
-                    firstExceptionType = QStringLiteral("java.lang.OutOfMemoryError");
-                    firstExceptionLine = line;
-                }
-                if (!firstExceptionLine.isEmpty()) break;
-            }
+        if (match.hasMatch()) {
+            foundType = match.captured(0);
+        } else if (line.contains(QStringLiteral("OutOfMemoryError"), Qt::CaseInsensitive)) {
+            foundType = QStringLiteral("java.lang.OutOfMemoryError");
+        } else {
             continue;
         }
-        firstExceptionType = match.captured(0);
-        firstExceptionLine = line;
-        if (firstExceptionType.contains(QStringLiteral("OutOfMemoryError"))) sawOom = true;
-        break;
+        const bool isCritical = isCriticalExceptionType(foundType, line);
+        if (!isCritical && (inNonFatalBlock || inBenignWarnBlock)) continue;
+        if (foundType.contains(QStringLiteral("OutOfMemoryError"))) sawOom = true;
+
+        int tier = 1;
+        const bool isCausedBy = line.startsWith(QStringLiteral("Caused by:"), Qt::CaseInsensitive);
+        const bool isWarn = isWarnLogLine(line) || (!isHeader && inWarnBlock);
+        if (isCritical || (isCausedBy && !isWarn)) {
+            tier = 0;
+        } else if (isWarn && !isFatalOrErrorLogLine(line)) {
+            tier = 2;
+        }
+        // 同为 0 级时优先保留更深层、带 mixin/injection/Caused by 线索的那一条。
+        const bool preferOverCurrent =
+            tier < best.tier ||
+            (tier == 0 && best.tier == 0 && isCausedBy &&
+             !best.line.startsWith(QStringLiteral("Caused by:"), Qt::CaseInsensitive));
+        if (preferOverCurrent) {
+            best.tier = tier;
+            best.type = foundType;
+            best.line = line;
+        }
     }
-    if (!firstExceptionLine.isEmpty()) {
-        result.failureSignals.append(launchSignal(QStringLiteral("exception"), firstExceptionLine.left(240),
-                                           firstExceptionType, {}, firstExceptionLine));
+    if (!best.line.isEmpty()) {
+        result.failureSignals.append(launchSignal(QStringLiteral("exception"), best.line.left(240),
+                                           best.type, {}, best.line));
         if (result.summary.isEmpty()) {
-            result.summary = scrubLaunchText(firstExceptionLine).left(300);
+            result.summary = scrubLaunchText(best.line).left(300);
         }
     } else if (sawOom && result.summary.isEmpty()) {
-        result.summary = QStringLiteral("内存不足：OutOfMemoryError");  // i18n-ignore
+        result.summary = QCoreApplication::translate("AgentDiagnosticProjection", "内存不足：OutOfMemoryError");
     }
 
     constexpr int kMaxSignals = 4;
@@ -622,6 +834,7 @@ QJsonObject integrity(const VersionIntegrity::Report &report, const InstanceFact
     QJsonObject object{{QStringLiteral("kind"), QStringLiteral("integrity")},
                        {QStringLiteral("instance"), facts.toJson()},
                        {QStringLiteral("checked"), report.checked},
+                       {QStringLiteral("truncated"), report.truncated},
                        {QStringLiteral("missing"), report.missing()},
                        {QStringLiteral("corrupt"), report.corrupt()},
                        {QStringLiteral("ok"), report.ok()},
@@ -629,6 +842,16 @@ QJsonObject integrity(const VersionIntegrity::Report &report, const InstanceFact
                        {QStringLiteral("groups"), groups}};
     if (!report.error.isEmpty()) {
         object.insert(QStringLiteral("error"), sanitizeEvidence(report.error));
+    }
+    if (report.profile.ok && report.profile.unknown) {
+        // `ok=true` 在这里只读成「没发现问题」，不是「核对过」：Fabric / Quilt 这一档
+        // `checkLoaderProfile()` 推不出坐标就记 unknown，整趟下来一个字节都没比。
+        // 模型侧不写这一句就会把「没核对」读成「档案没问题」。
+        object.insert(QStringLiteral("profileNote"),
+                      QCoreApplication::translate(
+                          "AgentDiagnosticProjection",
+                          "本次未核对加载器 profile（无法推断可核对的坐标）；"
+                          "profile.ok=true 仅表示未发现问题，不表示档案已核对。"));
     }
     if (evidence != nullptr) {
         Evidence item;

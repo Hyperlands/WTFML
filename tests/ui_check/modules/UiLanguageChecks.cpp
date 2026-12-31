@@ -1,4 +1,6 @@
 #include "Support.hpp"
+#include "ArmorTrimPreview.hpp"
+#include "InstanceUpdateWizard.hpp"
 #include "OverlayHost.hpp"
 #include "PresetModReview.hpp"
 #include "PresetOptionCatalog.hpp"
@@ -6,6 +8,15 @@
 #include "TitleBar.hpp"
 #include "UiLanguage.hpp"
 #include "WorldSettingsPage.hpp"
+#include "controllers/ArmorTrimPreviewController.hpp"
+#include "controllers/DirectDownloadController.hpp"
+#include "controllers/DownloadCompletionController.hpp"
+#include "controllers/ResourceSearchController.hpp"
+#include "controllers/ServerVersionPicker.hpp"
+#include "controllers/UpdateCenterController.hpp"
+#include "net/ControlGet.hpp"
+#include "network/ScaffoldingCode.hpp"
+#include "presets/PresetModInstaller.hpp"
 #include "settings/LauncherSettings.hpp"
 
 #include <QLocale>
@@ -78,12 +89,12 @@ int UiLanguageChecks(MainWindowUI &ui, QTabWidget *tabs) {
     const auto navTexts = [](QTabWidget *tabWidget) {
         QStringList out;
         if (tabWidget == nullptr) return out;
-        for (int i = 0; i < 5; ++i) out << tabWidget->tabText(i);
+        for (int i = 0; i < 6; ++i) out << tabWidget->tabText(i);
         return out;
     };
     check(navTexts(tabs) == QStringList({QStringLiteral("主页"), QStringLiteral("管理"),
-                                        QStringLiteral("下载"), QStringLiteral("设置"),
-                                        QStringLiteral("智能体")}),
+                                        QStringLiteral("下载"), QStringLiteral("联机"),
+                                        QStringLiteral("设置"), QStringLiteral("智能体")}),
           "zh_CN（默认、测试钉住的那一档）导航轨是中文", navTexts(tabs).join(QLatin1Char('/')));
 
     // ---- 3. 「语言」那一行：三个选项，itemData 就是落盘的记号 ----
@@ -116,11 +127,13 @@ int UiLanguageChecks(MainWindowUI &ui, QTabWidget *tabs) {
         QMainWindow englishWindow;
         MainWindowUI englishUi(&englishWindow);
         QTabWidget *englishTabs = englishUi.getTabWidget();
-        check(navTexts(englishTabs) == QStringList({QStringLiteral("Home"), QStringLiteral("Library"),
+        QStringList englishNav = navTexts(englishTabs);
+        englishNav.removeAt(MainWindowUI::multiplayerTabIndex());  // 「联机」的译文随英文精修补上
+        check(englishNav == QStringList({QStringLiteral("Home"), QStringLiteral("Library"),
                                                     QStringLiteral("Download"), QStringLiteral("Settings"),
                                                     QStringLiteral("Agent")}),
               "装了英文翻译之后导航轨是 Home / Library / Download / Settings / Agent",
-              navTexts(englishTabs).join(QLatin1Char('/')));
+              englishNav.join(QLatin1Char('/')));
         check(englishUi.getLanguageCombo() != nullptr &&
                   englishUi.getLanguageCombo()->itemText(0) == QStringLiteral("System default"),
               "英文界面下「跟随系统」跟着翻成 System default");
@@ -128,9 +141,9 @@ int UiLanguageChecks(MainWindowUI &ui, QTabWidget *tabs) {
                   englishUi.getLanguageCombo()->itemText(2) == QStringLiteral("English"),
               "英文界面下 English 那一档仍写作 English",
               englishUi.getLanguageCombo() != nullptr ? englishUi.getLanguageCombo()->itemText(2) : QString());
-        // 图标按**序号**认（见 ui/TitleBar.cpp 的 iconForIndex）：英文下五颗导航照样有图标。
+        // 图标按**序号**认（见 ui/TitleBar.cpp 的 iconForIndex）：英文下六颗导航照样有图标。
         // 以前按标签文字认，每加一门语言都得去 TitleBar 加一列，漏了就是几个没图标的按钮。
-        bool iconsOk = englishUi.titleBar() != nullptr && englishUi.titleBar()->navCount() == 5;
+        bool iconsOk = englishUi.titleBar() != nullptr && englishUi.titleBar()->navCount() == 6;
         QStringList iconDetail;
         if (englishUi.titleBar() != nullptr) {
             for (int i = 0; i < englishUi.titleBar()->navCount(); ++i) {
@@ -169,6 +182,41 @@ int UiLanguageChecks(MainWindowUI &ui, QTabWidget *tabs) {
               "英文预设保留 Minecraft 配置值和按键标识");
         check(QCoreApplication::translate("PresetOptionCatalog", "高品质") == QStringLiteral("Fancy"),
               "英文预设翻译云效果选项");
+
+        // ---- 4a. 类自己的 tr() 用自己的上下文 ----
+        // 这几个类继承 QObject / QWidget / QWizard 却没有 Q_OBJECT：lupdate 把句子记在类名
+        // 上下文，运行时 tr() 却去查父类上下文，查不到就退回中文。逐类取一句现有源文核对。
+        check(UpdateCenterController::tr("此整合包含自定义启动配置") !=
+                  QStringLiteral("此整合包含自定义启动配置"),
+              "UpdateCenterController 用自己的上下文查译文");
+        check(ResourceSearchController::tr("下一页") != QStringLiteral("下一页"),
+              "ResourceSearchController 用自己的上下文查译文");
+        check(DownloadCompletionController::tr("整合包导入已由用户取消。") !=
+                  QStringLiteral("整合包导入已由用户取消。"),
+              "DownloadCompletionController 用自己的上下文查译文");
+        check(DirectDownloadController::tr("清空闲置续传缓存") != QStringLiteral("清空闲置续传缓存"),
+              "DirectDownloadController 用自己的上下文查译文");
+        check(ArmorTrimPreviewController::tr("已取消资源获取；未修改任何实例。") !=
+                  QStringLiteral("已取消资源获取；未修改任何实例。"),
+              "ArmorTrimPreviewController 用自己的上下文查译文");
+        check(ServerVersionPicker::tr("暂无可用版本") != QStringLiteral("暂无可用版本"),
+              "ServerVersionPicker 用自己的上下文查译文");
+        check(RequestBudget::ControlGet::tr("等待网络请求超时。") != QStringLiteral("等待网络请求超时。"),
+              "RequestBudget::ControlGet 用自己的上下文查译文");
+        check(Presets::PresetModInstaller::tr("实例或所选预设状态已变化，已停止后续部署；已写入项保留。") !=
+                  QStringLiteral("实例或所选预设状态已变化，已停止后续部署；已写入项保留。"),
+              "Presets::PresetModInstaller 用自己的上下文查译文");
+        check(ArmorTrimPreview::tr("载入游戏资源后显示纹饰预览") !=
+                  QStringLiteral("载入游戏资源后显示纹饰预览"),
+              "ArmorTrimPreview 用自己的上下文查译文");
+        check(InstanceUpdateWizard::tr("实例更新向导") != QStringLiteral("实例更新向导"),
+              "InstanceUpdateWizard 用自己的上下文查译文");
+        QString scaffoldingProblem;
+        check(!Network::ScaffoldingCode::validate(QStringLiteral("X/ABCD-EFGH-JKLM-NPQR"),
+                                                  &scaffoldingProblem) &&
+                  !scaffoldingProblem.isEmpty() &&
+                  scaffoldingProblem != QStringLiteral("邀请码应以 U/ 开头"),
+              "英文界面下 ScaffoldingCode 校验失败的原因不是中文原句", scaffoldingProblem);
 
         WorldSettingsPage world;
         auto *difficulty = world.findChild<QComboBox *>(WorldSettingsPage::difficultyName());

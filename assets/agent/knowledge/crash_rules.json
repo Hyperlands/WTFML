@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "version": "2026-12-15.1",
+  "version": "2026-12-26.1",
   "rules": [
     {
       "id": "MANUAL_DEBUG_CRASH",
@@ -70,8 +70,7 @@
       "match": [
         "UnsupportedClassVersionError",
         "has been compiled by a more recent version of the Java Runtime",
-        "class file version",
-        "Could not find or load main class"
+        "class file version"
       ],
       "requires": [],
       "suspects": [],
@@ -120,9 +119,9 @@
       "requires": [],
       "suspects": [],
       "confidence": 0.72,
-      "confidenceBasis": "OutOfMemoryError: Metaspace",
-      "recommendedTests": ["raise_metaspace_and_retest", "bisect_mod_set"],
-      "suggestedActions": ["raise_memory"]
+      "confidenceBasis": "OutOfMemoryError: Metaspace (non-heap; raising the heap does not help)",
+      "recommendedTests": ["bisect_mod_set"],
+      "suggestedActions": ["report_blocked"]
     },
     {
       "id": "DIRECT_BUFFER_OOM",
@@ -356,7 +355,7 @@
         "conflicts with",
         "but only the wrong version is present"
       ],
-      "requires": [],
+      "requires": ["fabric"],
       "suspects": [],
       "confidence": 0.68,
       "confidenceBasis": "Fabric dependency resolution rejected the current mod set",
@@ -378,6 +377,21 @@
       "suspects": [],
       "confidence": 0.7,
       "confidenceBasis": "Loader metadata requires a newer loader version",
+      "recommendedTests": ["inspect_loader_version"],
+      "suggestedActions": ["upgrade_loader"]
+    },
+    {
+      "id": "FORGE_LOADER_TOO_OLD",
+      "priority": 79,
+      "phase": "startup",
+      "match": [
+        "requires forge",
+        "requires neoforge"
+      ],
+      "requires": [],
+      "suspects": [],
+      "confidence": 0.7,
+      "confidenceBasis": "FML mod metadata requires a newer Forge / NeoForge version",
       "recommendedTests": ["inspect_loader_version"],
       "suggestedActions": ["upgrade_loader"]
     },
@@ -434,7 +448,6 @@
       "priority": 66,
       "phase": "startup",
       "match": [
-        "export package",
         "reads more than one module named",
         "Two versions of module"
       ],
@@ -442,6 +455,20 @@
       "suspects": [],
       "confidence": 0.61,
       "confidenceBasis": "Two loader/library versions occupy the same classpath slot",
+      "recommendedTests": ["inspect_library_versions"],
+      "suggestedActions": ["remove_duplicate_library"]
+    },
+    {
+      "id": "MODULE_EXPORT_CONFLICT",
+      "priority": 66,
+      "phase": "startup",
+      "match": [
+        "export package"
+      ],
+      "requires": ["ResolutionException"],
+      "suspects": [],
+      "confidence": 0.61,
+      "confidenceBasis": "Two modules export the same package to one module (JPMS)",
       "recommendedTests": ["inspect_library_versions"],
       "suggestedActions": ["remove_duplicate_library"]
     },

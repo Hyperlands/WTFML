@@ -33,13 +33,15 @@ QPixmap roundedThumb(const QImage &image) {
     QPainterPath path;
     path.addRoundedRect(QRectF(0, 0, kTile, kTile), 10, 10);
     painter.setClipPath(path);
-    const QImage scaled = image.scaled(kTile, kTile, Qt::KeepAspectRatioByExpanding,
-                                       Qt::SmoothTransformation);
+    QImage scaled = image.scaled(kTile, kTile, Qt::KeepAspectRatioByExpanding,
+                                 Qt::SmoothTransformation);
+    scaled.setDevicePixelRatio(1.0);
     painter.drawImage(QPoint((kTile - scaled.width()) / 2, (kTile - scaled.height()) / 2), scaled);
     return pixmap;
 }
 
-/// 文本附件没有缩略图：画一张同尺寸的文件图标卡。
+/// 文本附件没有缩略图：画一张同尺寸的文件图标卡。图标名要在 `VersionIcons::line()` 的
+/// 路径表里（不认识的名字什么都不画，卡片就只剩一块底色）。
 QPixmap documentCard(const QColor &fill, const QColor &ink) {
     QPixmap pixmap(kTile, kTile);
     pixmap.fill(Qt::transparent);
@@ -49,7 +51,7 @@ QPixmap documentCard(const QColor &fill, const QColor &ink) {
     path.addRoundedRect(QRectF(0, 0, kTile, kTile), 10, 10);
     painter.fillPath(path, fill);
     painter.drawPixmap(QPoint((kTile - 26) / 2, (kTile - 26) / 2),
-                       VersionIcons::line(QStringLiteral("document"), 26, ink, 1.6));
+                       VersionIcons::line(QStringLiteral("process-log"), 26, ink, 1.6));
     return pixmap;
 }
 
@@ -72,7 +74,7 @@ AgentAttachmentStrip::AgentAttachmentStrip(QWidget *parent) : QWidget(parent) {
     m_scroll = new QScrollArea(this);
     m_scroll->setObjectName(QStringLiteral("agentAttachmentScroll"));
     m_scroll->setFrameShape(QFrame::NoFrame);
-    m_scroll->setWidgetResizable(false);
+    m_scroll->setWidgetResizable(true);
     m_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     m_scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_scroll->setStyleSheet(QStringLiteral("QScrollArea { background: transparent; }"));
@@ -80,6 +82,7 @@ AgentAttachmentStrip::AgentAttachmentStrip(QWidget *parent) : QWidget(parent) {
 
     m_host = new QWidget(m_scroll);
     m_host->setObjectName(QStringLiteral("agentAttachmentHost"));
+    m_host->setAutoFillBackground(false);
     m_row = new QHBoxLayout(m_host);
     m_row->setContentsMargins(0, 0, 0, 0);
     m_row->setSpacing(kTileGap);
@@ -128,14 +131,16 @@ void AgentAttachmentStrip::rebuild() {
         remove->move(kTile + 4 - 18, 0);
         remove->setIcon(VersionIcons::line(QStringLiteral("close"), 12, tokens.secondary, 1.8));
         remove->setIconSize(QSize(12, 12));
-        remove->setToolTip(QCoreApplication::translate("AgentAttachmentStrip", "移除这个附件"));
+        remove->setToolTip(QCoreApplication::translate("AgentAttachmentStrip", "移除此附件"));
         remove->setAccessibleName(remove->toolTip());
         Theme::markButton(remove, Theme::ButtonKind::Ghost);
         const int index = i;
         connect(remove, &QPushButton::clicked, this, [this, index] { emit removeRequested(index); });
 
         m_row->addWidget(tile);
+        tile->show();
     }
     m_row->addStretch(1);
-    m_host->adjustSize();
+    m_row->activate();
+    m_host->updateGeometry();
 }

@@ -277,7 +277,7 @@ QStringList hints(const Facts &facts) {
     // 不是我们按清单猜的 —— 退出这一刻去联网问一遍每个模组的前置，用户只会看到启动器
     // 卡在那里。所以这里**不报个数**：我们手上确实没有那个数。
     if (facts.sawMissingDependency) {
-        say(QCoreApplication::translate("GameExitDiagnosis", "日志显示缺少模组依赖。请在「文件」页选择「检查更新」，查看所需依赖。"));
+        say(QCoreApplication::translate("GameExitDiagnosis", "日志显示缺少前置模组。请在「文件」页选择「检查更新」，查看所需的前置模组。"));
     }
 
     // ④b 模组加载失败（未命中缺前置时单说，避免重复）。
@@ -297,7 +297,7 @@ QStringList hints(const Facts &facts) {
             say(QCoreApplication::translate("GameExitDiagnosis", "游戏出现内存访问错误（%1）。请检查设备驱动和安全软件是否影响游戏进程。")
                     .arg(exitDescription(facts.exitCode)));
         } else {
-            say(QCoreApplication::translate("GameExitDiagnosis", "游戏出现内存访问错误（%1）。请检查模组及其依赖是否与游戏版本兼容。")
+            say(QCoreApplication::translate("GameExitDiagnosis", "游戏出现内存访问错误（%1）。请检查模组及其前置是否与游戏版本兼容。")
                     .arg(exitDescription(facts.exitCode)));
         }
     }

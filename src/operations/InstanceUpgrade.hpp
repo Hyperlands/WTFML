@@ -86,6 +86,16 @@ struct Core {
 QString transactionDir(const Request &request);
 QString candidateDir(const Request &request);
 QString dependentInstanceProblem(const QString &gameDir, const QString &instanceId);
+
+/// 原地升级前的磁盘需求：完整快照（压缩后最多一份实例体积）+ 校验时解开的副本（一份实例体积）。
+struct SpaceEstimate {
+    bool known = false;          ///< 实例目录走得通、算得出（遇链接 / 读不动时为 false）
+    qint64 instanceBytes = 0;    ///< 实例目录里普通文件的字节数合计
+    qint64 neededBytes = 0;      ///< 快照 + 校验副本 + 余量
+    qint64 availableBytes = -1;  ///< 目标卷可用；-1 = 问不出来
+};
+/// 走一遍实例目录只算大小（不算哈希、不碰任何文件内容），给界面在开始前把需求告诉用户。
+SpaceEstimate estimateInPlaceSpace(const QString &gameDir, const QString &instanceId);
 // Preserves all original user files and identity, replaces the merged core and
 // client jar only. The target instance's saves/mods/config are never imported.
 Result prepareAndCommit(Request request, const Core &core,
@@ -95,7 +105,7 @@ Result prepareAndCommit(Request request, const Core &core,
 /// `versions/<新名字>` 的候选、逐文件完整校验候选，再换核心并发布。
 ///
 /// 和 `prepareAndCommit()` 的差别只有一处，而且是用户确认过的取舍：**不再为副本另做
-/// 一整份 ZIP 快照**（源实例本身就是回滚材料，它一个字节都不会被改），所以空间占用从
+/// 一整份 ZIP 快照**（源实例本身就是回滚数据，它一个字节都不会被改），所以空间占用从
 /// 「复制 + 快照 + 快照校验解压 + 候选副本」四次降到一次复制。校验一点没少：
 /// 复制后按路径/大小/SHA-1 对一遍，发布后再对一遍。
 ///

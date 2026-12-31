@@ -244,14 +244,14 @@ bool AgentAttachmentStore::read(const QString &sessionId, const Agent::Attachmen
                                 QByteArray *bytes, QString *problem) {
     if (attachment.id.isEmpty()) {
         if (problem != nullptr) {
-            *problem = QCoreApplication::translate("AgentAttachmentStore", "附件读不到：%1").arg(attachment.fileName);
+            *problem = QCoreApplication::translate("AgentAttachmentStore", "无法读取附件：%1").arg(attachment.fileName);
         }
         return false;
     }
     QFile file(pathFor(sessionId, attachment.id));
     if (!file.open(QIODevice::ReadOnly)) {
         if (problem != nullptr) {
-            *problem = QCoreApplication::translate("AgentAttachmentStore", "附件读不到：%1").arg(attachment.fileName);
+            *problem = QCoreApplication::translate("AgentAttachmentStore", "无法读取附件：%1").arg(attachment.fileName);
         }
         return false;
     }

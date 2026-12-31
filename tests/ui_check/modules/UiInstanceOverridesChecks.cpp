@@ -1360,7 +1360,7 @@ int UiInstanceOverridesChecks() {
                 return ov.javaPath == current.javaPath && ov.xmx == current.xmx &&
                        ov.xms == current.xms && ov.extraJvmArgs == current.extraJvmArgs &&
                        ov.windowMode == current.windowMode && ov.windowWidth == current.windowWidth &&
-                       ov.windowHeight == current.windowHeight && !ov.autoMemory.has_value() &&
+                       ov.windowHeight == current.windowHeight && ov.autoMemory == current.autoMemory &&
                        dialog.appendJvmArgs() == append && !dialog.warnJavaMismatch();
             };
             // ① 一页都没切：启动页还没建出来。
@@ -1373,6 +1373,20 @@ int UiInstanceOverridesChecks() {
             check(sameAsDisk(),
                   "★ U2b 切到启动页（页建出来了）之后那三问还是同一份",
                   dialog.appendJvmArgs().join(QLatin1Char('|')));
+
+            // ③ 盘上的分配方式同理：页没建时原样回，建出来之后停在那一档上。
+            Dlg::Override ownMode = current;
+            ownMode.autoMemory = true;
+            Dlg modeDialog(instanceDisplayName, instanceDirName, ownMode, global, append, false, modes);
+            check(modeDialog.override().autoMemory == ownMode.autoMemory,
+                  "★ U2b 启动页还没建出来时分配方式也原样返回盘上那一份");
+            modeDialog.showPage(Dlg::launchCategoryKey());
+            const auto *mode = modeDialog.findChild<QComboBox *>(Dlg::memoryModeComboName());
+            const Dlg::Override modeOv = modeDialog.override();
+            check(mode != nullptr && mode->currentIndex() == Dlg::memoryModeAutoIndex() &&
+                      modeOv.autoMemory == ownMode.autoMemory &&
+                      modeOv.javaPath == ownMode.javaPath,
+                  "★ U2b 切到启动页之后分配方式停在「自动分配」上、读回来还是盘上那一份");
         }
 
         // ---- U3 逐项切「自定义」：只有那一项进 Override ----
@@ -1432,13 +1446,9 @@ int UiInstanceOverridesChecks() {
                   "U4 但额外参数自定义成空串要留着（那是一种真的意思）");
         }
 
-        // ---- U5 内存只剩一根拖动的条，自动档那一行撤掉了 ----
+        // ---- U5 「分配方式」那一行（跟随全局 / 自动分配 / 手动分配）与最大内存那一格 ----
         //
-        // （要求「内存分配和最大内存这玩意完全就是重复的，只保留那个
-        // 拖动的」）：这一页**不再有**「内存分配」（自动（按系统内存））那一行。两条路
-        // 仍然要钉住：
-        // ① 这一页里找不到那个勾选框 / 那一格（防止哪天又被搭回来）；
-        // ② 「跟随全局」时条和数字框仍然禁用（拖了也落不了值），切「自定义」才活。
+        // 这一行是每个实例自己的选择：三档各写什么、内存那两行跟着怎么变，都在这里钉住。
         {
             Dlg dialog(instanceDisplayName, instanceDirName, Dlg::Override(), global,
                        QStringList(), true);
@@ -1449,27 +1459,45 @@ int UiInstanceOverridesChecks() {
             dialog.showPage(Dlg::overviewCategoryKey());
             auto *maxSpin = dialog.findChild<QSpinBox *>(Dlg::memoryMaxSpinName());
             auto *minSpin = dialog.findChild<QSpinBox *>(Dlg::memoryMinSpinName());
-            check(dialog.findChild<QCheckBox *>(QStringLiteral("instanceMemoryAutoCheck")) ==
-                          nullptr &&
-                      dialog.findChild<QWidget *>(Dlg::choiceRowName(
-                          QStringLiteral("autoMemory"))) == nullptr,
-                  "U5 这一页不再有「内存分配」（自动 / 手动）那一行");
-            check(!dialog.effectiveAutoMemory() && !maxSpin->isEnabled() && !minSpin->isEnabled(),
-                  "U5 前景：这一行是「跟随全局」⇒ 两行内存**禁用**（拖了也落不了值）");
-            check(dialog.override().autoMemory.has_value() == false,
-                  "U5 前景：这一页也不再往覆盖里写 autoMemory");
-            // 点了「自定义」就该能填 —— 别为了堵"静默丢弃"把路全堵死。
+            auto *mode = dialog.findChild<QComboBox *>(Dlg::memoryModeComboName());
+            check(mode != nullptr && mode->count() == 3 &&
+                      mode->itemText(Dlg::memoryModeFollowIndex()) == Dlg::memoryModeFollowText() &&
+                      mode->itemText(Dlg::memoryModeAutoIndex()) == Dlg::memoryModeAutoText() &&
+                      mode->itemText(Dlg::memoryModeManualIndex()) == Dlg::memoryModeManualText(),
+                  "★ U5 「分配方式」是一个三项下拉框（跟随全局 / 自动分配 / 手动分配）",
+                  mode != nullptr ? QStringLiteral("%1 项").arg(mode->count())
+                                  : QStringLiteral("<没找到>"));
+            check(mode != nullptr && mode->currentIndex() == Dlg::memoryModeFollowIndex() &&
+                      !dialog.effectiveAutoMemory() && !maxSpin->isEnabled() && !minSpin->isEnabled(),
+                  "U5 默认跟随全局：全局是手动档，最大内存那一格又是「跟随全局」⇒ 两行内存禁用");
+            check(!dialog.override().autoMemory.has_value(),
+                  "U5 跟随全局不往覆盖里写 autoMemory");
+            // 手动分配：覆盖里写 false；最大内存切「自定义」之后两行才活。
+            mode->setCurrentIndex(Dlg::memoryModeManualIndex());
+            check(!dialog.effectiveAutoMemory() &&
+                      dialog.override().autoMemory.has_value() && !*dialog.override().autoMemory,
+                  "U5 手动分配：覆盖里写 autoMemory = false");
             setChoice(dialog, Dlg::xmxField(), true);
             check(maxSpin->isEnabled() && minSpin->isEnabled(),
-                  "U5 切到「自定义」之后两行内存可用");
+                  "U5 手动分配 + 最大内存切「自定义」之后两行内存可用");
             maxSpin->setValue(2048);
             const Dlg::Override ov = dialog.override();
-            check(ov.xmx.has_value() && *ov.xmx == 2048 && !ov.autoMemory.has_value(),
-                  "U5 自定义的 Xmx 才算一项真覆盖（autoMemory 不写）",
+            check(ov.xmx.has_value() && *ov.xmx == 2048 && ov.autoMemory.has_value() &&
+                      !*ov.autoMemory,
+                  "U5 自定义的 Xmx 与手动档一起读出来",
                   ov.xmx.has_value() ? QString::number(*ov.xmx) : QStringLiteral("<无>"));
+            // 自动分配：两行禁用，Xmx 不写（值由启动时现算）。
+            mode->setCurrentIndex(Dlg::memoryModeAutoIndex());
+            const Dlg::Override autoOv = dialog.override();
+            check(dialog.effectiveAutoMemory() && !maxSpin->isEnabled() && !minSpin->isEnabled() &&
+                      autoOv.autoMemory.has_value() && *autoOv.autoMemory &&
+                      !autoOv.xmx.has_value() && !autoOv.xms.has_value(),
+                  "★ U5 自动分配：两行内存禁用，覆盖里只写 autoMemory = true（Xmx / Xms 不写）");
+            check(hintOf(dialog, Dlg::xmxField()) == Dlg::memoryAutoDisabledHint(),
+                  "U5 而且那行说明了为什么（自动档下这两个数按系统内存现算）",
+                  hintOf(dialog, Dlg::xmxField()));
 
-            // 全局是自动档时：这一页照样只有禁用 + 一句说明（自动档由设置页决定，这里
-            // 没有能关掉它的入口）。
+            // 全局是自动档 + 跟随全局：跟着全局走，这一页的条和数字框禁用。
             Dlg::GlobalValues autoGlobal = global;
             autoGlobal.autoMemory = true;
             Dlg autoDialog(instanceDisplayName, instanceDirName, Dlg::Override(), autoGlobal,
@@ -1480,11 +1508,38 @@ int UiInstanceOverridesChecks() {
             auto *autoMaxSpin =
                 autoDialog.findChild<QSpinBox *>(Dlg::memoryMaxSpinName());
             check(autoDialog.effectiveAutoMemory() &&
-                      autoMaxSpin != nullptr && !autoMaxSpin->isEnabled(),
-                  "U5 全局自动档 ⇒ 这一页的条和数字框禁用（只能去设置页关自动）");
+                      autoMaxSpin != nullptr && !autoMaxSpin->isEnabled() &&
+                      !autoDialog.override().autoMemory.has_value(),
+                  "U5 全局自动档 + 跟随全局 ⇒ 这一页的条和数字框禁用（不往覆盖里写 autoMemory）");
             check(hintOf(autoDialog, Dlg::xmxField()) == Dlg::memoryAutoDisabledHint(),
                   "U5 而且那行说明了为什么（自动档下这两个数按系统内存现算）",
                   hintOf(autoDialog, Dlg::xmxField()));
+
+            // 全局是自动档 + 跟随全局 + 自己钉了最大内存：按手动算（钉了值就不让自动重算），
+            // 那一格可用，值原样读回来。
+            Dlg::Override pinned;
+            pinned.xmx = 3072;
+            Dlg pinnedDialog(instanceDisplayName, instanceDirName, pinned, autoGlobal,
+                             QStringList(), true);
+            pinnedDialog.showPage(Dlg::launchCategoryKey());
+            pinnedDialog.showPage(Dlg::overviewCategoryKey());
+            auto *pinnedSpin = pinnedDialog.findChild<QSpinBox *>(Dlg::memoryMaxSpinName());
+            const Dlg::Override pinnedOv = pinnedDialog.override();
+            check(!pinnedDialog.effectiveAutoMemory() && pinnedSpin != nullptr &&
+                      pinnedSpin->isEnabled() && pinnedOv.xmx.has_value() && *pinnedOv.xmx == 3072 &&
+                      !pinnedOv.autoMemory.has_value(),
+                  "★ U5 全局自动档 + 跟随全局 + 自己钉了最大内存：按手动算，那一格可用、值不被抹掉");
+
+            // 主页正选中这个实例时，那一行下面要说清内存跟设置页走。
+            Dlg::GlobalValues boundGlobal = global;
+            boundGlobal.memoryFollowsGlobal = true;
+            Dlg boundDialog(instanceDisplayName, instanceDirName, Dlg::Override(), boundGlobal,
+                            QStringList(), true);
+            boundDialog.showPage(Dlg::launchCategoryKey());
+            auto *boundHint = boundDialog.findChild<QLabel *>(Dlg::memoryModeHintName());
+            check(boundHint != nullptr && !boundHint->isHidden() &&
+                      boundHint->text() == Dlg::memoryBoundHint(),
+                  "★ U5 主页正选中这个实例时，「分配方式」那一行写明内存按设置页的分配");
         }
 
         // ---- U5b 藏起来的那一行：存过的值照样透传，只有"比最大内存还大"的不透传 ----
@@ -1680,27 +1735,44 @@ int UiInstanceOverridesChecks() {
                   "U8 而且它的起点是**全局的有效值**（用户是想微调，不是想从头填）",
                   QString::number(dialog.findChild<QSpinBox *>(Dlg::memoryMaxSpinName())->value()));
 
-            // `current.autoMemory = false` 这份**老 meta 覆盖不再生效** ——
-            // 这一页没有能改它的入口了，有效值只看全局（见 effectiveAutoMemory()）。
-            // 于是全局自动档下，切「自定义」也不能填 Xmx（自动档会把它重算掉）。
-            check(dialog.effectiveAutoMemory() == true,
-                  "U8 老 meta 里的 autoMemory=false 不再生效（这一页只听全局）");
+            // `current.autoMemory = false`：分配方式停在「手动分配」，全局是自动档也不跟着走。
+            // 手动档下最大内存那一格是「跟随全局」⇒ 条和数字框仍灰（要填数先点「自定义」）。
+            auto *mode = dialog.findChild<QComboBox *>(Dlg::memoryModeComboName());
+            check(mode != nullptr && mode->currentIndex() == Dlg::memoryModeManualIndex() &&
+                      !dialog.effectiveAutoMemory(),
+                  "★ U8 盘上的 autoMemory = false ⇒ 停在「手动分配」（全局是自动档也不跟）");
             check(!dialog.findChild<QSpinBox *>(Dlg::memoryMaxSpinName())->isEnabled() &&
                       !dialog.findChild<QSpinBox *>(Dlg::memoryMinSpinName())->isEnabled(),
-                  "U8 全局自动档 ⇒ 两行内存禁用（拖了也落不了值）");
+                  "U8 手动档 + 最大内存「跟随全局」⇒ 两行内存禁用（拖了也落不了值）");
             setChoice(dialog, Dlg::xmxField(), true);
-            check(!dialog.findChild<QSpinBox *>(Dlg::memoryMaxSpinName())->isEnabled(),
-                  "U8 自动档下切「自定义」也还是禁用（数字会被下次启动重算掉）");
-            // 摆回「跟随全局」再读（下拉框就是摆回下标 0，见 U5 那条 NOTE）。
+            check(dialog.findChild<QSpinBox *>(Dlg::memoryMaxSpinName())->isEnabled(),
+                  "U8 手动档下切「自定义」就能填");
+            // 分配方式摆回「跟随全局」再读：全局是自动档 ⇒ 两行禁用，覆盖里不再有 autoMemory。
+            mode->setCurrentIndex(Dlg::memoryModeFollowIndex());
             setChoice(dialog, Dlg::xmxField(), false);
             const Dlg::Override back = dialog.override();
-            check(!back.autoMemory.has_value() && !back.xmx.has_value(),
-                  "U8 原样读回来：autoMemory 不再读出来、内存两项还是跟随",
+            check(dialog.effectiveAutoMemory() &&
+                      !dialog.findChild<QSpinBox *>(Dlg::memoryMaxSpinName())->isEnabled() &&
+                      !back.autoMemory.has_value() && !back.xmx.has_value(),
+                  "U8 摆回「跟随全局」：全局是自动档 ⇒ 两行内存禁用，读回来 autoMemory / Xmx 都没有",
                   QStringLiteral("autoMemory=%1 xmx=%2")
                       .arg(back.autoMemory.has_value() ? QStringLiteral("有值")
                                                        : QStringLiteral("<无>"),
                            back.xmx.has_value() ? QString::number(*back.xmx)
                                                 : QStringLiteral("<无>")));
+
+            // 盘上写着 true ⇒ 停在「自动分配」，全局是手动档也不跟着走；自动档下不写 Xmx / Xms。
+            Dlg::Override autoCurrent;
+            autoCurrent.autoMemory = true;
+            Dlg autoDialog(instanceDisplayName, instanceDirName, autoCurrent, global,
+                           QStringList(), true);
+            autoDialog.showPage(Dlg::launchCategoryKey());
+            auto *autoMode = autoDialog.findChild<QComboBox *>(Dlg::memoryModeComboName());
+            const Dlg::Override autoBack = autoDialog.override();
+            check(autoMode != nullptr && autoMode->currentIndex() == Dlg::memoryModeAutoIndex() &&
+                      autoDialog.effectiveAutoMemory() && autoBack.autoMemory.has_value() &&
+                      *autoBack.autoMemory && !autoBack.xmx.has_value() && !autoBack.xms.has_value(),
+                  "★ U8 盘上的 autoMemory = true ⇒ 停在「自动分配」（全局是手动档也不跟），内存两项不写");
         }
 
         // ---- U8b 内存上限：由**调用方递进来**（设置页那一格算出来的那个数） ----

@@ -54,6 +54,7 @@
 #include <QByteArray>
 #include <QCoreApplication>
 #include <QString>
+#include <QStringDecoder>
 #include <QStringList>
 
 #include "download/ServerInstall.hpp"
@@ -123,6 +124,37 @@ inline bool isReadyLine(const QString &line) {
 // ---------------------------------------------------------------------------
 
 /**
+ * @brief 把**一整行**的字节（行尾已经切掉了）解成文字。
+ *
+ * 服务端一趟输出里两种编码会混着来：log4j 那一路按 UTF-8 写（布局不指定字符集时默认
+ * 就是 UTF-8），`System.out` / `System.err` 和原生库那一路按系统代码页写（中文 Windows
+ * 上是 GBK）。两边往同一个 stdout 里吐，只能按行判：
+ *
+ * - 整行是合法 UTF-8、且含 U+0800 以上的字符（汉字、emoji、全角标点）⇒ 按 UTF-8 解；
+ * - 其余 ⇒ 按本地代码页解。
+ *
+ * 「含 U+0800 以上」这一条不能省：GBK 的一级汉字里约 18% 的双字节恰好是合法的 UTF-8
+ * 双字节序列（「模」C4 A3、「小」D0 A1），只看「合法」会把这些 GBK 行解成一两个拉丁
+ * 字符。三字节及以上的 UTF-8 序列在 GBK 文本里几乎凑不出来（首字节要落在 E0–EF，后两
+ * 字节都要落在 80–BF），所以有宽字符就足以断定它是 UTF-8。
+ *
+ * 限制：整行只有 U+0080–U+07FF 字符（带重音的拉丁字母、西里尔字母）的 UTF-8 行仍按
+ * 本地代码页解。
+ */
+inline QString decodeOutputLine(const QByteArray &raw) {
+    QStringDecoder utf8(QStringDecoder::Utf8);
+    const QString text = utf8(raw);
+    if (!utf8.hasError()) {
+        for (const QChar ch : text) {
+            if (ch.unicode() >= 0x0800) {
+                return text;
+            }
+        }
+    }
+    return QString::fromLocal8Bit(raw);
+}
+
+/**
  * @brief 把新到手的一截**字节**拼到 `pending` 上，切出里面**所有完整的行**，剩下的留在
  * `pending` 里等下一趟。
  *
@@ -135,7 +167,7 @@ inline bool isReadyLine(const QString &line) {
  *
  * 先按字节切行就绕开了这件事：`\n`(0x0A) 和 `\r`(0x0D) 在 UTF-8 里**只可能是行尾**，
  * 多字节字符的后续字节一律 ≥ 0x80 ⇒ 按这两个字节切永远不会把字符切开，切出来的每一段
- * 都是完整的字节序列、可以放心逐行解码。
+ * 都是完整的字节序列、可以放心逐行解码（按哪种编码解见 `decodeOutputLine()`）。
  *
  * 空行**不回来** —— 服务端自己会打空行，
  * 而且 `\r\n`（Windows 那套换行）会被切成"前一段 + 一个空段"，把空段也当一行报上去
@@ -158,7 +190,7 @@ inline QStringList takeLines(QByteArray &pending, const QByteArray &chunk) {
         const QByteArray raw = pending.left(cut);
         pending.remove(0, cut + 1);
         if (!raw.isEmpty()) {
-            lines.append(QString::fromLocal8Bit(raw));
+            lines.append(decodeOutputLine(raw));
         }
         cut = 0;
     }

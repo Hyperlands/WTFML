@@ -36,6 +36,19 @@ struct AgentHostModEntry {
     QString path;
 };
 
+/// classpath 上的一条（`instance.classpath` 用）。判据与真正发出去的命令行同源
+/// （`LauncherManager::classpathEntries()`），这里只把结果搬过来。
+struct AgentHostClasspathEntry {
+    /// 相对游戏根的路径（`/` 分隔），**不含盘符与用户名** —— 这一条要进模型输出。
+    QString relativePath;
+    /// `clientJar` / `library` / `siblingJar`。
+    QString kind;
+    /// 给人看的名字：库的 maven 坐标，或 jar 的文件名。
+    QString label;
+    /// 盘上到底在不在。
+    bool exists = false;
+};
+
 struct AgentHostCrashReport {
     QString fileName;      ///< `crash-reports/` 下的文件名
     /// 本机绝对路径，**只在本地读盘用**；不要进模型输出（给出的是 fileName 与 label）。
@@ -89,6 +102,9 @@ struct AgentHostResourceHit {
     QString title;
     QString summary;
     qint64 downloads = 0;
+    /// 客户端/服务端端归属（Modrinth 响应带；没有时留空，工具输出省略）。
+    QString clientSide;
+    QString serverSide;
     /// 只有模组填：`installed` 取自 D1 的已装模组清单；`known` 为假表示认不出，调用方省略这一格。
     bool installedKnown = false;
     bool installed = false;
@@ -190,6 +206,17 @@ public:
     // ---------- 完整性 / 模组 ----------
     virtual bool integrity(const QString &instanceId, VersionIntegrity::Report *report,
                            QString *problem) = 0;
+    /// 这一份版本会放进 classpath 的条目，以及每一条在不在盘上（只读）。
+    /// 默认不实现：测试夹具与评测宿主不用为它改代码，工具那一侧会按"宿主不支持"报错。
+    virtual bool classpathEntries(const QString &instanceId,
+                                  QList<AgentHostClasspathEntry> *items, QString *problem) {
+        Q_UNUSED(instanceId);
+        Q_UNUSED(items);
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate("AgentLauncherHost", "当前宿主不支持读取类路径。");
+        }
+        return false;
+    }
     virtual bool mods(const QString &instanceId, QList<AgentHostModEntry> *items,
                       QString *problem) = 0;
     /// 只改扩展名（`.jar` ↔ `.jar.disabled`），可原路改回；`previous` 回到原文件名。
@@ -243,6 +270,50 @@ public:
                                QStringList *skippedSettings = nullptr,
                                QStringList *keptModified = nullptr) = 0;
 
+    // ---------- 备份与加载器列表（异步，#498）----------
+    //
+    // 上面那三个同步方法要在主线程上等后台任务，在工具回调里会弹嵌套事件循环：等待期间界面照常
+    // 收点击与关窗，事件循环退栈后直接回到已销毁的调用栈。工具层一律走下面这几个异步入口，
+    // 宿主**不得**在 `done` 回调里同步执行；默认实现退回同步方法（测试夹具不用改）。
+
+    struct BackupCreateResult {
+        bool ok = false;
+        QString backupId;
+        QString problem;
+        QStringList skipped;
+    };
+    using BackupCreateCompletion = std::function<void(const BackupCreateResult &)>;
+    /// 异步建备份：立即返回，结果经 @p done 回主线程。
+    virtual bool createBackupAsync(const QString &sessionId, const QString &instanceId,
+                                   const AgentHostBackupPlan &plan,
+                                   const BackupCreateCompletion &done, QString *problem) {
+        Q_UNUSED(problem);
+        BackupCreateResult result;
+        result.ok = createBackup(sessionId, instanceId, plan, &result.backupId, &result.problem,
+                                 &result.skipped);
+        if (done) done(result);
+        return true;
+    }
+
+    struct BackupRestoreResult {
+        bool ok = false;
+        QString preRestoreBackupId;
+        QString problem;
+        QStringList skippedSettings;
+        QStringList keptModified;
+    };
+    using BackupRestoreCompletion = std::function<void(const BackupRestoreResult &)>;
+    /// 异步还原备份：立即返回，结果经 @p done 回主线程。
+    virtual bool restoreBackupAsync(const QString &sessionId, const QString &backupId,
+                                    const BackupRestoreCompletion &done, QString *problem) {
+        Q_UNUSED(problem);
+        BackupRestoreResult result;
+        result.ok = restoreBackup(sessionId, backupId, &result.preRestoreBackupId,
+                                  &result.problem, &result.skippedSettings, &result.keptModified);
+        if (done) done(result);
+        return true;
+    }
+
     // ---------- 加载器 ----------
     /// 查某个 Minecraft 版本可装哪些加载器版本（只读、走缓存）。
     /// @param loader 加载器键（fabric / forge / neoforge / quilt）；空 = 用实例当前那个。
@@ -253,6 +324,26 @@ public:
                                 const QString &minecraftVersion, QStringList *versionsOut,
                                 QList<bool> *stableOut, QString *problem,
                                 QString *errorCode = nullptr) = 0;
+
+    struct LoaderVersionsResult {
+        bool ok = false;
+        QStringList versions;
+        QList<bool> stable;
+        QString problem;
+        QString errorCode;
+    };
+    using LoaderVersionsCompletion = std::function<void(const LoaderVersionsResult &)>;
+    /// 异步版 `loaderVersions()`（#498）：立即返回，结果经 @p done 回主线程。默认实现退回同步方法。
+    virtual bool loaderVersionsAsync(const QString &instanceId, const QString &loader,
+                                     const QString &minecraftVersion,
+                                     const LoaderVersionsCompletion &done, QString *problem) {
+        Q_UNUSED(problem);
+        LoaderVersionsResult result;
+        result.ok = loaderVersions(instanceId, loader, minecraftVersion, &result.versions,
+                                   &result.stable, &result.problem, &result.errorCode);
+        if (done) done(result);
+        return true;
+    }
 
     /// 装一个**独立的**加载器版本目录（`versions/<loaderId>/`），不碰任何实例的 json。
     /// @param loaderVersion 钉死的加载器版本号（不是频道键）。
@@ -285,7 +376,7 @@ public:
         Q_UNUSED(request);
         Q_UNUSED(done);
         if (problem != nullptr) {
-            *problem = QCoreApplication::translate("AgentLauncherHost", "资源搜索还没接好。");
+            *problem = QCoreApplication::translate("AgentLauncherHost", "资源搜索尚未就绪。");
         }
         if (errorCode != nullptr) *errorCode = QStringLiteral("unsupported_operation");
         return false;
@@ -301,7 +392,7 @@ public:
         Q_UNUSED(request);
         Q_UNUSED(done);
         if (problem != nullptr) {
-            *problem = QCoreApplication::translate("AgentLauncherHost", "资源安装还没接好。");
+            *problem = QCoreApplication::translate("AgentLauncherHost", "资源安装尚未就绪。");
         }
         if (errorCode != nullptr) *errorCode = QStringLiteral("unsupported_operation");
         return false;
@@ -316,7 +407,7 @@ public:
         Q_UNUSED(token);
         Q_UNUSED(done);
         if (problem != nullptr) {
-            *problem = QCoreApplication::translate("AgentLauncherHost", "资源安装还没接好。");
+            *problem = QCoreApplication::translate("AgentLauncherHost", "资源安装尚未就绪。");
         }
         if (errorCode != nullptr) *errorCode = QStringLiteral("unsupported_operation");
         return false;
@@ -327,6 +418,27 @@ public:
     // ---------- 升级 / 页面 ----------
     virtual bool upgradeInspect(const QString &instanceId, QJsonObject *data,
                                 QString *problem) = 0;
+    /// `upgrade.preflight`：只读预检目标版本下每个模组的替换发行版与依赖闭包。
+    ///
+    /// 用与执行同一套 `Presets::planModInstall()` 算，不下载、不写盘；平台查询只发模组文件的
+    /// SHA-1，不发文件名。异步：结果经 @p done 回来（`data` 里带 `summary`）。
+    /// @param targetId `upgrade.inspect` 的 `targets[].id`。
+    /// @param errorCode 可选：`invalid_arguments` / `not_found` / `missing_required_context` /
+    ///        `network_error` / `unsupported_operation`。
+    using UpgradePreflightCompletion =
+        std::function<void(const QJsonObject &data, const QString &problem)>;
+    virtual bool upgradePreflight(const QString &instanceId, const QString &targetId,
+                                  const UpgradePreflightCompletion &done, QString *problem,
+                                  QString *errorCode = nullptr) {
+        Q_UNUSED(instanceId);
+        Q_UNUSED(targetId);
+        Q_UNUSED(done);
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate("AgentLauncherHost", "升级预检尚未就绪。");
+        }
+        if (errorCode != nullptr) *errorCode = QStringLiteral("unsupported_operation");
+        return false;
+    }
     /// 只打开已有入口，不执行写操作（§9.4 `launcher.openPage`）。
     virtual bool openPage(const QString &page, const QString &instanceId, QString *problem) = 0;
 };

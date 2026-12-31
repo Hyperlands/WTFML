@@ -34,6 +34,7 @@
 #include <QSet>
 #include <QString>
 #include <QStringList>
+#include <QUrl>
 #include <QXmlStreamReader>
 
 #include <algorithm>
@@ -1285,32 +1286,51 @@ inline OptiFinePick pickOptifineFromMirror(const QJsonArray &list, const QString
 /// @param fileName 我们请求的那个文件名（用来在页面里有多条链接时挑对）。
 /// @return 可以直接 GET 的绝对地址；抠不出来时空串。
 ///
-/// 页面上那条链接是**相对**的，所以这里补上 host。挑法：优先挑 `f=` 和我们请求的一致的那
-/// 条；页面里只有一条时就用那一条 —— 实测那个 token **不跟文件名绑定**（拿 H7 的 token 去
-/// 请求 H9，下下来的照样是 H9 的 jar，6.7 MB、`application/java-archive`）。有好几条又
-/// 没有一条对得上时**不猜**：宁可报"拿不到下载地址"，也不给用户下一个不知道是什么的文件。
+/// 只接受请求的文件名。只有一条链接时也不能把其他版本的 jar 当成所选版本运行。
 inline QString optifineJarUrlFromAdPage(const QString &html, const QString &fileName) {
+    if (!isSafeJarFileName(fileName)) return {};
     static const QRegularExpression link(
         QStringLiteral("(downloadx\\?f=([^\"'&<>\\s]+)&x=[0-9a-fA-F]{8,})"));
-    QStringList links;
-    QStringList names;
-    QRegularExpressionMatchIterator it = link.globalMatch(html);
+    auto it = link.globalMatch(html);
     while (it.hasNext()) {
-        const QRegularExpressionMatch match = it.next();
-        links.append(match.captured(1));
-        names.append(match.captured(2));
+        const auto match = it.next();
+        if (match.captured(2) == fileName)
+            return QStringLiteral("https://optifine.net/") + match.captured(1);
     }
-    if (links.isEmpty()) {
-        return QString();
+    return {};
+}
+
+/// 官方安装器入口必须和所选文件对应。未取得摘要时下载器据此限制重试及重定向。
+inline QString officialInstallerFileName(const QUrl &url) {
+    if (!url.isValid() || url.scheme() != QLatin1String("https") || url.port(443) != 443 ||
+        !url.userInfo().isEmpty() || url.hasFragment()) return {};
+    if (url.host() == QLatin1String("optifine.net") && url.path() == QLatin1String("/downloadx")) {
+        static const QRegularExpression query(
+            QStringLiteral("\\Af=((?:preview_)?OptiFine_[A-Za-z0-9._+-]+\\.jar)&x=[0-9a-fA-F]{8,}\\z"));
+        return query.match(url.query(QUrl::FullyEncoded)).captured(1);
     }
-    int index = names.indexOf(fileName);
-    if (index < 0) {
-        if (links.size() != 1) {
-            return QString();
-        }
-        index = 0;
-    }
-    return QStringLiteral("https://optifine.net/") + links.at(index);
+    if (url.hasQuery()) return {};
+    const QString path = url.path(QUrl::FullyEncoded);
+    const QString coordinate = path.section(QLatin1Char('/'), -2, -2);
+    if (!isSafeVersionId(coordinate)) return {};
+    const QString name = url.fileName();
+    if (url.host() == QLatin1String("maven.minecraftforge.net") &&
+        path == QStringLiteral("/net/minecraftforge/forge/%1/forge-%1-installer.jar").arg(coordinate))
+        return name;
+    if (url.host() == QLatin1String("maven.neoforged.net") &&
+        path == QStringLiteral("/releases/net/neoforged/neoforge/%1/neoforge-%1-installer.jar").arg(coordinate))
+        return name;
+    return {};
+}
+
+/// Maven 的 .sha1 文件可以只含摘要，也可以带 sha1sum 格式的文件名。
+inline QString installerSha1(const QByteArray &body, const QString &fileName) {
+    static const QRegularExpression checksum(
+        QStringLiteral("\\A([A-Fa-f0-9]{40})(?:[ \\t]+\\*?([A-Za-z0-9._+-]+\\.jar))?\\z"));
+    const auto match = checksum.match(QString::fromLatin1(body.trimmed()));
+    if (!match.hasMatch() || (!match.captured(2).isEmpty() && match.captured(2) != fileName))
+        return {};
+    return match.captured(1).toLower();
 }
 
 // ---------------------------------------------------------------------------

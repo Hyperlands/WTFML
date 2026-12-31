@@ -1722,6 +1722,15 @@ QString textRolePropertyName() { return QString::fromLatin1(kTextRoleProperty); 
 QString pageTitleTextRoleValue() { return QString::fromLatin1(kTextRolePageTitle); }
 QString sectionTitleTextRoleValue() { return QString::fromLatin1(kTextRoleSectionTitle); }
 QString secondaryTextRoleValue() { return QString::fromLatin1(kTextRoleSecondary); }
+void setTextRole(QWidget *label, const QString &role) {
+    if (label->property(kTextRoleProperty).toString() == role) return;
+    label->setProperty(kTextRoleProperty, role.isEmpty() ? QVariant() : QVariant(role));
+    if (!label->testAttribute(Qt::WA_WState_Polished)) return;  // 还没上过样式，第一次上时自然按新角色算
+    const QFont font = label->font();
+    label->style()->unpolish(label);
+    label->style()->polish(label);
+    if (label->font() != font) label->setFont(font);  // 重算会冲掉控件自己的字体，见 repolishWidgets()
+}
 QString displayPropertyName() { return QStringLiteral("wtfmlDisplay"); }
 
 QString refreshActionPropertyName() { return QStringLiteral("wtfmlRefreshAction"); }
@@ -2095,6 +2104,12 @@ void markButton(QWidget *button, ButtonKind kind) {
         }
     }
     button->setProperty("wtfmlTextAction", textAction);
+    // 有底色的次要 / 危险文字钮左右各留 16（样式表认 `wtfmlRoomy`）。纯图标 / 符号钮不留；
+    // 先挂档、后设字的（键位钮、状态链接）空字又没图标，按文字钮算。
+    auto *roomy = qobject_cast<QPushButton *>(button);
+    button->setProperty("wtfmlRoomy",
+                        (kind == ButtonKind::Accent || kind == ButtonKind::Neutral || kind == ButtonKind::Danger) &&
+                            (textAction || (roomy && roomy->text().isEmpty() && roomy->icon().isNull())));
     const QString key = buttonKindKey(kind);
     if (key.isEmpty()) {
         button->setProperty(kButtonKindProperty, QVariant());
@@ -2438,7 +2453,7 @@ QString swatchStyleSheet(const QColor &color) {
     // 这几条 `:hover` / `:pressed` 是**必须写的**：应用级那份样式表里有同名的伪类规则，
     // 不写的话鼠标一划过去，块里的色会被换成"按钮悬停"那一层淡主题色。
     return QStringLiteral("QPushButton { background-color: %1; border: 1px solid %2;"
-                          " border-radius: %3px; padding: 0px; }"
+                          " border-radius: %3px; padding: 0px 16px; }"  // 带字的色块（「选择颜色…」）字不贴边
                           "QPushButton:hover { background-color: %1; border-color: %4; }"
                           "QPushButton:pressed { background-color: %1; border-color: %5; }")
         .arg(color.name(QColor::HexArgb), edge.name(QColor::HexArgb))
@@ -2762,6 +2777,9 @@ QString widgetStyleSheet() {
     // 整页覆盖层顶上的面包屑「‹ 返回」：次要字色、贴字的小内边距（设计稿 .crumb）。
     qss += QStringLiteral("QPushButton[wtfmlCrumb=\"true\"] { color: %1; padding: 0px 8px; min-height: 0px; }")
                .arg(paletteRef("placeholder-text"));
+    // 有底色的次要 / 危险文字按钮左右各留 16，字不贴底边（谁该留由 `markButton()` 定）。
+    // 没有底色的档不加，免得文字离开对齐线。
+    qss += QStringLiteral("QPushButton[wtfmlRoomy=\"true\"] { padding-left: 16px; padding-right: 16px; }");
     // 对话框底下那排按钮一样高：主动作那颗是 36，其余跟它齐（设计稿 .dlg .acts）。
     qss += QStringLiteral("QWidget[wtfmlDialogActions=\"true\"] QPushButton { min-height: %1px; }")
                .arg(primaryActionHeight() - kButtonChrome);
@@ -2787,7 +2805,8 @@ QString widgetStyleSheet() {
     // 主按钮那条的左右内边距 / 最小宽也在这里按回去（图标档是方块，不吃留白）。
     qss += QStringLiteral("QPushButton[%1=\"%2\"] { min-height: 0px; }"
                           "QPushButton[%3=\"primary\"][%1=\"%2\"] { min-width: 0px;"
-                          " padding-left: 6px; padding-right: 6px; }")
+                          " padding-left: 6px; padding-right: 6px; }"
+                          "QPushButton[%1=\"%2\"][wtfmlRoomy=\"true\"] { padding-left: 6px; padding-right: 6px; }")
                .arg(QString::fromLatin1(kButtonSizeProperty), QString::fromLatin1(kIconButtonValue),
                     QString::fromLatin1(kButtonKindProperty));
 
@@ -3749,6 +3768,16 @@ PartImage partImage(Part part) {
     return image;
 }
 
+namespace {
+
+QCache<QString, QImage> &imageCache() {
+    constexpr int kImageCacheBudget = 48 * 1024 * 1024;
+    static QCache<QString, QImage> cache(kImageCacheBudget);
+    return cache;
+}
+
+}
+
 QImage cachedImage(const QString &path) {
     if (path.isEmpty()) {
         return {};
@@ -3757,16 +3786,26 @@ QImage cachedImage(const QString &path) {
     // `路径|大小|修改时间`：和 `ThemeBackground` 那一串同一个口径，换了一张图时后两位会变。
     const QString key = path + QLatin1Char('|') + QString::number(info.size()) +
                         QLatin1Char('|') + QString::number(info.lastModified().toMSecsSinceEpoch());
-    // 按张数封顶：一张 4K 图解码后约 33 MB，留住的是"最近用过的那几张"，不是整个相册。
-    static QCache<QString, QImage> cache(6);
+    // 按解码后的字节数封顶，而不是按张数封顶。一张 4K 图约 33 MB，六张上限会让
+    // 主题切换把大量私有内存长期留在进程里。QCache 的 cost 是 int，因此预算也明确
+    // 控制在 int 范围内。超过预算的单张图片只是不缓存，当前调用仍会正常得到它。
+    constexpr int kImageCacheBudget = 48 * 1024 * 1024;
+    QCache<QString, QImage> &cache = imageCache();
     if (const QImage *hit = cache.object(key)) {
         return *hit;
     }
     const QImage image(path);
     if (!image.isNull()) {
-        cache.insert(key, new QImage(image));
+        const qsizetype bytes = image.sizeInBytes();
+        if (bytes > 0 && bytes <= kImageCacheBudget) {
+            cache.insert(key, new QImage(image), static_cast<int>(bytes));
+        }
     }
     return image;
+}
+
+void releaseCachedImages() {
+    imageCache().clear();
 }
 
 QColor scrimColor() {

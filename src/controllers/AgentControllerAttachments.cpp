@@ -108,7 +108,7 @@ void AgentController::showAttachmentsBlocked(const AgentAttachmentPolicy::Result
         if (issue.severity != AgentAttachmentPolicy::Severity::Block) continue;
         lines.append(issue.attachmentName.isEmpty()
                          ? QStringLiteral("· %1").arg(issue.message)
-                         : QStringLiteral("· %1：%2").arg(issue.attachmentName, issue.message));  // i18n-ignore
+                         : QCoreApplication::translate("AgentController", "· %1：%2").arg(issue.attachmentName, issue.message));
         if (issue.attachmentName.isEmpty()) {
             allBlocked = true;
         } else {
@@ -117,10 +117,10 @@ void AgentController::showAttachmentsBlocked(const AgentAttachmentPolicy::Result
     }
     const int count = qMax(1, allBlocked ? itemCount : blocked);
     const QString text =
-        QCoreApplication::translate("AgentController", "有 %1 个附件发不出去：").arg(count) +
+        QCoreApplication::translate("AgentController", "有 %1 个附件无法发送：").arg(count) +
         QLatin1Char('\n') + lines.join(QLatin1Char('\n')) + QLatin1Char('\n') +
         QCoreApplication::translate("AgentController",
-                                    "已保留在输入框。换成支持图片的模型，或删掉这些附件后再发送。");
+                                    "已保留在输入框。请更换为支持图片的模型，或移除这些附件后再发送。");
     const QString title = QCoreApplication::translate("AgentController", "附件不能发送");
     if (m_overlay != nullptr) {
         InlineMessage::warning(m_overlay, title, text);

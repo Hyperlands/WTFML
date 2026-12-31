@@ -1,5 +1,6 @@
 #pragma once
 #include "SkinModel.hpp"
+#include <QCoreApplication>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QWheelEvent>
@@ -7,6 +8,7 @@
 
 /// No game textures are embedded. Scene images are supplied at runtime.
 class ArmorTrimPreview final : public QWidget {
+    Q_DECLARE_TR_FUNCTIONS(ArmorTrimPreview)
 public:
     explicit ArmorTrimPreview(QWidget *parent = nullptr) : QWidget(parent) {
         setObjectName(QStringLiteral("armorTrimPreview"));

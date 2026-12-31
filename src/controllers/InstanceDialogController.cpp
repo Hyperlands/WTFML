@@ -1,3 +1,4 @@
+#include "controllers/ResourceInstallController.hpp"
 #include "controllers/PresetController.hpp"
 #include "MainWindowPageLayout.hpp"
 #include "presets/PresetModInstaller.hpp"
@@ -63,6 +64,7 @@
 #include "controllers/InstanceIconController.hpp"
 #include "controllers/LaunchController.hpp"
 #include "controllers/LaunchHistoryController.hpp"
+#include "launcher/InstanceGameArguments.hpp"
 #include "launcher/LauncherManager.hpp"
 #include "manage/FolderManager.hpp"
 #include "manage/InstanceFiles.hpp"
@@ -154,6 +156,8 @@ void showSchematicDetails(OverlayHost *overlay, QWidget *parent, const QString &
     auto *buttons = new QDialogButtonBox(&detail);
     auto *copy = buttons->addButton(QObject::tr("复制清单"), QDialogButtonBox::ActionRole);
     auto *close = buttons->addButton(QObject::tr("关闭"), QDialogButtonBox::RejectRole);
+    Theme::markButton(copy, Theme::ButtonKind::Accent);
+    Theme::markButton(close, Theme::ButtonKind::Accent);
     copy->setEnabled(false);
     QObject::connect(close, &QPushButton::clicked, &detail, &QDialog::reject);
     QObject::connect(copy, &QPushButton::clicked, &detail, [table] {
@@ -1066,6 +1070,9 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
     // 不在这儿另读一次系统内存，是为了两页**逐字同一个数**：用户刚在设置页看见"最多 16256"，
     // 切到实例页又是另一个上限的话，两页各说各的。
     global.memoryCapMb = m_owner->m_ui->getMemoryMaxSpin()->maximum();
+    // 主页正选中这个实例时，它的内存跟设置页走 —— 那一页上要说清这一点（见
+    // `GlobalValues::memoryFollowsGlobal`）。
+    global.memoryFollowsGlobal = m_owner->memoryFollowsSettings(versionId);
     // 这一页**不阻塞开**（`showPage()` 摆上就返回），而整页几十条接线都按引用捕获下面
     // 这几个局部量 —— 它们得活到收页之后，所以放在堆上的会话里（见
     // `InstanceSettingsSession` 那段）。会话的父对象是对话框：这一页被 `deleteLater()`
@@ -1074,9 +1081,11 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
     session->targetId = versionId;
     QElapsedTimer settingsClock;
     settingsClock.start();
+    auto launchOverrides = toDialogOverride(current, gameWindowOverrideFromJson(instanceMeta));
+    launchOverrides.gameArgs = InstanceGameArguments::fromMeta(instanceMeta).lines;
     auto *dialogPtr = new InstanceSettingsDialog(
         m_owner->instanceDisplayName(versionId), versionId,
-        toDialogOverride(current, gameWindowOverrideFromJson(instanceMeta)),
+        launchOverrides,
         global, m_owner->m_versionManager->versionJvmArgs(versionId),
         !m_owner->m_versionManager->skipJavaVersionWarning(versionId),
         windowModeChoices(), m_owner);
@@ -2143,6 +2152,13 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
     connect(&dialog, &InstanceSettingsDialog::resourcePackPageEntered, m_owner,            [this, &dialog, &targetId] {
                 m_owner->m_instanceEditorController->refreshResourcePacks(&dialog, targetId);
             });
+    connect(&dialog, &InstanceSettingsDialog::filePagesRefreshed, m_owner,
+            [this, &dialog, &targetId] {
+                // 安装、删除或启停模组后，目录行会先刷新；随后只补查新增或内容变化的
+                // 文件。InstanceIconController 自己按路径、大小和修改时间复用缓存，
+                // 因此普通刷新不会重复请求平台接口。
+                m_owner->requestInstanceFileIcons(&dialog, targetId);
+            });
     connect(dialog.resourcePackPage(), &ResourcePackPage::selectionRequested, m_owner,
             [this, &dialog, &targetId](const QStringList &ids, const QByteArray &expected, bool exists) {
                 m_owner->m_instanceEditorController->saveResourcePacks(&dialog, targetId, ids, expected, exists);
@@ -2197,7 +2213,7 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
                 if (root.isEmpty() || !QFileInfo(root).isDir()) return;
                 if (m_owner->installingVersionIds().contains(targetId)) {
                     InlineMessage::information(m_owner->m_ui->overlay(), tr("实例正在处理文件"),
-                        tr("请等待当前文件操作结束后再检查依赖。")); return;
+                        tr("请等待当前文件操作结束后再检查前置。")); return;
                 }
                 QStringList currentPaths;
                 for (const auto &info : QDir(root).entryInfoList(QDir::Files | QDir::NoSymLinks, QDir::Name))
@@ -2235,14 +2251,32 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
                     InlineMessage::information(m_owner->m_ui->overlay(), tr("选择已变化"),
                         tr("选中的文件已不存在，请刷新列表后重试。")); return;
                 }
-                InlineMessageBox box(MessageKind::Information, tr("依赖与冲突"),
-                    tr("只读检查当前启用文件及有效缓存，不联网。资料未知时可先检查更新再查看。"),
-                    {tr("关闭")}, 0, -1);
+                // 缺失的必装前置按**离线资料**算（清单 + 本地 jar 声明），只有用户按
+                // 「补全前置」时才联网 —— 弹窗本身仍然是一眼看完的只读报告。
+                ResourceCatalog::Source depSource = ResourceCatalog::Source::Modrinth;
+                for (const auto &item : selected) {
+                    if (!item.projectId.isEmpty()) { depSource = item.source; break; }
+                }
+                const ModDependencies::Target depTarget =
+                    m_owner->dependencyTargetFor(targetId, depSource);
+                const QList<ModDependencies::Lookup> missingDeps =
+                    ModDependencies::missingRequiredDependenciesForSelected(selected, inventory, depTarget);
+                const bool canComplete = !missingDeps.isEmpty() && m_owner->m_resourceInstall != nullptr;
+                InlineMessageBox box(MessageKind::Information, tr("前置与冲突"),
+                    canComplete ? tr("只读检查当前启用文件及有效缓存；缺失的前置可在这里直接补装。")
+                                : tr("只读检查当前启用文件及有效缓存。"),
+                    canComplete ? QStringList{tr("关闭"), tr("补全前置")}
+                                : QStringList{tr("关闭")},
+                    0, -1);
                 auto *report = new QPlainTextEdit;
                 report->setObjectName(QStringLiteral("modDependencyInspectionText")); report->setReadOnly(true);
                 report->setPlainText(ModDependencies::inspectInstalledDependencies(selected, inventory));
-                report->setMinimumHeight(180); report->setMaximumHeight(300); box.setContent(report);
+                report->setMinimumHeight(220); report->setMaximumHeight(420); box.setContent(report);
                 m_owner->m_ui->overlay()->execPrompt(&box);
+                if (canComplete && box.clickedIndex() == 1) {
+                    m_owner->m_resourceInstall->completeInstanceDependencies(targetId, missingDeps,
+                                                                            depSource);
+                }
             });
     // 「更新中心」：紧挨着「检查更新」的那一颗。
     //
@@ -2280,6 +2314,9 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
             [this, &targetId]() { m_owner->snapshotInstance(targetId); });
     connect(&dialog, &InstanceSettingsDialog::inspectRecoveryRequested, m_owner,
             [this] { m_owner->m_backupController->inspectRecovery(); });
+    // 「打开快照文件夹」（#519）：`openBackupFolder()` 的 `Kind::Instance` 那一档原来没有调用点。
+    connect(&dialog, &InstanceSettingsDialog::openSnapshotFolderRequested, m_owner,
+            [this] { m_owner->openBackupFolder(BackupFiles::Kind::Instance); });
     // 多捕一个 &dialog：还原会把整个实例目录换掉，那一页控件的值全是旧的 ——
     // BackupController 收尾时要能把它禁用 / 收掉（理由见 restoreInstance() 那段 ★）。
     connect(&dialog, &InstanceSettingsDialog::restoreSnapshotRequested, m_owner,
@@ -2428,10 +2465,10 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
                                     version, instanceLoader, instanceTarget.gameVersion)));
                     }
                     const QString uncheckedLeadText =
-                        tr("将更新 %1 项。下方列出依赖变化与需确认项，更新不会自动补装或删除模组。本预览不代表完整的依赖检查，也不保证游戏能正常启动。")
+                        tr("将更新 %1 项。下方列出依赖变化与需确认项，更新不会自动补装或删除模组。本预览不代表完整的兼容性检查，也不保证游戏能正常启动。")
                             .arg(executable.size());
                     const QString checkedLeadText =
-                        tr("将更新 %1 项。更新完成后将检查并补装缺失的必装前置，不会删除现有模组。本预览不代表完整的依赖检查，也不保证游戏能正常启动。")
+                        tr("将更新 %1 项。更新完成后将检查并补装缺失的必装前置，不会删除现有模组。本预览不代表完整的兼容性检查，也不保证游戏能正常启动。")
                             .arg(executable.size());
                     InlineMessageBox preview(MessageKind::Question, tr("模组更新差异"),
                         uncheckedLeadText, {tr("确认更新"), tr("取消")}, 0, -1);
@@ -2444,7 +2481,7 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
                     text->setPlainText(names.join(QStringLiteral("\n\n────────────────\n\n")));
                     text->setMinimumHeight(180);
                     preview.setContent(text);
-                    if (QCheckBox *checkNewDeps = preview.setCheckBox(tr("检查新增依赖并补全"))) {
+                    if (QCheckBox *checkNewDeps = preview.setCheckBox(tr("检查新增前置并补全"))) {
                         connect(checkNewDeps, &QCheckBox::toggled, &preview,
                                 [&preview, uncheckedLeadText, checkedLeadText](bool checked) {
                                     preview.setBodyText(checked ? checkedLeadText : uncheckedLeadText);

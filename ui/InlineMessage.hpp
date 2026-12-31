@@ -184,6 +184,15 @@ public:
      */
     QWidget *setContent(QWidget *content, int preferredWidth = 0);
 
+    /**
+     * @brief 标题行右上角那颗「×」的边长（像素）。默认 `Theme::iconButtonSide()`（28）。
+     *
+     * 只有宽内容弹窗（`setContent()` 传了比 `OverlayHost::promptWidth()` 大的宽度）才会摆这颗键。
+     * 嫌小的地方调它：`setContent()` 前后都行（那颗键已经建好就当场改），「×」的字形按边长等比放大。
+     * @param side 边长；≤ 0 = 退回默认那一档。
+     */
+    void setCloseButtonSide(int side);
+
     /// 插进来的那一块（没插过就是 nullptr）。给验证工程用。
     QWidget *content() const { return m_content; }
 
@@ -297,10 +306,17 @@ private:
     void relinkTabOrder();
     /// 按钮行按 @p width 排成一到几排（放不下就换排，每排靠右，默认那颗在最后一排最右）。
     void packButtons(int width);
+    /// 标题行右上角那颗「×」：宽内容弹窗才有，已经建过就不再建第二颗。
+    void ensureCloseButton();
+    /// 按 `m_closeSide` 摆那颗「×」的边长与字号。
+    void applyCloseButton();
 
     QList<QPushButton *> m_rowButtons;  ///< 按看得见的顺序：非默认的按下标，默认那颗最后
     QLineEdit *m_listSearch = nullptr;  ///< `setList()` 的搜索行（只有带 searchTexts 时才有）
     QWidget *m_actionsLead = nullptr;   ///< setContent 挪过来、摆在按钮左边的那一格
+    QPushButton *m_close = nullptr;     ///< 宽内容弹窗右上角那颗「×」（没建就是 nullptr）
+    int m_closeSide = 0;                ///< 「×」的边长；0 = Theme::iconButtonSide()
+    int m_closeGlyphPx = 0;             ///< 「×」在默认边长下的字号，放大时按它等比算
     int m_packWidth = 0;
     int m_clicked = -1;
     bool m_shown = false;

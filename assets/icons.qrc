@@ -9,7 +9,7 @@
     而产品本身看着一切正常。
 
   内容就一个前缀：`/assets`，所以代码里写的是 `:/assets/loader/fabric.png`。
-  四张图的来路见 loader/README.md；场景图见 scenes/README.md，标题字体见 fonts/README.md，默认皮肤见 skins/README.md，应用图标见 app/README.md。
+  loader/ 下八张图（五个模组加载器 + 三个服务端）的来路见 loader/README.md；场景图见 scenes/README.md，标题字体见 fonts/README.md，默认皮肤见 skins/README.md，应用图标见 app/README.md。
 -->
 <RCC version="1.0">
     <qresource prefix="/assets">
@@ -27,6 +27,9 @@
         <file alias="loader/neoforge.png">loader/neoforge.png</file>
         <file alias="loader/optifine.png">loader/optifine.png</file>
         <file alias="loader/quilt.png">loader/quilt.png</file>
+        <file alias="loader/paper.png">loader/paper.png</file>
+        <file alias="loader/purpur.png">loader/purpur.png</file>
+        <file alias="loader/spigot.png">loader/spigot.png</file>
         <file alias="scenes/dark.jpg">scenes/dark.jpg</file>
         <file alias="scenes/emerald.jpg">scenes/emerald.jpg</file>
         <file alias="scenes/ocean.jpg">scenes/ocean.jpg</file>

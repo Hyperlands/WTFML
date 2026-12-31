@@ -117,7 +117,8 @@ int AgentContextBuilder::safetyMargin(int contextWindow, int estimatedInput) {
     return int(qMin<qint64>(margin, std::numeric_limits<int>::max()));
 }
 
-QList<Agent::Message> AgentContextBuilder::pairToolMessages(const QList<Agent::Message> &messages) {
+QList<Agent::Message> AgentContextBuilder::pairToolMessages(const QList<Agent::Message> &messages,
+                                                          bool echoReasoning) {
     // 端点只认「一条 Assistant(tool_calls) + 紧跟其后的连续 Tool 段」这一种形状：结果在调用之前、
     // 中间夹一条别的消息、同一个 id 两条结果、空 id，都会被整轮拒（#293-1）。所以按批匹配，
     // 不做全局集合配对。
@@ -159,9 +160,10 @@ QList<Agent::Message> AgentContextBuilder::pairToolMessages(const QList<Agent::M
         }
         message.toolCalls = kept;
         // 调用全被剥光的 assistant 只剩正文：没有正文就整条不发 —— 严格的网关会拒空 assistant，
-        // 也会拒连续两条 assistant（#293-2）。
+        // 也会拒连续两条 assistant（#293-2）。不把推理发回去时，只有推理的 assistant 同样整条
+        // 丢掉：它序列化出去就是一条空 assistant（#502-6）。
         if (!message.toolCalls.isEmpty() || !message.content.trimmed().isEmpty() ||
-            !message.reasoning.trimmed().isEmpty()) {
+            (echoReasoning && !message.reasoning.trimmed().isEmpty())) {
             paired.append(message);
         }
         for (const qsizetype index : std::as_const(batch)) {
@@ -215,7 +217,7 @@ QList<Agent::Message> AgentContextBuilder::build(const QList<Agent::Message> &hi
         if (message.role == Agent::Role::System) continue;  // 只在本地显示
         picked.append(message);
     }
-    picked = pairToolMessages(picked);
+    picked = pairToolMessages(picked, echoReasoning);
     qint64 fixedTokens = estimateSystemPrompt(systemPrompt) + estimateTools(tools);
     for (const Agent::Message &message : std::as_const(picked)) {
         fixedTokens += estimateMessage(message, echoReasoning);

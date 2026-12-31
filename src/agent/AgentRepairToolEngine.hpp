@@ -19,6 +19,9 @@
 #include <QJsonObject>
 #include <QString>
 
+#include <atomic>
+#include <memory>
+
 namespace AgentAutoSafe {
 class Authorizer;
 }
@@ -29,12 +32,16 @@ public:
 
     AgentRepairToolEngine(AgentRepairHost *repairHost, AgentLaunchHost *launchHost,
                           ContextProvider provider);
+    ~AgentRepairToolEngine() override;
 
     static QList<AgentToolSpec> specs();
     QJsonArray schemas() const override;
     AgentToolResult invoke(const Agent::ToolCall &call) override;
     AgentToolResult resolveApproval(const QString &approvalId, bool approved) override;
     void cancelPending() override;
+    /// 只有提交（`repair.finish commit`）真正在写原实例的那一段回 true（#498）：
+    /// 停在审批卡上、回滚、以及验证/建工作区期间都算「可以取消」。
+    bool committing() const override;
     bool handles(const QString &internalName) const override;
     void setCompletionSink(AgentToolSink sink) override { m_sink = std::move(sink); }
     void setHosts(AgentRepairHost *repairHost, AgentLaunchHost *launchHost);
@@ -63,6 +70,9 @@ private:
         qint64 budgetBytes = 0;
         QString grantedBy;
         bool requiresBudgetConfirm = false; ///< 超过自动上限：这张卡不归自动放行管
+        /// 验证没过仍要提交（`allowNonFatal`）：这张卡不归计划批准与 Auto-safe 管。
+        bool requiresUserConfirm = false;
+        bool nonFatalCommit = false; ///< 放行后提交时要在事务记录里记下这一条
     };
 
     AgentToolResult errorResult(Agent::ErrorKind kind, const QString &message,
@@ -71,6 +81,8 @@ private:
     AgentToolResult handleDiff(const Agent::ToolCall &call, const AgentToolContext &context);
     AgentToolResult handleVerify(const Agent::ToolCall &call, const AgentToolContext &context);
     AgentToolResult handleFinish(const Agent::ToolCall &call, const AgentToolContext &context);
+    /// `repair.recover`：处理别的会话留下的活动事务（rollback 结束草稿 / adopt 绑到当前会话）。
+    AgentToolResult handleRecover(const Agent::ToolCall &call, const AgentToolContext &context);
     AgentToolResult handleStatus(const Agent::ToolCall &call, const AgentToolContext &context);
     AgentToolResult approvalRequired(const Pending &pending);
     void finishVerification(const Agent::ToolCall &call, const AgentTestLaunchSummary &summary);
@@ -85,6 +97,15 @@ private:
     AgentRepairTransactionStore m_store;
     QHash<QString, Pending> m_pending;
     bool m_active = false;
+    /// 提交正在写原实例（`committing()` 的来源）。提交期间拒绝取消，等它落定再交结果。
+    bool m_committing = false;
+    /// 后台正在建工作区/记基线（`repair.begin` 放行之后）。取消时要通知宿主撤掉这一趟。
+    bool m_beginActive = false;
+    /// Auto-safe 自动回滚在飞（D12）：回滚收尾前 `cancelPending()` 不再对同一 toolCallId 补发结果。
+    bool m_autoRollbackActive = false;
+    /// 存活令牌（#498）：宿主回调是异步的，引擎在 `AgentController::shutdown()` 里被删掉之后
+    /// 晚到的回调靠它直接返回，不去碰已销毁的成员。
+    std::shared_ptr<std::atomic_bool> m_alive = std::make_shared<std::atomic_bool>(true);
     const AgentAutoSafe::Authorizer *m_autoSafe = nullptr;
     Agent::ToolCall m_activeCall;
     Agent::ToolCall m_autoRollbackCall;

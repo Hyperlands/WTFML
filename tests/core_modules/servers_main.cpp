@@ -21,6 +21,7 @@ int main(int argc, char **argv) {
     runServerRegistryTests();
     runServerInstallRunTests();
     runServerRunTests();
+    runServerStartScriptTests();
     runServerSettingsTests();
     runServerPlayersTests();
     runServerRestartTests();

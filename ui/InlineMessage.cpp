@@ -12,6 +12,7 @@
 #include <QDebug>
 #include <QPainter>
 #include <QFont>
+#include <QFontInfo>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -658,16 +659,7 @@ QWidget *InlineMessageBox::setContent(QWidget *content, int preferredWidth) {
         m_content->setMaximumWidth(QWIDGETSIZE_MAX);
         m_content->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
         if (m_textLabel->text().isEmpty()) m_textLabel->hide();
-        if (!findChild<QPushButton *>(QStringLiteral("inlineMessageClose"))) {
-        auto *close = new QPushButton(QStringLiteral("×"), this);
-        close->setObjectName(QStringLiteral("inlineMessageClose"));
-        close->setAccessibleName(tr("关闭"));
-        Theme::markButton(close, Theme::ButtonKind::Ghost);
-        Theme::markIconButton(close);
-        close->setFixedSize(Theme::iconButtonSide(), Theme::iconButtonSide());
-        m_header->addWidget(close);
-        connect(close, &QPushButton::clicked, this, &QDialog::reject);
-        }
+        ensureCloseButton();
     } else if (m_responsiveSize) {
         m_content->setMinimumWidth(0);
         m_content->setMaximumWidth(QWIDGETSIZE_MAX);
@@ -685,6 +677,39 @@ QWidget *InlineMessageBox::setContent(QWidget *content, int preferredWidth) {
     }
     relinkTabOrder();  // 调用方那块里可能有好几格能 Tab 到，一起按看得见的顺序排。
     return m_content;
+}
+
+void InlineMessageBox::setCloseButtonSide(int side) {
+    m_closeSide = side > 0 ? side : 0;
+    if (m_close != nullptr) applyCloseButton();
+}
+
+void InlineMessageBox::ensureCloseButton() {
+    if (m_close != nullptr) return;
+    m_close = new QPushButton(QStringLiteral("×"), this);
+    m_close->setObjectName(QStringLiteral("inlineMessageClose"));
+    m_close->setAccessibleName(tr("关闭"));
+    Theme::markButton(m_close, Theme::ButtonKind::Ghost);
+    Theme::markIconButton(m_close);
+    applyCloseButton();
+    m_header->addWidget(m_close);
+    connect(m_close, &QPushButton::clicked, this, &QDialog::reject);
+}
+
+void InlineMessageBox::applyCloseButton() {
+    if (m_close == nullptr) return;
+    const int side = m_closeSide > 0 ? m_closeSide : Theme::iconButtonSide();
+    m_close->setFixedSize(side, side);
+    // 没调过 setCloseButtonSide() 的弹窗字号一个字节都不动。
+    if (m_closeSide <= 0 && m_closeGlyphPx <= 0) return;
+    // 字号只在第一趟记一次（那时还是应用默认字体），之后每次都按它等比算，重复调用不会越缩越大。
+    if (m_closeGlyphPx <= 0) {
+        const QFontInfo info(m_close->font());
+        m_closeGlyphPx = info.pixelSize() > 0 ? info.pixelSize() : Theme::textSize(Theme::TextRole::Body);
+    }
+    QFont font = m_close->font();
+    font.setPixelSize(qMax(1, qRound(m_closeGlyphPx * double(side) / Theme::iconButtonSide())));
+    m_close->setFont(font);
 }
 
 void InlineMessageBox::showEvent(QShowEvent *event) {

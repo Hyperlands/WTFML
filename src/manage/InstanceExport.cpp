@@ -1,21 +1,49 @@
 #include "InstanceExport.hpp"
+#include "ModpackExport.hpp"
 #include <QCoreApplication>
 
 #include "util/AppPaths.hpp"
 #include "util/ZipUtil.hpp"
 
 #include <QDir>
-#include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QSaveFile>
 #include <QTemporaryDir>
 
 namespace InstanceExport {
 namespace {
+bool isLinked(const QFileInfo &info) {
+    return info.isSymLink() || info.isJunction();
+}
+
+// 只带回 preserveMultiMCSource 保存的三类文件。目录链接和文件链接都不能指向实例外。
+bool appendPackSource(const QDir &instance, QList<ZipUtil::ZipSource> &sources) {
+    const QDir source(instance.filePath(QStringLiteral(".wtfml/pack-source")));
+    const QFileInfo pack(source.filePath(QStringLiteral("mmc-pack.json")));
+    if (isLinked(QFileInfo(instance.filePath(QStringLiteral(".wtfml")))) ||
+        isLinked(QFileInfo(source.absolutePath())) || isLinked(pack) || !pack.isFile()) return false;
+    sources.append({pack.fileName(), pack.absoluteFilePath()});
+    const QFileInfo cfg(source.filePath(QStringLiteral("instance.cfg")));
+    if (!isLinked(cfg) && cfg.isFile()) sources.append({cfg.fileName(), cfg.absoluteFilePath()});
+    QList<QFileInfo> pending{QFileInfo(source.filePath(QStringLiteral("patches")))};
+    while (!pending.isEmpty()) {
+        const QFileInfo dir = pending.takeLast();
+        if (isLinked(dir) || !dir.isDir()) continue;
+        const auto children = QDir(dir.absoluteFilePath()).entryInfoList(
+            QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden, QDir::Name);
+        for (const auto &entry : children) {
+            if (isLinked(entry)) continue;
+            if (entry.isDir()) pending.append(entry);
+            else if (entry.isFile()) sources.append({source.relativeFilePath(entry.absoluteFilePath()),
+                                                     entry.absoluteFilePath()});
+        }
+    }
+    return true;
+}
+
 QString loaderUid(const QString &key) {
     if (key == QLatin1String("fabric")) return QStringLiteral("net.fabricmc.fabric-loader");
     if (key == QLatin1String("forge")) return QStringLiteral("net.minecraftforge");
@@ -38,6 +66,14 @@ Result exportInstance(const QString &instanceId, const QString &gameVersion,
         result.problem = QCoreApplication::translate("InstanceExport", "无法识别实例的原版游戏版本，未生成 mmc-pack.json。");
         return result;
     }
+    ModpackExport::IncludeOptions options;
+    options.countSkippedFiles = false;
+    const auto game = ModpackExport::collectInstanceFiles(instance.absolutePath(), options);
+    if (!game.problem.isEmpty()) {
+        result.problem = game.problem;
+        return result;
+    }
+    QList<ZipUtil::ZipSource> sources;
     QTemporaryDir staging;
     if (!staging.isValid()) {
         result.problem = QCoreApplication::translate("InstanceExport", "无法创建导出临时目录。");
@@ -45,18 +81,8 @@ Result exportInstance(const QString &instanceId, const QString &gameVersion,
     }
     // 导入时留过原包身份（MultiMC/Prism 的 patches）就原样带回去：特殊启动配置
     // （lwjgl3ify 那类）只有这样才保得住；没有才退回合成的 mmc-pack.json。
-    const QDir source(instance.absoluteFilePath(QStringLiteral(".wtfml/pack-source")));
-    const bool preservesSource = source.exists(QStringLiteral("mmc-pack.json"));
-    if (preservesSource) {
-        QDirIterator stored(source.absolutePath(), QDir::Files | QDir::Hidden,
-                            QDirIterator::Subdirectories);
-        while (stored.hasNext()) {
-            stored.next();
-            const QString relative = source.relativeFilePath(stored.filePath());
-            QDir().mkpath(QFileInfo(staging.filePath(relative)).absolutePath());
-            QFile::copy(stored.filePath(), staging.filePath(relative));
-        }
-    } else {
+    const bool preservesSource = appendPackSource(instance, sources);
+    if (!preservesSource) {
         QJsonArray components;
         components.append(QJsonObject{{QStringLiteral("uid"), QStringLiteral("net.minecraft")},
                                       {QStringLiteral("version"), gameVersion}});
@@ -69,43 +95,29 @@ Result exportInstance(const QString &instanceId, const QString &gameVersion,
                                {QStringLiteral("components"), components}};
         const QString packPath = staging.filePath(QStringLiteral("mmc-pack.json"));
         QFile packFile(packPath);
+        const QByteArray packBytes = QJsonDocument(pack).toJson();
         if (!packFile.open(QIODevice::WriteOnly)
-            || packFile.write(QJsonDocument(pack).toJson()) < 0) {
+            || packFile.write(packBytes) != packBytes.size() || !packFile.flush()) {
             result.problem = QCoreApplication::translate("InstanceExport", "无法写入 mmc-pack.json。");
             return result;
         }
         packFile.close();
         const QString cfgPath = staging.filePath(QStringLiteral("instance.cfg"));
         QFile cfgFile(cfgPath);
-        if (!cfgFile.open(QIODevice::WriteOnly)) {
+        const QByteArray cfgBytes = QStringLiteral("InstanceType=OneSix\nname=%1\n").arg(displayName).toUtf8();
+        if (!cfgFile.open(QIODevice::WriteOnly)
+            || cfgFile.write(cfgBytes) != cfgBytes.size() || !cfgFile.flush()) {
             result.problem = QCoreApplication::translate("InstanceExport", "无法写入 instance.cfg。");
             return result;
         }
-        cfgFile.write(QStringLiteral("InstanceType=OneSix\nname=%1\n").arg(displayName).toUtf8());
         cfgFile.close();
-    }
-    QList<ZipUtil::ZipSource> sources;
-    QDirIterator it(staging.path(), QDir::Files | QDir::Hidden | QDir::System,
-                    QDirIterator::Subdirectories);
-    while (it.hasNext()) {
-        it.next();
-        const QFileInfo info = it.fileInfo();
-        if (!info.isFile() || info.isSymLink()) continue;
-        sources.append({QDir(staging.path()).relativeFilePath(info.absoluteFilePath()),
-                        info.absoluteFilePath()});
+        sources.append({QStringLiteral("mmc-pack.json"), packPath});
+        sources.append({QStringLiteral("instance.cfg"), cfgPath});
     }
     qint64 bytes = 0;
-    QDirIterator game(instance.absolutePath(), QDir::Files | QDir::Hidden | QDir::System,
-                      QDirIterator::Subdirectories);
-    while (game.hasNext()) {
-        game.next();
-        const QFileInfo info = game.fileInfo();
-        if (!info.isFile() || info.isSymLink()) continue;
-        const QString relative = instance.relativeFilePath(info.absoluteFilePath());
-        if (relative.startsWith(QStringLiteral(".wtfml/"))) continue;
-        if (relative.startsWith(QStringLiteral(".."))) continue;
-        sources.append({QStringLiteral(".minecraft/") + relative, info.absoluteFilePath()});
-        bytes += info.size();
+    for (const auto &file : game.files) {
+        sources.append({QStringLiteral(".minecraft/") + file.path, instance.filePath(file.path)});
+        bytes += file.size;
     }
     QString error;
     if (!ZipUtil::createZip(targetZip, sources, &error)) {

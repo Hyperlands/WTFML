@@ -2,6 +2,7 @@
 #include <QCoreApplication>
 #include "MainWindow.hpp"
 #include "controllers/ResourceInstallController.hpp"
+#include "controllers/ResourceSearchController.hpp"
 #include "Animations.hpp"
 #include "InlineMessage.hpp"
 #include "MainWindowUI.hpp"
@@ -32,6 +33,8 @@
 #include "ItemViewContextMenu.hpp"
 #include "ListRowDelegate.hpp"
 #include "util/AppPaths.hpp"
+#include "util/DirectorySessionLock.hpp"
+#include "util/LauncherInstance.hpp"
 #include <QElapsedTimer>
 #include "launcher/LauncherManager.hpp"
 #include "manage/FolderManager.hpp"
@@ -229,6 +232,16 @@ void ConnectionsController::setup() {
             m_owner->refreshFolderList();
         });
     connect(m_owner->m_folderManager, &FolderManager::currentFolderChanged, m_owner, [this] {
+        // 换目录那一刻本进程多握了一把锁（`FolderManager::setCurrentFolder()` 里取的），那把
+        // 锁上也要有单实例通道：只剩游戏日志窗时再启动一次启动器，被挡住的正是这一把，没有
+        // 通道就又停在「启动器已在运行」那一屏（见 util/LauncherInstance.hpp）。
+        // 只在真握着这把锁时起 —— `forgetFolder()` 退回自带那一份那一趟不取锁。
+        const QString lockedFolder = m_owner->m_folderManager->currentFolder();
+        if (DirectorySessionLock::holds(lockedFolder)) {
+            LauncherInstance::listen(
+                {lockedFolder},
+                [this](const QString &file) { m_owner->showFromAnotherInstance(file); });
+        }
         m_owner->applyCurrentFolderToPaths();
         m_owner->refreshFolderList();
         // 换了一整份 .minecraft，三件跟着"上一份"走的事要重置：
@@ -718,6 +731,14 @@ void ConnectionsController::setup() {
             connect(searchButton, &QPushButton::clicked, m_owner,
                     [this, kind] { m_owner->startResourceSearch(kind); });
         }
+        if (QPushButton *nextPage = m_owner->m_ui->getDownloadResourceNextPage(key)) {
+            connect(nextPage, &QPushButton::clicked, m_owner,
+                    [this, kind] { m_owner->m_resourceSearch->loadNextPage(kind); });
+        }
+        if (QPushButton *prevPage = m_owner->m_ui->getDownloadResourcePrevPage(key)) {
+            connect(prevPage, &QPushButton::clicked, m_owner,
+                    [this, kind] { m_owner->m_resourceSearch->loadPreviousPage(kind); });
+        }
         // 「清空条件」：把名称框和四个筛子退回"不筛"，然后**重搜一发**（清完不动的话，
         // 界面和列表就对不上 —— 六个框全空着，底下还摆着上一批按老条件筛出来的结果）。
         if (QPushButton *resetButton = m_owner->m_ui->getDownloadFilterResetButton(key)) {
@@ -899,8 +920,14 @@ void ConnectionsController::setup() {
     // 「语言」：落盘 + 提示重启（见 MainWindow::onLanguageChanged）。
     connect(m_owner->m_ui->getLanguageCombo(), &QComboBox::currentIndexChanged, m_owner,
             &MainWindow::onLanguageChanged);
+    connect(m_owner->m_ui->getExportLauncherLogButton(), &QPushButton::clicked, m_owner,
+            &MainWindow::exportLauncherLog);
     connect(m_owner->m_ui->getClearLauncherCacheButton(), &QPushButton::clicked, m_owner,
             &MainWindow::onClearLauncherCache);
+    connect(m_owner->m_ui->getClearGameDirCacheButton(), &QPushButton::clicked, m_owner,
+            &MainWindow::onClearGameDirCache);
+    connect(m_owner->m_ui->getAutoCleanProgramBackupsCheck(), &QCheckBox::toggled, m_owner,
+            &MainWindow::onAutoCleanProgramBackupsChanged);
     connect(m_owner->m_ui->getFirstRunTestButton(), &QPushButton::clicked, m_owner,
             &MainWindow::onOpenFirstRunTest);
     connect(m_owner->m_ui->getDownloadSourceCombo(), &QComboBox::currentIndexChanged, m_owner,
@@ -1066,6 +1093,9 @@ void ConnectionsController::setup() {
     connect(m_owner->m_launcherManager, &LauncherManager::processOutput, m_owner, &MainWindow::onProcessOutput);
     connect(m_owner->m_launcherManager, &LauncherManager::processError, m_owner, &MainWindow::onProcessError);
     connect(m_owner->m_launcherManager, &LauncherManager::gameFinished, m_owner, &MainWindow::onGameFinished);
+    // 重开启动器后接回来的会话结束：它不走 gameFinished（没有输出与启动事实），只收个尾。
+    connect(m_owner->m_launcherManager, &LauncherManager::adoptedSessionFinished, m_owner,
+            &MainWindow::onAdoptedSessionFinished);
     // 一份会话在**真的起来之前**就被收回（启动那三条早退）。上面那条 processError 会替它
     // 建出一扇日志窗、记一笔底账，而这一号此后不会再有任何信号 —— 收尾归这一条。
     connect(m_owner->m_launcherManager, &LauncherManager::sessionDiscarded, m_owner,

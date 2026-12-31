@@ -300,6 +300,20 @@ void runAgentContextTests() {
                       normal.at(2).toolCallId == QStringLiteral("c1"),
                   "#293-1 配对：同一批里顺序不同的结果照样配对");
         }
+        {
+            // #502-6：不把推理发回去时，只有推理、没有正文也没有调用的 assistant 整条丢掉。
+            Agent::Message reasoningOnly;
+            reasoningOnly.id = QStringLiteral("a-reasoning");
+            reasoningOnly.role = Agent::Role::Assistant;
+            reasoningOnly.reasoning = QStringLiteral("只想了一步");
+            const QList<Agent::Message> keptEcho =
+                AgentContextBuilder::pairToolMessages({reasoningOnly}, true);
+            const QList<Agent::Message> dropped =
+                AgentContextBuilder::pairToolMessages({reasoningOnly}, false);
+            check(keptEcho.size() == 1 && dropped.isEmpty(),
+                  "#502-6 上下文：display-only 下纯推理 assistant 不序列化成空 assistant",
+                  QStringLiteral("echo=%1 display-only=%2").arg(keptEcho.size()).arg(dropped.size()));
+        }
         // #288 在线校准：系数把占用放大，预算判断跟着变；小于 1 的系数不缩小。
         QList<Agent::Message> one;
         Agent::Message message;

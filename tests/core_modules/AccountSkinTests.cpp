@@ -289,6 +289,18 @@ void runAccountSkinTests(const QString &sandbox) {
         const bool rivalHolds = rival.tryLock(0);
         check(rivalHolds, "R13 前提：模拟另一份启动器占着数据目录那把锁");
         if (rivalHolds) {
+            const auto previousMicrosoft = TokenStore::rawValue(TokenStore::microsoftKey());
+            const auto previousMinecraft = TokenStore::rawValue(TokenStore::minecraftKey());
+            const auto previousAccounts = TokenStore::rawValue(TokenStore::accountsKey());
+            const auto previousUuid = QSettings().value(TokenStore::currentUuidKey());
+            QString switchError;
+            check(!AccountStore::addOffline(QStringLiteral("Alex"), &switchError) &&
+                      !switchError.isEmpty() &&
+                      TokenStore::rawValue(TokenStore::microsoftKey()) == previousMicrosoft &&
+                      TokenStore::rawValue(TokenStore::minecraftKey()) == previousMinecraft &&
+                      TokenStore::rawValue(TokenStore::accountsKey()) == previousAccounts &&
+                      QSettings().value(TokenStore::currentUuidKey()) == previousUuid,
+                  "R13 切换账号无法写盘时，两个活动槽、列表及当前 UUID 均保持原样");
             QString clearError;
             check(!TokenStore::clear(TokenStore::minecraftKey(), &clearError),
                   "★★ R13 拿不到目录锁时 clear() 返回 false（不再只是往日志里扔一句）",
@@ -300,6 +312,13 @@ void runAccountSkinTests(const QString &sandbox) {
             check(AccountStore::activeUuid() == uuidA,
                   "★ R13 当前账号没变（没有「看着登出了、其实没动」）",
                   AccountStore::activeUuid());
+            QString removeError;
+            check(!AccountStore::remove(uuidA, &removeError) && !removeError.isEmpty() &&
+                      TokenStore::rawValue(TokenStore::microsoftKey()) == previousMicrosoft &&
+                      TokenStore::rawValue(TokenStore::minecraftKey()) == previousMinecraft &&
+                      TokenStore::rawValue(TokenStore::accountsKey()) == previousAccounts &&
+                      QSettings().value(TokenStore::currentUuidKey()) == previousUuid,
+                  "R13 删除当前账号受阻时保留列表和活动凭据");
             rival.unlock();
         }
         DirectorySessionLock::enabled = false;

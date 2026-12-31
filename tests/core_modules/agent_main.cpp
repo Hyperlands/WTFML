@@ -30,6 +30,7 @@ void runAgentSkillsTests();
 void runAgentSkillLibraryTests();
 void runAgentSkillAttachTests();
 void runAgentWorkspaceStoreTests();
+void runLauncherCacheJanitorTests();
 void runAgentTestLaunchTests();
 void runAgentPlayToolsTests();
 void runAgentRepairTests();
@@ -45,6 +46,8 @@ void runAgentBackupLifecycleTests();
 void runAgentTaskLedgerTests();
 void runPlayAfterInstallTests();
 void runAgentToolTests();
+void runAgentOperationReportTests();
+void runAgentArchiveToolsTests();
 void runAgentOpenAiClientTests();
 void runAgentDiagnosticProjectionTests();
 void runAgentLauncherToolsTests();
@@ -55,6 +58,8 @@ void runAgentMcpTrustTests();
 void runAgentMcpClientTests();
 void runAgentWebPolicyTests();
 void runAgentWebToolsTests();
+void runAgentWebPicturesTests();
+void runAgentWebSearchTests();
 void runAgentCommandToolsTests();
 void runAgentPerformanceTests();
 void runAgentInstancePathTests();
@@ -62,6 +67,7 @@ void runAgentCrashSnapshotTests();
 void runAgentCrashRescueCasesTests();
 void runAgentLogIndexTests();
 void runAgentModTests();
+void runAgentUpgradePreflightTests();
 void runAgentModBisectTests();
 void runAgentAutoSafeTests();
 void runAgentExecutionControllerTests();
@@ -74,6 +80,11 @@ void runAgentIntelligenceTests();
 void runAgentRescueRegressionTests();
 void runAgentAttachmentStoreTests();
 void runAgentAttachmentPolicyTests();
+void runAgentGameBridgeTests();
+void runAgentGameAnswerStepsTests();
+void runAgentGameToolsTests();
+void runAgentGameAskTests();
+void runGameAskDeckTests();
 
 
 // ---------------------------------------------------------------------------
@@ -237,6 +248,7 @@ int main(int argc, char **argv) {
     runAgentLoopTests();
     runAgentSkillsTests();
     runAgentWorkspaceStoreTests();
+    runLauncherCacheJanitorTests();
     runAgentTestLaunchTests();
     runAgentPlayToolsTests();
     runAgentRepairTests();
@@ -252,6 +264,8 @@ int main(int argc, char **argv) {
     runAgentTaskLedgerTests();
     runPlayAfterInstallTests();
     runAgentToolTests();
+    runAgentOperationReportTests();
+    runAgentArchiveToolsTests();
     runAgentOpenAiClientTests();
     runAgentDiagnosticProjectionTests();
     runAgentLauncherToolsTests();
@@ -262,6 +276,8 @@ int main(int argc, char **argv) {
     runAgentMcpClientTests();
     runAgentWebPolicyTests();
     runAgentWebToolsTests();
+    runAgentWebPicturesTests();
+    runAgentWebSearchTests();
     runAgentCommandToolsTests();
     runAgentPerformanceTests();
     runAgentInstancePathTests();
@@ -269,6 +285,7 @@ int main(int argc, char **argv) {
     runAgentCrashRescueCasesTests();
     runAgentLogIndexTests();
     runAgentModTests();
+    runAgentUpgradePreflightTests();
     runAgentModBisectTests();
     runAgentAutoSafeTests();
     runAgentExecutionControllerTests();
@@ -283,6 +300,12 @@ int main(int argc, char **argv) {
     runAgentSkillAttachTests();
     runAgentAttachmentStoreTests();
     runAgentAttachmentPolicyTests();
+    // 游戏内提问（#204）：通信服务、答案切分、现场行与三个 game.* 工具。
+    runAgentGameBridgeTests();
+    runAgentGameAnswerStepsTests();
+    runAgentGameToolsTests();
+    runAgentGameAskTests();
+    runGameAskDeckTests();
 
     out() << "agent: " << g_checks - g_failures << "/" << g_checks << "\n";
     return g_failures == 0 ? 0 : 1;

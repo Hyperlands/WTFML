@@ -39,6 +39,7 @@ QJsonObject AgentProviderProfile::toJson() const {
         {QStringLiteral("imageInput"), imageInput},
         {QStringLiteral("imageEgressAcknowledged"), imageEgressAcknowledged},
         {QStringLiteral("storageBackend"), storageBackend},
+        {QStringLiteral("endpointBoundSecret"), endpointBoundSecret},
     };
 }
 
@@ -82,6 +83,7 @@ AgentProviderProfile AgentProviderProfile::fromJson(const QJsonObject &object) {
         object.value(QStringLiteral("imageEgressAcknowledged")).toBool(false);
     profile.storageBackend =
         object.value(QStringLiteral("storageBackend")).toString(QStringLiteral("credential-manager"));
+    profile.endpointBoundSecret = object.value(QStringLiteral("endpointBoundSecret")).toBool(false);
     return profile;
 }
 
@@ -180,7 +182,7 @@ bool AgentSettings::saveProfile(const AgentProviderProfile &profile, QString *pr
     settings.sync();
     if (settings.status() != QSettings::NoError) {
         if (problem != nullptr) {
-            *problem = QCoreApplication::translate("AgentSettings", "配置写盘失败（%1）。").arg(settings.fileName());
+            *problem = QCoreApplication::translate("AgentSettings", "配置写入磁盘失败（%1）。").arg(settings.fileName());
         }
         return false;
     }
@@ -206,7 +208,7 @@ bool AgentSettings::removeProfile(const QString &profileId, QString *problem) {
     settings.sync();
     if (settings.status() != QSettings::NoError) {
         if (problem != nullptr) {
-            *problem = QCoreApplication::translate("AgentSettings", "配置写盘失败（%1）。").arg(settings.fileName());
+            *problem = QCoreApplication::translate("AgentSettings", "配置写入磁盘失败（%1）。").arg(settings.fileName());
         }
         return false;
     }
@@ -261,6 +263,16 @@ void AgentSettings::setPermissionMode(AgentPermissionMode mode) {
     settings.sync();
 }
 
+QString AgentSettings::webSearchProvider() {
+    const QString chosen = QSettings().value(webSearchProviderKey()).toString().trimmed();
+    if (!chosen.isEmpty()) return chosen;
+    return webSearchEndpoint().isEmpty() ? QStringLiteral("auto") : QStringLiteral("searxng");
+}
+
+void AgentSettings::setWebSearchProvider(const QString &providerId) {
+    QSettings().setValue(webSearchProviderKey(), providerId.trimmed());
+}
+
 QString AgentSettings::webSearchEndpoint() {
     return QSettings().value(webSearchKey()).toString().trimmed();
 }
@@ -283,6 +295,15 @@ bool AgentSettings::repairCasesEnabled() {
 
 void AgentSettings::setRepairCasesEnabled(bool enabled) {
     QSettings().setValue(repairCasesKey(), enabled);
+}
+
+bool AgentSettings::gameAskEnabled() {
+    // 默认关：模组不再编进程序，玩家在设置页打开开关之后才按需下载（步 148）。
+    return QSettings().value(gameAskKey(), false).toBool();
+}
+
+void AgentSettings::setGameAskEnabled(bool enabled) {
+    QSettings().setValue(gameAskKey(), enabled);
 }
 
 QString AgentSettings::activeProfileId() {

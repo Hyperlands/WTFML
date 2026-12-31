@@ -824,9 +824,17 @@ void runDownloadQueueTests() {
                 QComboBox *combo = window.ui()->getInstalledVersionCombo();
                 const int launchIndex = combo ? combo->findData(launchId) : -1;
                 auto *imports = window.findChild<ImportController *>();
-                const bool ready = imports && launchIndex >= 0 && QFileInfo(deferredPackPath).size() > 0 &&
-                                   QFile::remove(libPath) && overlay->openPrompt();
-                check(ready, "T45.12 前提：整合包已下载，启动实例缺少库，并有一个可见提示");
+                const qint64 packSize = QFileInfo(deferredPackPath).size();
+                const bool libRemoved = QFile::remove(libPath);
+                QWidget *prompt = overlay->openPrompt();
+                const bool ready = imports && launchIndex >= 0 && packSize > 0 && libRemoved && prompt != nullptr;
+                check(ready, "T45.12 前提：整合包已下载，启动实例缺少库，并有一个可见提示",
+                      QStringLiteral("imports=%1 launchIndex=%2 pack=%3 libRemoved=%4 prompt=%5")
+                          .arg(imports != nullptr)
+                          .arg(launchIndex)
+                          .arg(packSize)
+                          .arg(libRemoved)
+                          .arg(prompt != nullptr));
                 if (ready) {
                     combo->setCurrentIndex(launchIndex);
                     const Tasks::TaskId task = activity->begin(Tasks::TaskKind::Import, importId, importId);

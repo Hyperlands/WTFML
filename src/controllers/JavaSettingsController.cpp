@@ -168,7 +168,9 @@ void JavaSettingsController::refreshList() {
     const QString root = AppPaths::javaDir();
     const auto provider = m_host.scanJava;
     queueDiscovery([root, provider] {
-        return provider ? provider(root) : GlobalJavaSettings::scanLocalJavaVersions(root);
+        if (provider) return provider(root);
+        return root == AppPaths::javaDir() ? GlobalJavaSettings::scanLocalJavaVersions()
+                                          : GlobalJavaSettings::scanLocalJavaVersions(root);
     });
 }
 
@@ -190,16 +192,18 @@ void JavaSettingsController::applyDetected(const QMap<int, QString> &versions) {
 void JavaSettingsController::queueDiscovery(std::function<QMap<int, QString>()> scan) {
     const quint64 generation = ++m_discoveryGeneration;
     const QString root = AppPaths::javaDir();
+    const QString gameRoot = AppPaths::minecraftDir();
     const QString pinned = m_settings->javaPath();
     m_discoveryPending = true;
     auto *watcher = new QFutureWatcher<QMap<int, QString>>(this);
     connect(watcher, &QFutureWatcher<QMap<int, QString>>::finished, this,
-            [this, watcher, generation, root, pinned] {
+            [this, watcher, generation, root, gameRoot, pinned] {
         const auto versions = watcher->result();
         watcher->deleteLater();
         if (generation != m_discoveryGeneration) return;
         m_discoveryPending = false;
-        if (root != AppPaths::javaDir() || pinned != m_settings->javaPath()) {
+        if (root != AppPaths::javaDir() || gameRoot != AppPaths::minecraftDir() ||
+            pinned != m_settings->javaPath()) {
             m_scanned = false;
             refreshList();
             return;
@@ -549,6 +553,16 @@ void JavaSettingsController::refreshMemory() {
         hint = tr("系统总内存 %1，当前可用 %2；最小内存由启动器设为 %3 MB。")
                    .arg(memoryText(usage.totalMb), memoryText(usage.availableMb))
                    .arg(m_settings->xms());
+    }
+    // 这一行管的是主页选中的那个实例；没被选中的实例用它们自己在「实例设置 → 启动」里定的
+    // 分配方式与最大内存（见 MainWindow::memoryFollowsSettings()）。
+    if (m_host.boundInstanceName) {
+        const QString name = m_host.boundInstanceName();
+        if (!name.isEmpty()) {
+            hint += QLatin1Char('\n') +
+                    tr("主页选中「%1」时按这里走；其他实例按各自「启动设置」里的分配方式与最大内存。")
+                        .arg(name);
+        }
     }
     m_ui->getMemoryHint()->setText(hint);
 

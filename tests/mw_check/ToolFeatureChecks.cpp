@@ -32,6 +32,7 @@
 #include <QThread>
 #include <QPushButton>
 #include <QComboBox>
+#include <QCheckBox>
 #include <QLabel>
 #include <QScrollArea>
 #include <QStandardItemModel>
@@ -62,15 +63,41 @@ int runToolFeatureChecks() {
         const QString knockback = QStringLiteral("knockback");
         const QString unbreaking = QStringLiteral("unbreaking");
         const QString mending = QStringLiteral("mending");
-        page->setAnvilInputs({{false, 6, {{protection, 3}, {unbreaking, 3}}, QStringLiteral("helmet")},
+        auto *base = page->findChild<QComboBox *>(QStringLiteral("anvilBase"));
+        auto *addItem = page->findChild<QPushButton *>(QStringLiteral("anvilAddItem"));
+        auto *addBook = page->findChild<QPushButton *>(QStringLiteral("anvilAddBook"));
+        expect(page->anvilMaterials().isEmpty() && !addItem->isEnabled() && !addBook->isEnabled(),
+               "anvil opens with no materials and requires a base");
+        base->setCurrentIndex(base->findData(QStringLiteral("enchanted_book")));
+        expect(page->anvilMaterials().size() == 1 && page->anvilMaterials().first().isBook
+                   && !addItem->isEnabled() && addBook->isEnabled(),
+               "an enchanted book base only allows more books");
+        page->setAnvilInputs({}, {});
+        base->setCurrentIndex(base->findData(QStringLiteral("diamond_helmet")));
+        addItem->click();
+        expect(page->anvilMaterials().size() == 2
+                   && page->anvilMaterials().last().itemType == QStringLiteral("diamond_helmet")
+                   && !page->findChildren<QComboBox *>(QStringLiteral("anvilItemType")).last()->isEnabled(),
+               "equipment materials inherit the exact base item and material");
+        page->setAnvilInputs({{false, 6, {{protection, 3}, {unbreaking, 3}}, QStringLiteral("diamond_helmet")},
                               {true, 0, {{protection, 3}, {mending, 1}, {knockback, 2}}},
                               {true, 0, {{knockback, 2}}}},
                              {{protection, 3}, {mending, 1}});
         auto *goal = page->findChild<QWidget *>(QStringLiteral("anvilGoal"));
-        auto *goalPicker = goal->findChild<QComboBox *>(QStringLiteral("anvilEnchantment"));
-        const auto *model = qobject_cast<const QStandardItemModel *>(goalPicker->model());
-        expect(model && !model->item(goalPicker->findData(knockback))->isEnabled(),
-               "helmet targets disable knockback but the book can still contain it");
+        const auto targetBoxes = goal->findChildren<QCheckBox *>();
+        expect(targetBoxes.size() == 3
+                   && std::none_of(targetBoxes.cbegin(), targetBoxes.cend(), [&knockback](const QCheckBox *box) {
+                          return box->property("enchantmentId").toString() == knockback;
+                      }),
+               "targets include only enchantments present on the materials and compatible with the base");
+        auto *selectAll = page->findChild<QPushButton *>(QStringLiteral("anvilSelectAllGoals"));
+        selectAll->click();
+        expect(page->anvilGoal().size() == 3, "select all checks every available target");
+        for (auto *box : targetBoxes) {
+            if (box->property("enchantmentId").toString() == unbreaking) box->click();
+        }
+        expect(page->anvilGoal().size() == 2 && !page->anvilGoal().contains(unbreaking),
+               "an individual target can be cleared after selecting all");
         auto *button = page->findChild<QPushButton *>(QStringLiteral("anvilPlan"));
         auto *result = page->findChild<QLabel *>(QStringLiteral("anvilResult"));
         button->click();
@@ -79,6 +106,7 @@ int runToolFeatureChecks() {
         expect(result->text().contains(QStringLiteral("先用砂轮，再用铁砧"))
                    && result->text().contains(QStringLiteral("过于昂贵"))
                    && result->text().contains(QStringLiteral("耐久 III"))
+                   && result->text().contains(QStringLiteral("成品还会带有未勾选的附魔"))
                    && result->text().contains(QStringLiteral("跳过不适用的附魔：击退"))
                    && result->text().contains(QStringLiteral("未使用的材料")),
                "anvil output shows grindstone losses, skipped enchantments, unused books and the costly direct step");
@@ -442,7 +470,7 @@ int runToolFeatureChecks() {
         && restored.anvilMaterials().size() == 2 && restored.anvilMaterials().first().uses == 6
         && restored.anvilMaterials().first().itemType == QStringLiteral("sword")
         && restored.anvilMaterials().last().enchantments.value(QStringLiteral("sharpness")) == 3
-        && restored.anvilGoal().value(QStringLiteral("sharpness")) == 3 && restored.anvilMinimizeOperations(),
+        && restored.anvilGoal().contains(QStringLiteral("sharpness")) && restored.anvilMinimizeOperations(),
         "input memory retains address, ordered glass and anvil materials, target and objective");
     const QByteArray legacyAnvil = R"({"schemaVersion":1,"fields":{},"anvil":[
         {"id":"sharpness","level":2,"book":false,"uses":3,"same":false},
@@ -453,6 +481,14 @@ int runToolFeatureChecks() {
         && restored.anvilMaterials().first().uses == 3
         && restored.anvilMaterials().first().enchantments.value(QStringLiteral("sharpness")) == 3
         && restored.anvilGoal().isEmpty(), "legacy grouped input is restored into a single material");
+    auto *legacyBase = restored.findChild<QComboBox *>(QStringLiteral("anvilBase"));
+    expect(legacyBase->isEnabled() && !restored.findChild<QPushButton *>(QStringLiteral("anvilPlan"))->isEnabled(),
+           "a legacy record with an unknown item type asks for the base");
+    legacyBase->setCurrentIndex(legacyBase->findData(QStringLiteral("sword")));
+    expect(restored.anvilMaterials().first().itemType == QStringLiteral("sword")
+               && restored.anvilMaterials().first().uses == 3
+               && restored.anvilMaterials().first().enchantments.value(QStringLiteral("sharpness")) == 3,
+           "selecting the base retains the enchantments and prior anvil uses");
     expect(restored.trimWholeSet() && !restored.findChild<QComboBox *>(ToolboxPage::trimPartComboName())->isEnabled()
         && !restored.findChild<QSpinBox *>(ToolboxPage::trimPiecesSpinName())->isEnabled(),
         "remembered whole-set option restores dependent control presentation");

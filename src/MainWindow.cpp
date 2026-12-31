@@ -1,7 +1,11 @@
 #include "controllers/ServerVersionPicker.hpp"
 #include "controllers/AgentController.hpp"
+#include "controllers/MultiplayerController.hpp"
 #include "controllers/AgentLauncherHostImpl.hpp"
+#include "controllers/AgentGameHostImpl.hpp"
+#include "controllers/GameAskController.hpp"
 #include "controllers/AgentPlayHostImpl.hpp"
+#include "agent/GameBridge.hpp"
 #include "controllers/PlayAfterInstall.hpp"
 #include "AgentPage.hpp"
 #include "agent/AgentInstanceLock.hpp"
@@ -31,10 +35,14 @@
 #include "controllers/ResourceInstallController.hpp"
 #include "manage/UpdatePolicy.hpp"
 #include "launcher/LaunchScriptExport.hpp"
+#include "launcher/BridgeModFetcher.hpp"
+#include "agent/AgentSettings.hpp"
+#include "net/HttpClient.hpp"
 #include "util/SecretRedactor.hpp"
 #include "util/LaunchScriptCredentials.hpp"
 #include "manage/BackupFiles.hpp"
 #include "operations/InstanceUpgrade.hpp"
+#include "operations/LauncherCacheJanitor.hpp"
 
 #include "..\ui\Animations.hpp"  // 换游戏文件夹时那一栏淡一下
 #include "..\ui\ConfigFileEditorPage.hpp"
@@ -331,6 +339,10 @@ MainWindow::MainWindow(QWidget *parent)
     // 没有页面时控制器不建 —— 但产品里 MainWindowUI 总是会建第五页。
     if (m_ui->getAgentPage() != nullptr) {
         m_agentController = new AgentController(m_ui->getAgentPage(), m_ui->overlay(), this);
+        // 游戏内提问的模组按需下载（步 148）：设置页把开关由关改开并保存时当场取一次清单；
+        // 启动后那一次在构造末尾（见 `refreshBridgeModManifest()` 的调用点）。
+        connect(m_agentController, &AgentController::bridgeModRequested, this,
+                &MainWindow::refreshBridgeModManifest);
         // Stage 2：启动器工具（诊断/设置/模组/备份/升级检查）走这一层；智能体核心只认
         // `AgentLauncherHost` 那张纯虚表，不认识 VersionManager / MainWindow。
         m_agentLauncherHost = std::make_unique<AgentLauncherHostImpl>(this);
@@ -346,9 +358,9 @@ MainWindow::MainWindow(QWidget *parent)
             if (combo == nullptr || combo->currentIndex() < 0) return info;
             info.id = combo->currentData().toString();
             if (info.id.isEmpty()) return info;
-            // 名字统一成「玩家起的那个名字」（HUD 修复 #8）：有名称就只用名称，
-            // 没有才是「版本-加载器」。下拉框那边照旧带版本号区分同名实例，是另一件事。
-            info.name = launchStatusName(m_versionManager->displayParts(info.id));
+            // 名字统一成「玩家起的那个名字」：与列表、主页、下拉框同一个出处（`instanceTitle()`）。
+            // 补齐 realVersion / loaderName（版本 json 里才有的那两格）之后才判得准目录名是不是默认名。
+            info.name = launchStatusName(m_versionManager->resolvedDisplayParts(info.id));
             info.gameRootId = AgentInstanceLocks::gameRootId(AppPaths::minecraftDir());
             info.exists = QFileInfo(AppPaths::versionDir(info.id)).isDir();
             return info;
@@ -376,11 +388,15 @@ MainWindow::MainWindow(QWidget *parent)
             for (const QString &id : ids) {
                 AgentInstanceInfo info;
                 info.id = id;
-                const auto part = m_versionManager->displayParts(info.id);
+                const auto part = m_versionManager->resolvedDisplayParts(info.id);
                 info.name = launchStatusName(part);
                 info.gameRootId = root;
                 info.exists = QFileInfo(AppPaths::versionDir(info.id)).isDir();
-                info.searchText = formatVersionName(part);
+                // 搜索材料：显示名那一串（带版本号与加载器名）+ 目录名 + 自定义名 + 版本，
+                // 所以搜「26.2-Fabric」和搜「hyperlands」都找得到。
+                info.searchText = InstanceFilter::textsFor(part, part.loaderName, part.loaderVersion,
+                                                           part.realVersion)
+                                      .join(QLatin1Char(' '));
                 info.lastStartedAt = recent.value(info.id);
                 list.append(info);
             }
@@ -418,6 +434,8 @@ MainWindow::MainWindow(QWidget *parent)
     // 服务端**起 / 停 / 退出之后怎么办**那一套（见 `controllers/ServerRunController.hpp`）。
     // 它不拥有进程 —— 进程的账在 `m_serverWorkspace` 里，这一层只按 id 去问。
     m_serverRun = new ServerRunController(this);
+    // 联机：建在下面那句 `exited → onExited` 接线之前，见 MultiplayerController 里排队的那一条。
+    m_multiplayer = new MultiplayerController(this);
     // 「服务端」那一页的右键菜单：摆哪几项 + 点下去做什么（见
     // `controllers/ServerMenuController.hpp` 那段"为什么这一层值得单独站着"）。
     m_serverMenu = new ServerMenuController(this);
@@ -470,18 +488,16 @@ MainWindow::MainWindow(QWidget *parent)
         facts.recommendedMb = ModpackImport::readRecommendedMemoryMb(gameDir);
         facts.minimumMb = MemoryBudget::modpackMinimumMb(gameDir);
         if (facts.recommendedMb <= 0 && facts.minimumMb <= 0) return facts;  // 包里没声明：不动
-        const JavaSettingsOverride override =
-            javaOverrideFromJson(m_versionManager->versionMeta(instanceId));
+        // 装完那一发启动走的是 `launchInstance()`：它先把实例选进主页下拉框再启动，所以这次
+        // 启动的内存跟设置页走 —— 生效值按全局那一份算，不看实例自己那份。
+        const JavaSettingsOverride override = withoutMemoryOverride(
+            javaOverrideFromJson(m_versionManager->versionMeta(instanceId)));
         const EffectiveJavaSettings java =
             resolveJavaSettings(m_javaSettings->effective(), override);
         facts.autoMemory = java.autoMemory;
         facts.effectiveMb = java.xmx;
         facts.availableMb = MemoryBudget::availablePhysicalMb();
         return facts;
-    });
-    // 放得下就把要求值写成这个实例的内存覆盖（全局不动，可在实例设置里改回去）。
-    m_playAfterInstall->setMemoryApply([this](const QString &instanceId, int mb) {
-        setInstanceHeapMb(instanceId, mb);
     });
     m_playAfterInstall->setLaunchCallback([this](const QString &instanceName) {
         // 装完那一刻正走的是下载队列的收尾，启动那条路是同步的：排到下一轮再进。
@@ -503,8 +519,23 @@ MainWindow::MainWindow(QWidget *parent)
     m_javaSettingsController = new JavaSettingsController(
         m_ui, m_javaSettings, m_javaRuntimeController, this,
         JavaSettingsController::Host{[this](const QString &text) { appendLog(text); }, {},
-                                     [this] { openJavaManage(); }},
+                                     [this] { openJavaManage(); },
+                                     [this] {
+                                         const QString id = homeSelectedInstanceId();
+                                         return id.isEmpty() ? QString() : instanceDisplayName(id);
+                                     }},
         this);
+    // 设置页那句「主页选中「X」时按这里走」写的是**此刻**选中的那个实例。主页换了选中项时
+    // 设置页不一定重画（从 HUD 换实例再展开回来时外层选项卡没变，`onMainTabChanged()` 不响），
+    // 所以这一条线单独接：停在设置页时跟着重画一次。
+    if (QComboBox *combo = m_ui->getInstalledVersionCombo()) {
+        connect(combo, &QComboBox::currentIndexChanged, this, [this] {
+            if (m_ui->getTabWidget() != nullptr &&
+                m_ui->getTabWidget()->currentIndex() == MainWindowUI::settingsTabIndex()) {
+                refreshMemoryUi();
+            }
+        });
+    }
     // 「实例预设」那一页：页面、增删改、提取、计划、备份、落盘
     // 全在 PresetController 里；这儿只把"实例叫什么 / 在不在跑 / 日志往哪儿写"三样递过去，
     // 以及实例页第三档那个宿主（页面由 controller 自己塞进去）。
@@ -635,6 +666,38 @@ MainWindow::MainWindow(QWidget *parent)
             [this](const QString &key, const QJsonValue &value, QString *problem) {
                 return m_agentLauncherHost != nullptr &&
                        m_agentLauncherHost->applySetting(key, value, nullptr, problem);
+            },
+            // 「删除一份快照…」（#519）：判据全在 `LauncherCacheJanitor`（被升级事务引用的、
+            // 认不出的、实例正在跑的、备份任务在跑的都删不掉）。判据输入在主线程上取，
+            // 扫与删（读 zip 清单要起一次 PowerShell）在后台线程里跑。
+            [this](const QString &zipPath, std::function<void(bool, const QString &)> done) {
+                const QString gameDir = AppPaths::minecraftDir();
+                const LauncherCacheJanitor::Options options = cacheJanitorOptions();
+                auto *watcher = new QFutureWatcher<QString>(this);
+                connect(watcher, &QFutureWatcher<QString>::finished, this, [watcher, done] {
+                    const QString problem = watcher->result();
+                    watcher->deleteLater();
+                    done(problem.isEmpty(), problem);
+                });
+                watcher->setFuture(QtConcurrent::run([gameDir, options, zipPath]() -> QString {
+                    const QList<LauncherCacheJanitor::Item> items =
+                        LauncherCacheJanitor::scan(gameDir, options);
+                    for (const LauncherCacheJanitor::Item &item : items) {
+                        if (item.category != LauncherCacheJanitor::Category::InstanceSnapshot) continue;
+                        if (QString::compare(QDir::cleanPath(item.path), QDir::cleanPath(zipPath),
+                                             Qt::CaseInsensitive) != 0) {
+                            continue;
+                        }
+                        if (!item.reclaimable) return item.reason;
+                        const LauncherCacheJanitor::CleanResult result =
+                            LauncherCacheJanitor::clean(gameDir, {item}, options);
+                        if (result.removed.isEmpty()) {
+                            return QCoreApplication::translate("MainWindow", "这份快照现在不能删除。");
+                        }
+                        return QString();
+                    }
+                    return QCoreApplication::translate("MainWindow", "没有找到这份快照。");
+                }));
             }},
         this);
     m_serverPingController = new ServerPingController(
@@ -992,6 +1055,8 @@ MainWindow::MainWindow(QWidget *parent)
             &MainWindow::onServerStatusChanged);
     connect(m_serverWorkspace, &ServerWorkspaceController::lineAppended, this,
             &MainWindow::onServerLineAppended);
+    connect(m_serverWorkspace, &ServerWorkspaceController::logReset, m_serverConsole,
+            &ServerConsoleController::reloadLog);
     connect(m_serverWorkspace, &ServerWorkspaceController::forceKillAvailable, this,
             &MainWindow::onServerForceKillAvailable);
     connect(m_serverWorkspace, &ServerWorkspaceController::exited, m_serverRun,
@@ -1200,6 +1265,9 @@ MainWindow::MainWindow(QWidget *parent)
     // 主页那一行到这一步才决定：盘上关着就什么都不发；开着先显示缓存 / 池 / 兜底，
     // 网络回来再替换（不阻塞首帧）。
     m_dailyQuote->refresh();
+    // 游戏内提问（#204，步 148）：开关开着就在后台取一次模组清单（取不到用盘上那份，不提示）。
+    // 放在这里：设置已经读进内存（`applySettingsToUi()` 在上面），窗口也还没忙起来。
+    refreshBridgeModManifest();
     // 上次用的是个**离线账号**：把名字接回 AuthManager。**必须在下面 updateBottomBar()
     // 之前** —— AuthManager 构造函数只读活动槽，而离线账号在盘上**没有凭据**，它读出来的
     // 是占位的 "Player"：不接回来的话底栏和 --username 里是个假名字。
@@ -1217,6 +1285,33 @@ MainWindow::MainWindow(QWidget *parent)
     // 找 Java 用的都是它。**必须在 refreshInstalledVersions() 之前**，那个函数扫的
     // 就是这个根目录。左边那张列表此刻还没有条目可选，所以要挡着信号灌。
     applyCurrentFolderToPaths();
+    // #471 / #519：启动时保守回收当前游戏目录里「确定没人要」的缓存 —— 已结束事务留下的
+    // 智能体工作区副本（默认留 7 天）、过期的 UUID 暂存，以及（设置开着时）程序自己做的
+    // 旧备份。后台跑，只写日志，不弹窗。升级回滚数据不在这一档：那是原地升级的回滚依据，
+    // 只由用户在设置里点名删。
+    //
+    // 放在这一句之后：`applyCurrentFolderToPaths()` 刚把上次没关的游戏进程接回来
+    // （`adoptRecordedSessions()`），`cacheJanitorOptions()` 要拿得到「谁在跑」那一份。
+    {
+        const LauncherCacheJanitor::Options options = cacheJanitorOptions();
+        const QString gameDir = AppPaths::minecraftDir();
+        auto *janitor = new QFutureWatcher<LauncherCacheJanitor::CleanResult>(this);
+        connect(janitor, &QFutureWatcher<LauncherCacheJanitor::CleanResult>::finished, this,
+                [this, janitor] {
+                    const LauncherCacheJanitor::CleanResult result = janitor->result();
+                    janitor->deleteLater();
+                    if (result.removed.isEmpty() && result.failed.isEmpty()) return;
+                    if (!result.removed.isEmpty()) {
+                        appendLog(tr("已自动清理 %1 项缓存。").arg(result.removed.size()));
+                    }
+                    for (const QString &path : result.failed) {
+                        appendLog(tr("缓存未能清理：%1").arg(QDir::toNativeSeparators(path)));
+                    }
+                });
+        janitor->setFuture(QtConcurrent::run([gameDir, options] {
+            return LauncherCacheJanitor::autoClean(gameDir, options);
+        }));
+    }
     refreshFolderList();
     // 上次那本任务账读回来（只存摘要与错误；**没跑完的标成"已中断"，不假装继续**）。
     //
@@ -1282,6 +1377,14 @@ MainWindow::MainWindow(QWidget *parent)
     // 还是「启动实例」要看"那一份实例还在不在已安装列表里"，列表空着的时候问它只会得到
     // "不在"，卡片就会显示成降级的那一档（明明能玩）。
     m_launchHistory->load();
+    // 启动器关着的时候结束的那几局：账上还写着「游玩中」，可游戏早没了 —— 收成 `Unknown`
+    // （结束了，只是当时启动器没开着，没看到结局也不编）。位置有两处讲究：
+    // · 排在 `load()` **之后**（改的是刚读回来的那一份）；
+    // · 名单取**会话账**而不是 `runningGames()` —— `applyCurrentFolderToPaths()` 已经跑过
+    //   `adoptRecordedSessions()`，账上只剩还活着的那些，别的游戏目录起的也在里面；只看会话表
+    //   会把别人那些还活着的误判成"已经结束"。
+    // 只在启动时做这一次：切游戏文件夹时账上的记录还留着，下一趟启动照旧收得到。
+    m_launchHistory->closeStaleRunning(m_launcherManager->recordedStartTimes());
     // 主页问候：先拿旧的「上次打开日期」和这一刻有没有实例定好，再把今天写回去
     // （下面 updateBottomBar() 里第一次算出来的就是这次该说的那句）。
     m_greetingLastOpened = m_settings->lastOpenedDate();
@@ -1310,7 +1413,11 @@ MainWindow::MainWindow(QWidget *parent)
         [this](bool account) -> QList<MainWindowUI::PanelRow> {
             if (account) {
                 // 「最后登录的三个账户」—— 3 这个数只在这一处。
-                const QList<SavedAccount> saved = AccountStore::accounts();
+                QList<SavedAccount> saved = AccountStore::accounts();
+                const bool hasSavedAccounts = !saved.isEmpty();
+                if (!AccountStore::offlineRestriction().isEmpty()) {
+                    saved.removeIf([](const SavedAccount &entry) { return entry.offline; });
+                }
                 // 每个人的脸**一次算完**再交给 recentAccountPanelRows()：那个函数是纯函数
                 // （它不认识缓存目录、也不该认识）。这里给**全部**账号各算一张、不是只算
                 // 要显示的那三张 —— 挑哪三张是那个函数的事（它按 saved_at 倒序取前三个），
@@ -1333,7 +1440,7 @@ MainWindow::MainWindow(QWidget *parent)
                     if (!icon.isEmpty()) row.icon = VersionIcons::line(icon, 18, ink, 1.8);
                     return row;
                 };
-                if (saved.isEmpty()) {
+                if (!hasSavedAccounts) {
                     rows.append(menuRow(kAccountPanelLoginKey, tr("登录"), QString()));
                 } else {
                     rows.append(menuRow(kAccountPanelManageKey, MainWindowUI::accountSkinButtonText(),
@@ -1422,6 +1529,29 @@ void MainWindow::showStartNotice(const QString &text) {
         m_startNotice->setObjectName(QStringLiteral("startNoticeToast"));
     }
     m_startNotice->ping(text);
+}
+
+void MainWindow::refreshBridgeModManifest() {
+    // 游戏内提问（#204，步 148）：模组不再编进程序，按需从 GitHub Release 下。清单的用处只有
+    // 启动那一刻（见 LaunchController），平时取一次是为了让"开关关着→打开→下次启动"之间不用
+    // 现等；取不到就用盘上那份，这里一句话都不给用户。
+    if (!AgentSettings::gameAskEnabled()) return;
+    if (m_bridgeFetch == nullptr) {
+        auto *downloads = m_versionManager != nullptr ? m_versionManager->downloads() : nullptr;
+        if (downloads == nullptr || downloads->networkAccess() == nullptr) return;
+        m_bridgeFetch = new BridgeMod::Fetcher(downloads->networkAccess(), this);
+    }
+    // 后台取，不赶时间：跟启动器别的元数据请求同一个超时。
+    m_bridgeFetch->fetchManifest(
+        HttpClient::kDefaultTimeoutMs,
+        [](const BridgeMod::Manifest &manifest, const QString &problem) {
+            if (!problem.isEmpty()) {
+                qInfo() << "Bridge mod manifest refresh failed:" << problem;
+                return;
+            }
+            qInfo() << "Bridge mod manifest ready: version" << manifest.version << "entries"
+                    << manifest.files.size();
+        });
 }
 
 // ---------- 实例树 / 已安装版本 / «启动» 那一行 ----------
@@ -1590,6 +1720,14 @@ void MainWindow::installResourceVersion(ResourceCatalog::Kind kind, const QStrin
     // 薄壳：缺前置那一趟、以及"下到哪儿"全在 `ResourceInstallController`（见那边头文件
     // 第一段 —— 这一趟的形状和每一条判断的理由都写在那儿）。
     m_resourceInstall->install(kind, displayTitle, version, source, projectIconId);
+}
+
+void MainWindow::installModpackServerPack(const QString &displayTitle,
+                                          const ResourceCatalog::VersionEntry &version,
+                                          const ResourceCatalog::FileEntry &file) {
+    // 薄壳：问名字、入队、登记那一单全在 `ResourceInstallController`（见那边头文件）；
+    // 下完之后的解压与核对在 `installServerPackArchive()`（`MainWindowServer.cpp`）。
+    m_resourceInstall->installServerPack(displayTitle, version, file);
 }
 
 // ---------- 装前置时"装进哪个实例、按哪个版本筛" ----------

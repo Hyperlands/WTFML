@@ -656,6 +656,7 @@ QString faultTypeOf(const QJsonObject &diagnosis) {
     const QString explicitType = diagnosis.value(QStringLiteral("type")).toString();
     if (!explicitType.isEmpty()) return explicitType;
     const QString stage = diagnosis.value(QStringLiteral("stage")).toString();
+    const QString phase = diagnosis.value(QStringLiteral("phase")).toString();
     const QJsonArray rules = diagnosis.value(QStringLiteral("matchedRules")).toArray();
     for (const QJsonValue &value : rules) {
         const QString rule = value.toString().toUpper();
@@ -672,9 +673,18 @@ QString faultTypeOf(const QJsonObject &diagnosis) {
         if (rule.contains(QStringLiteral("GRAPHICS")) || rule.contains(QStringLiteral("NATIVE"))) {
             return QStringLiteral("graphics");
         }
+        if (rule.contains(QStringLiteral("WORLD_LOAD")) ||
+            rule.contains(QStringLiteral("WORLD_LOCK")) ||
+            rule.contains(QStringLiteral("DATAPACK_LOAD")) ||
+            rule.contains(QStringLiteral("ENTITY_TICK"))) {
+            return QStringLiteral("world_crash");
+        }
     }
-    if (stage.isEmpty()) return QString();
-    return stage;
+    if (phase == QStringLiteral("world_load") || stage == QStringLiteral("world_load")) {
+        return QStringLiteral("world_crash");
+    }
+    if (!stage.isEmpty()) return stage;
+    return phase;
 }
 
 }  // namespace AgentRepairState

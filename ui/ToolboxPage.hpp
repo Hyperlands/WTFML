@@ -165,6 +165,7 @@ public:
         QString id;
         QString name;
         QSet<QString> supportedEnchantments;
+        bool canCombineItems = true;
     };
     /// 算完之后摆上去的那一份。
     struct AnvilView {
@@ -434,7 +435,8 @@ private:
     void appendAnvilMaterial(const AnvilMaterial &material);
     void appendAnvilEnchant(QWidget *host, const QString &id = {}, int level = 1);
     void refreshAnvilMaterials();
-    void refreshAnvilGoalChoices();
+    void populateAnvilBase();
+    void refreshAnvilGoalChoices(const QMap<QString, int> &checked);
     void anvilInputEdited();
     /// 旗帜那一排层的列表按 `m_bannerLayers` 重画一遍（行名从两张下拉框里取）。
     QString bannerLayerLabel(const QString &layer, int index) const;
@@ -469,6 +471,8 @@ private:
     QWidget *m_anvilMaterialsHost = nullptr;
     QWidget *m_anvilForm = nullptr;
     QWidget *m_anvilGoalHost = nullptr;
+    QComboBox *m_anvilBase = nullptr;
+    QPushButton *m_anvilSelectAll = nullptr;
     QList<QWidget *> m_anvilMaterialWidgets;
     QPushButton *m_anvilAddItem = nullptr;
     QPushButton *m_anvilAddBook = nullptr;

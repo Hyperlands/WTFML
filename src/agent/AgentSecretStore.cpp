@@ -156,7 +156,7 @@ bool write(const QString &profileId, const QString &secret, Backend *backendOut,
             return true;
         }
         if (problem != nullptr) {
-            *problem = QCoreApplication::translate("AgentSecretStore", "DPAPI 后备写盘失败（%1）。").arg(fallback.fileName());
+            *problem = QCoreApplication::translate("AgentSecretStore", "DPAPI 后备凭据写入磁盘失败（%1）。").arg(fallback.fileName());
         }
         return false;
     }
@@ -219,6 +219,10 @@ ReadResult read(const QString &profileId) {
 }
 
 bool clear(const QString &profileId, QString *problem) {
+    if (profileId.isEmpty()) {
+        if (problem != nullptr) *problem = QCoreApplication::translate("AgentSecretStore", "配置 id 为空。");
+        return false;
+    }
     bool ok = true;
     QString firstProblem;
 #if defined(Q_OS_WIN)

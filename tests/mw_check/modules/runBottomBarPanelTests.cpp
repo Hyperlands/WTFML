@@ -10,6 +10,7 @@
 #include "controllers/ActivityCenterController.hpp"
 #include "controllers/LaunchController.hpp"
 #include "controllers/TaskDetailController.hpp"
+#include "support/RegionScope.hpp"
 
 #include <QAbstractButton>
 #include <QKeyEvent>
@@ -896,6 +897,38 @@ void runBottomBarPanelTests() {
             manager->stopGame(sMixed);
             pumpUntil([manager] { return manager->runningGames().isEmpty(); }, 5000);
         }
+        // ---- AH6b2 托管会话（后台 host）停服：底栏进程数要跟着落回 1 ----
+        // 后台 host 先发 `state` 帧（已停止）、退出帧紧跟在后：那时候 socket 还连着，
+        // 老的 `isRunning()` 只看 socket 在不在，于是那一下它还算"在跑" —— 底栏写成
+        // 「2 个进程运行中」（面板里明明只剩一行）；退出帧把 socket 收掉时状态没变、
+        // 不发信号，数就再也不重算了。这两条断言是那件事的回归。
+        if (workspace != nullptr && runStateLbl != nullptr) {
+            ServerRun::ServerProcess *managed = workspace->ensureProcess(serverId);
+            managed->startManaged(serverId, serverDir, QCoreApplication::applicationFilePath(),
+                                  {QStringLiteral("--fake-server"), QStringLiteral("normal")}, 4000);
+            check(pumpUntil([managed] { return managed->status() == ServerModel::Status::Running; }, 20000),
+                  "AH6b2 托管会话（后台 host）里的假服务端起来了");
+            const int sMixed2 = manager->startGame(holderArgs, holderSettings, releaseId,
+                                                   QStringLiteral("1.20.1"));
+            check(sMixed2 > 0, "AH6b2 再起一个客户端形成 2 个进程");
+            repaintBottomBar(&w);
+            check(runStateLbl->text() == MainWindowUI::runStateRunningCountText(2),
+                  "AH6b2 托管服务端 + 客户端合计显示「2 个进程运行中」", runStateLbl->text());
+            managed->requestStop();
+            const bool managedStopped =
+                pumpUntil([managed] { return managed->status() == ServerModel::Status::Stopped; }, 10000) &&
+                pumpUntil([managed] { return !managed->isRunning(); }, 5000);
+            QApplication::processEvents();
+            check(managedStopped,
+                  "AH6b2 托管服务端停了（状态已停止、isRunning 归假）",
+                  ServerModel::statusName(managed->status()));
+            check(runStateLbl->text() == MainWindowUI::runStateRunningCountText(1),
+                  "★★ AH6b2 托管服务端停掉之后底栏马上落回「1 个进程运行中」（不留在 2）",
+                  runStateLbl->text());
+            manager->stopGame(sMixed2);
+            pumpUntil([manager] { return manager->runningGames().isEmpty(); }, 5000);
+            repaintBottomBar(&w);
+        }
         QDir(AppPaths::serversDir()).removeRecursively();
     }
 
@@ -1113,6 +1146,14 @@ void runBottomBarPanelTests() {
     }
 
     // ---- AH7 账号弹层：最近登录的三个账户（缓存里拿）+ 菜单区 ----
+    {
+        const RegionScope region(u"US");
+        QWidget *panel = openPanel(accountsButton);
+        check(panel && rowTitle(panel, 0) == QStringLiteral("Bob") &&
+                  rowTitle(panel, 1) == QStringLiteral("Carol") && rowTitle(panel, 2) == QStringLiteral("Alice") &&
+                  rowTitle(panel, 3) == MainWindowUI::accountSkinButtonText() && rowTitle(panel, 4).isEmpty(),
+              "未验证时先过滤离线账号再取最近三项，保留管理入口且不显示退出");
+    }
     const int refreshFailedBefore = countOccurrences(messagesSnapshot(), QStringLiteral("无法刷新「"));
     const int refreshedOnceBefore =
         countOccurrences(messagesSnapshot(), QStringLiteral("已自动更新"));
@@ -1914,7 +1955,8 @@ void runBottomBarPanelTests() {
             PromptAnswerer answerer({2});
             answerer.start();
             QMetaObject::invokeMethod(&w, "onStartButtonClicked", Qt::DirectConnection);
-            pumpUntil([&] { return !answerer.answered.isEmpty(); }, 5000);
+            // 刷新那一段现在会重试（每一发最多 3 次、中间退避），断网时要一秒多才弹框。
+            pumpUntil([&] { return !answerer.answered.isEmpty(); }, 15000);
             answerer.stop();
             check(!answerer.answered.isEmpty() &&
                       answerer.answered.at(0).title == QStringLiteral("无法刷新登录凭据") &&
@@ -1942,7 +1984,8 @@ void runBottomBarPanelTests() {
             PromptAnswerer answerer({0, 1, 0});
             answerer.start();
             QMetaObject::invokeMethod(&w, "onStartButtonClicked", Qt::DirectConnection);
-            pumpUntil([&] { return answerer.answered.size() >= 3; }, 5000);
+            // 两趟刷新各要重试一遍（见上面 3a），给够时间。
+            pumpUntil([&] { return answerer.answered.size() >= 3; }, 20000);
             answerer.stop();
             check(answerer.answered.size() >= 3 &&
                       answerer.answered.at(0).title == QStringLiteral("无法刷新登录凭据") &&

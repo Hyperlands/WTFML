@@ -12,6 +12,8 @@
 #include <functional>
 
 #include <QByteArray>
+#include <QCoreApplication>
+#include <QJsonValue>
 #include <QList>
 #include <QHash>
 #include <QString>
@@ -31,11 +33,21 @@ QHash<QString, ArchiveMetadata> readMetadataBatch(const QStringList &archives,
     const QStringList &entryNames, QString *problem = nullptr,
     const std::function<bool()> &cancelled = {});
 
+/// 一个嵌套 JAR（Jar-in-Jar）的声明摘要（id / version / minecraft 范围 / depends / breaks）。
+struct NestedModDeclaration {
+    QString id;
+    QString version;
+    QJsonValue game;                  ///< depends.minecraft（字符串或数组）
+    QHash<QString, QString> depends;  ///< 非加载器前置 modId -> 版本区间原文
+    QHash<QString, QString> breaks;   ///< breaks 条目 modId -> 版本区间原文
+};
+
 /// 一个外层归档里**嵌套 JAR** 认出来的 id。
 struct NestedModIds {
     QStringList ids;                    ///< 嵌套 JAR 声明的 mod id（去重，按读到的顺序）
     QStringList providedIds;            ///< 嵌套 JAR 声明的 `provides`
     QHash<QString, QString> versions;   ///< id → 声明的版本号
+    QList<NestedModDeclaration> declarations;  ///< 嵌套 JAR 声明的依赖与冲突
     QString problem;                    ///< 非空 = 这个归档没读完（原因写在里面）
     bool truncated = false;             ///< 撞到上限（maxJars / 时间预算）
 };
@@ -57,6 +69,31 @@ QHash<QString, NestedModIds> readNestedModIdsBatch(const QStringList &archives, 
                                                    qint64 maxEntryBytes,
                                                    QString *problem = nullptr,
                                                    const std::function<bool()> &cancelled = {});
+
+/// 一个外层归档里的一个嵌套 JAR（Jar-in-Jar）及它读到的声明条目。
+struct NestedArchiveMetadata {
+    QString entryName;                   ///< 嵌套 JAR 在外层归档里的条目名（`META-INF/jars/x.jar`）
+    QHash<QString, QByteArray> entries;  ///< 读到的条目（键 = 嵌套 JAR 里的条目名）
+};
+
+/**
+ * @brief 批量读外层归档里**嵌套 JAR** 的指定条目（声明文件），不解压到磁盘。
+ *
+ * 整批只起**一个** PowerShell 进程，嵌套条目全部在内存里开（`MemoryStream` → 第二个
+ * `ZipArchive`），与 `readNestedModIdsBatch()` 同一条路；这里只把字节带回来，怎么解析由调用方
+ * 决定（声明格式的解析只有一份实现）。
+ *
+ * 候选嵌套条目 = 外层声明的 `jars[].file`（Fabric / Quilt）+ `META-INF/jarjar/metadata.json`
+ * 的 `jars[].path` + `META-INF/jars/` 目录里的全部 `.jar` 条目。
+ *
+ * @param entryNames 要从每个嵌套 JAR 里读的条目名（每个不超过 1 MiB，最多 16 个）。
+ * @param maxJars 单个外层归档最多读多少个嵌套条目。
+ * @param maxEntryBytes 单个嵌套条目的大小上限（超过就跳过，不读进内存）。
+ * @return 以归档路径为键；没有嵌套条目、或一个条目都没读到的归档不在表里。
+ */
+QHash<QString, QList<NestedArchiveMetadata>> readNestedMetadataBatch(
+    const QStringList &archives, const QStringList &entryNames, int maxJars, qint64 maxEntryBytes,
+    QString *problem = nullptr, const std::function<bool()> &cancelled = {});
 
 /// 打包时的一条：归档里叫什么（`/` 分隔）↔ 盘上哪一份文件。
 struct ZipSource {
@@ -107,11 +144,63 @@ enum class EntryStatus {
  * @param excludePrefixes 需要跳过的条目前缀，例如 {"META-INF/"}。
  * @param errorOut 失败时的错误描述。
  * @return 若全部解压成功则返回 true.
+ *
+ * 这一条收的是**外部来的**包（整合包、恢复备份），所以套着防炸弹上限（见 `ExtractLimits`）。
+ * 解本程序自己刚打出来的快照请走下面带 `ExtractOptions` 的那个重载。
  */
 bool extractArchives(const QStringList &archives, const QString &targetDir,
                      const QStringList &excludePrefixes = QStringList(),
                      QString *errorOut = nullptr,
                      const std::function<void(int done, int total)> &progress = {});
+
+/// 解压失败的原因分类：调用方要按它说不同的话（撞上限 / 盘满 / 其它）。
+enum class ExtractFailure {
+    None,     ///< 没失败
+    Limit,    ///< 撞上防炸弹上限（只可能出现在外部输入那一路）
+    NoSpace,  ///< 目标卷写不下
+    Other,    ///< 其它失败（包坏了、路径太长、进程没起来、超时、被取消）
+};
+
+/// 外部输入那一路套的三条防炸弹上限。条目声明的大小是压缩包里写着的、不可信的数。
+struct ExtractLimits {
+    qint64 maxEntryBytes = 2LL * 1024 * 1024 * 1024;    ///< 单条解压后上限（默认 2 GiB）
+    qint64 maxTotalBytes = 16LL * 1024 * 1024 * 1024;   ///< 一批累计上限（默认 16 GiB）
+    double maxRatio = 10000.0;                          ///< 压缩比上限（只判 > 1 MiB 的条目）
+};
+
+/// 元数据默认读入上限。写备份清单时也按此限制，保证还原能读回来。
+inline constexpr qint64 kDefaultReadEntryBytes = 16LL * 1024 * 1024;
+
+struct ExtractOptions {
+    QStringList excludePrefixes;
+    std::function<void(int done, int total)> progress;
+    /**
+     * @brief 这些包是**本程序自己刚打出来的**（原地升级的完整快照）：不吃上面那三条上限。
+     *
+     * 外部上限拦的是"条目声明的大小不可信"的包；自家快照的每一条都是刚刚逐文件核过
+     * SHA-1 才打进去的，实例里只要有一个 > 2 GiB 的文件（或实例超过 16 GiB）就被拦，
+     * 原地升级就永远过不了校验。防穿越（zip slip）那几条**照旧**，与来源可信无关。
+     */
+    bool trustedSource = false;
+    /// `trustedSource` 为假时套用的上限；测试用小上限钉判据。
+    ExtractLimits limits;
+    /// 协作式取消（解大包时每 50 ms 问一次）；空 = 不可取消。
+    std::function<bool()> cancelled;
+    /// 整个 PowerShell 进程的上限（毫秒）；`<= 0` = 不限时。默认 3 分钟。
+    int timeoutMs = 180000;
+};
+
+/**
+ * @brief `extractArchives()` 的完整形态：可信来源开关、失败分类、取消与时限都在这里。
+ * @param failure 非空时回填失败分类（成功时是 `None`）。
+ * @return 若全部解压成功则返回 true。
+ *
+ * NOTE: 故意**不叫** `extractArchives` 的重载：现有调用点有 `extractArchives({zip}, dir, {}, &err)`
+ * 这种写法，`{}` 同时能转成 `QStringList` 和 `ExtractOptions`，同名重载会直接编译不过。
+ */
+bool extractArchivesWithOptions(const QStringList &archives, const QString &targetDir,
+                                const ExtractOptions &options, QString *errorOut = nullptr,
+                                ExtractFailure *failure = nullptr);
 
 /**
  * @brief 读压缩包里**一个条目**的原始字节（不解压其它任何东西）。
@@ -132,7 +221,7 @@ bool extractArchives(const QStringList &archives, const QString &targetDir,
  */
 EntryStatus readEntry(const QString &archive, const QString &entryName, QByteArray *out,
                       QString *errorOut = nullptr,
-                      const QString &what = QStringLiteral("读压缩包条目"));
+                      const QString &what = QCoreApplication::translate("ZipUtil", "读取压缩包条目"));
 /// 带显式上限的那个：声明大小和实际解出来的字节**两头都卡**（`maximumBytes <= 0` 才是无上限）。
 EntryStatus readEntry(const QString &archive, const QString &entryName, QByteArray *out,
                       QString *errorOut, const QString &what, qint64 maximumBytes);
@@ -151,7 +240,7 @@ EntryStatus readEntry(const QString &archive, const QString &entryName, QByteArr
  */
 EntryStatus extractEntryToFile(const QString &archive, const QString &entryName,
                                const QString &targetPath, QString *errorOut = nullptr,
-                               const QString &what = QStringLiteral("解压压缩包条目"));
+                               const QString &what = QCoreApplication::translate("ZipUtil", "解压压缩包条目"));
 
 /**
  * @brief 列出压缩包里所有条目的名字（`/` 分隔，**原样**：不排序、不去重、不改大小写）。
@@ -167,7 +256,33 @@ EntryStatus extractEntryToFile(const QString &archive, const QString &entryName,
  * 但它是**另起一个 PowerShell 进程**，所以别放进每秒都要跑的那种循环里。
  */
 EntryStatus listEntries(const QString &archive, QStringList *out, QString *errorOut = nullptr,
-                        const QString &what = QStringLiteral("读取压缩包条目列表"));
+                        const QString &what = QCoreApplication::translate("ZipUtil", "读取压缩包条目列表"));
+
+/// 归档里的一个条目（只读元数据，不解压任何东西）。
+struct EntryInfo {
+    QString name;               ///< 条目名，`/` 分隔，**原样**
+    qint64 size = 0;            ///< 解压后的字节数（目录条目为 0）
+    qint64 compressedSize = 0;  ///< 压缩后的字节数（zip 头里的那个）
+    bool directory = false;     ///< 名字以 `/` 结尾的目录条目
+};
+
+/**
+ * @brief 列条目名 + 大小 + 是否目录（不解压任何东西）。
+ * @param archive 压缩包绝对路径。
+ * @param out 成功时写入条目表（会被 clear()），顺序与归档里一致。
+ * @param errorOut 失败时的人类可读描述（NotAnArchive 时是空串，同 listEntries）。
+ * @param what 这次动作叫什么，拼进 errorOut 那几句话里。
+ * @param maxEntries 条目数上限；>0 时超过就**不列出**、按失败返回（归档炸弹防护）。
+ *        0 = 不限。
+ * @return 见 EntryStatus。条目数超限时是 `Failed`，原因写在 errorOut 里。
+ *
+ * NOTE: 与 listEntries 一样**另起一个 PowerShell 进程**、结果走临时文件（条目名里可以有
+ * 换行和怪字符，stdout 是文本通道过一遍编码转换就变样了）。别放进每秒都要跑的循环里。
+ */
+EntryStatus listEntryInfos(const QString &archive, QList<EntryInfo> *out,
+                           QString *errorOut = nullptr,
+                           const QString &what = QCoreApplication::translate("ZipUtil", "读取压缩包条目列表"),
+                           int maxEntries = 0);
 
 /**
  * @brief 只解压某几个前缀底下的条目，而且**把前缀剥掉**（`overrides/config/x` → `<目标>/config/x`）。

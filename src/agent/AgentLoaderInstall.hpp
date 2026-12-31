@@ -32,6 +32,7 @@ namespace AgentLoaderInstall {
 struct Record {
     QString id;                 ///< `install-<uuid>`
     QString instanceId;         ///< 触发它的实例（只用于追溯，不影响安装位置）
+    QString sessionId;          ///< 归属智能体会话；删会话时一并清理
     QString loaderKind;         ///< fabric / quilt / forge / neoforge
     QString loaderVersion;
     QString minecraftVersion;
@@ -52,7 +53,7 @@ QString installsRoot();
 bool prepare(const QString &instanceId, const QString &loaderKind,
              const QString &loaderVersion, const QString &minecraftVersion,
              const QString &targetVersionId, const QStringList &plannedFiles, Record *recordOut,
-             QString *problem);
+             QString *problem, const QString &sessionId = QString());
 
 /// 记下 staging 目录（准备开始下载）。
 bool setStaging(const QString &recordId, const QString &stagingDir, QString *problem);

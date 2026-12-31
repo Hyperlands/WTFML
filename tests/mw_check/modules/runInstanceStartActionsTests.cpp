@@ -2,6 +2,7 @@
 #include "TextMarks.hpp"
 #include "controllers/ActivityCenterController.hpp"
 #include "controllers/LaunchController.hpp"
+#include "launcher/QuickPlay.hpp"
 #include "util/SecretRedactor.hpp"
 void runInstanceStartActionsTests() {
     const QString originalDir = AppPaths::minecraftDir();
@@ -125,9 +126,12 @@ void runInstanceStartActionsTests() {
                     QJsonDocument(versionJsonFor(id)).toJson(QJsonDocument::Compact));
         writeFileAt(dir.filePath(id + QStringLiteral(".jar")), bogusBytes());
         // 自定义名（wtfml.meta 的 "name"）：⑤ 那条断言靠它分辨"收尾那句说的是谁"。
-        writeFileAt(dir.filePath(QStringLiteral("wtfml.meta")),
-                    QJsonDocument(QJsonObject{{QStringLiteral("name"), customName}})
-                        .toJson(QJsonDocument::Compact));
+        QJsonObject meta{{QStringLiteral("name"), customName}};
+        if (id == idA) {
+            meta.insert(QStringLiteral("gameArgs"),
+                        QJsonArray{QStringLiteral("--disableChat"), QStringLiteral("--example.name A B")});
+        }
+        writeFileAt(dir.filePath(QStringLiteral("wtfml.meta")), QJsonDocument(meta).toJson(QJsonDocument::Compact));
     };
     installFake(idA, nameA);
     installFake(idB, nameB);
@@ -382,6 +386,25 @@ void runInstanceStartActionsTests() {
                 auto *activity = w.findChild<ActivityCenterController *>();
                 check(launcher && activity, "T19 启动控制器与任务账本就绪");
                 if (launcher && activity) {
+                    EffectiveJavaSettings settings;
+                    settings.xmx = 2048;
+                    settings.xms = 512;
+                    const auto argsFor = [&](const QString &id) {
+                        return launcher->launchArguments(id, versionJsonFor(id), settings, QString(),
+                                                         true, QuickPlay::Target{});
+                    };
+                    const auto argsA = argsFor(idA);
+                    const auto argsB = argsFor(idB);
+                    const QString mainClass = QStringLiteral("net.minecraft.client.main.Main");
+                    const QString chat = QStringLiteral("--disableChat");
+                    check(argsA.contains(mainClass) && argsA.indexOf(chat) > argsA.indexOf(mainClass) &&
+                              argsA.count(chat) == 1 && argsA.mid(argsA.size() - 2) ==
+                                  QStringList{QStringLiteral("--example.name"), QStringLiteral("A B")},
+                          "T19 启动参数出现在游戏主类之后，含空格的值仍是一项");
+                    check(argsB.contains(mainClass) && !argsB.contains(chat) &&
+                              !argsB.contains(QStringLiteral("--example.name")),
+                          "T19 另一个实例不会继承刚才的游戏参数");
+
                     auto *tasks = activity->tasks();
                     const int selected = combo->findData(idA);
                     combo->setCurrentIndex(selected);
@@ -526,6 +549,11 @@ void runInstanceStartActionsTests() {
             check(scriptText.contains(QStringLiteral("-cp")) &&
                       scriptText.contains(QStringLiteral("net.minecraft.client.main.Main")),
                   "T19.10 classpath 与主类都在（和启动器真正启动那一次同源）");
+            check(scriptText.count(QStringLiteral("--disableChat")) == 1 &&
+                      scriptText.indexOf(QStringLiteral("--disableChat")) >
+                          scriptText.indexOf(QStringLiteral("net.minecraft.client.main.Main")) &&
+                      scriptText.contains(QStringLiteral("--example.name \"A B\"")),
+                  "T19.10 游戏参数只在主类后出现一次，导出时带空格的值仍是一项");
             check(scriptText.count(QStringLiteral("\r\n")) == 4,
                   "T19.10 整份脚本就 4 行：@echo off / rem / cd / 命令行一条（都在一行上）",
                   QString::number(scriptText.count(QStringLiteral("\r\n"))));
@@ -543,23 +571,20 @@ void runInstanceStartActionsTests() {
                       "覆盖写也不该留下半截）");
             }
 
-            // ---------- ⑦ 老 meta 里的 autoMemory 不许劫持导出的 -Xmx ----------
-            // 「自动（按系统内存）」那一档从界面上撤掉了（要求「内存分配
-            // 和最大内存这玩意完全就是重复的，只保留那个拖动的」）⇒ 读侧一律手动档。
-            // 这一节钉的正是那件事：meta 里同时写着 autoMemory:true 和一对具体的
-            // xmx/xms 时，导出的命令行必须用**那对数**，而不是按系统内存（还带模组加成）
-            // 现算一个 —— 老实例的 meta 里那个键到处都是，认它的结果就是"用户拖出来的数
-            // 每次导出都被换掉"。
+            // ---------- ⑦ 实例自己的分配方式：没被主页选中时按它自己的走，选中时跟设置页走 ----------
+            // meta 里写着 autoMemory 与一对 xmx/xms。主页选中的是 idA，所以 idC 走它自己那一份；
+            // 把它选进主页下拉框之后，内存整块跟设置页走（它自己那一份不生效）。
             {
                 const QString idC = QStringLiteral("1.99.3-modpack");
                 installFake(idC, QStringLiteral("T19模组包"));
                 const int pinnedXmx = 3072;
                 const int pinnedXms = 1024;
-                writeFileAt(versionsDir.filePath(idC + QStringLiteral("/wtfml.meta")),
-                            QByteArrayLiteral("{\"name\":\"T19模组包\",\"autoMemory\":true,"
+                const QString metaPathC = versionsDir.filePath(idC + QStringLiteral("/wtfml.meta"));
+                writeFileAt(metaPathC,
+                            QByteArrayLiteral("{\"name\":\"T19模组包\",\"autoMemory\":false,"
                                               "\"xmx\":3072,\"xms\":1024}"));
-                // 摆 200 个模组（外加一个禁用的反例）：要是导出还在走自动档那一支，它就会
-                // 数出 200 来加成，得到的数几乎必然不是 3072。
+                // 摆 200 个模组（外加一个禁用的反例）：自动档那一支会数出 200 来加成，
+                // 得到的数几乎必然不是 3072 —— 下面那条"现算"的断言靠它分得开。
                 const int mods = 200;
                 const QDir modsDir(versionsDir.filePath(idC + QStringLiteral("/mods")));
                 modsDir.mkpath(QStringLiteral("."));
@@ -570,27 +595,76 @@ void runInstanceStartActionsTests() {
                 writeFileAt(modsDir.filePath(QStringLiteral("off.jar.disabled")),
                             QByteArrayLiteral("x"));
 
+                // 全局钉成手动档 5120：和实例那一份（3072）分得开。
+                auto *javaSettings = w.findChild<GlobalJavaSettings *>();
+                const bool wasAuto = javaSettings != nullptr && javaSettings->autoMemory();
+                const int beforeXmx = javaSettings != nullptr ? javaSettings->xmx() : 4096;
+                const int beforeXms = javaSettings != nullptr ? javaSettings->xms() : 1024;
+                if (javaSettings != nullptr) {
+                    javaSettings->setAutoMemory(false);
+                    javaSettings->setXmx(5120);
+                    javaSettings->setXms(1024);
+                    javaSettings->save();
+                }
+
                 const QString scriptPathC = root.filePath(QStringLiteral("out/start-modpack.bat"));
-                {
-                    PromptAnswerer answerer7({0});
-                    answerer7.start();
+                const auto exportC = [&w, &idC, &scriptPathC] {
+                    PromptAnswerer answerer({0});
+                    answerer.start();
                     QMetaObject::invokeMethod(&w, "exportLaunchScript", Qt::DirectConnection,
                                               Q_ARG(QString, idC), Q_ARG(QString, scriptPathC));
-                    pumpUntil([&answerer7] { return !answerer7.answered.isEmpty(); }, 10000);
-                    answerer7.stop();
-                }
-                const QString scriptTextC = QString::fromLocal8Bit(readBytesAt(scriptPathC));
-                check(scriptTextC.contains(QStringLiteral("-Xmx%1m").arg(pinnedXmx)) &&
-                          scriptTextC.contains(QStringLiteral("-Xms%1m").arg(pinnedXms)),
-                      "★ T19.14 meta 里的 autoMemory:true 被忽略，导出的就是那一对 xmx/xms",
-                      scriptTextC);
+                    pumpUntil([&answerer] { return !answerer.answered.isEmpty(); }, 10000);
+                    answerer.stop();
+                    return QString::fromLocal8Bit(readBytesAt(scriptPathC));
+                };
+
+                // ① 没被主页选中：导出的是它自己钉的那一对数。
+                check(selectedId(combo) == idA, "T19.14 前提：主页选中的是 idA",
+                      selectedId(combo));
+                const QString ownText = exportC();
+                check(!ownText.contains(QStringLiteral("--disableChat")), "T19.14 导出另一个实例时不带入额外游戏参数");
+                check(ownText.contains(QStringLiteral("-Xmx%1m").arg(pinnedXmx)) &&
+                          ownText.contains(QStringLiteral("-Xms%1m").arg(pinnedXms)),
+                      "★ T19.14 没被主页选中的实例：导出的是它自己钉的那一对 xmx/xms",
+                      ownText);
+
+                // ② 把它选进主页下拉框：内存整块跟设置页走（全局手动档 5120）。
+                // 它是这一节刚装出来的，先让下拉框刷一遍才找得到它。
+                QMetaObject::invokeMethod(&w, "onVersionsFetched", Qt::DirectConnection,
+                                          Q_ARG(QStringList, QStringList({idA, idB, idC})));
+                pumpUntil([&] { return combo->findData(idC) >= 0; }, 10000);
+                QApplication::processEvents();
+                combo->setCurrentIndex(combo->findData(idC));
+                QApplication::processEvents();
+                check(selectedId(combo) == idC, "T19.14 前提：主页下拉框现在选中的是它",
+                      selectedId(combo));
+                const QString boundText = exportC();
+                check(boundText.contains(QStringLiteral("-Xmx5120m")) &&
+                          !boundText.contains(QStringLiteral("-Xmx%1m").arg(pinnedXmx)),
+                      "★★ T19.14 主页选中的实例：导出的 -Xmx 是设置页那一份，它自己钉的数不生效",
+                      boundText);
+                combo->setCurrentIndex(combo->findData(idA));
+                QApplication::processEvents();
+
+                // ③ 自己选了自动分配（没被主页选中）：导出的按系统内存 + 模组数现算。
+                writeFileAt(metaPathC,
+                            QByteArrayLiteral("{\"name\":\"T19模组包\",\"autoMemory\":true,"
+                                              "\"xmx\":3072,\"xms\":1024}"));
                 const SystemMemory::Usage usage = SystemMemory::read();
-                const int autoWouldBe =
-                    GlobalJavaSettings::suggestXmxMb(usage.totalMb, usage.availableMb, mods);
-                if (autoWouldBe != pinnedXmx) {
-                    check(!scriptTextC.contains(QStringLiteral("-Xmx%1m").arg(autoWouldBe)),
-                          "★ T19.14 也不是自动档按系统内存 + 模组数现算的那一版",
-                          scriptTextC);
+                const int autoXmx = GlobalJavaSettings::suggestXmxMb(
+                    usage.totalMb, usage.totalMb > 0 ? usage.availableMb : -1, mods);
+                const QString autoText = exportC();
+                check(autoText.contains(QStringLiteral("-Xmx%1m").arg(autoXmx)) &&
+                          (autoXmx == pinnedXmx ||
+                           !autoText.contains(QStringLiteral("-Xmx%1m").arg(pinnedXmx))),
+                      "★★ T19.14 自己选了自动分配：导出的 -Xmx 按系统内存 + 模组数现算",
+                      autoText);
+
+                if (javaSettings != nullptr) {
+                    javaSettings->setXmx(beforeXmx);
+                    javaSettings->setXms(beforeXms);
+                    if (wasAuto) javaSettings->setAutoMemory(true);
+                    javaSettings->save();
                 }
             }
 

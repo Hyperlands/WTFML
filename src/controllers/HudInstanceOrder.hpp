@@ -18,6 +18,7 @@
 
 #include <QCollator>
 #include <QList>
+#include <QLocale>
 #include <QString>
 
 #include <algorithm>
@@ -26,11 +27,37 @@ namespace HudInstanceOrder {
 
 namespace detail {
 
-/// 名称比较：`QCollator` 开数字感知，`1.21.11` 排在 `1.21.2` 后面。
-///
-/// 名字完全相同时按原串再定一次次序 —— 两个文件夹里各有一个同名实例是真会出现的，
-/// 那种情况下"谁先谁后"不该跟着输入次序变，不然同一份列表每次刷新都可能换位置。
-inline bool nameLess(const QString &left, const QString &right, QCollator &collator) {
+/// 数字段按整数比较。C locale 或 Qt 无 ICU 时使用逐字符比较的后备路径。
+inline bool nameLess(const QString &left, const QString &right, QCollator &collator,
+                     bool numericCollation) {
+    if (!numericCollation) {
+        const auto digit = [](QChar ch) { return ch >= QLatin1Char('0') && ch <= QLatin1Char('9'); };
+        const auto digits = [&digit](QStringView &value) {
+            qsizetype end = 0;
+            while (end < value.size() && digit(value[end])) ++end;
+            QStringView run = value.first(end);
+            value = value.sliced(end);
+            while (run.size() > 1 && run.front() == QLatin1Char('0')) run = run.sliced(1);
+            return run;
+        };
+        QStringView a(left);
+        QStringView b(right);
+        while (!a.isEmpty() && !b.isEmpty()) {
+            if (digit(a.front()) && digit(b.front())) {
+                const auto leftRun = digits(a);
+                const auto rightRun = digits(b);
+                if (leftRun.size() != rightRun.size()) return leftRun.size() < rightRun.size();
+                const int order = leftRun.compare(rightRun);
+                if (order != 0) return order < 0;
+            } else {
+                if (a.front() != b.front()) return a.front() < b.front();
+                a = a.sliced(1);
+                b = b.sliced(1);
+            }
+        }
+        if (a.isEmpty() != b.isEmpty()) return a.isEmpty();
+        return left < right;
+    }
     const int compared = collator.compare(left, right);
     if (compared != 0) {
         return compared < 0;
@@ -69,10 +96,13 @@ QList<Row> sorted(const QList<Row> &rows) {
         }
     }
 
-    QCollator collator;
+    const QLocale locale;
+    // Qt 的 C locale 不支持数字排序。语言环境为 C 时仍按数字段比较版本号。
+    QCollator collator(locale == QLocale::c() ? QLocale(QLocale::English) : locale);
     collator.setNumericMode(true);
-    const auto byName = [&collator](const Row &left, const Row &right) {
-        return detail::nameLess(left.title, right.title, collator);
+    const bool numericCollation = collator.compare(QStringLiteral("2"), QStringLiteral("10")) < 0;
+    const auto byName = [&collator, numericCollation](const Row &left, const Row &right) {
+        return detail::nameLess(left.title, right.title, collator, numericCollation);
     };
     // 当前实例那一段正常只有一行；输入里真出现两个 current 时也给它一个确定次序。
     std::stable_sort(current.begin(), current.end(), byName);

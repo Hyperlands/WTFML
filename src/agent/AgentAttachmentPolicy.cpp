@@ -96,7 +96,7 @@ Result evaluate(const Request &request) {
             }
             if (isInsideDataDir(item.sourcePath)) {
                 result.issues.append(block("inside_data_dir", name,
-                                           QCoreApplication::translate("AgentAttachmentPolicy", "这个文件在启动器数据目录里，不允许作为附件")));
+                                           QCoreApplication::translate("AgentAttachmentPolicy", "该文件位于启动器数据目录，不允许作为附件")));
                 continue;
             }
         }
@@ -136,7 +136,7 @@ Result evaluate(const Request &request) {
             result.issues.append(block("model_unsupported", QString(), QCoreApplication::translate("AgentAttachmentPolicy", "当前模型不接受图片输入（接口已确认）")));
             break;
         case ImageSupport::Unknown:
-            result.issues.append(block("model_unknown", QString(), QCoreApplication::translate("AgentAttachmentPolicy", "还没确认当前模型收不收图片")));
+            result.issues.append(block("model_unknown", QString(), QCoreApplication::translate("AgentAttachmentPolicy", "尚未确认当前模型是否支持图片")));
             break;
         case ImageSupport::Supported:
             break;

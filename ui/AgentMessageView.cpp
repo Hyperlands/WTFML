@@ -60,6 +60,24 @@ QPixmap documentChip() {
     return pixmap;
 }
 
+int countRenderedPlainChars(const QString &html) {
+    if (html.isEmpty()) return 0;
+    QTextDocument doc;
+    doc.setHtml(html);
+    const QString plain = doc.toPlainText();
+    int count = 0;
+    for (const QChar ch : plain) {
+        if (ch == QLatin1Char('\r') || ch == QLatin1Char('\n') ||
+            ch == QChar::LineSeparator || ch == QChar::ParagraphSeparator ||
+            ch == QChar::ObjectReplacementCharacter) {
+            continue;
+        }
+        if (ch.isLowSurrogate()) continue;
+        ++count;
+    }
+    return count;
+}
+
 }  // namespace
 
 AgentMessageView::AgentMessageView(const AgentView::Message &message, QWidget *parent)
@@ -97,6 +115,7 @@ AgentMessageView::AgentMessageView(const AgentView::Message &message, QWidget *p
     m_reasoning = new QLabel(this);
     m_reasoning->setObjectName(QStringLiteral("agentReasoningLabel"));
     m_reasoning->setWordWrap(true);
+    m_reasoning->setTextFormat(Qt::RichText);
     m_reasoning->setTextInteractionFlags(Qt::TextSelectableByMouse);
     m_reasoning->setForegroundRole(QPalette::PlaceholderText);
     m_reasoning->hide();
@@ -115,7 +134,8 @@ AgentMessageView::AgentMessageView(const AgentView::Message &message, QWidget *p
     m_body->setWordWrap(true);
     m_body->setTextFormat(Qt::RichText);
     m_body->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::LinksAccessibleByMouse);
-    m_body->setOpenExternalLinks(false);
+    // `AgentMarkdown` 只产出 http/https 链接，点开交给系统浏览器。
+    m_body->setOpenExternalLinks(true);
     layout->addWidget(m_body);
 
     // #389：附件小卡摆在正文下面；没有附件时整排收着。
@@ -136,11 +156,21 @@ AgentMessageView::AgentMessageView(const AgentView::Message &message, QWidget *p
     footer->addStretch(1);
     m_retry = new QPushButton(tr("重试"), this);
     m_retry->setObjectName(QStringLiteral("agentRetryButton"));
+    Theme::markButton(m_retry, Theme::ButtonKind::Accent);
     m_retry->hide();
     footer->addWidget(m_retry);
+    // 流中断后接着写：不丢已收到的正文，也不重放已经跑完的工具调用。
+    m_continue = new QPushButton(tr("继续"), this);
+    m_continue->setObjectName(QStringLiteral("agentContinueButton"));
+    Theme::markButton(m_continue, Theme::ButtonKind::Accent);
+    m_continue->hide();
+    footer->addWidget(m_continue);
     layout->addLayout(footer);
     connect(m_retry, &QPushButton::clicked, this, [this] {
         emit retryRequested(m_message.id);
+    });
+    connect(m_continue, &QPushButton::clicked, this, [this] {
+        emit continueRequested(m_message.id);
     });
 
     refresh();
@@ -151,10 +181,14 @@ void AgentMessageView::setMessage(const AgentView::Message &message) {
     refresh();
 }
 
+int AgentMessageView::reasoningCharCount(const QString &markdown) {
+    return countRenderedPlainChars(AgentMarkdown::toHtml(markdown));
+}
+
 void AgentMessageView::refreshReasoningToggle() {
     if (m_reasoningToggle == nullptr) return;
     const bool expanded = m_reasoningToggle->isChecked();
-    const int chars = m_message.reasoning.size();
+    const int chars = m_reasoningCharCount;
     // 收起时把长度写进那行按钮里：折叠之后仍然看得出"这里有这么一段、有多长"。
     m_reasoningToggle->setText(expanded || chars == 0
                                    ? tr("思考过程")
@@ -244,6 +278,7 @@ void AgentMessageView::refresh() {
             m_body->setText(m_message.content);
         }
         m_reasoningMarkdown.clear();
+        m_reasoningCharCount = 0;
         setAccessibleName(tr("说明"));
         return;
     }
@@ -274,7 +309,9 @@ void AgentMessageView::refresh() {
     m_reasoningToggle->setVisible(hasReasoning);
     if (m_reasoningMarkdown != m_message.reasoning) {
         m_reasoningMarkdown = m_message.reasoning;
-        m_reasoning->setText(AgentMarkdown::toHtml(m_message.reasoning));
+        const QString reasoningHtml = AgentMarkdown::toHtml(m_message.reasoning);
+        m_reasoning->setText(reasoningHtml);
+        m_reasoningCharCount = countRenderedPlainChars(reasoningHtml);
     }
     if (!hasReasoning) m_reasoning->hide();
     refreshReasoningToggle();
@@ -296,6 +333,18 @@ void AgentMessageView::refresh() {
     const bool canRetry = !user && (m_message.status == AgentView::MessageStatus::Error ||
                                     m_message.status == AgentView::MessageStatus::Interrupted);
     m_retry->setVisible(canRetry);
+    // 「继续」只给「流中断、且已经收到一段正文」的那一条：没有正文可接就只能重试。
+    m_continue->setVisible(!user && m_message.status == AgentView::MessageStatus::Interrupted &&
+                           !m_message.content.trimmed().isEmpty());
+    // 只调了工具、一个字没说的那几条不占位：联网合成一张卡后，它们会在卡下面叠出一段空白。
+    const bool blank = !user && status.isEmpty() && !hasReasoning && m_message.content.trimmed().isEmpty() &&
+                       m_message.attachments.isEmpty();
+    if (blank) {
+        hide();
+    } else if (m_blank) {
+        show();
+    }
+    m_blank = blank;
 }
 
 void AgentMessageView::paintEvent(QPaintEvent *) {

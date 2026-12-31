@@ -321,6 +321,11 @@ SettingsRow *SettingsGroup::addRow(const RowSpec &spec, QWidget *control) {
     return row;
 }
 
+void SettingsGroup::setHeaderNote(QWidget *note) {
+    note->setParent(this);
+    m_header->insertWidget(1, note);
+}
+
 void SettingsGroup::setHeaderAction(QWidget *action) {
     action->setParent(this);
     m_header->addWidget(action, 0, Qt::AlignVCenter);
@@ -342,6 +347,12 @@ void SettingsGroup::position(const QWidget *row, int *index, int *count) {
     }
     *index = mine;
     *count = qMax(1, visible);
+    // 折叠体夹在同一组里：它里面的行接着外面的行画，只在它是组里最后一块时收底边圆角。
+    const QVariant nested = host->property(nestedRowsProperty());
+    if (nested.isValid()) {
+        *index += 1;
+        *count += nested.toBool() ? 1 : 2;
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -527,7 +538,8 @@ void FoldMotion::setOpen(bool open, bool animate) {
     m_open = open;
     m_anim->stop();
     m_anim->disconnect(this);
-    const QPointer<QScrollArea> scroll = open && animate ? enclosingScrollArea(m_body) : nullptr;
+    const QPointer<QScrollArea> scroll =
+        open && animate && m_autoScroll ? enclosingScrollArea(m_body) : nullptr;
     const auto settle = [this, open, animate, scroll] {
         m_body->setMaximumHeight(QWIDGETSIZE_MAX);
         m_body->setVisible(open);
@@ -729,6 +741,25 @@ void SavedToast::paintEvent(QPaintEvent *) {
     p.setFont(uiFont(Theme::textSize(Theme::TextRole::Caption)));
     p.drawText(QRectF(24, 0, width() - 24, height()), Qt::AlignLeft | Qt::AlignVCenter,
                p.fontMetrics().elidedText(text(), Qt::ElideMiddle, width() - 36));
+}
+
+QWidget *sliderWithValue(QSlider *slider, QLabel *value, QWidget *parent) {
+    auto *box = new QWidget(parent);
+    auto *layout = new QHBoxLayout(box);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(10);
+    slider->setMinimumWidth(0);
+    slider->setMaximumWidth(QWIDGETSIZE_MAX);
+    slider->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    layout->addWidget(slider, 1);
+    value->setFixedWidth(44);
+    value->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    QFont font = value->font();
+    font.setPixelSize(Theme::textSize(Theme::TextRole::Caption));
+    value->setFont(font);
+    markTextRole(value, Theme::secondaryTextRoleValue());
+    layout->addWidget(value, 0);
+    return box;
 }
 
 // ---------------------------------------------------------------------------

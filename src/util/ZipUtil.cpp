@@ -24,6 +24,7 @@
 #include <QElapsedTimer>
 #include <QTemporaryDir>
 #include <QSet>
+#include <limits>
 
 namespace {
 
@@ -120,6 +121,16 @@ QString describeProcessFailure(QProcess::ProcessError failure, const QString &de
     }
 }
 
+/// 去掉 Windows 的长路径前缀（`\\?\` 与 `\\?\UNC\`）：那是 PowerShell 侧的 IO 写法，
+/// 不该出现在给用户看的路径里（#524 之前只对脚本那一行做，现在脚本还原出来的路径、
+/// 系统原文也要过一遍）。
+QString stripLongPathPrefix(const QString &text) {
+    QString out = text;
+    out.replace(QStringLiteral("\\\\?\\UNC\\"), QStringLiteral("\\\\"), Qt::CaseInsensitive);
+    out.replace(QStringLiteral("\\\\?\\"), QString());
+    return out;
+}
+
 /**
  * @brief 从 PowerShell 的错误输出里挑一句能给用户看的话。
  * @param raw runPowershell() 写进 errorOut 的东西。
@@ -149,12 +160,68 @@ QString readProcessError(const QString &raw) {
             text.startsWith(QLatin1String("<Objs"))) {
             continue;
         }
-        QString human = text;
-        human.replace(QStringLiteral("\\\\?\\UNC\\"), QStringLiteral("\\\\"), Qt::CaseInsensitive);
-        human.replace(QStringLiteral("\\\\?\\"), QString());
-        return human;
+        return stripLongPathPrefix(text);
     }
     return QString();
+}
+
+/// 上限那几句话里的字节数怎么写（ZipUtil 不依赖 `BackupFiles::sizeText()`）。
+QString limitLabel(qint64 bytes) {
+    if (bytes >= 1024LL * 1024 * 1024) {
+        return QCoreApplication::translate("ZipUtil", "%1 GiB")
+            .arg(QString::number(double(bytes) / (1024.0 * 1024 * 1024), 'f', 2));
+    }
+    if (bytes >= 1024LL * 1024) {
+        return QCoreApplication::translate("ZipUtil", "%1 MiB")
+            .arg(QString::number(double(bytes) / (1024.0 * 1024), 'f', 1));
+    }
+    return QCoreApplication::translate("ZipUtil", "%1 字节").arg(bytes);
+}
+
+/**
+ * @brief 脚本那一行 `__WTFML_ERR__:动作:对象:原因:参数` 还原成给用户看的句子（#524）。
+ * @param line 脚本写到原生 stderr 的那一行（已经过 readProcessError 过滤）。
+ * @param limits 上限那一侧的数字从这儿取（脚本只报原因代码与条目名，不拼句子）。
+ * @return 还原出来的句子；**不是这个格式就原样返回**（gunzip 那一路、以及脚本自己没跑起来
+ * 的那一档仍是裸文本，交给调用方照旧处理）。
+ *
+ * 对象和参数是 UTF-8 的 Base64：条目名里可以有中文、空格、单引号、换行、`|`、`%1`，
+ * 直接按分隔符塞进 stderr 早就串行了。原因四档：`entry` / `ratio` / `total` / `system`。
+ * 句子用一次 `.arg(a, b)` 填完两个占位符（条目名里可能有 `%1`，连着两次 `.arg()` 会把它
+ * 当成占位符）。
+ */
+QString scriptErrorSentence(const QString &line, const ZipUtil::ExtractLimits &limits) {
+    static const QString kMarker = QStringLiteral("__WTFML_ERR__:");
+    if (!line.startsWith(kMarker)) return line;
+    const QStringList parts = line.mid(kMarker.size()).split(QLatin1Char(':'), Qt::KeepEmptyParts);
+    if (parts.size() != 4) return line;
+    const QString action = parts.at(0);
+    const QString target = stripLongPathPrefix(
+        QString::fromUtf8(QByteArray::fromBase64(parts.at(1).toLatin1())));
+    const QString reason = parts.at(2);
+    const QString detail = stripLongPathPrefix(
+        QString::fromUtf8(QByteArray::fromBase64(parts.at(3).toLatin1())));
+    if (action == QLatin1String("pack")) {
+        if (reason != QLatin1String("system")) return line;
+        return QCoreApplication::translate("ZipUtil", "打包「%1」时出错：%2").arg(target, detail);
+    }
+    if (action != QLatin1String("extract")) return line;
+    if (reason == QLatin1String("entry")) {
+        return QCoreApplication::translate("ZipUtil", "「%1」解压后超过 %2 上限，已停止解压。")
+            .arg(detail, limitLabel(limits.maxEntryBytes));
+    }
+    if (reason == QLatin1String("ratio")) {
+        return QCoreApplication::translate("ZipUtil", "「%1」的压缩比超过 %2，已停止解压。")
+            .arg(detail, QString::number(limits.maxRatio, 'f', 0));
+    }
+    if (reason == QLatin1String("total")) {
+        return QCoreApplication::translate("ZipUtil", "压缩包解压后的总大小超过 %1 上限，已停止解压。")
+            .arg(limitLabel(limits.maxTotalBytes));
+    }
+    if (reason == QLatin1String("system")) {
+        return QCoreApplication::translate("ZipUtil", "解压「%1」时出错：%2").arg(target, detail);
+    }
+    return line;
 }
 
 /// 起一次 PowerShell 跑这段脚本。返回 false 时 errorOut 里是原因。
@@ -165,10 +232,13 @@ QString readProcessError(const QString &raw) {
 /// NOTE: `what` 是**这次动作的名字**，由调用方给 —— 这几句是要弹给用户看的，主语写错就是
 /// 一句说不通的话：打包那一条若写成「**解压**没跑起来」，用户拿着这句话往解压上找，
 /// 而全程根本没解压。
+/// NOTE: `timeoutMs <= 0` = 不限时（解自家几 GB 的快照不能被 3 分钟砍掉）；`exitCode`
+/// 非空时回填进程退出码（脚本用不同的退出码区分「撞上限」「盘满」，见 extractArchives）。
 bool runPowershell(const QString &script, int timeoutMs, QByteArray *stdoutOut,
                    QString *errorOut, const QString &what,
                    const std::function<bool()> &cancelled = {},
-                   const std::function<void(const QByteArray &)> &onStdoutLine = {}) {
+                   const std::function<void(const QByteArray &)> &onStdoutLine = {},
+                   int *exitCode = nullptr) {
     if (cancelled && cancelled()) {
         if (errorOut) *errorOut = QCoreApplication::translate("ZipUtil", "%1已取消或超时。").arg(what);
         return false;
@@ -198,11 +268,13 @@ bool runPowershell(const QString &script, int timeoutMs, QByteArray *stdoutOut,
                   {QStringLiteral("-NoProfile"), QStringLiteral("-NonInteractive"),
                    QStringLiteral("-ExecutionPolicy"), QStringLiteral("Bypass"),
                    QStringLiteral("-EncodedCommand"), encoded});
+    // 不限时给一个极大的数（而不是 0）：waitForFinished(0) 是"立刻返回 false"。
+    const int limitMs = timeoutMs > 0 ? timeoutMs : std::numeric_limits<int>::max();
     bool finished = false;
     bool interrupted = false;
     QByteArray stdoutBuf;
     if (!cancelled && !onStdoutLine) {
-        finished = process.waitForFinished(timeoutMs);
+        finished = process.waitForFinished(limitMs);
     } else {
         const auto drainStdout = [&]() {
             if (!onStdoutLine) {
@@ -223,7 +295,7 @@ bool runPowershell(const QString &script, int timeoutMs, QByteArray *stdoutOut,
         };
         QElapsedTimer elapsed;
         elapsed.start();
-        while (elapsed.elapsed() < timeoutMs) {
+        while (elapsed.elapsed() < limitMs) {
             if (cancelled && cancelled()) { interrupted = true; break; }
             if (process.waitForFinished(50)) {
                 finished = true;
@@ -244,6 +316,7 @@ bool runPowershell(const QString &script, int timeoutMs, QByteArray *stdoutOut,
         const QString detail = process.errorString();
         process.kill();
         process.waitForFinished(5000);
+        if (exitCode != nullptr) *exitCode = -1;
         if (errorOut != nullptr) {
             *errorOut = interrupted ? QCoreApplication::translate("ZipUtil", "%1已取消或超时。").arg(what)
                                     : describeProcessFailure(failure, detail, what);
@@ -251,6 +324,7 @@ bool runPowershell(const QString &script, int timeoutMs, QByteArray *stdoutOut,
         return false;
     }
     if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0) {
+        if (exitCode != nullptr) *exitCode = process.exitCode();
         if (errorOut != nullptr) {
             // NOTE: fromLocal8Bit 是对的，**不要**跟着游戏进程改成 fromUtf8 —— 这里的
             // 输出来自 PowerShell，不是 JVM，-Dstdout.encoding 管不到它（见
@@ -279,10 +353,21 @@ bool runPowershell(const QString &script, int timeoutMs, QByteArray *stdoutOut,
 bool ZipUtil::extractArchives(const QStringList &archives, const QString &targetDir,
                               const QStringList &excludePrefixes, QString *errorOut,
                               const std::function<void(int done, int total)> &progress) {
+    ExtractOptions options;
+    options.excludePrefixes = excludePrefixes;
+    options.progress = progress;
+    return extractArchivesWithOptions(archives, targetDir, options, errorOut, nullptr);
+}
+
+bool ZipUtil::extractArchivesWithOptions(const QStringList &archives, const QString &targetDir,
+                                         const ExtractOptions &options, QString *errorOut,
+                                         ExtractFailure *failure) {
+    if (failure != nullptr) *failure = ExtractFailure::None;
     if (archives.isEmpty()) {
         if (errorOut) {
             *errorOut = QCoreApplication::translate("ZipUtil", "没有需要解压的压缩包");
         }
+        if (failure != nullptr) *failure = ExtractFailure::Other;
         return false;
     }
 
@@ -290,6 +375,7 @@ bool ZipUtil::extractArchives(const QStringList &archives, const QString &target
         if (errorOut) {
             *errorOut = QCoreApplication::translate("ZipUtil", "无法创建目录：%1").arg(targetDir);
         }
+        if (failure != nullptr) *failure = ExtractFailure::Other;
         return false;
     }
 
@@ -322,7 +408,7 @@ bool ZipUtil::extractArchives(const QStringList &archives, const QString &target
     // 规范拼法：放宽只会多丢几个本来也无害的条目，收紧反而可能漏掉签名的目录。
     // 上面那句"和 extractSubtrees() 里那组一样严"说的是**三条防穿越的判据**，
     // 前缀比对这一条两边口径不同，这里写明白，别让读的人以为它们逐字一样。
-    for (const QString &prefix : excludePrefixes) {
+    for (const QString &prefix : options.excludePrefixes) {
         const QString normalized = prefix.endsWith(QLatin1Char('/')) ? prefix : prefix + QLatin1Char('/');
         skipConditions << QStringLiteral("%1.StartsWith(%2)").arg(fullName, psQuote(normalized));
     }
@@ -332,28 +418,48 @@ bool ZipUtil::extractArchives(const QStringList &archives, const QString &target
     //
     // ★ 解压后的大小 / 压缩比上限（R10）：这一条收的是**外部来的** zip（整合包、恢复备份），
     // 而条目声明的大小是压缩包里写着的、不可信的数。没有上限时一个几百 KB 的 zip bomb
-    // 就能把盘写满（超时之后还留下半成品）。三条判据：
+    // 就能把盘写满（超时之后还留下半成品）。三条判据（默认值见 `ExtractLimits`）：
     // · 单条解压后 ≤ 2 GiB —— 正常模组 / 资源包 / 光影里最大的单个文件也就几百 MB；
-    // · 压缩比 ≤ 1000（只判 > 1 MiB 的条目）—— 已经压缩过的游戏资源通常在 1–20 之间，
-    //   1000 是以文本为主的包都给不到的倍数，而 zip bomb 动辄几万、几十万；
+    // · 压缩比 ≤ 10000（只判 > 1 MiB 的条目）—— 已经压缩过的游戏资源通常在 1–20 之间，
+    //   10000 是以文本为主的包都给不到的倍数，而 zip bomb 动辄几万、几十万；
     // · 一批累计 ≤ 16 GiB —— 几百个模组的整合包也就几个 GB。
+    //
+    // `trustedSource` 为真时**这三条整段不生成**：自家快照的每一条都是刚逐文件核过才打进去的，
+    // 实例里有一个 > 2 GiB 的文件就被拦下的话，原地升级永远过不了校验（#468）。
+    QString limitChecks;
+    if (!options.trustedSource) {
+        // 阈值插的是纯数字，不带引号、不带句子：撞上限时只记原因代码与条目名，句子由
+        // scriptErrorSentence() 在 C++ 这侧拼（#524）——脚本里拼中文，英文界面就翻不了。
+        limitChecks = QStringLiteral(
+                           "      if($e.Length -gt %1){$limitHit=$true; $limitReason='entry'; $limitEntry=$full; throw '__WTFML_LIMIT__'}\n"
+                           "      if($e.Length -gt 1048576 -and ($e.Length / [Math]::Max($e.CompressedLength,1)) -gt %2){$limitHit=$true; $limitReason='ratio'; $limitEntry=$full; throw '__WTFML_LIMIT__'}\n"
+                           "      if(($total + $e.Length) -gt %3){$limitHit=$true; $limitReason='total'; $limitEntry=''; throw '__WTFML_LIMIT__'}\n")
+                           .arg(options.limits.maxEntryBytes)
+                           .arg(QString::number(options.limits.maxRatio, 'f', 0))
+                           .arg(options.limits.maxTotalBytes);
+    }
     const QString script =
         QStringLiteral("$ErrorActionPreference='Stop'\n"
                        "Add-Type -AssemblyName System.IO.Compression.FileSystem\n"
                        "$out=%1\n"
                        "[void][System.IO.Directory]::CreateDirectory($out)\n"
                        "$total=[long]0\n"
+                       "$limitHit=$false\n"
+                       "$limitReason=''\n"
+                       "$limitEntry=''\n"
                        "foreach($z in %2){\n"
                        "  $zip=$null\n"
                        "  try{\n"
                        "    $zip=[System.IO.Compression.ZipFile]::OpenRead($z)\n"
-                       "    foreach($e in $zip.Entries){\n"
+                       // 用方法 `get_Entries()` 而不是 `.Entries` 属性：条目名里有 `|`、`<`、`>`、
+                       // `"` 或换行时，5.1 读属性会抛错，而 PowerShell 把属性里的错误吞掉 ⇒
+                       // foreach 一次都不跑、脚本照样 0 退出，启动器当成解压成功（#524）。
+                       // 方法调用的错误不会被吞，会进下面同一个 catch。
+                       "    foreach($e in $zip.get_Entries()){\n"
                        "      if([string]::IsNullOrEmpty($e.Name)){continue}\n"
                        "      $full=$e.FullName.Replace('\\','/')\n"
                        "      if(%3){continue}\n"
-                       "      if($e.Length -gt 2147483648){throw ('「' + $full + '」解压后超过 2 GiB 上限，按压缩炸弹拦下了')}\n"
-                       "      if($e.Length -gt 1048576 -and ($e.Length / [Math]::Max($e.CompressedLength,1)) -gt 10000){throw ('「' + $full + '」的压缩比超过 10000，按压缩炸弹拦下了')}\n"
-                       "      if(($total + $e.Length) -gt 17179869184){throw '整包解压后累计超过 16 GiB 上限，按压缩炸弹拦下了'}\n"
+                       "%4"
                        "      $dest=[System.IO.Path]::Combine($out,$full).Replace('/','\\')\n"
                        "      [void][System.IO.Directory]::CreateDirectory"
                        "([System.IO.Path]::GetDirectoryName($dest))\n"
@@ -370,19 +476,33 @@ bool ZipUtil::extractArchives(const QStringList &archives, const QString &target
                        // 过滤时连同机器话一起跳过 ⇒ 用户拿到的是「解压失败：PowerShell 退出码 1」，
                        // 一个字都说不出是哪个包怎么了 —— 而这一条是要弹给他看的。
                        // GetBaseException() 取最里面那一层（真因在包装里，和那两段同一个理由）。
-                       // 退出码 3 和 gunzipTo / createZip 保持一致（"脚本跑到了、里面出错了"，
-                       // 和"进程没起来/超时"分开）。
-                       "    $msg=$_.Exception.GetBaseException().Message\n"
+                       // 退出码：3 = 脚本跑到了、里面出错了（和 gunzipTo / createZip 一致，
+                       // 和"进程没起来/超时"分开）；4 = 目标卷写不下；5 = 撞上防炸弹上限。
+                       "    $ex=$_.Exception\n"
+                       "    if($ex){ $ex=$ex.GetBaseException() }\n"
+                       "    $msg=''\n"
+                       "    if($ex){ $msg=$ex.Message }\n"
                        "    if([string]::IsNullOrEmpty($msg)){ $msg=$_.Exception.Message }\n"
-                       "    [Console]::Error.WriteLine(('解压「' + $z + '」时出错：' + $msg))\n"
-                       "    exit 3\n"
+                       "    $code=3\n"
+                       "    if($limitHit){ $code=5 }\n"
+                       "    elseif($ex -and ($ex.HResult -eq 0x80070070 -or $ex.HResult -eq 0x8007006F)){ $code=4 }\n"
+                       "    elseif($msg -match 'not enough space'){ $code=4 }\n"
+                       // 只写原因代码和参数（对象 = 压缩包路径，参数 = 条目名或系统原文），
+                       // 两边都是 UTF-8 的 Base64；句子由 C++ 的 scriptErrorSentence() 拼（#524）。
+                       "    $reason='system'\n"
+                       "    $detail=$msg\n"
+                       "    if($limitHit){ $reason=$limitReason; $detail=[string]$limitEntry }\n"
+                       "    [Console]::Error.WriteLine('__WTFML_ERR__:extract:' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$z)) + ':' + $reason + ':' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$detail)))\n"
+                       "    exit $code\n"
                        "  } finally { if($zip){ $zip.Dispose() } }\n"
                        "}\n")
             .arg(psFilePath(QDir(targetDir).absolutePath()), psArray(processIoPaths(archives)),
-                 QStringLiteral("(") + skipConditions.join(QStringLiteral(" -or ")) + QLatin1Char(')'));
+                 QStringLiteral("(") + skipConditions.join(QStringLiteral(" -or ")) + QLatin1Char(')'),
+                 limitChecks);
 
     const int totalArchives = int(archives.size());
     int doneArchives = 0;
+    const auto &progress = options.progress;
     if (progress) {
         progress(0, totalArchives);
     }
@@ -396,12 +516,20 @@ bool ZipUtil::extractArchives(const QStringList &archives, const QString &target
                        })
                  : std::function<void(const QByteArray &)>{};
 
-    QString failure;
-    if (!runPowershell(script, 180000, nullptr, &failure, QCoreApplication::translate("ZipUtil", "解压压缩包"), {}, onLine)) {
+    QString failureText;
+    int exitCode = 0;
+    if (!runPowershell(script, options.timeoutMs, nullptr, &failureText,
+                       QCoreApplication::translate("ZipUtil", "解压压缩包"), options.cancelled, onLine,
+                       &exitCode)) {
+        if (failure != nullptr) {
+            *failure = exitCode == 5 ? ExtractFailure::Limit
+                       : exitCode == 4 ? ExtractFailure::NoSpace
+                                       : ExtractFailure::Other;
+        }
         if (errorOut) {
-            *errorOut = failure.isEmpty()
+            *errorOut = failureText.isEmpty()
                             ? QCoreApplication::translate("ZipUtil", "解压失败（%1 个压缩包）").arg(archives.size())
-                            : failure;
+                            : scriptErrorSentence(failureText, options.limits);
         }
         return false;
     }
@@ -618,6 +746,61 @@ function Get-DeclaredJars($json) {
  foreach($jar in $jars){ if($jar -and $jar.file){ $list.Add([string]$jar.file) } }
  return $list
 }
+function Get-JarJarPaths($zip) {
+ $list=[Collections.Generic.List[string]]::new()
+ $entry=$zip.GetEntry('META-INF/jarjar/metadata.json')
+ if(!$entry -or $entry.Length -gt 1048576){return $list}
+ $reader=$null
+ try {
+  $reader=[IO.StreamReader]::new($entry.Open())
+  $meta=ConvertFrom-Json -InputObject $reader.ReadToEnd()
+  if($meta -and $meta.jars){
+   foreach($jar in $meta.jars){ if($jar -and $jar.path){ $list.Add([string]$jar.path) } }
+  }
+ } catch {} finally { if($reader){$reader.Dispose()} }
+ return $list
+}
+function Read-TomlMods($zip) {
+ $found=[Collections.Generic.List[hashtable]]::new()
+ foreach($name in @('META-INF/neoforge.mods.toml','META-INF/mods.toml')) {
+  $entry=$zip.GetEntry($name)
+  if(!$entry -or $entry.Length -gt 1048576){continue}
+  $reader=$null
+  try {
+   $reader=[IO.StreamReader]::new($entry.Open())
+   $text=$reader.ReadToEnd()
+   $blocks=[regex]::Matches($text, '(?ms)^\s*\[\[mods\]\]\s*(.*?)(?=^\s*\[\[|\z)')
+   foreach($m in $blocks) {
+    $blk=$m.Groups[1].Value
+    $idM=[regex]::Match($blk, '(?m)^\s*modId\s*=\s*["'']([^"'']+)["'']')
+    if($idM.Success) {
+     $verM=[regex]::Match($blk, '(?m)^\s*version\s*=\s*["'']([^"'']*)["'']')
+     $ver=if($verM.Success){$verM.Groups[1].Value.Trim()}else{''}
+     $found.Add(@{id=$idM.Groups[1].Value.Trim(); version=$ver})
+    }
+   }
+  } catch {} finally { if($reader){$reader.Dispose()} }
+ }
+ return $found
+}
+function Convert-DepMap($src) {
+ $map=@{}
+ if($null -eq $src){return $map}
+ if($src -is [array]){
+  foreach($item in $src){
+   if($item -and $item.id){
+    $key=[string]$item.id
+    if($item.PSObject.Properties.Name -contains 'versions'){$map[$key]=$item.versions}
+    else{$map[$key]='*'}
+   }
+  }
+ } else {
+  foreach($prop in $src.PSObject.Properties){
+   if($prop.Name){$map[[string]$prop.Name]=$prop.Value}
+  }
+ }
+ return $map
+}
 function Read-Nested($parentZip, $entryName, $depth, $seen, $row, $maxJars, $maxEntryBytes, $watch, [ref]$readCount) {
  if($depth -gt 2){return}
  if($readCount.Value -ge $maxJars){ $row.truncated=$true; return }
@@ -639,18 +822,36 @@ function Read-Nested($parentZip, $entryName, $depth, $seen, $row, $maxJars, $max
    $id=''; $version=''
    if($json.quilt_loader){ $id=[string]$json.quilt_loader.id; $version=[string]$json.quilt_loader.version }
    else { $id=[string]$json.id; $version=[string]$json.version }
-   if($id){ $row.ids += $id; if($version){ $row.versions[$id]=$version } }
+   if($id){
+    $row.ids += $id
+    if($version){ $row.versions[$id]=$version }
+    $depSrc=$null; $brkSrc=$null
+    if($json.quilt_loader){
+     if($json.quilt_loader.PSObject.Properties.Name -contains 'depends'){$depSrc=$json.quilt_loader.depends}
+     if($json.quilt_loader.PSObject.Properties.Name -contains 'breaks'){$brkSrc=$json.quilt_loader.breaks}
+    } else {
+     if($json.PSObject.Properties.Name -contains 'depends'){$depSrc=$json.depends}
+     if($json.PSObject.Properties.Name -contains 'breaks'){$brkSrc=$json.breaks}
+    }
+    $row.declarations += @{id=$id; version=$version; depends=(Convert-DepMap $depSrc); breaks=(Convert-DepMap $brkSrc)}
+   }
    $provides=$null
    if($json.PSObject.Properties.Name -contains 'provides'){$provides=$json.provides}
    elseif($json.quilt_loader -and $json.quilt_loader.provides){$provides=$json.quilt_loader.provides}
    if($provides){ foreach($provided in @($provides)){ if($provided){ $row.provided += [string]$provided } } }
-   # Depth 2 recurses while the current $nested is still open: queueing deeper entries and
-   # disposing first would throw ObjectDisposedException.
-   if($depth -lt 2){
-    foreach($deeper in (Get-DeclaredJars $json)){
-     Read-Nested $nested $deeper ($depth+1) $seen $row $maxJars $maxEntryBytes $watch $readCount
-     if($row.truncated){break}
-    }
+  }
+  foreach($tm in (Read-TomlMods $nested)){
+   if($tm.id){ $row.ids += $tm.id; if($tm.version){ $row.versions[$tm.id]=$tm.version } }
+  }
+  # Depth 2 recurses while the current $nested is still open: queueing deeper entries and
+  # disposing first would throw ObjectDisposedException.
+  if($depth -lt 2){
+   $deeperList=[Collections.Generic.List[string]]::new()
+   if($json){ foreach($d in (Get-DeclaredJars $json)){ $deeperList.Add($d) } }
+   foreach($d in (Get-JarJarPaths $nested)){ $deeperList.Add($d) }
+   foreach($deeper in $deeperList){
+    Read-Nested $nested $deeper ($depth+1) $seen $row $maxJars $maxEntryBytes $watch $readCount
+    if($row.truncated){break}
    }
   }
  } catch {} finally {
@@ -660,13 +861,16 @@ function Read-Nested($parentZip, $entryName, $depth, $seen, $row, $maxJars, $max
 try {
  foreach($archivePath in $inputData.archives) {
   $path=$archivePath.path
-  $row=@{path=$path; ids=@(); provided=@(); versions=@{}; problem=''; truncated=$false}
+  $row=@{path=$path; ids=@(); provided=@(); versions=@{}; declarations=@(); problem=''; truncated=$false}
   $zip=$null
   try {
    $zip=[IO.Compression.ZipFile]::OpenRead($archivePath.ioPath)
    $seen=[Collections.Generic.HashSet[string]]::new()
    [int]$read=0
-   foreach($name in (Get-DeclaredJars (Read-Declaration $zip))){
+   $topJars=[Collections.Generic.List[string]]::new()
+   foreach($n in (Get-DeclaredJars (Read-Declaration $zip))){ $topJars.Add($n) }
+   foreach($n in (Get-JarJarPaths $zip)){ $topJars.Add($n) }
+   foreach($name in $topJars){
     Read-Nested $zip $name 1 $seen $row $inputData.maxJars $inputData.maxEntryBytes $watch ([ref]$read)
     if($row.truncated){break}
    }
@@ -706,7 +910,195 @@ try {
         for (auto it = versions.constBegin(); it != versions.constEnd(); ++it) {
             nested.versions.insert(it.key(), it.value().toString());
         }
+        const auto rangeTextOf = [](const QJsonValue &val) {
+            if (val.isString()) return val.toString().trimmed();
+            if (val.isArray()) {
+                QStringList parts;
+                for (const QJsonValue &item : val.toArray()) {
+                    const QString s = item.toString().trimmed();
+                    if (!s.isEmpty()) parts.append(s);
+                }
+                return parts.join(QStringLiteral(" || "));
+            }
+            return QString();
+        };
+        static const QSet<QString> kLoaderIds{
+            QStringLiteral("fabricloader"), QStringLiteral("fabric-loader"),
+            QStringLiteral("fabric"),       QStringLiteral("quilt_loader"),
+            QStringLiteral("quilt-loader"), QStringLiteral("quilt"),
+            QStringLiteral("forge"),        QStringLiteral("neoforge"),
+            QStringLiteral("java")};
+        for (const QJsonValue &value : object.value(QStringLiteral("declarations")).toArray()) {
+            const QJsonObject declObj = value.toObject();
+            NestedModDeclaration decl;
+            decl.id = declObj.value(QStringLiteral("id")).toString().trimmed();
+            if (decl.id.isEmpty()) continue;
+            decl.version = declObj.value(QStringLiteral("version")).toString().trimmed();
+            const QJsonObject depObj = declObj.value(QStringLiteral("depends")).toObject();
+            for (auto it = depObj.constBegin(); it != depObj.constEnd(); ++it) {
+                const QString key = it.key().trimmed().toLower();
+                if (key.isEmpty()) continue;
+                if (key == QStringLiteral("minecraft")) {
+                    decl.game = it.value();
+                    continue;
+                }
+                if (kLoaderIds.contains(key)) continue;
+                decl.depends.insert(key, rangeTextOf(it.value()));
+            }
+            const QJsonObject brkObj = declObj.value(QStringLiteral("breaks")).toObject();
+            for (auto it = brkObj.constBegin(); it != brkObj.constEnd(); ++it) {
+                const QString key = it.key().trimmed().toLower();
+                if (!key.isEmpty()) decl.breaks.insert(key, rangeTextOf(it.value()));
+            }
+            nested.declarations.append(decl);
+        }
         result.insert(path, nested);
+    }
+    return result;
+}
+
+QHash<QString, QList<ZipUtil::NestedArchiveMetadata>> ZipUtil::readNestedMetadataBatch(
+    const QStringList &archives, const QStringList &entryNames, int maxJars, qint64 maxEntryBytes,
+    QString *problem, const std::function<bool()> &cancelled) {
+    QHash<QString, QList<NestedArchiveMetadata>> result;
+    if (problem != nullptr) problem->clear();
+    if (archives.isEmpty()) return result;
+    if (archives.size() > 10000 || entryNames.size() > 16 || maxJars <= 0 || maxEntryBytes <= 0) {
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate("ZipUtil", "嵌套声明批次过大，未读取。");
+        }
+        return result;
+    }
+    QTemporaryDir scratch;
+    const QString input = scratch.filePath("input.json"), output = scratch.filePath("output.jsonl");
+    QFile manifest(input);
+    QJsonArray archivePaths;
+    for (const auto &path : archives) {
+        archivePaths.append(QJsonObject{{QStringLiteral("path"), path},
+                                        {QStringLiteral("ioPath"), processIoPath(path)}});
+    }
+    const QByteArray bytes =
+        QJsonDocument(QJsonObject{{QStringLiteral("archives"), archivePaths},
+                                  {QStringLiteral("entries"), QJsonArray::fromStringList(entryNames)},
+                                  {QStringLiteral("maxJars"), maxJars},
+                                  {QStringLiteral("maxEntryBytes"), maxEntryBytes}})
+            .toJson(QJsonDocument::Compact);
+    if (!scratch.isValid() || !manifest.open(QIODevice::WriteOnly) ||
+        manifest.write(bytes) != bytes.size()) {
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate("ZipUtil", "无法准备嵌套声明读取。");
+        }
+        return result;
+    }
+    manifest.close();
+    // 整个批次一个进程：每个嵌套条目读进 MemoryStream 再开一层 ZipArchive，全程不落盘。
+    // 声明怎么解析留给调用方（C++ 那一侧），这里只把字节带回来。
+    const QString script = QStringLiteral(R"PS(
+$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$inputData=[IO.File]::ReadAllText(%1,[Text.Encoding]::UTF8) | ConvertFrom-Json
+$writer=[IO.StreamWriter]::new(%2,$false,[Text.UTF8Encoding]::new($false))
+$watch=[Diagnostics.Stopwatch]::StartNew()
+function Add-DeclaredJars($json, $list) {
+ if($null -eq $json){return}
+ $jars=$null
+ if($json.PSObject.Properties.Name -contains 'jars'){$jars=$json.jars}
+ elseif($json.quilt_loader -and $json.quilt_loader.jars){$jars=$json.quilt_loader.jars}
+ if($null -eq $jars){return}
+ foreach($jar in $jars){ if($jar -and $jar.file){ $list.Add([string]$jar.file) } }
+}
+function Get-NestedPaths($zip) {
+ $list=[Collections.Generic.List[string]]::new()
+ foreach($name in @('fabric.mod.json','quilt.mod.json')) {
+  $entry=$zip.GetEntry($name)
+  if(!$entry -or $entry.Length -gt 1048576){continue}
+  $reader=$null
+  try { $reader=[IO.StreamReader]::new($entry.Open()); Add-DeclaredJars (ConvertFrom-Json -InputObject $reader.ReadToEnd()) $list }
+  catch {} finally { if($reader){$reader.Dispose()} }
+ }
+ $meta=$zip.GetEntry('META-INF/jarjar/metadata.json')
+ if($meta -and $meta.Length -le 1048576) {
+  $reader=$null
+  try {
+   $reader=[IO.StreamReader]::new($meta.Open())
+   $json=ConvertFrom-Json -InputObject $reader.ReadToEnd()
+   if($json -and $json.jars){ foreach($jar in $json.jars){ if($jar -and $jar.path){ $list.Add([string]$jar.path) } } }
+  } catch {} finally { if($reader){$reader.Dispose()} }
+ }
+ foreach($entry in $zip.Entries){ if($entry.FullName -match '(?i)^META-INF/jars/.+\.jar$'){ $list.Add($entry.FullName) } }
+ return $list
+}
+try {
+ foreach($archivePath in $inputData.archives) {
+  $path=$archivePath.path
+  $row=@{path=$path; nested=@(); problem=''}
+  $zip=$null
+  try {
+   $zip=[IO.Compression.ZipFile]::OpenRead($archivePath.ioPath)
+   $seen=[Collections.Generic.HashSet[string]]::new()
+   [int]$read=0
+   foreach($name in (Get-NestedPaths $zip)) {
+    if($read -ge $inputData.maxJars){break}
+    if($watch.Elapsed.TotalSeconds -gt 55){$row.problem='budget-exhausted'; break}
+    if(-not $seen.Add($name)){continue}
+    $entry=$zip.GetEntry($name)
+    if(!$entry -or $entry.Length -gt $inputData.maxEntryBytes){continue}
+    $stream=$null; $memory=$null; $nested=$null
+    try {
+     $stream=$entry.Open(); $memory=[IO.MemoryStream]::new()
+     $buffer=New-Object byte[] 65536
+     while(($count=$stream.Read($buffer,0,$buffer.Length)) -gt 0){ $memory.Write($buffer,0,$count) }
+     $memory.Position=0
+     $nested=[IO.Compression.ZipArchive]::new($memory,[IO.Compression.ZipArchiveMode]::Read,$true)
+     $read++
+     $entries=@{}
+     foreach($wanted in $inputData.entries) {
+      $inner=$nested.GetEntry($wanted)
+      if(!$inner -or $inner.Length -gt 1048576){continue}
+      $innerStream=$null; $innerMemory=$null
+      try {
+       $innerStream=$inner.Open(); $innerMemory=[IO.MemoryStream]::new()
+       while(($count=$innerStream.Read($buffer,0,$buffer.Length)) -gt 0){ $innerMemory.Write($buffer,0,$count) }
+       $entries[$wanted]=[Convert]::ToBase64String($innerMemory.ToArray())
+      } catch {} finally { if($innerStream){$innerStream.Dispose()}; if($innerMemory){$innerMemory.Dispose()} }
+     }
+     if($entries.Count -gt 0){ $row.nested += @{entry=$name; entries=$entries} }
+    } catch {} finally { if($nested){$nested.Dispose()}; if($memory){$memory.Dispose()}; if($stream){$stream.Dispose()} }
+   }
+  } catch { $row.problem=$_.Exception.Message }
+  finally { if($zip){$zip.Dispose()} }
+  $writer.WriteLine((ConvertTo-Json -InputObject $row -Depth 6 -Compress)); $writer.Flush()
+ }
+} finally {$writer.Dispose()}
+)PS").arg(psFilePath(input), psFilePath(output));
+    QByteArray ignored;
+    runPowershell(script, 120000, &ignored, problem,
+                  QCoreApplication::translate("ZipUtil", "读取嵌套模组声明"), cancelled);
+    QFile file(output);
+    if (!file.open(QIODevice::ReadOnly) || file.size() > 32 * 1024 * 1024) return result;
+    const QSet<QString> requested(archives.cbegin(), archives.cend());
+    while (!file.atEnd()) {
+        QJsonParseError error;
+        const auto object = QJsonDocument::fromJson(file.readLine(32 * 1024 * 1024), &error).object();
+        const QString path = object.value(QStringLiteral("path")).toString();
+        if (error.error != QJsonParseError::NoError || !requested.contains(path)) continue;
+        QList<NestedArchiveMetadata> nestedList;
+        for (const QJsonValue &value : object.value(QStringLiteral("nested")).toArray()) {
+            const QJsonObject item = value.toObject();
+            NestedArchiveMetadata metadata;
+            metadata.entryName = item.value(QStringLiteral("entry")).toString();
+            if (metadata.entryName.isEmpty()) continue;
+            const QJsonObject entries = item.value(QStringLiteral("entries")).toObject();
+            for (const QString &name : entryNames) {
+                if (!entries.contains(name)) continue;
+                const QByteArray decoded =
+                    QByteArray::fromBase64(entries.value(name).toString().toLatin1());
+                if (decoded.size() <= 1024 * 1024) metadata.entries.insert(name, decoded);
+            }
+            if (!metadata.entries.isEmpty()) nestedList.append(metadata);
+        }
+        if (!nestedList.isEmpty()) result.insert(path, nestedList);
     }
     return result;
 }
@@ -717,7 +1109,7 @@ ZipUtil::EntryStatus ZipUtil::readEntry(const QString &archive, const QString &e
     // 元数据 / 贴图 / class 头"—— 一个畸形包里放一个几 GB 的同名条目，临时目录和内存
     // 就会一起涨（每次启动扫描还会重演）。16 MiB 对这些用途绰绰有余；真需要读更大的
     // 就自己传 maximumBytes，或者用 extractEntryToFile()（那条不读进内存）。
-    return readEntry(archive, entryName, out, errorOut, what, 16LL * 1024 * 1024);
+    return readEntry(archive, entryName, out, errorOut, what, kDefaultReadEntryBytes);
 }
 
 ZipUtil::EntryStatus ZipUtil::readEntry(const QString &archive, const QString &entryName,
@@ -1042,6 +1434,144 @@ ZipUtil::EntryStatus ZipUtil::listEntries(const QString &archive, QStringList *o
     return EntryStatus::Ok;
 }
 
+ZipUtil::EntryStatus ZipUtil::listEntryInfos(const QString &archive, QList<EntryInfo> *out,
+                                             QString *errorOut, const QString &what,
+                                             int maxEntries) {
+    if (out != nullptr) {
+        out->clear();
+    }
+    if (errorOut != nullptr) {
+        errorOut->clear();
+    }
+
+    // 与 listEntries 同一套：结果落**临时文件**（条目名里可以有换行，stdout 是文本通道），
+    // JSON 由 PowerShell 写、这里用 QJsonDocument 读；外面套一层对象是因为 Windows
+    // PowerShell 5.1 会把只有一条的数组摊成标量。
+    const QString tempPath = QDir::tempPath() + QStringLiteral("/wtfml-entryinfos-") +
+                             QUuid::createUuid().toString(QUuid::WithoutBraces);
+    const QByteArray temp = QFile::encodeName(tempPath);
+
+    // 退出码：4 = 打不开（不是 zip / 坏了），6 = 条目数超过 maxEntries（一条都不列）。
+    // 脚本里只放常量：三个占位符一次给全（分两次 .arg() 会重扫已经插入的内容）。
+    const QString script =
+        QStringLiteral("$ErrorActionPreference='Stop'\n"
+                       "Add-Type -AssemblyName System.IO.Compression.FileSystem\n"
+                       "try{ $zip=[System.IO.Compression.ZipFile]::OpenRead(%1) }"
+                       " catch { exit 4 }\n"
+                       "try{\n"
+                       "  $limit=%3\n"
+                       "  $rows=[System.Collections.ArrayList]::new()\n"
+                       "  $count=0\n"
+                       "  foreach($e in $zip.Entries){\n"
+                       "    $count++\n"
+                       "    if($limit -gt 0 -and $count -gt $limit){ exit 6 }\n"
+                       "    [void]$rows.Add([pscustomobject]@{ name=$e.FullName; size=$e.Length;"
+                       " compressedSize=$e.CompressedLength;"
+                       " directory=$e.FullName.EndsWith('/') })\n"
+                       "  }\n"
+                       "  $json=([pscustomobject]@{ entries = @($rows) }) |"
+                       " ConvertTo-Json -Compress -Depth 3\n"
+                       "  [System.IO.File]::WriteAllText(%2,$json,"
+                       "(New-Object System.Text.UTF8Encoding($false)))\n"
+                       "} finally { $zip.Dispose() }\n")
+            .arg(psFilePath(archive), psFilePath(QFile::decodeName(temp)),
+                 QString::number(maxEntries));
+
+    QProcess process;
+    process.start(PowerShell::executable(),
+                  {QStringLiteral("-NoProfile"), QStringLiteral("-NonInteractive"),
+                   QStringLiteral("-ExecutionPolicy"), QStringLiteral("Bypass"),
+                   QStringLiteral("-EncodedCommand"), encodeCommand(script)});
+    if (!process.waitForFinished(60000)) {
+        // 先读 error()/errorString()，再 kill（kill 之后它会变成 Crashed）。
+        const QProcess::ProcessError failure = process.error();
+        const QString detail = process.errorString();
+        process.kill();
+        process.waitForFinished(5000);
+        QFile::remove(tempPath);
+        if (errorOut != nullptr) {
+            *errorOut = describeProcessFailure(failure, detail, what);
+        }
+        return EntryStatus::Failed;
+    }
+    const int code = process.exitCode();
+    const QByteArray stderrBytes = process.readAllStandardError();
+    if (process.exitStatus() != QProcess::NormalExit) {
+        QFile::remove(tempPath);
+        if (errorOut != nullptr) {
+            *errorOut = QCoreApplication::translate("ZipUtil", "%1过程中 PowerShell 被强制结束").arg(what);
+        }
+        return EntryStatus::Failed;
+    }
+    if (code == 4) {
+        QFile::remove(tempPath);
+        return EntryStatus::NotAnArchive;
+    }
+    if (code == 6) {
+        QFile::remove(tempPath);
+        if (errorOut != nullptr) {
+            *errorOut = QCoreApplication::translate("ZipUtil", "%1：条目数超过 %2 上限，未列出条目。")
+                            .arg(what)
+                            .arg(maxEntries);
+        }
+        return EntryStatus::Failed;
+    }
+    if (code != 0) {
+        QFile::remove(tempPath);
+        if (errorOut != nullptr) {
+            const QString err = readProcessError(QString::fromLocal8Bit(stderrBytes));
+            *errorOut = err.isEmpty() ? QCoreApplication::translate("ZipUtil", "%1失败（退出码 %2）").arg(what).arg(code) : err;
+        }
+        return EntryStatus::Failed;
+    }
+
+    QFile file(tempPath);
+    const bool read = file.open(QIODevice::ReadOnly);
+    const QByteArray bytes = read ? file.readAll() : QByteArray();
+    file.close();
+    QFile::remove(tempPath);
+    if (!read) {
+        if (errorOut != nullptr) {
+            *errorOut = QCoreApplication::translate("ZipUtil", "无法读取临时文件 %1").arg(tempPath);
+        }
+        return EntryStatus::Failed;
+    }
+
+    // 空压缩包：脚本写出来的是 `{"entries":null}` 或一个空文件，两种都算成功且一条都没有。
+    const QJsonDocument doc = QJsonDocument::fromJson(bytes);
+    if (!doc.isObject()) {
+        if (bytes.trimmed().isEmpty()) {
+            return EntryStatus::Ok;
+        }
+        if (errorOut != nullptr) {
+            *errorOut = QCoreApplication::translate("ZipUtil", "%1：无法读取条目表（临时文件不是 JSON）").arg(what);
+        }
+        return EntryStatus::Failed;
+    }
+    QJsonArray array;
+    const QJsonValue entries = doc.object().value(QStringLiteral("entries"));
+    if (entries.isArray()) {
+        array = entries.toArray();
+    } else if (entries.isObject()) {
+        // 只有一条时 5.1 会摊成一个对象（见上面那段 NOTE）。
+        array.append(entries);
+    }
+    if (out != nullptr) {
+        out->reserve(array.size());
+        for (const QJsonValue &item : array) {
+            const QJsonObject object = item.toObject();
+            EntryInfo info;
+            info.name = object.value(QStringLiteral("name")).toString();
+            info.size = static_cast<qint64>(object.value(QStringLiteral("size")).toDouble());
+            info.compressedSize =
+                static_cast<qint64>(object.value(QStringLiteral("compressedSize")).toDouble());
+            info.directory = object.value(QStringLiteral("directory")).toBool();
+            out->append(info);
+        }
+    }
+    return EntryStatus::Ok;
+}
+
 bool ZipUtil::extractSubtrees(const QStringList &archives, const QString &targetDir,
                               const QStringList &roots, int *extractedOut, QString *errorOut,
                               const std::function<bool()> &cancelled,
@@ -1099,6 +1629,7 @@ bool ZipUtil::extractSubtrees(const QStringList &archives, const QString &target
     // （那边有完整来路）：剥完之后如果剩下的是 `C:/x` 或 `/x`，.NET 的 Path.Combine 会
     // **丢掉**前半截（它认为第二个参数已经是绝对路径了），于是文件被写到 $out 外面去。
     // 条目名里的 `\` 也先换成 `/` 再判 —— Windows 上它同样是分隔符。
+    constexpr ExtractLimits limits{};
     const QString script =
         QStringLiteral("$ErrorActionPreference='Stop'\n"
                        "Add-Type -AssemblyName System.IO.Compression.FileSystem\n"
@@ -1108,13 +1639,17 @@ bool ZipUtil::extractSubtrees(const QStringList &archives, const QString &target
                        "$excludes=%4\n"
                        "$count=0\n"
                        "$total=[long]0\n"
+                       "$limitReason=''\n"
+                       "$limitEntry=''\n"
                        "foreach($z in %3){\n"
                        "  $zip=$null\n"
                        "  try{\n"
                        "    $zip=[System.IO.Compression.ZipFile]::OpenRead($z)\n"
                        "    foreach($r in $roots){\n"
                        "      $low=$r.ToLowerInvariant()\n"
-                       "      foreach($e in $zip.Entries){\n"
+                       // 同 extractArchivesWithOptions：用方法 `get_Entries()` 而不是 `.Entries`
+                       // 属性 —— 属性里的错会被 PowerShell 吞掉，foreach 零次照样 0 退出（#524）。
+                       "      foreach($e in $zip.get_Entries()){\n"
                        "        if([string]::IsNullOrEmpty($e.Name)){continue}\n"
                        "        $full=$e.FullName.Replace('\\','/')\n"
                        "        if(-not $full.ToLowerInvariant().StartsWith($low)){continue}\n"
@@ -1126,9 +1661,11 @@ bool ZipUtil::extractSubtrees(const QStringList &archives, const QString &target
                        "        if($rel.StartsWith('/') -or $rel.Contains(':')){continue}\n"
                        // 解压后的大小 / 压缩比上限（R10）：和 extractArchives() 里那三条同一个
                        // 口径（那边有完整来路）。恢复备份这一条收的也是外部来的 zip。
-                       "        if($e.Length -gt 2147483648){throw ('「' + $full + '」解压后超过 2 GiB 上限，按压缩炸弹拦下了')}\n"
-                       "        if($e.Length -gt 1048576 -and ($e.Length / [Math]::Max($e.CompressedLength,1)) -gt 10000){throw ('「' + $full + '」的压缩比超过 10000，按压缩炸弹拦下了')}\n"
-                       "        if(($total + $e.Length) -gt 17179869184){throw '整包解压后累计超过 16 GiB 上限，按压缩炸弹拦下了'}\n"
+                       // 这三个数就是 `ExtractLimits` 的默认值（那边按默认值拼句子）；撞上时只记
+                       // 原因代码与条目名，句子由 C++ 的 scriptErrorSentence() 拼（#524）。
+                       "        if($e.Length -gt %5){$limitReason='entry'; $limitEntry=$full; throw '__WTFML_LIMIT__'}\n"
+                       "        if($e.Length -gt 1048576 -and ($e.Length / [Math]::Max($e.CompressedLength,1)) -gt %6){$limitReason='ratio'; $limitEntry=$full; throw '__WTFML_LIMIT__'}\n"
+                       "        if(($total + $e.Length) -gt %7){$limitReason='total'; $limitEntry=''; throw '__WTFML_LIMIT__'}\n"
                        // 跳过的前缀（剥完之后的名字，小写、`/` 分隔）。`libraries/` 这种
                        // 是整层目录；`options.txt` 这种是单独一份文件。两边都已经小写。
                        "        if($excludes.Count -gt 0){\n"
@@ -1153,20 +1690,26 @@ bool ZipUtil::extractSubtrees(const QStringList &archives, const QString &target
                        // 哪个包、哪句 .NET 的原话，而不是一句「PowerShell 退出码 1」。
                        "    $msg=$_.Exception.GetBaseException().Message\n"
                        "    if([string]::IsNullOrEmpty($msg)){ $msg=$_.Exception.Message }\n"
-                       "    [Console]::Error.WriteLine(('解压「' + $z + '」时出错：' + $msg))\n"
+                       // 原因代码 + UTF-8 Base64 的参数（对象 = 压缩包路径，参数 = 条目名或系统原文），
+                       // 句子在 C++ 那侧拼（#524）。
+                       "    $reason='system'\n"
+                       "    $detail=$msg\n"
+                       "    if($limitReason -ne ''){ $reason=$limitReason; $detail=[string]$limitEntry }\n"
+                       "    [Console]::Error.WriteLine('__WTFML_ERR__:extract:' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$z)) + ':' + $reason + ':' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$detail)))\n"
                        "    exit 3\n"
                        "  } finally { if($zip){ $zip.Dispose() } }\n"
                        "}\n"
                        "[Console]::Out.Write($count)\n")
             .arg(psFilePath(QDir(targetDir).absolutePath()), psArray(normalized), psArray(processIoPaths(archives)),
-                 psArray(normalizedExcludes));
+                 psArray(normalizedExcludes), QString::number(limits.maxEntryBytes),
+                 QString::number(limits.maxRatio, 'f', 0), QString::number(limits.maxTotalBytes));
 
     QByteArray stdoutBytes;
     QString failure;
     if (!runPowershell(script, 900 * 1000, &stdoutBytes, &failure,
                        QCoreApplication::translate("ZipUtil", "解压压缩包"), cancelled)) {
         if (errorOut) {
-            *errorOut = failure;
+            *errorOut = scriptErrorSentence(failure, limits);
         }
         return false;
     }
@@ -1442,7 +1985,9 @@ bool ZipUtil::createZip(const QString &targetZip, const QList<ZipSource> &entrie
                        // 那一句 .NET 的原文（英文、带着完整路径）**照旧带上** —— 它是唯一
                        // 说得出"哪个文件怎么了"的东西；前面这半句是给用户看的主语，因为
                        // 这一条最后是要**弹出来的**（能挡住用户操作的那种错）。
-                       "  [Console]::Error.WriteLine(('打包「' + $current + '」时出错：' + $msg))\n"
+                       // 只写原因代码与参数（对象 = 当前条目名，参数 = 系统原文），句子在
+                       // C++ 那侧拼（#524）。
+                       "  [Console]::Error.WriteLine('__WTFML_ERR__:pack:' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$current)) + ':system:' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$msg)))\n"
                        "  exit 3\n"
                        "}\n")
             .arg(psFilePath(targetZip), psFilePath(tablePath));
@@ -1458,7 +2003,9 @@ bool ZipUtil::createZip(const QString &targetZip, const QList<ZipSource> &entrie
         // 半成品删掉（见 .hpp）。NOTE: 删的是**我们写的那个目标路径**，不碰别的。
         QFile::remove(targetZip);
         if (errorOut != nullptr) {
-            *errorOut = failure.isEmpty() ? QCoreApplication::translate("ZipUtil", "打包失败") : failure;
+            *errorOut = failure.isEmpty()
+                            ? QCoreApplication::translate("ZipUtil", "打包失败")
+                            : scriptErrorSentence(failure, ExtractLimits{});
         }
         return false;
     }

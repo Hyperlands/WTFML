@@ -145,7 +145,7 @@ void runAgentCrashSnapshotTests() {
     const FixtureCase cases[] = {
         {"forge-mixin-crash.txt", "MIXIN_APPLY_FAILED", "mod_initialization", "check_mod_compatibility"},
         {"fabric-heap-oom.txt", "HEAP_OOM", "runtime", "raise_memory"},
-        {"metaspace-oom.log.txt", "METASPACE_OOM", "runtime", "raise_memory"},
+        {"metaspace-oom.log.txt", "METASPACE_OOM", "runtime", "report_blocked"},
         {"direct-buffer-oom.log.txt", "DIRECT_BUFFER_OOM", "runtime", "check_graphics_settings"},
         {"native-thread-oom.log.txt", "NATIVE_THREAD_OOM", "runtime", "check_system_resources"},
         {"java-version-mismatch.log.txt", "JAVA_VERSION_MISMATCH", "startup", "set_java_runtime"},
@@ -220,6 +220,19 @@ void runAgentCrashSnapshotTests() {
          "[D:\\game\\libraries\\net\\minecraftforge\\forge\\1.20.1-47.3.22\\"
          "forge-1.20.1-47.3.22-client.jar]",
          "LOADER_LIBRARIES_MISSING"},
+        {"Forge 加载器过旧", "Failure message: Mod examplemod requires forge 47.3.0 or above",
+         "FORGE_LOADER_TOO_OLD"},
+        {"NeoForge 加载器过旧",
+         "Failure message: Mod examplemod requires neoforge 21.1.0 or above",
+         "FORGE_LOADER_TOO_OLD"},
+        {"Fabric 依赖冲突",
+         "[FabricLoader/]: Mod 'Example Addon' (exampleaddon) 1.0.0 is incompatible with "
+         "any version of examplelib, but it is present: 1.2.0!",
+         "FABRIC_DEPENDENCY_CONFLICT"},
+        {"JPMS 重复导出",
+         "java.lang.module.ResolutionException: Modules forgespi and forgespi_copy export package "
+         "net.minecraftforge.forgespi to module examplemod",
+         "MODULE_EXPORT_CONFLICT"},
         // 负样本：字面相近但讲的不是这件事
         {"普通地形加载不算手动崩溃", "Description: Loading terrain", ""},
         {"内存参数不算 JVM 非法参数", "JVM Flags: 3 total; -Xmx4096M -Xms512M -XX:+UseG1GC", ""},
@@ -229,6 +242,15 @@ void runAgentCrashSnapshotTests() {
         {"存档格式不算锁冲突", "Level storage version: 0x04ABD - Anvil", ""},
         {"已加载数据包不算校验失败", "Loaded 12 datapacks from the data folder", ""},
         {"看着像崩溃报告的标题不算世界读取失败", "Description: Rendering overlay", ""},
+        {"缺主类不算 Java 版本不匹配",
+         "Error: Could not find or load main class net.fabricmc.loader.impl.launch.knot.KnotClient",
+         ""},
+        {"非 Fabric 的不兼容文案不算 Fabric 依赖冲突",
+         "Mod file examplelib.jar is incompatible with exampleaddon", ""},
+        {"模块访问报错不算重复导出",
+         "java.lang.IllegalAccessError: class X (in module a) cannot access class Y (in module b) "
+         "because module b does not export package y to module a",
+         ""},
     };
     for (const RuleProbe &probe : probes) {
         const AgentCrashSnapshot::Snapshot snapshot = build(QString::fromUtf8(probe.text));
@@ -392,10 +414,151 @@ void runAgentCrashSnapshotTests() {
     check(direct.json.value(QStringLiteral("suggestedAction")).toString() ==
               QStringLiteral("check_graphics_settings"),
           "崩溃快照：Direct Buffer OOM 的建议动作是检查图形设置");
+    // 非堆内存：crash-rescue 明确禁止改 memory.*，规则只能报受阻。
+    const AgentCrashSnapshot::Snapshot metaspace =
+        build(readFixture(QStringLiteral("metaspace-oom.log.txt")));
+    check(metaspace.json.value(QStringLiteral("suggestedAction")).toString() ==
+              QStringLiteral("report_blocked") &&
+              !containsTest(metaspace.json, QStringLiteral("raise_metaspace_and_retest")) &&
+              !containsTest(metaspace.json, QStringLiteral("raise_heap_and_retest")),
+          "崩溃快照：Metaspace OOM 不给加内存的建议，改为上报受阻",
+          metaspace.json.value(QStringLiteral("suggestedAction")).toString());
 
     // 截断标记跟着输入走。
     check(build(mixinText, {}, true).json.value(QStringLiteral("truncated")).toBool(),
           "崩溃快照：输入截断时输出标 truncated");
+
+    // ---------------------------------------------------------------- 日志按级别分档取失败锚点
+    {
+        const QString log = QStringLiteral(
+            "[12:00:00] [main/INFO]: Loading Minecraft 1.20.1\n"
+            "[12:00:01] [main/WARN]: java.io.FileNotFoundException: example-pack.json\n"
+            "[12:00:01] [main/WARN]: \tat java.base/java.io.FileInputStream.open0(Native Method)\n"
+            "[12:00:02] [main/INFO]: java.lang.IllegalStateException: ignored info noise\n"
+            "[12:00:03] [Render thread/ERROR]: java.lang.NullPointerException: Cannot invoke "
+            "\"net.minecraft.world.entity.Entity.getType()\" because \"entity\" is null\n"
+            "[12:00:03] [Render thread/ERROR]: \tat "
+            "exampleentitymod.common.ExampleEntity.tick(ExampleEntity.java:121)\n"
+            "[12:00:03] [Render thread/ERROR]: Caused by: java.lang.IllegalStateException: "
+            "broken entity\n");
+        const AgentCrashSnapshot::Parsed parsed = AgentCrashSnapshot::parse(log);
+        check(parsed.kind == QStringLiteral("game-log"), "日志分档：认成 game-log", parsed.kind);
+        check(parsed.exception == QStringLiteral("java.lang.NullPointerException"),
+              "日志分档：前面的无害 WARN / INFO 异常不锁死，异常取后面真正致命的那一条",
+              parsed.exception);
+        check(parsed.causeChain ==
+                  QStringList{QStringLiteral("java.lang.NullPointerException"),
+                              QStringLiteral("java.lang.IllegalStateException")},
+              "日志分档：异常链从锚点起算", parsed.causeChain.join(QStringLiteral(",")));
+        check(parsed.failureRegion.contains(QStringLiteral("ExampleEntity.tick")) &&
+                  !parsed.failureRegion.contains(QStringLiteral("FileNotFoundException")) &&
+                  !parsed.failureRegion.contains(QStringLiteral("ignored info noise")),
+              "日志分档：失败区从锚点起，不被无害警告填满", parsed.failureRegion.left(160));
+        check(parsed.stackClasses ==
+                  QStringList{QStringLiteral("exampleentitymod.common.ExampleEntity.tick")},
+              "日志分档：栈帧只收失败区里的", parsed.stackClasses.join(QStringLiteral(",")));
+
+        // 没有级别标签的未捕获异常（进程直接死掉那种）要认得，上一行是 INFO 也不该把它带偏。
+        const AgentCrashSnapshot::Parsed uncaught = AgentCrashSnapshot::parse(QStringLiteral(
+            "[12:00:00] [main/INFO]: Starting the game\n"
+            "Exception in thread \"main\" java.lang.UnsupportedClassVersionError: net/example/Main\n"
+            "\tat java.base/java.lang.ClassLoader.defineClass1(Native Method)\n"));
+        check(uncaught.exception == QStringLiteral("java.lang.UnsupportedClassVersionError") &&
+                  uncaught.stackClasses ==
+                      QStringList{QStringLiteral("java.base/java.lang.ClassLoader.defineClass1")},
+              "日志分档：未捕获异常按根因认，栈帧跟着它",
+              uncaught.exception + QStringLiteral(" / ") +
+                  uncaught.stackClasses.join(QStringLiteral(",")));
+
+        // 环境噪音（authlib 401）不当本次失败。
+        const AgentCrashSnapshot::Parsed noisy = AgentCrashSnapshot::parse(QStringLiteral(
+            "[12:00:01] [main/ERROR]: Failed to fetch user properties\n"
+            "com.mojang.authlib.exceptions.AuthenticationException: 401 Unauthorized\n"
+            "[12:00:02] [Render thread/ERROR]: java.lang.NullPointerException: real crash\n"));
+        check(noisy.exception == QStringLiteral("java.lang.NullPointerException"),
+              "日志分档：authlib 401 这类环境噪音不顶掉真正的崩溃", noisy.exception);
+
+        // 整份日志只有无害 WARN：照样给（它确实是这份日志里唯一的异常），只是排在最低一档。
+        const AgentCrashSnapshot::Parsed warnOnly = AgentCrashSnapshot::parse(QStringLiteral(
+            "[12:00:01] [main/WARN]: java.io.FileNotFoundException: example-pack.json\n"));
+        check(warnOnly.exception == QStringLiteral("java.io.FileNotFoundException"),
+              "日志分档：只有 WARN 异常时拿它兜底", warnOnly.exception);
+    }
+
+    // ---------------------------------------------------------------- 陈旧报告：字段整体按当前启动日志
+    {
+        const QString oldReport = QStringLiteral(
+            "---- Minecraft Crash Report ----\n"
+            "Time: 2026-11-27 14:55:21\n"
+            "Description: Exception in server tick loop\n\n"
+            "java.lang.OutOfMemoryError: Java heap space\n"
+            "\tat net.minecraft.server.MinecraftServer.tickChildren(MinecraftServer.java:1)\n\n"
+            "Suspected Mods: oldmod (Old Mod 1.0)\n"
+            "Mod List: \n"
+            "\toldmod-1.0.jar |Old Mod |oldmod |1.0 |DONE |Manifest: NOSIGNATURE\n");
+        const QString currentLog = QStringLiteral(
+            "[16:03:13] [main/INFO]: Loading Minecraft 26.2 with Fabric Loader 0.19.5\n"
+            "[16:03:14] [main/ERROR]: org.spongepowered.asm.mixin.throwables.MixinApplyError: "
+            "Error applying mixin newmod.mixins.json:NewMixin from mod newmod\n"
+            "[16:03:14] [main/ERROR]: \tat "
+            "org.spongepowered.asm.mixin.transformer.MixinProcessor.applyMixins("
+            "MixinProcessor.java:392)\n"
+            "Caused by: org.spongepowered.asm.mixin.injection.throwables.InvalidInjectionException: "
+            "Critical injection failure\n");
+        AgentCrashSnapshot::SnapshotInput input;
+        input.parsed = AgentCrashSnapshot::parse(oldReport);
+        input.rules = AgentKnowledge::loadCrashRules();
+        input.sourceKind = QStringLiteral("crash-report");
+        input.sourceLabel = QStringLiteral("tests/meta/agent");
+        input.reportStale = true;
+        input.currentLaunchText = currentLog;
+        const AgentCrashSnapshot::Snapshot snapshot = AgentCrashSnapshot::build(input);
+        const QJsonObject json = snapshot.json;
+        const QJsonObject crash = json.value(QStringLiteral("crash")).toObject();
+        check(crash.value(QStringLiteral("exception")).toString() ==
+                  QStringLiteral("org.spongepowered.asm.mixin.throwables.MixinApplyError"),
+              "陈旧快照：异常取当前启动日志，不带旧报告的堆溢出",
+              crash.value(QStringLiteral("exception")).toString());
+        check(crash.value(QStringLiteral("stackFrameCount")).toInt() == 1 &&
+                  crash.value(QStringLiteral("description")).toString().isEmpty() &&
+                  crash.value(QStringLiteral("causeChain")).toArray().size() == 2,
+              "陈旧快照：栈帧数、描述与异常链都按当前启动日志",
+              QString::fromUtf8(QJsonDocument(crash).toJson(QJsonDocument::Compact)));
+        check(snapshot.matchedRuleIds.contains(QStringLiteral("MIXIN_APPLY_FAILED")) &&
+                  !snapshot.matchedRuleIds.contains(QStringLiteral("HEAP_OOM")),
+              "陈旧快照：规则命中只来自当前启动日志",
+              snapshot.matchedRuleIds.join(QStringLiteral(",")));
+        check(suspectFor(json, QStringLiteral("oldmod")).isEmpty() &&
+                  !suspectFor(json, QStringLiteral("unknown")).isEmpty(),
+              "陈旧快照：旧报告的嫌疑模组不带过来，当前日志点名的 mixin 配置进嫌疑",
+              QString::fromUtf8(
+                  QJsonDocument(json.value(QStringLiteral("suspects")).toArray())
+                      .toJson(QJsonDocument::Compact)));
+    }
+
+    // ---------------------------------------------------------------- mixin 配置名：三种惯用写法
+    {
+        const QString text = QStringLiteral(
+            "[12:00:00] [main/ERROR]: Error applying mixin mixins.create.json:BasinMixin from mod create\n"
+            "[12:00:00] [main/ERROR]: Error applying mixin sodium-mixins.json:SodiumMixin from mod sodium\n"
+            "[12:00:00] [main/ERROR]: Error applying mixin lithium_mixins.json:LithiumMixin from mod lithium\n"
+            "[12:00:00] [main/ERROR]: Error applying mixin examplemod.mixins.json:ExampleMixin\n"
+            "[12:00:00] [main/INFO]: Reference map 'examplemod.refmap.json' could not be read\n");
+        const AgentCrashSnapshot::Parsed parsed = AgentCrashSnapshot::parse(text);
+        const QStringList configs = parsed.mixinConfigs;
+        check(configs.contains(QStringLiteral("mixins.create.json")) &&
+                  configs.contains(QStringLiteral("sodium-mixins.json")) &&
+                  configs.contains(QStringLiteral("lithium_mixins.json")) &&
+                  configs.contains(QStringLiteral("examplemod.mixins.json")),
+              "mixin 配置名：mixins.<mod>.json、<mod>-mixins.json、<mod>_mixins.json 都认",
+              configs.join(QStringLiteral(",")));
+        check(!configs.contains(QStringLiteral("examplemod.refmap.json")) &&
+                  !configs.contains(QStringLiteral("refmap.json")),
+              "mixin 配置名：refmap 不算 mixin 配置", configs.join(QStringLiteral(",")));
+        // 没有 Fabric 那段话时不带 fabricResolution（注释里写的是"detected=false 时不出现"）。
+        check(!build(text).json.contains(QStringLiteral("fabricResolution")),
+              "崩溃快照：没解析到 Fabric 依赖失败时不输出 fabricResolution");
+    }
 
     // ---------------------------------------------------------------- Forge 核心库缺失：路径归一与缺失列表
     {
@@ -438,6 +601,16 @@ void runAgentCrashSnapshotTests() {
         check(!summaryText.contains(QStringLiteral("D:\\\\")) &&
                   !summaryText.contains(QStringLiteral("\\\\game\\\\")),
               "崩溃快照：缺失路径不泄露盘符与目录", summaryText.left(260));
+
+        // 分号分隔的 classpath 路径也要拆（Java 的 classpath 本来就分号分隔）。
+        const AgentCrashSnapshot::Parsed semicolons = AgentCrashSnapshot::parse(QStringLiteral(
+            "[12:00:00] [main/ERROR]: Invalid paths argument, contained no existing paths: "
+            "[D:\\game\\libraries\\a\\1.0\\a-1.0.jar; D:\\game\\libraries\\b\\2.0\\b-2.0.jar]"));
+        check(semicolons.missingPaths ==
+                  QStringList{QStringLiteral("libraries/a/1.0/a-1.0.jar"),
+                              QStringLiteral("libraries/b/2.0/b-2.0.jar")},
+              "崩溃解析：分号分隔的缺失路径也拆开并归一",
+              semicolons.missingPaths.join(QStringLiteral(" | ")));
     }
 
     // ---------------------------------------------------------------- mixin 配置归属
@@ -483,6 +656,65 @@ void runAgentCrashSnapshotTests() {
               QStringLiteral("example.mixin"),
           "mixin 归属：单数 .mixin.json 也归一化",
           AgentMixinOwnership::normalizeConfig(QStringLiteral("example.mixin.json")));
+
+    // Fabric + Quilt 双声明包：quilt.mod.json 缺 `quilt_loader.id` 时不把已读到的 id 抹成空串。
+    const QHash<QString, QByteArray> dualDecl{
+        {QStringLiteral("fabric.mod.json"),
+         QByteArrayLiteral(R"({"id":"examplemod","mixins":["examplemod.mixins.json"]})")},
+        {QStringLiteral("quilt.mod.json"),
+         QByteArrayLiteral(R"({"schema_version":1,"quilt_loader":{"group":"org.example"}})")}};
+    owners = AgentMixinOwnership::fromDeclarations(dualDecl, QStringLiteral("examplemod-1.2.0.jar"));
+    check(owners.size() == 1 && owners.constFirst().modId == QStringLiteral("examplemod"),
+          "mixin 归属：quilt.mod.json 缺 id 时不抹掉 fabric.mod.json 的 id",
+          owners.isEmpty() ? QStringLiteral("空") : owners.constFirst().modId);
+
+    // `[[dependencies.<id>]]` 排在 `[[mods]]` 前面时，modId 仍取 `[[mods]]` 里的那个。
+    const QHash<QString, QByteArray> depsFirst{
+        {QStringLiteral("META-INF/mods.toml"),
+         QByteArrayLiteral("modLoader=\"javafml\"\n[[dependencies.examplemod]]\nmodId=\"forge\"\n"
+                           "versionRange=\"[47,)\"\n[[mods]]\nmodId=\"examplemod\"\nversion=\"1.2.0\"\n"
+                           "[[mixins]]\nconfig=\"examplemod.mixins.json\"\n")}};
+    owners = AgentMixinOwnership::fromDeclarations(depsFirst, QStringLiteral("examplemod-1.2.0.jar"));
+    check(owners.size() == 1 && owners.constFirst().modId == QStringLiteral("examplemod"),
+          "mixin 归属：modId 只取 [[mods]] 段里的，不被 [[dependencies]] 里的带偏",
+          owners.isEmpty() ? QStringLiteral("空") : owners.constFirst().modId);
+
+    // 嵌套 JAR（Jar-in-Jar）里的子模组同样归属，文件名记外层。
+    {
+        QTemporaryDir nestedDir;
+        check(nestedDir.isValid(), "mixin 归属：嵌套夹具的临时目录可用");
+        const QString innerPath = nestedDir.filePath(QStringLiteral("inner.jar"));
+        check(makeFakeJar(innerPath,
+                          {{QStringLiteral("fabric.mod.json"),
+                            QByteArrayLiteral(R"({"id":"innerlib","mixins":["innerlib.mixins.json"]})")}}),
+              "mixin 归属：造出嵌套包");
+        QFile innerFile(innerPath);
+        const bool innerReadable = innerFile.open(QIODevice::ReadOnly);
+        const QByteArray innerBytes = innerReadable ? innerFile.readAll() : QByteArray();
+        const QString outerPath = nestedDir.filePath(QStringLiteral("mods/outer-1.0.jar"));
+        check(innerReadable && !innerBytes.isEmpty() &&
+                  makeFakeJar(outerPath,
+                              {{QStringLiteral("fabric.mod.json"),
+                                QByteArrayLiteral(R"({"id":"outerlib","jars":[{"file":"META-INF/jars/inner.jar"}]})")},
+                               {QStringLiteral("META-INF/jars/inner.jar"), innerBytes}}),
+              "mixin 归属：造出带嵌套包的外层 JAR");
+        if (innerReadable && !innerBytes.isEmpty()) {
+            int nestedSkipped = 0;
+            QString nestedProblem;
+            const QList<AgentMixinOwnership::Entry> scanned = AgentMixinOwnership::scan(
+                QFileInfo(outerPath).absolutePath(), 50, &nestedSkipped, &nestedProblem);
+            bool sawInner = false;
+            for (const AgentMixinOwnership::Entry &entry : scanned) {
+                if (entry.config == QStringLiteral("innerlib.mixins") &&
+                    entry.modId == QStringLiteral("innerlib") &&
+                    entry.fileName == QStringLiteral("outer-1.0.jar")) {
+                    sawInner = true;
+                }
+            }
+            check(sawInner, "mixin 归属：嵌套 JAR 的 mixin 配置归属到子模组，文件名记外层",
+                  nestedProblem);
+        }
+    }
 
     // 真的读一个 JAR：扫描只认声明，不认文件名。
     QTemporaryDir modsDir;
@@ -593,6 +825,30 @@ void runAgentCrashSnapshotTests() {
             AgentFabricResolution::parse(QStringLiteral("[main/INFO]: Loading Minecraft 26.2"));
         check(!none.detected && none.problems.isEmpty(),
               "Fabric 解析：没有 Mod resolution failed 就不报");
+
+        // 真机 `Fix:` 行：动词后面不带冒号，replace 里的区间带 `,` 与 `]`。
+        const AgentFabricResolution::Result real = AgentFabricResolution::parse(QStringLiteral(
+            "[07:15:43] [main/ERROR]: Mod resolution failed\n"
+            "[07:15:43] [main/ERROR]: Fix: add [], remove [moreculling 0.24.0], "
+            "replace [[voxy 0.2.19-beta] -> add:voxy 0.2.20]"));
+        bool sawRemove = false;
+        bool sawReplace = false;
+        QStringList fixText;
+        for (const AgentFabricResolution::Fix &fix : real.fixes) {
+            fixText.append(fix.action + QLatin1Char(' ') + fix.target);
+            if (fix.action == QStringLiteral("remove") &&
+                fix.target == QStringLiteral("moreculling 0.24.0")) {
+                sawRemove = true;
+            }
+            if (fix.action == QStringLiteral("replace") &&
+                fix.target == QStringLiteral("[voxy 0.2.19-beta] -> add:voxy 0.2.20")) {
+                sawReplace = true;
+            }
+        }
+        check(sawRemove && sawReplace, "Fabric 解析：无冒号的 remove / replace 都拆对",
+              fixText.join(QStringLiteral(" | ")));
+        check(real.requiredIds().isEmpty(), "Fabric 解析：replace 不算成要补的前置",
+              real.requiredIds().join(QStringLiteral(",")));
     }
 
     // ---------------------------------------------------------------- C1-3：crashKey 统一口径
@@ -619,5 +875,237 @@ void runAgentCrashSnapshotTests() {
         check(AgentCrashSnapshot::crashKey(QStringLiteral("inst-1"), QString(), QDateTime())
                   .isEmpty(),
               "crashKey：报告和退出时间都缺时返回空串");
+    }
+
+    // ---------------------------------------------------------------- Forge FML 依赖失败结构化解析
+    {
+        const QString fmlCrash = QStringLiteral(
+            "---- Minecraft Crash Report ----\n"
+            "Time: 2026-12-19 21:24:37\n"
+            "Description: Mod loading error has occurred\n\n"
+            "java.lang.Exception: Mod Loading has failed\n"
+            "\tat net.minecraftforge.logging.CrashReportExtender.dumpModLoadingCrashReport(CrashReportExtender.java:60)\n\n"
+            "-- Head --\n"
+            "Thread: Render thread\n"
+            "Suspected Mods: NONE\n"
+            "-- MOD entity_sound_features --\n"
+            "Details:\n"
+            "\tMod File: /<path>\n"
+            "\tFailure message: Mod entity_sound_features requires entity_texture_features 7.2 or above\n"
+            "\t\tCurrently, entity_texture_features is 7.1\n"
+            "\tMod Version: 0.8.2\n"
+            "-- MOD dummmmmmy --\n"
+            "Details:\n"
+            "\tMod File: /<path>\n"
+            "\tFailure message: Mod dummmmmmy requires moonlight 1.20-2.16.19 or above\n"
+            "\t\tCurrently, moonlight is 1.20-2.13.45\n"
+            "\tMod Version: 1.20-2.0.11\n"
+            "-- MOD fluidium --\n"
+            "Details:\n"
+            "\tMod File: /<path>\n"
+            "\tFailure message: Mod fluidium requires duplicationless 1.1.5 or above\n"
+            "\t\tCurrently, duplicationless is not installed\n"
+            "\tMod Version: 1.20.1-1.4.0\n"
+            "-- System Details --\n"
+            "\tMinecraft Version: 1.20.1\n");
+        const AgentCrashSnapshot::Parsed fmlParsed = AgentCrashSnapshot::parse(fmlCrash);
+        check(fmlParsed.exception == QStringLiteral("java.lang.Exception"),
+              "FML 解析：简单类名为 Exception 的 java.lang.Exception 也能识别",
+              fmlParsed.exception);
+        check(fmlParsed.suspectedMods.isEmpty(),
+              "FML 解析：Suspected Mods: NONE 不当成真实模组",
+              fmlParsed.suspectedMods.join(QStringLiteral(",")));
+        check(fmlParsed.modLoadingFailures.size() == 3,
+              "FML 解析：抽齐 3 段 -- MOD xxx -- 失败记录",
+              QString::number(fmlParsed.modLoadingFailures.size()));
+        if (fmlParsed.modLoadingFailures.size() == 3) {
+            check(fmlParsed.modLoadingFailures.at(0).requiredModId ==
+                          QStringLiteral("entity_texture_features") &&
+                      fmlParsed.modLoadingFailures.at(0).currentVersion == QStringLiteral("7.1"),
+                  "FML 解析：结构化抽出前置 id 与当前版本");
+            check(fmlParsed.modLoadingFailures.at(1).requiredModId ==
+                          QStringLiteral("moonlight") &&
+                      fmlParsed.modLoadingFailures.at(1).requiredRange.contains(
+                          QStringLiteral("1.20-2.16.19")),
+                  "FML 解析：带游戏版本前缀的约束完整保留");
+            check(fmlParsed.modLoadingFailures.at(2).requiredModId ==
+                          QStringLiteral("duplicationless") &&
+                      fmlParsed.modLoadingFailures.at(2).currentVersion ==
+                          QStringLiteral("not installed"),
+                  "FML 解析：未安装依赖记为 not installed");
+        }
+        const AgentCrashSnapshot::Snapshot fmlSnapshot = build(fmlCrash);
+        const QJsonObject fmlJson = fmlSnapshot.json;
+        check(fmlJson.value(QStringLiteral("modLoadingFailures")).toArray().size() == 3,
+              "FML 快照：输出结构化 modLoadingFailures 数组");
+        check(suspectFor(fmlJson, QStringLiteral("NONE")).isEmpty(),
+              "FML 快照：suspects 不含占位词 NONE");
+        check(suspectFor(fmlJson, QStringLiteral("entity_texture_features"))
+                      .value(QStringLiteral("role"))
+                      .toString() == QStringLiteral("candidate"),
+              "FML 快照：缺失/过旧的前置进入 candidate 嫌疑列表");
+        const QString fmlExcerpt = fmlJson.value(QStringLiteral("evidence"))
+                                       .toArray()
+                                       .first()
+                                       .toObject()
+                                       .value(QStringLiteral("excerpt"))
+                                       .toString();
+        check(fmlExcerpt.contains(QStringLiteral("entity_texture_features")) &&
+                  fmlExcerpt.contains(QStringLiteral("duplicationless")),
+              "FML 快照：证据摘录直接带出失败约束", fmlExcerpt);
+    }
+
+    // ---------------------------------------------------------------- Part C：loaderVersion 尾巴与陈旧报告嫌疑版本
+    {
+        const QString classpathLog =
+            QStringLiteral("[16:03:13] [main/INFO]: Classpath: "
+                           "\"C:\\game\\libraries\\net\\fabricmc\\fabric-loader\\0.19.5\\"
+                           "fabric-loader-0.19.5.jar\"");
+        const AgentCrashSnapshot::Parsed classpathParsed =
+            AgentCrashSnapshot::parse(classpathLog);
+        check(classpathParsed.environment.loaderVersion == QStringLiteral("0.19.5"),
+              "崩溃解析：fabric-loader-0.19.5.jar 的加载器版本不带尾巴的点",
+              classpathParsed.environment.loaderVersion);
+
+        const QString staleReport = QStringLiteral(
+            "---- Minecraft Crash Report ----\n"
+            "Time: 2026-11-27 14:55:21\n"
+            "Description: Exception in server tick loop\n\n"
+            "java.lang.OutOfMemoryError: Java heap space\n\n"
+            "Fabric Mods:\n"
+            "\tgca: gugle-carpet-addition 2.12.10-mc26.2+build.105\n"
+            "\tsodium: Sodium 0.9.4-beta.1+mc26.2\n"
+            "\tfabricloader: Fabric Loader 0.19.5\n");
+        const QString currentLog = QStringLiteral(
+            "[16:03:13] [main/INFO]: Loading Minecraft 26.2 with Fabric Loader 0.19.5\n"
+            "[16:03:13] [main/INFO]: Classpath: "
+            "\"C:\\game\\libraries\\net\\fabricmc\\fabric-loader\\0.19.5\\"
+            "fabric-loader-0.19.5.jar\"\n"
+            "[16:03:13] [main/ERROR]: Mod resolution failed\n"
+            "[16:03:13] [main/INFO]: Immediate reason: [HARD_DEP iris 1.11.4+mc26.2 "
+            "{depends sodium @ [0.9.x]}, NEG_HARD_DEP sodium 0.9.4+mc26.2 "
+            "{breaks iris @ [<=1.11.4]}, ROOT_FORCELOAD_SINGLE iris 1.11.4+mc26.2]\n"
+            "[16:03:13] [main/INFO]: Reason: [NEG_HARD_DEP sodium 0.9.4+mc26.2 "
+            "{breaks iris @ [<=1.11.4]}, HARD_DEP gca 2.12.7-mc26.3-snapshot-9+build.96 "
+            "{depends minecraft @ [>=26.3-]}]\n"
+            "net.fabricmc.loader.impl.FormattedException: Some of your mods are incompatible "
+            "with the game or each other!\n");
+        AgentCrashSnapshot::SnapshotInput input;
+        input.parsed = AgentCrashSnapshot::parse(staleReport + QLatin1Char('\n') + currentLog);
+        input.rules = AgentKnowledge::loadCrashRules();
+        input.sourceKind = QStringLiteral("crash-report");
+        input.sourceLabel = QStringLiteral("tests/meta/agent");
+        input.reportStale = true;
+        input.currentLaunchText = currentLog;
+        const AgentCrashSnapshot::Snapshot snapshot = AgentCrashSnapshot::build(input);
+        const QJsonObject json = snapshot.json;
+        check(json.value(QStringLiteral("environment")).toObject()
+                      .value(QStringLiteral("loaderVersion")).toString() ==
+                  QStringLiteral("0.19.5"),
+              "崩溃快照：environment.loaderVersion 去掉尾巴的点",
+              json.value(QStringLiteral("environment")).toObject()
+                  .value(QStringLiteral("loaderVersion")).toString());
+        check(ruleIds(json).contains(QStringLiteral("FABRIC_MOD_RESOLUTION")) &&
+                  !ruleIds(json).contains(QStringLiteral("HEAP_OOM")),
+              "崩溃快照：陈旧 OOM 报告不把 HEAP_OOM 混进当前解析失败",
+              ruleIds(json).join(QStringLiteral(",")));
+        const QJsonObject irisSuspect = suspectFor(json, QStringLiteral("iris"));
+        const QJsonObject sodiumSuspect = suspectFor(json, QStringLiteral("sodium"));
+        const QJsonObject gcaSuspect = suspectFor(json, QStringLiteral("gca"));
+        check(irisSuspect.value(QStringLiteral("version")).toString() ==
+                  QStringLiteral("1.11.4+mc26.2") &&
+                  sodiumSuspect.value(QStringLiteral("version")).toString() ==
+                      QStringLiteral("0.9.4+mc26.2") &&
+                  gcaSuspect.value(QStringLiteral("version")).toString() ==
+                      QStringLiteral("2.12.7-mc26.3-snapshot-9+build.96"),
+              "崩溃快照：suspects 版本按当前启动日志的解析失败重算",
+              QStringLiteral("%1 / %2 / %3")
+                  .arg(irisSuspect.value(QStringLiteral("version")).toString(),
+                       sodiumSuspect.value(QStringLiteral("version")).toString(),
+                       gcaSuspect.value(QStringLiteral("version")).toString()));
+        const QString irisBasis = irisSuspect.value(QStringLiteral("confidenceBasis")).toString();
+        const QString sodiumBasis = sodiumSuspect.value(QStringLiteral("confidenceBasis")).toString();
+        const QString gcaBasis = gcaSuspect.value(QStringLiteral("confidenceBasis")).toString();
+        check(!irisBasis.isEmpty() && !irisBasis.contains(QStringLiteral("HEAP_OOM")) &&
+                  irisBasis.contains(QStringLiteral("FABRIC_MOD_RESOLUTION")) &&
+                  !sodiumBasis.contains(QStringLiteral("HEAP_OOM")) &&
+                  !gcaBasis.contains(QStringLiteral("HEAP_OOM")),
+              "崩溃快照：suspects 的 confidenceBasis 只写当前规则，不混陈旧 OOM",
+              QStringLiteral("%1 | %2 | %3").arg(irisBasis, sodiumBasis, gcaBasis));
+    }
+
+    {
+        // #499 第 3 项：快照直接带出 `Caused by` 消息、关键栈帧、`suspects[].fileName`
+        // 与 `mixinOwners` 的文件名，模型不必再跑 crash.readFull / mods.list(detail: full)。
+        const QString report = QStringLiteral(
+            "---- Minecraft Crash Report ----\n"
+            "Description: Rendering overlay\n"
+            "\n"
+            "java.lang.RuntimeException: Something broke\n"
+            "\tat net.minecraft.client.Minecraft.run(Minecraft.java:100)\n"
+            "\tat java.util.concurrent.ThreadPoolExecutor.run(ThreadPoolExecutor.java:1)\n"
+            "Caused by: org.spongepowered.asm.mixin.throwables.MixinApplyError: "
+            "Mixin apply for mod examplemod failed examplemod.mixins.json\n"
+            "\tat org.spongepowered.asm.mixin.Mixin.apply(Mixin.java:1)\n"
+            "\n"
+            "-- System Details --\n"
+            "Minecraft Version: 1.20.1\n"
+            "Mod List:\n"
+            "\texamplemod-1.2.0.jar | Example Mod | examplemod | 1.2.0\n");
+        AgentCrashSnapshot::SnapshotInput input;
+        input.parsed = AgentCrashSnapshot::parse(report);
+        input.rules = AgentKnowledge::loadCrashRules();
+        input.mixinOwners.insert(QStringLiteral("examplemod.mixins"), QStringLiteral("examplemod"));
+        input.mixinOwnerFiles.insert(QStringLiteral("examplemod.mixins"),
+                                     QStringLiteral("examplemod-1.2.0.jar"));
+        for (const AgentCrashSnapshot::ModEntry &entry : input.parsed.modList) {
+            input.modVersions.insert(entry.modId.toLower(), entry.version);
+            if (!entry.fileName.isEmpty()) {
+                input.modFileNames.insert(entry.modId.toLower(), entry.fileName);
+            }
+        }
+        input.sourceKind = input.parsed.kind;
+        input.sourceLabel = QStringLiteral("tests/meta/agent");
+        const AgentCrashSnapshot::Snapshot snapshot = AgentCrashSnapshot::build(input);
+        const QJsonObject crash = snapshot.json.value(QStringLiteral("crash")).toObject();
+
+        bool sawCauseMessage = false;
+        for (const QJsonValue &value : crash.value(QStringLiteral("causes")).toArray()) {
+            const QJsonObject cause = value.toObject();
+            if (cause.value(QStringLiteral("type")).toString().contains(
+                    QStringLiteral("MixinApplyError")) &&
+                cause.value(QStringLiteral("message")).toString().contains(
+                    QStringLiteral("Mixin apply for mod examplemod failed"))) {
+                sawCauseMessage = true;
+            }
+        }
+        check(sawCauseMessage, "崩溃快照：causes 带 Caused by 的消息，不只类型名");
+
+        const QJsonArray frames = crash.value(QStringLiteral("stackFrames")).toArray();
+        bool sawGameFrame = false;
+        bool sawJvmFrame = false;
+        for (const QJsonValue &value : frames) {
+            const QString frame = value.toString();
+            if (frame.startsWith(QStringLiteral("net.minecraft."))) sawGameFrame = true;
+            if (frame.startsWith(QStringLiteral("java."))) sawJvmFrame = true;
+        }
+        check(sawGameFrame && !sawJvmFrame && frames.size() <= 12,
+              "崩溃快照：stackFrames 只给非 JVM 的关键帧",
+              QString::number(frames.size()));
+
+        const QJsonObject suspect = suspectFor(snapshot.json, QStringLiteral("examplemod"));
+        check(suspect.value(QStringLiteral("fileName")).toString() ==
+                  QStringLiteral("examplemod-1.2.0.jar"),
+              "崩溃快照：suspects 带文件名",
+              suspect.value(QStringLiteral("fileName")).toString());
+
+        const QJsonObject owner = snapshot.json.value(QStringLiteral("mixinOwners"))
+                                      .toObject()
+                                      .value(QStringLiteral("examplemod.mixins"))
+                                      .toObject();
+        check(owner.value(QStringLiteral("modId")).toString() == QStringLiteral("examplemod") &&
+                  owner.value(QStringLiteral("fileName")).toString() ==
+                      QStringLiteral("examplemod-1.2.0.jar"),
+              "崩溃快照：mixinOwners 带 modId 与文件名");
     }
 }

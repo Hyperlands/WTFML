@@ -70,7 +70,7 @@ Context playContext() {
     return generalContext();
 }
 
-/// #317 E3：`web.*` 与 `command.diagnose` 只在对应设置打开时下发。测试里要把它们放进上下文白名单，
+/// #317 E3：`command.diagnose` 只在对应设置打开时下发。测试里要把它们放进上下文白名单，
 /// 否则先被技能闸拦下，验不到审批档。
 Context withTools(Context context, const QStringList &tools) {
     context.skill.allowedTools.append(tools);
@@ -139,6 +139,7 @@ void runAgentApprovalMatrixTests() {
     // 本地只读：标准外发自动，严格外发逐次；无外发闸的只读工具严格模式也自动。
     const QStringList localReads{
         QStringLiteral("fs.list"), QStringLiteral("fs.read"), QStringLiteral("artifact.read"),
+        QStringLiteral("artifact.search"),
         QStringLiteral("instance.list"), QStringLiteral("instance.context"),
         QStringLiteral("diagnostics.startup"), QStringLiteral("diagnostics.crash"),
         QStringLiteral("diagnostics.crashSnapshot"), QStringLiteral("logs.tail"),
@@ -486,14 +487,16 @@ void runAgentApprovalMatrixTests() {
         expectAllow("审批矩阵：同会话同实例平台分析自动",
                     callFor(QStringLiteral("mods.analyzeCompatibility"), {{QStringLiteral("offline"), false}}),
                     context);
-        expectAsk("审批矩阵：listVersions 不消费平台批准",
-                  callFor(QStringLiteral("mods.listVersions")), context);
-        expectAsk("审批矩阵：resolveProject 不消费平台批准",
-                  callFor(QStringLiteral("mods.resolveProject")), context);
+        expectAllow("审批矩阵：listVersions 消费平台批准",
+                    callFor(QStringLiteral("mods.listVersions")), context);
+        expectAllow("审批矩阵：resolveProject 消费平台批准",
+                    callFor(QStringLiteral("mods.resolveProject")), context);
         context.strictEgress = true;
         expectAsk("审批矩阵：严格外发忽略平台批准",
                   callFor(QStringLiteral("mods.analyzeCompatibility"), {{QStringLiteral("offline"), false}}),
                   context);
+        expectAsk("审批矩阵：严格外发下 listVersions 也逐次",
+                  callFor(QStringLiteral("mods.listVersions")), context);
     }
     expectAllow("审批矩阵：本地模组校验自动",
                 callFor(QStringLiteral("mods.verifyFiles"), {{QStringLiteral("platform"), false}}),
@@ -515,9 +518,16 @@ void runAgentApprovalMatrixTests() {
                                                                   strict);
         check(!strictVerdict.sessionAllowAvailable, "审批矩阵：严格外发隐藏本会话放行");
         Context allowed = directContext();
-        allowed.webHostSessionAllowed = true;
-        expectAllow("审批矩阵：同会话同 host 联网自动", callFor(QStringLiteral("web.fetch")),
+        allowed.webSessionAllowed = true;
+        expectAllow("审批矩阵：本会话允许后联网自动", callFor(QStringLiteral("web.fetch")),
                     allowed);
+        // 没出现过的网址：会话放行不覆盖，卡上也不给会话放行。
+        allowed.webUrlUnseen = true;
+        const Verdict unseen = AgentApprovalPolicy::decide(callFor(QStringLiteral("web.fetch")), allowed);
+        check(unseen.action == Action::AskUser && !unseen.sessionAllowAvailable &&
+                  unseen.reason.contains(QStringLiteral("未在对话中出现")),
+              "审批矩阵：没出现过的网址仍要问，并写明原因", unseen.reason);
+        allowed.webUrlUnseen = false;
         allowed.strictEgress = true;
         expectAsk("审批矩阵：严格外发不消费会话放行", callFor(QStringLiteral("web.fetch")),
                   allowed);
@@ -1094,24 +1104,50 @@ void runAgentApprovalMatrixTests() {
                             callFor(QStringLiteral("command.diagnose")), ctx,
                             BlockKind::Precondition);
             }
-            // 定案第 2 条：工作流开着时，fs.write 等写工具缺 workspaceId 被 Block
+            // 写类工具缺 workspaceId：确有活动事务或获批计划时三档都硬拦（#500）；
+            // 两者都没有时不再硬拦，单步写落到逐次确认。
             {
                 Context ctx = generalContext();
                 ctx.permissionMode = mode;
                 ctx.workflowActive = true;
-                ctx.hasActiveTransaction = false;
-                expectBlock(QStringLiteral("三档阻断[%1]：工作流开着时 fs.write 缺 workspaceId 被拦")
+                ctx.hasActiveTransaction = true;
+                expectBlock(QStringLiteral("三档阻断[%1]：活动事务下 fs.write 缺 workspaceId 被拦")
                                 .arg(tag),
                             callFor(QStringLiteral("fs.write"),
                                     {{QStringLiteral("path"), QStringLiteral("config/a.toml")},
                                      {QStringLiteral("content"), QStringLiteral("{}")}}),
                             ctx, BlockKind::Precondition);
-                expectBlock(QStringLiteral("三档阻断[%1]：工作流开着时 mods.setEnabled 缺 workspaceId 被拦")
+                expectBlock(QStringLiteral("三档阻断[%1]：活动事务下 mods.setEnabled 缺 workspaceId 被拦")
                                 .arg(tag),
                             callFor(QStringLiteral("mods.setEnabled"),
                                     {{QStringLiteral("fileName"), QStringLiteral("a.jar")},
                                      {QStringLiteral("enabled"), false}}),
                             ctx, BlockKind::Precondition);
+
+                Context planned = generalContext();
+                planned.permissionMode = mode;
+                planned.workflowActive = true;
+                planned.planApproved = true;
+                expectBlock(QStringLiteral("三档阻断[%1]：获批计划下 fs.write 缺 workspaceId 被拦")
+                                .arg(tag),
+                            callFor(QStringLiteral("fs.write"),
+                                    {{QStringLiteral("path"), QStringLiteral("config/a.toml")},
+                                     {QStringLiteral("content"), QStringLiteral("{}")}}),
+                            planned, BlockKind::Precondition);
+
+                Context noTransaction = generalContext();
+                noTransaction.permissionMode = mode;
+                noTransaction.workflowActive = true;
+                expectAsk(QStringLiteral("三档阻断[%1]：没有事务也没有计划时单步写逐次确认").arg(tag),
+                          callFor(QStringLiteral("fs.write"),
+                                  {{QStringLiteral("path"), QStringLiteral("config/a.toml")},
+                                   {QStringLiteral("content"), QStringLiteral("{}")}}),
+                          noTransaction);
+                expectAsk(QStringLiteral("三档阻断[%1]：没有事务也没有计划时单步启停逐次确认").arg(tag),
+                          callFor(QStringLiteral("mods.setEnabled"),
+                                  {{QStringLiteral("fileName"), QStringLiteral("a.jar")},
+                                   {QStringLiteral("enabled"), false}}),
+                          noTransaction);
             }
         }
 
@@ -1122,6 +1158,12 @@ void runAgentApprovalMatrixTests() {
                      {{QStringLiteral("kind"), QStringLiteral("mod")},
                       {QStringLiteral("query"), QStringLiteral("sodium")}})},
             {QStringLiteral("mods.listVersions"), callFor(QStringLiteral("mods.listVersions"))},
+            {QStringLiteral("mods.projectInfo"),
+             callFor(QStringLiteral("mods.projectInfo"),
+                     {{QStringLiteral("projectIds"), QJsonArray{QStringLiteral("1vrSzlao")}}})},
+            {QStringLiteral("upgrade.preflight"),
+             callFor(QStringLiteral("upgrade.preflight"),
+                     {{QStringLiteral("targetId"), QStringLiteral("26.2-fabric")}})},
             {QStringLiteral("mods.resolveProject"), callFor(QStringLiteral("mods.resolveProject"))},
             {QStringLiteral("mods.resolveCompatibleSet"),
              callFor(QStringLiteral("mods.resolveCompatibleSet"))},
@@ -1177,7 +1219,7 @@ void runAgentApprovalMatrixTests() {
             const Action expectFullOnly =
                 mode == AgentPermissionMode::Full ? Action::Allow : Action::AskUser;
             const Action expectWeb =
-                mode == AgentPermissionMode::Full ? Action::Allow : Action::AskUser;
+                mode == AgentPermissionMode::Ask ? Action::AskUser : Action::Allow;
 
             // 平台查询
             for (const auto &entry : platformQueries) {
@@ -1195,8 +1237,15 @@ void runAgentApprovalMatrixTests() {
                 const Verdict v = AgentApprovalPolicy::decide(callFor(webTool), ctx);
                 check(v.action == expectWeb && v.sessionAllowAvailable,
                       QStringLiteral("三档联网[%1]：%2").arg(tag, webTool));
+                Context odd = ctx;
+                odd.webUrlUnseen = true;
+                check(AgentApprovalPolicy::decide(callFor(webTool), odd).action ==
+                          (webTool == QStringLiteral("web.search") ? expectWeb
+                           : mode == AgentPermissionMode::Full    ? Action::Allow
+                                                                  : Action::AskUser),
+                      QStringLiteral("三档联网没出现过的网址[%1]：%2").arg(tag, webTool));
                 ctx.strictEgress = true;
-                ctx.webHostSessionAllowed = true;
+                ctx.webSessionAllowed = true;
                 const Verdict sv = AgentApprovalPolicy::decide(callFor(webTool), ctx);
                 check(sv.action == Action::AskUser && !sv.sessionAllowAvailable,
                       QStringLiteral("三档联网严格外发[%1]：%2 仍逐次且无会话放行")
@@ -1220,6 +1269,67 @@ void runAgentApprovalMatrixTests() {
                           .arg(v.fullAccessApplied));
             }
         }
+    }
+
+    // ---------------------------------------------------------------- #500 档位行为补齐
+    {
+        // 不带 workspaceId 的测试启动：工具自己新建临时工作区，原实例一个字节不改。
+        const Agent::ToolCall tempLaunch = callFor(QStringLiteral("instance.testLaunch"),
+                                                   {{QStringLiteral("repeat"), 2}});
+        const Agent::ToolCall settingsWrite = callFor(QStringLiteral("settings.set"), settingsArgs);
+        const Agent::ToolCall javaSelect = callFor(QStringLiteral("java.select"),
+                                                   {{QStringLiteral("major"), 17}});
+        Context ask = directContext();
+        ask.permissionMode = AgentPermissionMode::Ask;
+        expectAsk("#500：逐项确认档下临时隔离测试启动逐次", tempLaunch, ask);
+        expectAsk("#500：逐项确认档下设置写逐次", settingsWrite, ask);
+        expectAsk("#500：逐项确认档下 Java 选择逐次", javaSelect, ask);
+
+        Context autoTier = directContext();
+        autoTier.permissionMode = AgentPermissionMode::Auto;
+        {
+            const Verdict v = AgentApprovalPolicy::decide(tempLaunch, autoTier);
+            check(v.action == Action::Allow && v.autoSafeLaunches == 2,
+                  "#500：自动审批档放行临时隔离测试启动并计启动次数",
+                  QStringLiteral("action=%1 launches=%2").arg(int(v.action)).arg(v.autoSafeLaunches));
+        }
+        expectAsk("#500：自动审批档下设置写逐次", settingsWrite, autoTier);
+        expectAsk("#500：自动审批档下 Java 选择逐次", javaSelect, autoTier);
+        // 二分要改的就是活动事务的工作区：没有工作区仍按前置拒绝。
+        expectBlock("#500：自动审批档下无工作区的二分前置拒绝",
+                    callFor(QStringLiteral("mods.bisect")), autoTier, BlockKind::Precondition);
+
+        Context full = directContext();
+        full.permissionMode = AgentPermissionMode::Full;
+        {
+            const Verdict v = AgentApprovalPolicy::decide(tempLaunch, full);
+            check(v.action == Action::Allow && v.autoSafeLaunches == 2,
+                  "#500：完全访问档放行临时隔离测试启动并计启动次数",
+                  QStringLiteral("action=%1 launches=%2").arg(int(v.action)).arg(v.autoSafeLaunches));
+        }
+        {
+            const Verdict v = AgentApprovalPolicy::decide(settingsWrite, full);
+            check(v.action == Action::Allow && v.fullAccessApplied,
+                  "#500：完全访问档自动放行非底线设置写并产出记录",
+                  QStringLiteral("action=%1 full=%2").arg(int(v.action)).arg(v.fullAccessApplied));
+        }
+        {
+            const Verdict v = AgentApprovalPolicy::decide(javaSelect, full);
+            check(v.action == Action::Allow && v.fullAccessApplied,
+                  "#500：完全访问档自动放行 Java 选择并产出记录",
+                  QStringLiteral("action=%1 full=%2").arg(int(v.action)).arg(v.fullAccessApplied));
+        }
+        // 底线清单里的设置键：完全访问档也逐次。
+        expectAsk("#500：完全访问档下 java.path 仍逐次",
+                  callFor(QStringLiteral("settings.set"),
+                          {{QStringLiteral("key"), QStringLiteral("java.path")},
+                           {QStringLiteral("value"), QStringLiteral("java.exe")}}),
+                  full);
+        expectAsk("#500：完全访问档下 args.extraJvm 仍逐次",
+                  callFor(QStringLiteral("settings.set"),
+                          {{QStringLiteral("key"), QStringLiteral("args.extraJvm")},
+                           {QStringLiteral("value"), QStringLiteral("-Xmx1G")}}),
+                  full);
     }
 
     // ---------------------------------------------------------------- 权限档变了之后重算挂起的审批卡

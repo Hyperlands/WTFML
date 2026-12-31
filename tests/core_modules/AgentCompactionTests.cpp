@@ -101,6 +101,9 @@ Agent::Message toolMessage(const QString &id, const QString &callId, const QStri
 /// #317 E7b 退步：一轮中途压缩把附在首条用户消息 `modelContext` 上的 crash-rescue /
 /// repair-plan 丢了，模型压缩后照记忆乱做。用正式 skill 文件验证压缩投影把它们捡回来。
 void runCompactionKeepsSkillsTests() {
+    // 捡回的 skill 正文受预算约束（#502-6）：给一份装得下两份 9 KB 手册的输入预算，
+    // 这几段验证的是「原样捡回、按 id 去重、两次压缩之间不变」，不是预算边界。
+    constexpr int kSkillCarryBudget = 20000;
     Agent::Message forwarded = msg(QStringLiteral("u1"), Agent::Role::User, QStringLiteral("游戏崩了"));
     forwarded.modelContext = QStringLiteral("Interface language: zh-CN");
     const QStringList attached = AgentSkillLibrary::attachSkillsToUserMessage(
@@ -122,7 +125,7 @@ void runCompactionKeepsSkillsTests() {
     AgentContextCompactor::State state;
     state.summary = QStringLiteral("交接摘要");
     state.coveredThroughId = QStringLiteral("t1");
-    const auto midTurn = AgentContextCompactor::project(history, state, 4000);
+    const auto midTurn = AgentContextCompactor::project(history, state, kSkillCarryBudget);
     check(midTurn.problem.isEmpty() && !midTurn.messages.isEmpty() &&
               midTurn.messages.constFirst().role == Agent::Role::User,
           "压缩保留 skill：中途压缩投影成功", midTurn.problem);
@@ -147,7 +150,7 @@ void runCompactionKeepsSkillsTests() {
                               QJsonObject{}, lateAttached.attachedSkills));
     longer.append(msg(QStringLiteral("a3"), Agent::Role::Assistant, QStringLiteral("已回滚")));
     longer.append(msg(QStringLiteral("u2"), Agent::Role::User, QStringLiteral("继续")));
-    const auto later = AgentContextCompactor::project(longer, state, 4000);
+    const auto later = AgentContextCompactor::project(longer, state, kSkillCarryBudget);
     check(later.problem.isEmpty() &&
               later.messages.constFirst().content == midTurn.messages.constFirst().content &&
               later.messages.constFirst().modelContext == midTurn.messages.constFirst().modelContext,
@@ -158,7 +161,7 @@ void runCompactionKeepsSkillsTests() {
     AgentContextCompactor::State secondMid;
     secondMid.summary = QStringLiteral("第二份中途摘要");
     secondMid.coveredThroughId = QStringLiteral("t3");
-    const auto againMid = AgentContextCompactor::project(longer, secondMid, 4000);
+    const auto againMid = AgentContextCompactor::project(longer, secondMid, kSkillCarryBudget);
     const QHash<QString, int> againMidCounts = skillBlockCounts(againMid.messages);
     check(againMid.problem.isEmpty() &&
               againMidCounts.value(QStringLiteral("crash-rescue")) == 1 &&
@@ -168,7 +171,7 @@ void runCompactionKeepsSkillsTests() {
           againMid.problem);
     QList<Agent::Message> evenLonger = longer;
     evenLonger.append(msg(QStringLiteral("a4"), Agent::Role::Assistant, QStringLiteral("后续回复")));
-    const auto afterSecondMid = AgentContextCompactor::project(evenLonger, secondMid, 4000);
+    const auto afterSecondMid = AgentContextCompactor::project(evenLonger, secondMid, kSkillCarryBudget);
     check(afterSecondMid.problem.isEmpty() &&
               afterSecondMid.messages.constFirst().content == againMid.messages.constFirst().content &&
               afterSecondMid.messages.constFirst().modelContext ==
@@ -180,7 +183,7 @@ void runCompactionKeepsSkillsTests() {
     AgentContextCompactor::State second;
     second.summary = QStringLiteral("第二份交接摘要");
     second.coveredThroughId = QStringLiteral("a3");
-    const auto again = AgentContextCompactor::project(longer, second, 4000);
+    const auto again = AgentContextCompactor::project(longer, second, kSkillCarryBudget);
     const QHash<QString, int> againCounts = skillBlockCounts(again.messages);
     const auto firstBlocks = AgentSkillLibrary::attachedBlocksIn(midTurn.messages.constFirst().modelContext);
     const auto secondBlocks = AgentSkillLibrary::attachedBlocksIn(again.messages.constFirst().modelContext);
@@ -216,7 +219,7 @@ void runCompactionKeepsSkillsTests() {
     AgentContextCompactor::State toolState;
     toolState.summary = QStringLiteral("交接摘要");
     toolState.coveredThroughId = QStringLiteral("w2");
-    const auto fromTools = AgentContextCompactor::project(viaTools, toolState, 4000);
+    const auto fromTools = AgentContextCompactor::project(viaTools, toolState, kSkillCarryBudget);
     const QHash<QString, int> toolCounts = skillBlockCounts(fromTools.messages);
     check(fromTools.problem.isEmpty() && toolCounts.value(QStringLiteral("crash-rescue")) == 1 &&
               toolCounts.value(QStringLiteral("play")) == 1 &&
@@ -637,9 +640,165 @@ void runAgentCompactionTests() {
         const QList<Agent::Message> request = AgentContextCompactor::requestMessages(
             {withImage, withText}, AgentContextCompactor::State{}, 2, 8000, &problem);
         const QString record = request.isEmpty() ? QString() : request.constFirst().content;
-        check(record.contains(QStringLiteral("[image: shot.png (1200x800)]")) &&
-                  record.contains(QStringLiteral("[text file: pasted-text-1.txt (4096 bytes)]")),
+        check(record.contains(QStringLiteral("[image #1 (1200x800)]")) &&
+                  record.contains(QStringLiteral("[text file #1 (4096 bytes)]")) &&
+                  !record.contains(image.fileName) && !record.contains(file.fileName),
               "#389 压缩：转录里出现图片与文本附件的元数据", problem.isEmpty() ? record : problem);
+    }
+
+    {
+        // #502-2：状态块自己就占满前缀预算时，摘要不能被压成一个省略号。
+        AgentContextCompactor::State state;
+        state.summary = QString(600, QChar(u'文'));
+        state.coveredThroughId = QStringLiteral("u0");
+        state.stateBlock = QString(3000, QLatin1Char('s'));
+        const QList<Agent::Message> squeezed{
+            msg(QStringLiteral("u0"), Agent::Role::User, QStringLiteral("较早原话")),
+            msg(QStringLiteral("a2"), Agent::Role::Assistant, QStringLiteral("答")),
+            msg(QStringLiteral("u2"), Agent::Role::User, QStringLiteral("当前问题")),
+        };
+        const auto squeezedProjection = AgentContextCompactor::project(squeezed, state, 4000);
+        const QString squeezedHead =
+            squeezedProjection.messages.isEmpty() ? QString()
+                                                  : squeezedProjection.messages.constFirst().content;
+        check(squeezedProjection.problem.isEmpty() && squeezedHead.startsWith(state.stateBlock) &&
+                  squeezedHead.contains(state.summary.left(120)),
+              "#502-2 压缩：状态块占满前缀预算时交接摘要仍按保底保留",
+              QStringLiteral("摘要保留 %1 字")
+                  .arg(squeezedHead.count(QChar(u'文'))));
+
+        // 状态块自己按 token 上限出：超了就对半砍各段条数，头几行照旧。
+        AgentSessionStateBlock::Input busy;
+        busy.instanceId = QStringLiteral("inst-1");
+        busy.instanceName = QStringLiteral("整合包");
+        for (int i = 0; i < 40; ++i) {
+            AgentRepairState::WriteRecord write;
+            write.tool = QStringLiteral("mods.installFix");
+            write.paths = {QStringLiteral("mods/some-mod-%1.jar").arg(i)};
+            write.transactionId = QStringLiteral("tx-1");
+            busy.writes.append(write);
+            busy.sealedCalls.append(QStringLiteral("mods.installFix {\"projectId\":\"p%1\"}").arg(i));
+        }
+        const QString fullBlock = AgentSessionStateBlock::render(busy);
+        const QString fitted = AgentSessionStateBlock::render(busy, 200);
+        check(AgentContextBuilder::estimateTokens(fullBlock) > 200 &&
+                  AgentContextBuilder::estimateTokens(fitted) <= 200 &&
+                  fitted.contains(QStringLiteral("- locked instance: 整合包 (inst-1)")) &&
+                  fitted.contains(QStringLiteral("earlier writes not listed")),
+              "#502-2 状态块：超 token 上限时对半砍条数，实例行与未列出的条数照旧",
+              QStringLiteral("%1 -> %2 token")
+                  .arg(AgentContextBuilder::estimateTokens(fullBlock))
+                  .arg(AgentContextBuilder::estimateTokens(fitted)));
+    }
+
+    {
+        // #502-4：压缩时定下的前缀预算随摘要状态一起存，之后输入预算变小也不重新裁前缀。
+        AgentContextCompactor::State state;
+        state.summary = QString(600, QChar(u'文'));
+        state.coveredThroughId = QStringLiteral("u0");
+        state.prefixBudget = 400;
+        const QList<Agent::Message> frozen{
+            msg(QStringLiteral("u0"), Agent::Role::User, QStringLiteral("较早原话")),
+            msg(QStringLiteral("a2"), Agent::Role::Assistant, QStringLiteral("答")),
+            msg(QStringLiteral("u2"), Agent::Role::User, QStringLiteral("当前问题")),
+        };
+        const auto atCompaction = AgentContextCompactor::project(frozen, state, 4000);
+        const auto smallerBudget = AgentContextCompactor::project(frozen, state, 3000);
+        check(atCompaction.problem.isEmpty() && smallerBudget.problem.isEmpty() &&
+                  atCompaction.messages.constFirst().content ==
+                      smallerBudget.messages.constFirst().content,
+              "#502-4 压缩：前缀预算冻结后输入预算变小也不重新裁前缀",
+              smallerBudget.problem);
+        const auto quarterBudget = AgentContextCompactor::project(frozen, state, 1000);
+        check(quarterBudget.problem.isEmpty() &&
+                  quarterBudget.messages.constFirst().content !=
+                      smallerBudget.messages.constFirst().content,
+              "#502-4 压缩：输入预算缩到四分之一时安全阀生效，前缀改回现算",
+              quarterBudget.problem);
+        check(AgentContextCompactor::State::fromJson(state.toJson()).prefixBudget == 400,
+              "#502-4 压缩：前缀预算进会话 JSON 后可原样读回");
+    }
+
+    {
+        // #502-6：压缩请求的记录放不下时逐级收紧每条消息的字符上限，而不是一超就整轮失败。
+        QList<Agent::Message> bulky;
+        for (int i = 0; i < 6; ++i) {
+            bulky.append(msg(QStringLiteral("bulk-u%1").arg(i), Agent::Role::User,
+                             QString(1500, QChar(u'文'))));
+        }
+        bulky.append(msg(QStringLiteral("bulk-a"), Agent::Role::Assistant,
+                         QString(1500, QChar(u'文'))));
+        bulky.append(msg(QStringLiteral("bulk-now"), Agent::Role::User, QStringLiteral("当前这一轮")));
+        QString tightProblem;
+        const auto tightened =
+            AgentContextCompactor::requestMessages(bulky, {}, bulky.size() - 1, 4000, &tightProblem);
+        const int recordTokens = tightened.isEmpty()
+                                     ? -1
+                                     : AgentContextBuilder::estimateTokens(tightened.constFirst().content);
+        check(tightProblem.isEmpty() && tightened.size() == 1 && recordTokens > 0 &&
+                  recordTokens <= 3600 && !tightened.constFirst().content.contains(
+                                              QStringLiteral("当前这一轮")),
+              "#502-6 压缩：记录放不下时逐级收紧字符上限（原来直接整轮失败）",
+              QStringLiteral("%1 token / %2").arg(recordTokens).arg(tightProblem));
+    }
+    {
+        // #502-6：一轮中途压缩补出来的那条用户消息要带上本轮用户消息的附件。
+        Agent::Message withImage = msg(QStringLiteral("u-att"), Agent::Role::User, QStringLiteral("看图"));
+        Agent::Attachment image;
+        image.id = QStringLiteral("att-1");
+        image.fileName = QStringLiteral("shot.png");
+        image.mimeType = QStringLiteral("image/png");
+        image.width = 800;
+        image.height = 600;
+        withImage.attachments = {image};
+        const QList<Agent::Message> withAttachment{
+            withImage,
+            call(QStringLiteral("a1"), QStringLiteral("c1"), QStringLiteral("logs.tail")),
+            result(QStringLiteral("t1"), QStringLiteral("c1"), QStringLiteral("logs.tail"),
+                   QStringLiteral("第一组结果")),
+            call(QStringLiteral("a2"), QStringLiteral("c2"), QStringLiteral("fs.list")),
+            result(QStringLiteral("t2"), QStringLiteral("c2"), QStringLiteral("fs.list"),
+                   QStringLiteral("第二组结果")),
+        };
+        AgentContextCompactor::State state;
+        state.summary = QStringLiteral("交接摘要");
+        state.coveredThroughId = QStringLiteral("t1");
+        const auto projection = AgentContextCompactor::project(withAttachment, state, 4000);
+        check(projection.problem.isEmpty() && !projection.messages.isEmpty() &&
+                  projection.messages.constFirst().attachments.size() == 1 &&
+                  projection.messages.constFirst().attachments.constFirst().id ==
+                      QStringLiteral("att-1"),
+              "#502-6 压缩：轮中压缩补出的用户消息带着本轮用户消息的附件", projection.problem);
+    }
+    {
+        // #502-6：捡回的 skill 正文也受预算约束：小预算截断，大预算原样。
+        AgentToolResult attached;
+        AgentSkillLibrary::attachSkillsToToolResult(&attached, {QStringLiteral("crash-rescue")});
+        const QList<Agent::Message> viaTool{
+            msg(QStringLiteral("v1"), Agent::Role::User, QStringLiteral("帮我看看")),
+            call(QStringLiteral("b1"), QStringLiteral("d1"), QStringLiteral("diagnostics.crashSnapshot")),
+            toolMessage(QStringLiteral("w1"), QStringLiteral("d1"), QStringLiteral("diagnostics.crashSnapshot"),
+                        QJsonObject{}, attached.attachedSkills),
+            call(QStringLiteral("b2"), QStringLiteral("d2"), QStringLiteral("logs.tail")),
+            toolMessage(QStringLiteral("w2"), QStringLiteral("d2"), QStringLiteral("logs.tail"), QJsonObject{}),
+        };
+        AgentContextCompactor::State state;
+        state.summary = QStringLiteral("交接摘要");
+        state.coveredThroughId = QStringLiteral("w1");
+        const auto tight = AgentContextCompactor::project(viaTool, state, 400);
+        const auto roomy = AgentContextCompactor::project(viaTool, state, 20000);
+        const QString tightText =
+            tight.messages.isEmpty() ? QString() : tight.messages.constFirst().modelContext;
+        const QString roomyText =
+            roomy.messages.isEmpty() ? QString() : roomy.messages.constFirst().modelContext;
+        check(tight.problem.isEmpty() && roomy.problem.isEmpty() &&
+                  tightText.contains(QStringLiteral("Attached skill: crash-rescue")) &&
+                  AgentContextBuilder::estimateTokens(tightText) <= 200 &&
+                  roomyText.size() > tightText.size(),
+              "#502-6 压缩：捡回的 skill 正文受预算约束（小预算截断，大预算原样）",
+              QStringLiteral("%1 / %2 token")
+                  .arg(AgentContextBuilder::estimateTokens(tightText))
+                  .arg(AgentContextBuilder::estimateTokens(roomyText)));
     }
 
     runCompactionKeepsSkillsTests();

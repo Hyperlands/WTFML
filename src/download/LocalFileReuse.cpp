@@ -225,12 +225,11 @@ bool sourceMatches(const QString &path, const QString &expectedSha1, qint64 expe
     if (!info.exists() || !info.isFile() || info.size() == 0) {
         return false;
     }
-    if (check == Check::Exists) {
-        // 资源对象：文件名就是 SHA-1，判据和盘上那一份完全一样（见 fileAlreadyValid()）。
-        return true;
-    }
     if (expectedSize > 0 && info.size() != expectedSize) {
         return false;
+    }
+    if (check == Check::Exists) {
+        return true;
     }
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {

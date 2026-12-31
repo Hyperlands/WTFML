@@ -3,7 +3,7 @@
  * @brief 智能体的“API 与模型设置”整页（OverlayHost::showPage 里开，不另开窗口）。
  *
  * 版式和设置页同一套（SettingsParts：分组淡底 + 左标签右控件、窄时上下叠放、开关用 ToggleSwitch）：
- * 模型服务 / 生成 / 隐私 / 联网与诊断四组，上下文采样与协议适配收在默认折叠的「高级」里，
+ * 模型服务 / 生成 / 联网 / 游戏中 / 隐私 / 诊断几组，上下文采样与协议适配收在默认折叠的「高级」里，
  * 删除配置单独一组放最下面；底栏是「测试连接」「MCP 服务器…」和「保存」。
  * 模型：地址与密钥齐了自动 `GET /models`（防抖），拉到的列表是主选择，手填是次要入口。
  * 本机 / 云端不单设，由接口地址主机推断。密钥：已保存时留空、占位文字说明。
@@ -14,6 +14,7 @@
 #include "AgentViewTypes.hpp"
 
 #include <QDialog>
+#include <QHash>
 
 class QComboBox;
 class QDoubleSpinBox;
@@ -46,14 +47,23 @@ public:
     void setPrivacyText(const QString &text);
     void setStrictEgress(bool strict);
     bool strictEgress() const;
-    /// Stage 3：联网搜索与诊断命令。
-    void setWebSearchEndpoint(const QString &endpoint);
+    /// 「搜索服务」：清单、当前选中的 id 与 SearXNG 地址。会清掉上次没保存的密钥草稿。
+    void setWebSearch(const QList<AgentView::WebSearchService> &services, const QString &serviceId,
+                      const QString &endpoint);
+    QString webSearchService() const;
     QString webSearchEndpoint() const;
+    /// 选中的服务必须有密钥，而密钥没存过、也没填（或刚点了清除）。
+    bool webSearchKeyMissing() const;
+    /// 这次填过、清除过密钥的服务（服务 id → 新密钥）；空串 = 清除已存的那份。每家各存一份，切换服务不丢。
+    QHash<QString, QString> webSearchKeyChanges() const { return m_webKeys; }
     void setDiagnoseCommands(bool enabled);
     bool diagnoseCommands() const;
     /// P2 修复病例库开关（默认关闭）。
     void setRepairCases(bool enabled);
     bool repairCases() const;
+    /// 「游戏内提问」（#204）：下次启动游戏生效。
+    void setGameAsk(bool enabled);
+    bool gameAsk() const;
     /// 厂商目录里拉到的模型（`GET /models` 的结果）；空 = 用内置清单。
     void setAvailableModels(const QList<AgentView::ModelInfo> &models);
     /// 列模型的状态（拉取中 / 拉到几个 / 出错），写在下拉下面；出错用危险色。
@@ -86,6 +96,9 @@ private:
     void updateUrlPreview();
     void updateKeyNote();
     void updatePrivacyText();
+    AgentView::WebSearchService currentWebService() const;
+    /// @p refill：换了服务或刚清除，把这一家这次填的草稿放回输入框。
+    void updateWebSearchRows(bool refill = true);
 
     QComboBox *m_provider = nullptr;
     QComboBox *m_modelCombo = nullptr;
@@ -147,9 +160,19 @@ private:
     ToggleSwitch *m_strict = nullptr;
     QPushButton *m_test = nullptr;
     QPushButton *m_mcp = nullptr;
+    QComboBox *m_webService = nullptr;
+    AgentSecretEdit *m_webSecret = nullptr;
+    QLabel *m_webKeyNote = nullptr;
+    QLabel *m_webKeyLink = nullptr;
+    QPushButton *m_webClearKey = nullptr;
+    QWidget *m_webKeyRow = nullptr;
+    QWidget *m_searxngRow = nullptr;
     QLineEdit *m_searxng = nullptr;
+    QList<AgentView::WebSearchService> m_webServices;
+    QHash<QString, QString> m_webKeys;
     ToggleSwitch *m_diagnoseToggle = nullptr;
     ToggleSwitch *m_repairCasesToggle = nullptr;
+    ToggleSwitch *m_gameAskToggle = nullptr;
     QPushButton *m_save = nullptr;
     QPushButton *m_clearKeyButton = nullptr;
     QPushButton *m_deleteProfile = nullptr;

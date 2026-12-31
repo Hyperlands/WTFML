@@ -74,6 +74,7 @@ QJsonObject Record::toJson() const {
     return QJsonObject{{QStringLiteral("schema"), 2},
                        {QStringLiteral("id"), id},
                        {QStringLiteral("instanceId"), instanceId},
+                       {QStringLiteral("sessionId"), sessionId},
                        {QStringLiteral("relativeJsonPath"), relativeJsonPath},
                        {QStringLiteral("oldSha256"), oldSha256},
                        {QStringLiteral("oldLoaderId"), oldLoaderId},
@@ -87,6 +88,7 @@ Record Record::fromJson(const QJsonObject &object) {
     Record record;
     record.id = object.value(QStringLiteral("id")).toString();
     record.instanceId = object.value(QStringLiteral("instanceId")).toString();
+    record.sessionId = object.value(QStringLiteral("sessionId")).toString();
     record.relativeJsonPath = object.value(QStringLiteral("relativeJsonPath")).toString();
     record.oldSha256 = object.value(QStringLiteral("oldSha256")).toString();
     record.oldLoaderId = object.value(QStringLiteral("oldLoaderId")).toString();
@@ -108,15 +110,19 @@ Record Record::fromJson(const QJsonObject &object) {
 
 bool prepare(const QString &instanceId, const QString &relativeJsonPath,
              const QByteArray &originalBytes, bool existed, const QString &oldLoaderId,
-             const QString &newLoaderId, Record *recordOut, QString *problem) {
+             const QString &newLoaderId, Record *recordOut, QString *problem,
+             const QString &sessionId) {
     return prepare(instanceId, relativeJsonPath, originalBytes, existed, {}, oldLoaderId,
-                   newLoaderId, recordOut, problem);
+                   newLoaderId, recordOut, problem, sessionId);
 }
 
 bool prepare(const QString &instanceId, const QString &relativeJsonPath,
              const QByteArray &originalBytes, bool existed,
              const QList<FilePreImage> &extraFiles, const QString &oldLoaderId,
-             const QString &newLoaderId, Record *recordOut, QString *problem) {
+             const QString &newLoaderId, Record *recordOut, QString *problem,
+             const QString &sessionId) {
+    // `relativeJsonPath` 是解析后的那份版本 json（改名实例目录里可能是 `<旧名>.json`），
+    // 快照、清单与 restore 都按它走，旧名字那份不会被当成替换目标。
     if (instanceId.isEmpty() || relativeJsonPath.isEmpty()) {
         if (problem != nullptr) {
             *problem = QCoreApplication::translate("AgentLoaderTransaction", "实例或路径为空。");
@@ -127,6 +133,7 @@ bool prepare(const QString &instanceId, const QString &relativeJsonPath,
     record.id = QStringLiteral("loader-") +
                 QUuid::createUuid().toString(QUuid::WithoutBraces);
     record.instanceId = instanceId;
+    record.sessionId = sessionId;
     record.relativeJsonPath = relativeJsonPath;
     record.oldSha256 = existed ? sha256Of(originalBytes) : QString();
     record.oldLoaderId = oldLoaderId;
@@ -138,7 +145,7 @@ bool prepare(const QString &instanceId, const QString &relativeJsonPath,
     if (!QDir().mkpath(root + QStringLiteral("/snapshots"))) {
         if (problem != nullptr) {
             *problem = QCoreApplication::translate("AgentLoaderTransaction",
-                                                   "建不了快照目录。");
+                                                   "无法创建快照目录。");
         }
         return false;
     }
@@ -240,7 +247,7 @@ bool restore(const QString &recordId, bool *alreadyMatchesOut, QString *problem)
     if (record.id.isEmpty()) {
         if (problem != nullptr) {
             *problem = QCoreApplication::translate("AgentLoaderTransaction",
-                                                   "找不到这条加载器记录。");
+                                                   "找不到该加载器记录。");
         }
         return false;
     }
@@ -276,7 +283,7 @@ bool restore(const QString &recordId, bool *alreadyMatchesOut, QString *problem)
         if (!file.open(QIODevice::ReadOnly)) {
             if (oneProblem != nullptr) {
                 *oneProblem = QCoreApplication::translate("AgentLoaderTransaction",
-                                                          "快照读不出来，拒绝回滚。");
+                                                          "无法读取快照，已拒绝回滚。");
             }
             return false;
         }
@@ -284,7 +291,7 @@ bool restore(const QString &recordId, bool *alreadyMatchesOut, QString *problem)
         if (sha256Of(bytes) != oldSha) {
             if (oneProblem != nullptr) {
                 *oneProblem = QCoreApplication::translate("AgentLoaderTransaction",
-                                                          "快照哈希对不上，拒绝回滚。");
+                                                          "快照哈希不匹配，已拒绝回滚。");
             }
             return false;
         }
@@ -306,7 +313,7 @@ bool setState(const QString &recordId, const QString &state, const QString &note
     if (record.id.isEmpty()) {
         if (problem != nullptr) {
             *problem = QCoreApplication::translate("AgentLoaderTransaction",
-                                                   "找不到这条加载器记录。");
+                                                   "找不到该加载器记录。");
         }
         return false;
     }

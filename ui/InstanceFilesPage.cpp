@@ -36,6 +36,7 @@
 #include <QStackedWidget>  // isCurrentPage()：往上找最外面那个堆叠容器
 #include <QTimer>
 #include <QVBoxLayout>
+#include "util/DirectoryChangeWatch.hpp"
 
 using namespace InstanceFilesPageInternals;
 
@@ -90,6 +91,7 @@ InstanceFilesPage::InstanceFilesPage(QWidget *parent) : QWidget(parent) {
     // → 更多」，「加入世界」在批量行（只对单选有意义）。没接文字的那几颗藏着。
     m_download = new QPushButton(this);
     m_download->setObjectName(downloadButtonName());
+    Theme::markButton(m_download, Theme::ButtonKind::Accent);
     markPageAction(m_download);
     m_download->setVisible(false);
     connect(m_download, &QPushButton::clicked, this, &InstanceFilesPage::downloadRequested);
@@ -575,8 +577,23 @@ void InstanceFilesPage::setIconSlot(const QSize &slot) {
     refresh();
 }
 
-void InstanceFilesPage::setFileLister(std::function<QList<ListedFile>()> lister) {
+void InstanceFilesPage::updateDirectoryWatch() {
+    QStringList paths = scanDirectories();
+    if (m_additionalWatchPaths) paths.append(m_additionalWatchPaths());
+    if (!m_directoryWatch) {
+        if (paths.isEmpty()) return;
+        m_directoryWatch = new DirectoryChangeWatch(this, [this] {
+            if (isCurrentPage()) refresh();
+            else m_refreshPending = true;
+        });
+    }
+    m_directoryWatch->setPaths(paths);
+}
+
+void InstanceFilesPage::setFileLister(std::function<QList<ListedFile>()> lister,
+                                    std::function<QStringList()> additionalWatchPaths) {
     m_lister = std::move(lister);
+    m_additionalWatchPaths = std::move(additionalWatchPaths);
     refresh();
 }
 

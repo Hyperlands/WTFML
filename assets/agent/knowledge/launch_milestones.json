@@ -1,12 +1,14 @@
 {
   "schema": 1,
-  "version": "2026-11-24.1",
+  "version": "2026-12-27.1",
   "milestones": {
     "main_menu": ["Sound engine started", "OpenAL initialized"],
     "world_loaded": [
       "Preparing spawn area: 100%",
       "Loaded 0 advancements",
-      "Loaded 1 advancements"
+      "Loaded 1 advancements",
+      "logged in with entity id",
+      "joined the game"
     ],
     "crash": [
       "---- Minecraft Crash Report ----",

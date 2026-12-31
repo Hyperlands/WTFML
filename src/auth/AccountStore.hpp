@@ -24,8 +24,7 @@
  * - `remove()`：连列表项一起删。删掉的如果正好是当前账号，活动槽**也**一起清空 ——
  * 留着会让"当前账号不在列表里"变成一种说得通但没人想要的状态。
  *
- * 两个动作的最后一步是同一句话（清那三个键），所以 remove() 里那一档和 logout() 长得像
- * 是**故意**的：盘上"当前账号"这件事只有活动槽一处记账，没有第二个地方要收尾。
+ * 涉及当前账号时，列表和活动槽同批写入，写入失败后尝试整组回滚。
  */
 
 #pragma once
@@ -65,6 +64,12 @@ public:
     /// 列表里所有账号（按收进来的先后）。读不到/解不开一律当空列表，不抛。
     static QList<SavedAccount> accounts();
 
+    /// 随加密的 Minecraft 凭据保存，只由微软登录链上的 Java 版权益查询写入。
+    static constexpr QLatin1StringView javaEntitlementField{"java_entitlement_verified"};
+
+    /// 为空时可使用离线账号。每次按本机保留的账号重新判断，断网也可用。
+    static QString offlineRestriction();
+
     /// 有没有这个账号。
     static bool contains(const QString &uuid);
 
@@ -80,6 +85,9 @@ public:
     /// 让一个已经退出登录的在线账号重新变成"当前"。
     static QString activeUuid();
 
+    /// 在凭据落盘前检查 UUID 是否与已保存的身份冲突，空 apiRoot 表示微软账号。
+    static bool acceptsIdentity(const QString &uuid, const QString &apiRoot, QString *errorOut);
+
     /**
      * @brief 把活动槽里那份凭据收进列表（登录成功之后调）。
      * @param errorOut 可选。写盘失败的原因。
@@ -87,7 +95,7 @@ public:
      *
      * NOTE: uuid 和名字都**从凭据自己身上读**（Minecraft 那份里就有），不接受调用方传进来
      * —— 传进来的值和盘上的值一旦不一致，列表里就会出现一项点了切不过去的账号。
-     * 已有同 uuid 的项会被就地更新（令牌换新了、名字改了都算同一个人）。
+     * 同 UUID 仅在账号类型与认证服务器均匹配时就地更新。
      */
     static bool captureActive(QString *errorOut = nullptr);
 
@@ -103,19 +111,16 @@ public:
      * 没有更新的"这种说不清的状态。令牌过期了启动时会照常刷新（AuthManager 那条路）。
      *
      * NOTE: 目标是**离线账号**时相反 —— 它没有副本可写，切过去 = 清空活动槽 + 把"当前"
-     * 记成它。这一档一个凭据字节都不碰，所以除了"那一项根本不在列表里"没有别的
-     * 失败方式。
+     * 记成它。旧账号的完整凭据须能保存到列表，写盘失败则取消切换。
      */
     static bool activate(const QString &uuid, QString *errorOut = nullptr);
 
     /**
      * @brief 从列表里删掉一个账号。
-     * @param errorOut 可选。删的是当前账号、而活动槽那几个键没清干净时的原因（R13）。
+     * @param errorOut 可选。列表或凭据读写失败的原因。
      * @return 列表里本来有它、并且写盘成功才返回 true。
      *
      * NOTE: 删的正好是当前账号时**连同活动槽一起清空**（等于退出登录），理由见文件头。
-     * 列表项删掉之后活动槽清不掉 ⇒ 也返回 false：账号确实不在列表里了，但盘上的登录状态
-     * 还留着，调用方得如实说（不能报"删干净了"）。
      */
     static bool remove(const QString &uuid, QString *errorOut = nullptr);
 
@@ -123,11 +128,11 @@ public:
      * @brief 退出登录：清掉盘上的登录状态，**账号本身留在列表里**。
      * @return 本来就有登录态、而且清干净了才返回 true（本来就没登录返回 false）。
      *
-     * NOTE: 和 remove() 只差一条 —— 列表里那一项**一个字节都不动**。所以登出之后点那一行的
+     * NOTE: 登出时保留列表里的账号。因此登出之后点那一行的
      * 「选择」/「登录」还能回来（清单里存着这个账号唯一的一份凭据副本，见 activate()）。
      * 想彻底不要这个账号走「删除所选」（那一条会连带把列表项删掉）。
      *
-     * NOTE: 清活动槽之前**先把里面那份凭据收进列表**（和 makeOfflineCurrent() 同一个理由）：
+     * NOTE: 清活动槽之前**先把里面那份凭据收进列表**：
      * 登出这一下会把活动槽里那份 refresh_token 从盘上抹掉，而它可能比列表里那份**新**
      * （这个账号这一趟用着的时候刷新过令牌）。
      *
@@ -136,7 +141,7 @@ public:
      * **不登出、返回 false**（一个字节都不动）。清掉的话盘上再没有第二份 refresh_token，
      * 用户以为"账号还留在列表里点一下就能回来"，实际只能重新登录。
      *
-     * R13：三个键**都真的清掉了**才返回 true。`TokenStore::clear()` 现在会报失败
+     * R13：三个键**都真的清掉了**才返回 true。`TokenStore::writeAccountState()` 会报失败
      * （拿不到目录锁 / QSettings 写不进去）—— 那种情况下界面不能报"已退出登录"。
      *
      * NOTE: 三个键一起清（微软 / Minecraft / CurrentAccountUuid）。最后一个**必须**清：

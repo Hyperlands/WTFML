@@ -2,9 +2,9 @@
  * @file AgentApprovalCard.hpp
  * @brief 写/外发审批卡：目标、摘要、预览/diff、备份提示、允许/拒绝。
  *
- * `sessionAllowAvailable` 只对实现了会话放行的工具为真：`web.search` / `web.fetch`
- * （「本会话允许此来源」）。平台查询、工作区写、外部 MCP 与真实写入各档都是假，按钮一直隐藏；
- * 严格外发模式下联网工具也不给这颗按钮（#221 第 5 项）。
+ * `sessionAllowAvailable` 只对实现了会话放行的工具为真：联网工具 `web.search` / `web.fetch`
+ * （「本会话允许联网」）与平台查询档（「本会话允许平台查询」，只发 SHA-1 / 项目号）。
+ * 工作区写、外部 MCP 与真实写入各档都是假，按钮一直隐藏；严格外发模式下两档都不给这颗按钮（#221 第 5 项）。
  *
  * 两个可选字段（HUD 方案 §6.2）：`approveText` / `denyText` 有值就用作两颗按钮的字，
  * 没有就照旧「允许本次」「拒绝」。
@@ -47,11 +47,13 @@ public:
     QString approvalId() const { return m_approvalId; }
     /// 当前这张是不是 play 请求（「安装并启动」）。
     bool isPlayMode() const { return m_playMode; }
+    /// 尺寸和字号按 @p scale 换算（`HudScale`）：只有 HUD 会给 1 以外的值。按钮的内边距由外面那层浮层的样式表管。
+    void setScale(qreal scale);
 
 signals:
     void allowed(const QString &approvalId);
     void denied(const QString &approvalId);
-    /// 本会话允许：这一次照常执行，同一来源在本会话内不再逐次确认。
+    /// 本会话允许：这一次照常执行，同一档在本会话内不再逐次确认。
     void sessionAllowed(const QString &approvalId);
 
 protected:
@@ -78,6 +80,8 @@ private:
     QPushButton *m_previewToggle = nullptr;
     Popups::ChevronRotator *m_previewChevron = nullptr;
     QLabel *m_backup = nullptr;
+    /// 平台查询发出去的是什么 + 本批合并卡的条数；没有对应字段时隐藏。
+    QLabel *m_note = nullptr;
     /// 写权限不够时那一行（「点「允许」后还要过 UAC」）。没有 `elevation` 对象时隐藏。
     QLabel *m_elevation = nullptr;
     QLabel *m_egress = nullptr;
@@ -88,6 +92,7 @@ private:
     QWidget *m_playRows = nullptr;
     QWidget *m_steps = nullptr;
     QFormLayout *m_playForm = nullptr;
+    qreal m_scale = 1.0;
     bool m_playMode = false;
     bool m_previewExpanded = false;
     bool m_fittingPreview = false;

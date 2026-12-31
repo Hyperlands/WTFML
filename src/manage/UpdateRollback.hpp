@@ -143,7 +143,7 @@ Snapshot create(const QString &instanceDir, const QString &instanceId,
 bool commit(const QString &instanceId);
 
 /// 读盘上那一个实例的回滚点（`snapshotDir()` + 清单）。**不读那份清单就不是"有一份"**：
-/// 清单读不动 = 这一份回滚点用不了（数据不全的东西不能拿去还原）。
+/// 无法读取清单 = 这一份回滚点用不了（数据不全的东西不能拿去还原）。
 /// @param ok 回"读没读到一份能用的"。
 Snapshot read(const QString &instanceId, bool *ok = nullptr, QString *problemOut = nullptr);
 

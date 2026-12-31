@@ -3,6 +3,9 @@
 #include "AgentApprovalCard.hpp"
 #include "AgentMarkdown.hpp"
 #include "Animations.hpp"
+#include "ElidedLabel.hpp"
+#include "HudMascot.hpp"
+#include "HudScale.hpp"
 #include "TaskProgressBar.hpp"
 #include "Theme.hpp"
 
@@ -17,10 +20,10 @@
 #include <QRegularExpression>
 #include <QScrollArea>
 #include <QScrollBar>
-#include <QStyle>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QVariantAnimation>
+#include <QWheelEvent>
 
 #include <algorithm>
 #include <cmath>
@@ -29,28 +32,26 @@ namespace {
 constexpr int kSpacing = 8;
 constexpr int kBarHeight = 6;
 
-QFont pixelFont(QFont font, int px) {
-    font.setPixelSize(px);
-    return font;
-}
-
 /// 对话里的一段字。用户那句垫一层淡主题色的圆角底、靠右；助手的不垫底、占满宽。
 class Bubble final : public QLabel {
 public:
     Bubble(bool user, QWidget *parent) : QLabel(parent), m_user(user) {
         setWordWrap(true);
-        setFont(pixelFont(font(), Theme::textSize(Theme::TextRole::Body)));
         if (user) {
             setTextFormat(Qt::PlainText);
-            setContentsMargins(10, 6, 10, 6);
             setTextInteractionFlags(Qt::TextSelectableByMouse);
         } else {
             setTextFormat(Qt::RichText);
-            setContentsMargins(2, 0, 2, 0);
             setOpenExternalLinks(true);
             setTextInteractionFlags(Qt::TextBrowserInteraction);
             setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
         }
+    }
+    void setScale(qreal scale) {
+        m_scale = scale;
+        const int x = HudScale::px(m_user ? 10 : 2, scale), y = HudScale::px(m_user ? 6 : 0, scale);
+        setContentsMargins(x, y, x, y);
+        setFont(HudScale::font(font(), Theme::TextRole::Body, scale));
     }
     bool isUser() const { return m_user; }
     QString plain;  ///< 用户那句的原文（量宽用）
@@ -62,24 +63,21 @@ protected:
             p.setRenderHint(QPainter::Antialiasing, true);
             p.setPen(Qt::NoPen);
             p.setBrush(Theme::tokens().selected);
-            p.drawRoundedRect(QRectF(rect()), 10, 10);
+            p.drawRoundedRect(QRectF(rect()), 10 * m_scale, 10 * m_scale);
         }
         QLabel::paintEvent(event);
     }
 
 private:
     bool m_user = false;
+    qreal m_scale = 1.0;
 };
 
 /// 淡字挂应用样式表的 `wtfmlTextRole=secondary`，绘制时按当前主题取色。只写调色板留不住：真窗口样张里
 /// 工具行画成了正文色。最可能的来路是换主题时 Theme::repolishWidgets 对每个控件 polish，QStyleSheetStyle
 /// 先把第一次 polish 时存下的调色板还原回去，而这几行第一次 polish 早于 restyle() 着色。
 void markSecondary(QLabel *label, bool on) {
-    const QByteArray role = Theme::textRolePropertyName().toUtf8();
-    if (label->property(role.constData()).isValid() == on) return;
-    label->setProperty(role.constData(), on ? QVariant(Theme::secondaryTextRoleValue()) : QVariant());
-    label->style()->unpolish(label);  // 属性变了要重算样式表
-    label->style()->polish(label);
+    Theme::setTextRole(label, on ? Theme::secondaryTextRoleValue() : QString());
 }
 
 /// 收尾行：Failed 垫一层淡危险色，Cancelled 不垫。
@@ -87,6 +85,7 @@ class EndRow final : public QWidget {
 public:
     using QWidget::QWidget;
     bool failure = false;
+    qreal scale = 1.0;
 
 protected:
     void paintEvent(QPaintEvent *) override {
@@ -95,24 +94,21 @@ protected:
         p.setRenderHint(QPainter::Antialiasing, true);
         p.setPen(Qt::NoPen);
         p.setBrush(Theme::tokens().dangerSoft);
-        p.drawRoundedRect(QRectF(rect()), 8, 8);
+        p.drawRoundedRect(QRectF(rect()), 8 * scale, 8 * scale);
     }
 };
-/// 「模型在忙」的小指示器（#541 U3）：不写字，放在助手回话将要长出来的位置（对话下面、左对齐、一行字高）。
-/// 回话一开始出字它就收起，正文接在原位置。工具运行时的显示名只放在悬停提示里。
-/// 外形是「小方」：带一双眼睛的圆角小方块，原地轻跳一下，抬眼往右上想一想，中途眨一下眼，再回正。
-/// **外形只在 paintEvent 里画**，换动画只改那一个函数；时间轴按一周 2400 ms 的毫秒数 timeMs() 算。
+/// 「模型在忙」的小指示器（#541 U3）：自己不写字，放在助手回话将要长出来的位置（对话下面、左对齐、一行字高）。
+/// 回话一开始出字它就收起，正文接在原位置。工具运行时的显示名只放在悬停提示里；联网时由旁边的 `m_statusLine` 写出在查什么。
+/// 外形是「小方」，画法在 `HudMascot`（游戏里的小方也用它）；时间轴按一周 2400 ms 的毫秒数 timeMs() 算。
 /// 动画只在可见时跑（show 开始、hide 停止），HUD 闲着时不占 CPU；出现时只淡入 120 ms。
 /// `Anim::setEnabled(false)`（测试截图）时不起动画：停在 t = 0 那一帧（眼睛睁着、平视），淡入直接落到终态。
 class ThinkingIndicator final : public QWidget {
 public:
-    static constexpr int kWidth = 32;   ///< 固定 32 × 20 逻辑 px，换外形别越过这块
-    static constexpr int kHeight = 20;
-    static constexpr int kCycleMs = 2400;
+    static constexpr int kCycleMs = HudMascot::kCycleMs;
     static constexpr int kFadeMs = 120;
 
     explicit ThinkingIndicator(QWidget *parent) : QWidget(parent) {
-        setFixedSize(kWidth, kHeight);
+        setScale(1.0);
         m_loop = new QVariantAnimation(this);
         m_loop->setStartValue(0.0);
         m_loop->setEndValue(qreal(kCycleMs));
@@ -133,6 +129,11 @@ public:
         connect(m_fade, &QVariantAnimation::finished, this, [this]() { setGraphicsEffect(nullptr); });
     }
 
+    void setScale(qreal scale) {
+        m_scale = scale;
+        setFixedSize(HudScale::px(HudMascot::kWidth, scale), HudScale::px(HudMascot::kHeight, scale));
+        update();
+    }
     /// 动画走到一周里的第几毫秒（0 ~ 2400）；绘制只读它。
     qreal timeMs() const { return m_t; }
 
@@ -152,61 +153,16 @@ protected:
         m_fade->stop();
         setGraphicsEffect(nullptr);
     }
-    /// 换外形只改这里：在 kWidth × kHeight 的框里按 timeMs() 画。几何、关键帧与缓动见 .tongxi/209/hud-fix-shots/r3-A/mascot/README.md。
     void paintEvent(QPaintEvent *) override {
-        constexpr qreal kPi = 3.14159265358979323846;
-        const auto seg = [](qreal t, qreal a, qreal b) { return std::clamp((t - a) / (b - a), 0.0, 1.0); };
-        const auto sine = [](qreal x) { return 0.5 - 0.5 * std::cos(kPi * x); };  // InOutSine
-        const qreal t = m_t;
-        // 跳：120–620 起跳落下，高 2.5 px；其余时间压扁回弹（保体积）
-        const qreal hop = std::sin(kPi * seg(t, 120, 620)) * 2.5;
-        qreal sy = 1.0;
-        if (t < 120) {
-            sy = 1 - 0.10 * std::sin(kPi * seg(t, 0, 120));
-        } else if (t >= 620 && t < 760) {
-            sy = 1 - 0.10 * std::sin(kPi * seg(t, 620, 760));
-        } else if (t >= 760) {
-            sy = 1 + 0.02 * std::sin(2 * kPi * seg(t, 760, kCycleMs));  // 极轻的呼吸
-        }
-        const qreal sx = 1 + (1 - sy) * 0.8;
-        // 眼神：900–1100 往右上看，停到 1800，1800–2000 回正；眨眼：1350–1490
-        const qreal gaze = sine(seg(t, 900, 1100)) - sine(seg(t, 1800, 2000));
-        const qreal eyeH = 3.2 + (0.6 - 3.2) * std::sin(kPi * seg(t, 1350, 1490));
-
-        const QColor accent = Theme::accentShade(Theme::AccentShade::Pure);
-        QColor accentHi(accent.red() + (255 - accent.red()) * 3 / 10, accent.green() + (255 - accent.green()) * 3 / 10,
-                        accent.blue() + (255 - accent.blue()) * 3 / 10);
-        accentHi.setAlpha(accent.alpha());
         QPainter p(this);
-        p.setRenderHint(QPainter::Antialiasing, true);
-        p.setPen(Qt::NoPen);
-        // 影子：跳高时变小变淡（深色主题黑 α .35，浅色主题用正文色 α .16）
-        const qreal k = hop / 2.5;
-        QColor shadow = Theme::isDark() ? QColor(0, 0, 0) : Theme::tokens().text;
-        shadow.setAlphaF((Theme::isDark() ? 0.35 : 0.16) * (1 - 0.5 * k));
-        p.setBrush(shadow);
-        const qreal rx = 6.5 * (1 - 0.3 * k);
-        p.drawEllipse(QRectF(16 - rx, 18.9 - 1.1, 2 * rx, 2.2));
-        // 身体：整块亮色，顶边往下 4.2·sy 起盖主色，形成一条亮一点的顶面
-        const qreal w = 15 * sx, h = 15 * sy, y1 = 17.8 - hop, y0 = y1 - h;
-        QPainterPath body;
-        body.addRoundedRect(QRectF(16 - w / 2, y0, w, h), 3.75, 3.75);
-        QPainterPath lower;
-        lower.addRect(QRectF(0, y0 + 4.2 * sy, kWidth, kHeight));
-        p.fillPath(body, accentHi);
-        p.fillPath(body.intersected(lower), accent);
-        // 眼睛：两只圆角竖条
-        p.setBrush(Theme::tokens().onPrimary);
-        for (const qreal ex : {16 - 3.0, 16 + 3.0}) {
-            const qreal x = ex + 1.2 * gaze, y = y0 + 9.2 * sy - 1.0 * gaze;
-            p.drawRoundedRect(QRectF(x - 1.0, y - eyeH / 2, 2.0, eyeH), 1.0, 1.0);
-        }
+        HudMascot::paint(p, QPointF(), m_scale, m_t);
     }
 
 private:
     QVariantAnimation *m_loop = nullptr;
     QVariantAnimation *m_fade = nullptr;
     qreal m_t = 0.0;
+    qreal m_scale = 1.0;
 };
 }  // namespace
 
@@ -214,28 +170,22 @@ HudConversation::HudConversation(QWidget *parent) : QWidget(parent) {
     setObjectName(QStringLiteral("hudConversation"));
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(kSpacing);
     layout->setSizeConstraint(QLayout::SetNoConstraint);
 
     // ---- 进度条：紧挨输入条，标题 + 右边百分比，副行是任务步骤原文 ----
     m_progress = new QWidget(this);
     m_progress->setObjectName(QStringLiteral("hudProgress"));
     auto *progress = new QVBoxLayout(m_progress);
-    progress->setContentsMargins(4, 2, 4, 2);
-    progress->setSpacing(4);
     m_progressTitle = new QLabel(m_progress);
     m_progressTitle->setObjectName(QStringLiteral("hudProgressTitle"));
-    m_progressTitle->setFont(pixelFont(m_progressTitle->font(), Theme::textSize(Theme::TextRole::Body)));
     m_progressTitle->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     progress->addWidget(m_progressTitle);
     m_progressStep = new QLabel(m_progress);
     m_progressStep->setObjectName(QStringLiteral("hudProgressStep"));
-    m_progressStep->setFont(pixelFont(m_progressStep->font(), Theme::textSize(Theme::TextRole::Caption)));
     m_progressStep->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     progress->addWidget(m_progressStep);
     m_bar = new TaskProgressBar(m_progress);
     m_bar->setObjectName(QStringLiteral("hudProgressBar"));
-    m_bar->setFixedHeight(kBarHeight);
     m_bar->setTextVisible(false);
     progress->addWidget(m_bar);
     m_progress->hide();
@@ -254,12 +204,10 @@ HudConversation::HudConversation(QWidget *parent) : QWidget(parent) {
     m_flow->setAutoFillBackground(false);
     m_flowLayout = new QVBoxLayout(m_flow);
     m_flowLayout->setContentsMargins(0, 0, 0, 0);
-    m_flowLayout->setSpacing(kSpacing);
     m_messages = new QWidget(m_flow);
     m_messages->setObjectName(QStringLiteral("hudMessages"));
     m_messagesLayout = new QVBoxLayout(m_messages);
     m_messagesLayout->setContentsMargins(0, 0, 0, 0);
-    m_messagesLayout->setSpacing(kSpacing);
     m_messages->hide();
     m_flowLayout->addWidget(m_messages);
     m_status = new ThinkingIndicator(m_flow);
@@ -273,7 +221,15 @@ HudConversation::HudConversation(QWidget *parent) : QWidget(parent) {
         applyStatus(*m_statusPending);
         touched();
     });
-    m_flowLayout->addWidget(m_status, 0, Qt::AlignLeft);
+    m_statusLine = new ElidedLabel(m_flow);
+    m_statusLine->setObjectName(QStringLiteral("hudStatusLine"));
+    m_statusLine->setTextFormat(Qt::PlainText);
+    m_statusLine->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    m_statusLine->hide();
+    m_statusRow = new QHBoxLayout;
+    m_statusRow->addWidget(m_status, 0, Qt::AlignLeft | Qt::AlignVCenter);
+    m_statusRow->addWidget(m_statusLine, 1, Qt::AlignVCenter);
+    m_flowLayout->addLayout(m_statusRow);
     m_card = new AgentApprovalCard(m_flow);
     m_card->hide();
     connect(m_card, &AgentApprovalCard::allowed, this, [this]() { answerApproval(true); });
@@ -284,12 +240,9 @@ HudConversation::HudConversation(QWidget *parent) : QWidget(parent) {
     end->setObjectName(QStringLiteral("hudEndRow"));
     m_endRow = end;
     auto *endLayout = new QHBoxLayout(m_endRow);
-    endLayout->setContentsMargins(12, 4, 4, 4);
-    endLayout->setSpacing(8);
     m_endText = new QLabel(m_endRow);
     m_endText->setObjectName(QStringLiteral("hudEndText"));
     m_endText->setWordWrap(true);
-    m_endText->setFont(pixelFont(m_endText->font(), Theme::textSize(Theme::TextRole::Caption)));
     endLayout->addWidget(m_endText, 1);
     // 和启动失败那一行同一句（同一条译文）。
     m_endExpand = new QPushButton(QCoreApplication::translate("HudWindow", "打开完整界面"), m_endRow);
@@ -303,12 +256,9 @@ HudConversation::HudConversation(QWidget *parent) : QWidget(parent) {
     m_loginRow = new QWidget(m_flow);
     m_loginRow->setObjectName(QStringLiteral("hudLoginRow"));
     auto *loginLayout = new QHBoxLayout(m_loginRow);
-    loginLayout->setContentsMargins(12, 4, 4, 4);
-    loginLayout->setSpacing(8);
     m_loginText = new QLabel(m_loginRow);
     m_loginText->setObjectName(QStringLiteral("hudLoginText"));
     m_loginText->setWordWrap(true);
-    m_loginText->setFont(pixelFont(m_loginText->font(), Theme::textSize(Theme::TextRole::Caption)));
     loginLayout->addWidget(m_loginText, 1);
     m_loginButton = new QPushButton(tr("登录"), m_loginRow);
     m_loginButton->setObjectName(QStringLiteral("hudLoginButton"));
@@ -321,18 +271,54 @@ HudConversation::HudConversation(QWidget *parent) : QWidget(parent) {
     m_scroll->hide();
     layout->addWidget(m_scroll);
 
-    // 和智能体页一个规矩（AgentPage::atBottom）：原本停在底部（差 8 px 以内）才跟着新内容走，往上翻过就不拽回去。
+    // 先装滚轮缓动、再挂本页过滤器：Qt 按后装先调执行，确保用户向上拨轮时先解除贴底，
+    // 避免流式更新在缓动起步或 8 px 容差内把滚动条拽回底部并中止缓动。
+    Anim::installSmoothWheel(m_scroll);
     QScrollBar *bar = m_scroll->verticalScrollBar();
-    connect(bar, &QScrollBar::rangeChanged, bar, [this, bar](int, int max) {
-        if (m_stickToBottom) bar->setValue(max);
+    m_scroll->viewport()->installEventFilter(this);
+    bar->installEventFilter(this);
+    m_lastScrollValue = bar->value();
+    connect(bar, &QScrollBar::rangeChanged, bar, [this](int, int) {
+        if (m_stickToBottom) jumpScrollToBottom();
     });
     connect(bar, &QScrollBar::valueChanged, this, [this, bar](int value) {
-        m_stickToBottom = bar->maximum() <= 0 || value >= bar->maximum() - 8;
+        const int prev = m_lastScrollValue;
+        m_lastScrollValue = value;
+        if (m_programmaticScroll) return;
+        const int max = bar->maximum();
+        if (max <= 0) {
+            m_stickToBottom = true;
+        } else if (value < prev) {
+            if (value < max) m_stickToBottom = false;
+        } else if (value > prev) {
+            if (value >= max - 8) m_stickToBottom = true;
+        }
     });
 
-    for (QLabel *label : {m_progressStep, m_endText, m_loginText}) markSecondary(label, true);
+    for (QLabel *label : {m_progressStep, m_endText, m_loginText, static_cast<QLabel *>(m_statusLine)}) markSecondary(label, true);
+    setScale(1.0);
     Theme::follow(this, [this]() { restyle(); });
     restyle();
+}
+
+void HudConversation::setScale(qreal scale) {
+    m_scale = scale;
+    const auto px = [scale](int value) { return HudScale::px(value, scale); };
+    for (QLayout *column : {layout(), static_cast<QLayout *>(m_flowLayout), static_cast<QLayout *>(m_messagesLayout),
+                            static_cast<QLayout *>(m_statusRow), m_endRow->layout(), m_loginRow->layout()})
+        column->setSpacing(px(kSpacing));
+    for (QWidget *row : {m_endRow, m_loginRow}) row->layout()->setContentsMargins(px(12), px(4), px(4), px(4));
+    m_progress->layout()->setContentsMargins(px(4), px(2), px(4), px(2));
+    m_progress->layout()->setSpacing(px(4));
+    m_bar->setFixedHeight(px(kBarHeight));
+    m_progressTitle->setFont(HudScale::font(m_progressTitle->font(), Theme::TextRole::Body, scale));
+    for (QLabel *small : {m_progressStep, static_cast<QLabel *>(m_statusLine), m_endText, m_loginText})
+        small->setFont(HudScale::font(small->font(), Theme::TextRole::Caption, scale));
+    HudScale::setBodyFont({m_endExpand, m_loginButton}, scale);
+    static_cast<ThinkingIndicator *>(m_status)->setScale(scale);
+    static_cast<EndRow *>(m_endRow)->scale = scale;
+    for (QLabel *bubble : std::as_const(m_bubbles)) static_cast<Bubble *>(bubble)->setScale(scale);
+    m_card->setScale(scale);
 }
 
 void HudConversation::restyle() {
@@ -345,6 +331,7 @@ void HudConversation::restyle() {
     tone(m_progressTitle, t.text);
     tone(m_progressStep, t.secondary);
     tone(m_loginText, t.secondary);
+    tone(m_statusLine, t.secondary);
     tone(m_endText, static_cast<EndRow *>(m_endRow)->failure ? Theme::textTone(t.dangerInk, t.danger) : t.secondary);
     for (QLabel *bubble : std::as_const(m_bubbles)) tone(bubble, t.text);
     update();
@@ -388,7 +375,7 @@ void HudConversation::beginTurn() {
     m_launchSucceeded = false;
     m_modelError.clear();
     m_stickToBottom = true;  // 用户刚说了一句：回到底部看回话
-    m_scroll->verticalScrollBar()->setValue(m_scroll->verticalScrollBar()->maximum());
+    jumpScrollToBottom();
     if (m_state != HudAgentState::Confirming) {
         setState(HudAgentState::Thinking);
         showStatus(QString());  // 回车当下就有反应，不等流式信号
@@ -409,6 +396,7 @@ void HudConversation::upsertMessage(const AgentView::Message &message) {
     auto *bubble = static_cast<Bubble *>(label);
     if (bubble == nullptr) {
         bubble = new Bubble(message.user, m_messages);
+        bubble->setScale(m_scale);
         bubble->setObjectName(message.user ? QStringLiteral("hudUserLine") : QStringLiteral("hudAssistantLine"));
         if (message.user) {
             auto *row = new QWidget(m_messages);
@@ -448,10 +436,11 @@ void HudConversation::upsertMessage(const AgentView::Message &message) {
     touched();
 }
 
-void HudConversation::setToolStatus(const QString &displayName, bool mutating) {
+void HudConversation::setToolStatus(const QString &displayName, bool mutating, bool spelledOut) {
     QString name = displayName.trimmed();
     if (name.endsWith(QChar(0x2026))) name.chop(1);  // 悬停提示里不带「…」
     if (!name.isEmpty() && mutating) m_toolUsed = true;
+    if (spelledOut) m_spelledOut = name;
     showStatus(name);  // 空串 = 工具跑完，回到只有动画、没有提示的「想着」
 }
 
@@ -483,6 +472,8 @@ void HudConversation::showStatus(const QString &tool) {
 
 void HudConversation::applyStatus(const QString &tool) {
     m_status->setToolTip(tool);
+    m_statusLine->setText(tool);
+    m_statusLine->setVisible(!tool.isEmpty() && tool == m_spelledOut);
     m_statusClock.restart();
     m_statusPending.reset();
     m_statusHold->stop();
@@ -491,6 +482,7 @@ void HudConversation::applyStatus(const QString &tool) {
 void HudConversation::hideStatus() {
     m_statusHold->stop();
     m_statusPending.reset();
+    m_statusLine->hide();
     m_status->hide();  // 收起优先于停留；调用方各自会 touched()
 }
 
@@ -682,7 +674,7 @@ int HudConversation::fitHeight(int width, int maxHeight) {
         m_progress->layout()->activate();
         progressH = m_progress->sizeHint().height();
     }
-    const int gap = progressH > 0 && flowContent ? kSpacing : 0;
+    const int gap = progressH > 0 && flowContent ? HudScale::px(kSpacing, m_scale) : 0;
     const int avail = qMax(0, maxHeight - progressH - gap);
     int flowH = flowContent ? flowHeight(width) : 0;
     const bool over = flowH > avail;
@@ -696,4 +688,39 @@ int HudConversation::fitHeight(int width, int maxHeight) {
     const int total = progressH + gap + scrollH;
     setFixedSize(width, total);
     return total;
+}
+
+void HudConversation::jumpScrollToBottom() {
+    if (m_scroll == nullptr) return;
+    QScrollBar *bar = m_scroll->verticalScrollBar();
+    if (bar == nullptr || bar->isSliderDown()) return;
+    if (bar->value() == bar->maximum()) {
+        m_lastScrollValue = bar->value();
+        return;
+    }
+    m_programmaticScroll = true;
+    bar->setValue(bar->maximum());
+    m_programmaticScroll = false;
+    m_lastScrollValue = bar->value();
+}
+
+bool HudConversation::eventFilter(QObject *watched, QEvent *event) {
+    if (m_scroll != nullptr &&
+        (watched == m_scroll->viewport() || watched == m_scroll->verticalScrollBar()) &&
+        event->type() == QEvent::Wheel) {
+        const auto *wheel = static_cast<QWheelEvent *>(event);
+        if (wheel->modifiers() == Qt::NoModifier) {
+            QScrollBar *bar = m_scroll->verticalScrollBar();
+            const int dy = !wheel->pixelDelta().isNull() ? wheel->pixelDelta().y()
+                                                         : wheel->angleDelta().y();
+            if (bar != nullptr && bar->maximum() > bar->minimum()) {
+                if (dy > 0) {
+                    m_stickToBottom = false;
+                } else if (dy < 0 && bar->value() >= bar->maximum() - 8) {
+                    m_stickToBottom = true;
+                }
+            }
+        }
+    }
+    return QWidget::eventFilter(watched, event);
 }

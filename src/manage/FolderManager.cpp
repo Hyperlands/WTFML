@@ -433,16 +433,25 @@ bool moveToRecycleBin(const QString &path, QString *error) {
     // 规矩，所以 ACL 得两条一起拒才挡得住 —— 测试里那个夹具就是这么造的。
     {
         DWORD probeError = 0;
-        const HANDLE probe =
-            CreateFileW(wide.c_str(), DELETE,
-                        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                        OPEN_EXISTING,
-                        info.isDir() ? FILE_FLAG_BACKUP_SEMANTICS : FILE_ATTRIBUTE_NORMAL,
-                        nullptr);
-        if (probe == INVALID_HANDLE_VALUE) {
+        for (int attempt = 0; attempt < 4; ++attempt) {
+            if (attempt > 0) {
+                QThread::msleep(50);
+            }
+            probeError = 0;
+            const HANDLE probe =
+                CreateFileW(wide.c_str(), DELETE,
+                            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                            OPEN_EXISTING,
+                            info.isDir() ? FILE_FLAG_BACKUP_SEMANTICS : FILE_ATTRIBUTE_NORMAL,
+                            nullptr);
+            if (probe != INVALID_HANDLE_VALUE) {
+                CloseHandle(probe);
+                break;
+            }
             probeError = GetLastError();
-        } else {
-            CloseHandle(probe);
+            if (probeError != ERROR_SHARING_VIOLATION && probeError != ERROR_LOCK_VIOLATION) {
+                break;
+            }
         }
         if (probeError == ERROR_ACCESS_DENIED) {
             return fail(FolderManager::tr("「%1」或其上级目录的权限阻止删除。请检查「属性 → 安全 → 高级」中的删除权限，再重试。")

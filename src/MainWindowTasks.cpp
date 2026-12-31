@@ -427,7 +427,11 @@ void MainWindow::retryTaskFromDetail(const QString &key) {
     const QString retryLabel = m_versionManager->retryBatchLabel();
     const auto pending = m_pendingModpackImports.constFind(retryLabel);
     const bool retryArchive = pending != m_pendingModpackImports.cend() && pending->taskId == retryId;
-    if (retryArchive && pending->gameRoot != AppPaths::minecraftDir()) {
+    const auto pendingServerPack = m_pendingServerPackInstalls.constFind(retryLabel);
+    const bool retryServerPack = pendingServerPack != m_pendingServerPackInstalls.cend() &&
+                                 pendingServerPack->taskId == retryId;
+    if ((retryArchive && pending->gameRoot != AppPaths::minecraftDir()) ||
+        (retryServerPack && pendingServerPack->gameRoot != AppPaths::minecraftDir())) {
         InlineMessage::information(m_ui->overlay(), tr("暂时无法操作"),
                                    tr("请切换回原游戏目录后重试本次安装。"));
         return;
@@ -474,7 +478,12 @@ void MainWindow::startQueuedRetry(Tasks::TaskId retryId, Tasks::TaskId newTask) 
     const QString resumeInstance = m_versionManager->retryModpackInstance();
     const auto pending = m_pendingModpackImports.find(retryLabel);
     const bool retryArchive = pending != m_pendingModpackImports.end() && pending->taskId == retryId;
-    if (retryArchive && pending->gameRoot != AppPaths::minecraftDir()) {
+    // 服务端包那一单同理：重试换了新号，待解压登记里的号得跟着换，不然重下回来没人认它。
+    const auto pendingServerPack = m_pendingServerPackInstalls.find(retryLabel);
+    const bool retryServerPack =
+        pendingServerPack != m_pendingServerPackInstalls.end() && pendingServerPack->taskId == retryId;
+    if ((retryArchive && pending->gameRoot != AppPaths::minecraftDir()) ||
+        (retryServerPack && pendingServerPack->gameRoot != AppPaths::minecraftDir())) {
         const QString reason = tr("游戏目录已切换，未开始重试。");
         appendLog(reason);
         finishTask(newTask, false, reason);
@@ -490,6 +499,7 @@ void MainWindow::startQueuedRetry(Tasks::TaskId retryId, Tasks::TaskId newTask) 
     m_downloadTaskLedger->adopt(newTask);
     m_downloadTaskLedger->setResourceLabel(retryLabel);
     if (retryArchive) pending->taskId = newTask;
+    if (retryServerPack) pendingServerPack->taskId = newTask;
     if (!resumeInstance.isEmpty()) {
         if (steps.size() >= 6) markOneClickModpack(resumeInstance);
         m_installOccupancy.setBatch(InstallOccupancy::Batch::Import, resumeInstance);
@@ -499,6 +509,7 @@ void MainWindow::startQueuedRetry(Tasks::TaskId retryId, Tasks::TaskId newTask) 
     QString problem;
     if (!m_versionManager->retryDownload(&problem)) {
         if (retryArchive) m_pendingModpackImports[retryLabel].taskId = retryId;
+        if (retryServerPack) m_pendingServerPackInstalls[retryLabel].taskId = retryId;
         tasks->fail(newTask, problem.isEmpty() ? tr("无法重试下载。") : problem);
         m_downloadTaskLedger->clear();
         if (!resumeInstance.isEmpty()) {

@@ -147,6 +147,86 @@ int MwOverridePersistenceChecks(const QDir &root, const QString &settingsDir, co
                   QStringLiteral("%1 / %2").arg(probe.xmx()).arg(probe.autoMemory()));
         }
 
+        // ---- U3 主页选中的实例内存跟设置页走；没被选中的用自己那一份 ----
+        // 判据只有 `javaOverrideForLaunch()` 一处（启动、导出、诊断、智能体那几条路都走它），
+        // 这里直接问它：选中谁，谁的内存三项就不生效；换选之后两边对调。盘上一个字节都不写。
+        {
+            const QString otherId = QStringLiteral("覆盖测试二号");
+            const QDir otherDir(versionsDir.filePath(otherId));
+            otherDir.mkpath(QStringLiteral("."));
+            // 和一号一样摆成「已安装」的样子（jar + json），下拉框里才找得到它。
+            writeFileAt(otherDir.filePath(otherId + QStringLiteral(".jar")), QByteArrayLiteral("stub"));
+            writeFileAt(otherDir.filePath(otherId + QStringLiteral(".json")),
+                        QByteArrayLiteral("{\"id\":\"覆盖测试二号\",\"libraries\":[],"
+                                          "\"javaVersion\":{\"majorVersion\":17}}"));
+            const QString otherMetaPath = otherDir.filePath(QStringLiteral("wtfml.meta"));
+            const QByteArray otherMeta =
+                QByteArrayLiteral("{\"xmx\":3072,\"xms\":768,\"autoMemory\":false,"
+                                  "\"extraJvmArgs\":\"-Xss2M\"}");
+            writeFileAt(otherMetaPath, otherMeta);
+            const QByteArray metaBefore = readBytesAt(metaPath);
+            {
+                MainWindow w;
+                w.show();
+                QApplication::processEvents();
+                QComboBox *combo = comboByObjectName(&w, MainWindowUI::installedVersionComboName());
+                QMetaObject::invokeMethod(&w, "onVersionsFetched", Qt::DirectConnection,
+                                          Q_ARG(QStringList, QStringList({id, otherId})));
+                pumpUntil([&] { return combo != nullptr && combo->findData(otherId) >= 0; }, 10000);
+                QApplication::processEvents();
+                if (combo != nullptr) {
+                    combo->setCurrentIndex(combo->findData(id));
+                }
+                QApplication::processEvents();
+                check(combo != nullptr && selectedId(combo) == id,
+                      "U3 前提：主页选中的是「覆盖测试」",
+                      combo != nullptr ? selectedId(combo) : QString());
+
+                const JavaSettingsOverride bound = w.javaOverrideForLaunch(id);
+                check(w.memoryFollowsSettings(id) && !w.memoryFollowsSettings(otherId) &&
+                          !bound.xmx.has_value() && !bound.xms.has_value() &&
+                          !bound.autoMemory.has_value() && bound.javaPath.has_value(),
+                      "★ U3 主页选中的实例：内存三项不生效（Java 路径照旧）",
+                      QStringLiteral("xmx=%1 auto=%2")
+                          .arg(bound.xmx.has_value() ? QString::number(*bound.xmx)
+                                                     : QStringLiteral("<无>"))
+                          .arg(bound.autoMemory.has_value() ? QString::number(*bound.autoMemory)
+                                                            : QStringLiteral("<无>")));
+                const JavaSettingsOverride own = w.javaOverrideForLaunch(otherId);
+                check(own.xmx.has_value() && *own.xmx == 3072 && own.xms.has_value() &&
+                          *own.xms == 768 && own.autoMemory.has_value() && !*own.autoMemory &&
+                          own.extraJvmArgs.has_value(),
+                      "★ U3 没被选中的实例：用它自己那一份（分配方式、最大 / 最小内存）",
+                      QStringLiteral("xmx=%1 xms=%2 auto=%3")
+                          .arg(own.xmx.value_or(-1))
+                          .arg(own.xms.value_or(-1))
+                          .arg(own.autoMemory.has_value() ? QString::number(*own.autoMemory)
+                                                          : QStringLiteral("<无>")));
+
+                // 换选：两边对调。
+                if (combo != nullptr) {
+                    combo->setCurrentIndex(combo->findData(otherId));
+                }
+                QApplication::processEvents();
+                const JavaSettingsOverride switched = w.javaOverrideForLaunch(otherId);
+                const JavaSettingsOverride released = w.javaOverrideForLaunch(id);
+                check(!switched.xmx.has_value() && !switched.xms.has_value() &&
+                          !switched.autoMemory.has_value() && switched.extraJvmArgs.has_value(),
+                      "★ U3 换选之后：被选中的那个内存跟设置页走（额外参数照旧）");
+                check(released.xmx.has_value() && *released.xmx == 2048 &&
+                          released.autoMemory.has_value() && *released.autoMemory,
+                      "★ U3 换选之后：没被选中的那个恢复它自己的内存设置",
+                      QStringLiteral("xmx=%1 auto=%2")
+                          .arg(released.xmx.value_or(-1))
+                          .arg(released.autoMemory.has_value() ? QString::number(*released.autoMemory)
+                                                                : QStringLiteral("<无>")));
+            }
+            check(readBytesAt(metaPath) == metaBefore && readBytesAt(otherMetaPath) == otherMeta,
+                  "★ U3 绑定不写盘：两个实例的 meta 一个字节都没动");
+            QDir(otherDir.absolutePath()).removeRecursively();
+            check(!otherDir.exists(), "U3 二号实例的目录删干净了");
+        }
+
         // ---- U4～U7 「实例钉的 Java 和版本要求对不上」那个三岔口 ----
         //
         // 这一段用"假运行时"证到（U 段开头那条 NOTE 说的就是它）：要让 Java 那一步成功，
@@ -345,6 +425,90 @@ int MwOverridePersistenceChecks(const QDir &root, const QString &settingsDir, co
             check(readBytesAt(remindMetaPath) == metaBefore,
                   "U7 实例设置没被动（他钉的还是他钉的那个）");
             check(globalJavaSettings() == globalBeforeLaunch, "U7 关闭提醒时，全局 Java 和内存设置保持原值");
+        }
+
+        // ---- U8 跟随全局 + 全局手动档：和实例钉的一行，走同一个三岔口框 ----
+        // 以前这一档（全局手动指定、自动挑选关着、主版本对不上）只在失败后弹一句
+        // 「Java 版本不匹配」的硬错误，而实例钉的那条走三岔口框 —— 同一个问题两条路。
+        // 现在都走这一个框，正文说明 Java 来自全局设置，三个选择一模一样。
+        {
+            writeRemindMeta(QByteArrayLiteral("{\"autoMemory\":true}"));
+            {
+                GlobalJavaSettings seed;
+                seed.setAutoSelectJava(false);
+                seed.setJavaPath(fake8Exe);
+                seed.setWarnVersionMismatch(true);
+                seed.save();
+            }
+            MainWindow w;
+            prepare(w);
+            const QByteArray metaBeforeContinue = readBytesAt(remindMetaPath);
+            answerJavaMismatchDialog(JavaMismatchDialog::continueButtonName(), false);
+            QMetaObject::invokeMethod(&w, "onStartButtonClicked", Qt::DirectConnection);
+            QApplication::processEvents();
+            check(g_mismatchLabel.contains(QStringLiteral("全局设置的 Java")) &&
+                      !g_mismatchLabel.contains(QStringLiteral("实例「")),
+                  "U8 全局手动档对不上也弹同一个三岔口框（正文说明 Java 来自全局设置）",
+                  g_mismatchLabel);
+            check(!g_modalText.contains(QStringLiteral("Java 运行时")) &&
+                      !g_modalText.contains(QStringLiteral("请手动指定 Java 路径")),
+                  "U8 走了三岔口就不再落到「Java 运行时缺失」那条硬错误上", g_modalText);
+            check(g_modalText.contains(QStringLiteral("无法启动游戏进程")),
+                  "U8 点「仍使用此 Java」照它启动（假 java 起不来，报的是进程错误）", g_modalText);
+            check(readBytesAt(remindMetaPath) == metaBeforeContinue,
+                  "U8 继续用全局那个 Java 时，没有往实例里写 javaPath 覆盖");
+            check(globalJavaSettings().value(QStringLiteral("Path")).toString() == fake8Exe,
+                  "U8 继续用全局那个 Java 时，全局设置保持原值",
+                  globalJavaSettings().value(QStringLiteral("Path")).toString());
+        }
+        {
+            writeRemindMeta(QByteArrayLiteral("{\"autoMemory\":true}"));
+            {
+                GlobalJavaSettings seed;
+                seed.setAutoSelectJava(false);
+                seed.setJavaPath(fake8Exe);
+                seed.setWarnVersionMismatch(true);
+                seed.save();
+            }
+            MainWindow w;
+            prepare(w);
+            const QByteArray metaBeforeMatch = readBytesAt(remindMetaPath);
+            answerJavaMismatchDialog(JavaMismatchDialog::useMatchingButtonName(), false);
+            QMetaObject::invokeMethod(&w, "onStartButtonClicked", Qt::DirectConnection);
+            QApplication::processEvents();
+            check(g_mismatchLabel.contains(QStringLiteral("全局设置的 Java")),
+                  "U8 「改用匹配的 Java」也先弹同一个框", g_mismatchLabel);
+            check(globalJavaSettings().value(QStringLiteral("Path")).toString() == fake17Exe,
+                  "U8 改用匹配的 Java：挑中的路径写回全局那一层",
+                  globalJavaSettings().value(QStringLiteral("Path")).toString());
+            check(readBytesAt(remindMetaPath) == metaBeforeMatch,
+                  "U8 改用匹配的 Java：没有给实例凭空加一条 javaPath 覆盖");
+            answerJavaMismatchDialog(JavaMismatchDialog::continueButtonName(), false);
+            QMetaObject::invokeMethod(&w, "onStartButtonClicked", Qt::DirectConnection);
+            QApplication::processEvents();
+            check(g_mismatchLabel.isEmpty(), "U8 全局 Java 换过来之后再启动就不问了（版本已经对上）",
+                  g_mismatchLabel);
+        }
+        {
+            // 全局开着自动挑选：不拦也不弹框 —— 那一档本来就会自己挑一个匹配的。
+            writeRemindMeta(QByteArrayLiteral("{\"autoMemory\":true}"));
+            {
+                GlobalJavaSettings seed;
+                seed.setAutoSelectJava(true);
+                seed.setJavaPath(fake8Exe);
+                seed.setWarnVersionMismatch(true);
+                seed.save();
+            }
+            MainWindow w;
+            prepare(w);
+            answerJavaMismatchDialog(JavaMismatchDialog::continueButtonName(), false);
+            QMetaObject::invokeMethod(&w, "onStartButtonClicked", Qt::DirectConnection);
+            QApplication::processEvents();
+            check(g_mismatchLabel.isEmpty(),
+                  "U8 全局自动挑选开着就不弹三岔口框（自己会挑一个匹配的）", g_mismatchLabel);
+            check(globalJavaSettings().value(QStringLiteral("Path")).toString() == fake17Exe,
+                  "U8 自动挑中的那条路径写回全局",
+                  globalJavaSettings().value(QStringLiteral("Path")).toString());
         }
 
         // 收拾：假运行时和专用实例都不能留在沙盒里 —— 后者会被后面 O 节数进"沙盒里有

@@ -39,6 +39,7 @@ class QTimer;
 
 class VersionManager : public QObject {
     Q_OBJECT
+    friend class LoaderChecksumFixture;
 
 public:
     struct ResourceFile;  ///< 定义在下面（downloadResourceFiles() 那一段）
@@ -457,7 +458,7 @@ public:
      * 【Forge / NeoForge】它们装出来的东西里有**二进制补丁**（拿原版的客户端 jar 打出一份
      * srg 名 jar、再打出一份 client jar），不是靠下载能凑出来的，所以这条路是：
      * 1. 拉版本表（Forge 是 promotions_slim.json、NeoForge 是 maven-metadata.xml）→ 挑一个；
-     * 2. 把它们的安装器 jar 下到 <当前游戏目录>/versions/.wtfml/cache/installers/；
+     * 2. 从官方 Maven 取安装器摘要，缺少摘要时只从官方重新下载；
      * 3. **另起一个 Java 进程**跑 `java -jar <安装器> --installClient <游戏目录>`
      * （异步 QProcess + 心跳 + 硬超时，见 runInstaller）；
      * 4. 核对它留下的那份版本 json（目录名与 inheritsFrom，见 checkInstallerResult）；
@@ -471,7 +472,7 @@ public:
      * LoaderMeta.hpp 里 OptiFine 那一节），所以这一段和上面那条**连顺序都不同**：
      * 1. 拉版本表（下载源是镜像就问 BMCLAPI 的 JSON 接口，否则读官方那 203 KB 的下载页）
      * → 挑一个**正式版**（两边的挑法不一样，见那两个纯函数）；
-     * 2. 官方源还多一步：真文件在广告页后面，先把它那条带 token 的地址抠出来；
+     * 2. 两种版本表都从 OptiFine 官网取得所选文件的下载地址；
      * 3. 安装器 jar 下到 <当前游戏目录>/versions/.wtfml/cache/installers/（和 Forge 共用一个缓存目录）；
      * 4. **先把原版补齐** —— 安装器要拿原版的客户端 jar 当输入，这一点和 Forge
      * （装完再补）正好相反；
@@ -1132,6 +1133,27 @@ public:
     // 换个扩展名，这个撞名在结构上就不可能发生。
     VersionDisplayParts displayParts(const QString &versionId) const;
 
+    /**
+     * @brief displayParts() 的**补齐版**：把只有版本 json 才说得出口的那两格也补上。
+     * @param versionId 实例目录名。
+     * @return 补齐后的 parts：
+     * - `realVersion` 为空时回扣 `instanceDisplayGameVersion()`（读 json 的 `clientVersion` /
+     * 继承链）—— PCL / HMCL 那类合并实例只有它说得出自己基于哪个原版；
+     * - `loaderName` 为空时回扣 `instanceModLoader()`（读 json 的 `libraries` /
+     * `arguments.game`）—— meta 里那一格只有我们自己的安装器和智能体的 `loader.attach` 会写。
+     *
+     * 【为什么要有这一层】
+     * “实例叫什么”是一个**处处要一致**的答案（见 `VersionDisplay::instanceTitle()`），而判据里
+     * “目录名是不是安装页自动生成的默认名”那一档要拿游戏版本和加载器名去比。调用方各自只拿
+     * `displayParts()`（纯 meta）去算，就会和实例列表（它早就补齐了）报出两个名字。
+     *
+     * NOTE: 两格的取法与 `InstancePagesController::loaderName()` / 实例列表那一行逐字相同：
+     * meta 里写着的压过 json 里认出来的，认不出来就是空串。
+     * NOTE: 读盘（meta + json），两层缓存兜着（`readVersionMeta()` 按在不在 / 修改时刻 / 字节数
+     * 失效，json 那半跟着合并缓存那一格）。刷新实例列表时每个实例问一次，和原来那一行的开销相同。
+     */
+    VersionDisplayParts resolvedDisplayParts(const QString &versionId) const;
+
     // 读某个版本自定义的 JVM 参数（wtfml.meta 里可选的 "jvmArgs" 字符串数组）。
     // 读不到就是空列表，调用方不必区分"文件没有"和"字段没有"。
     //
@@ -1547,7 +1569,7 @@ private:
             FetchingList,           ///< Fabric：正在拉加载器版本列表
             FetchingProfile,        ///< Fabric：正在拉它的 profile json
             FetchingInstallerList,  ///< Forge/NeoForge/OptiFine：正在拉版本表
-            FetchingInstallerToken, ///< OptiFine（官方源）：正在从广告页里抠下载地址
+            FetchingInstallerToken, ///< 正在获取官方安装器摘要或 OptiFine 下载地址
             WaitingInstallerJar,    ///< 三个都要跑安装器的：安装器 jar 正在下
             ProbingInstallerOptions, ///< Forge/NeoForge：先跑一次 `--help`，看它认哪些开关
             PrefetchingInstallerLibraries,
@@ -1822,6 +1844,7 @@ private:
     void onInstallerListReply(QNetworkReply *reply, const QString &jobError, bool fromMirror);
     // 把安装器 jar 下到 versions/.wtfml/cache/installers/（一批下载，完成信号回到 onAllDownloadsFinished）。
     void startInstallerDownload();
+    void downloadInstallerJar(const QString &expectedSha1);
     // 前置检查 + 起那个 Java 子进程。**异步**：它不阻塞界面，结果由 onInstallerFinished 收。
     // Forge/NeoForge 会**先**探一次 `--help`（见 probeInstallerOptions），探完才跑真正的安装。
     void runInstaller();
@@ -1856,14 +1879,8 @@ private:
     void requestOptifineVersionList(bool fromMirror, bool canRetry);
     void onOptifineVersionListReply(QNetworkReply *reply, bool fromMirror, bool canRetry,
                                     const QString &jobError);
-    // 版本号定了之后的收尾：填 installerFileName/loaderVersion，再按下载源决定"直接下（镜像）"
-    // 还是"先去广告页拿 token（官方）"。**两条路共用**（版本表挑出来的 / 用户钉死的），
-    // 差别只在"版本号从哪来"。定义处有详细说明。
-    // @param fromMirror 同上：走镜像还是走官方那条路，由调用方定好传进来。
-    void adoptOptifineEdition(const QString &edition,
-                              const LoaderMeta::OptiFineMirrorPath &mirrorPath,
-                              bool fromMirror);
-    // 官方那条路多一步：真文件在广告页后面，得先把它那条带 token 的地址抠出来。
+    // 安装器没有独立摘要，两种列表和指定版本都经官网取得对应下载地址。
+    void adoptOptifineEdition(const QString &edition);
     void fetchOptifineDownloadToken();
     void onOptifineDownloadTokenReply(QNetworkReply *reply, const QString &jobError);
     // OptiFine 的安装器**要拿原版的客户端 jar 当输入**，所以原版必须先在盘上才能起它
@@ -2000,6 +2017,9 @@ private:
         /// 这一批**真正会写**的绝对路径（`dir/filename`）。实例文件页的启用/禁用
         /// 用它做路径级判断：只挡这几个文件，同实例的其它模组仍可切换。
         QSet<QString> targetPaths;
+        /// 这一批**真正下载**的文件：文件名 → (落点, sha1)。下载成功时用它写回
+        /// `<cache>/objects/<sha1>`（内容寻址缓存，见 AppPaths::downloadObjectCachePath）。
+        QHash<QString, QPair<QString, QString>> cacheSourceByFile;
         void reset() { *this = ResourceDownload(); }
     };
     ResourceDownload m_resourceDownload;

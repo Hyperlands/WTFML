@@ -155,10 +155,7 @@ void markSurface(QWidget *widget, const QString &value) {
 }
 
 /// 给 @p label 挂一个"文字角色"（`wtfmlTextRole`）。同上。
-void markTextRole(QWidget *label, const QString &value) {
-    const QByteArray name = Theme::textRolePropertyName().toUtf8();
-    label->setProperty(name.constData(), value);
-}
+void markTextRole(QWidget *label, const QString &value) { Theme::setTextRole(label, value); }
 
 QLineEdit *makeSearchEdit(QWidget *parent, const QString &name, const QString &placeholder, bool clearButton) {
     auto *edit = new QLineEdit(parent);

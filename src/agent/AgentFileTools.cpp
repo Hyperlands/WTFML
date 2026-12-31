@@ -49,15 +49,18 @@ QString stripInstancePrefix(const QString &root, const QString &relativePath) {
     QString value = QDir::fromNativeSeparators(relativePath).trimmed();
     while (value.startsWith(QStringLiteral("./"))) value.remove(0, 2);
     const QString prefix = QStringLiteral("versions/") + rootName;
-    // Windows 上大小写不同但同一个目录（`versions/ATM10/...` 对 root `atm10`）：
-    // 不剥就会拼出双层路径，报 not_found。只在真正剥得掉一个完整路径段时才按忽略大小写认。
-    const auto matches = [&value](const QString &candidate) {
-        return value.compare(candidate, Qt::CaseInsensitive) == 0 ||
-               (value.size() > candidate.size() + 1 &&
-                value.at(candidate.size()) == QLatin1Char('/') &&
-                value.left(candidate.size()).compare(candidate, Qt::CaseInsensitive) == 0);
-    };
-    if (!matches(prefix)) return relativePath;
+    // 「versions」前缀必须包含完整实例名。Windows 上大小写不同但同一个目录
+    // （`versions/ATM10/...` 对 root `atm10`）不剥就会拼出双层路径，报 not_found，
+    // 所以那边忽略大小写；Linux 的实例名区分大小写，照原样比。
+#ifdef Q_OS_WIN
+    constexpr auto caseSensitivity = Qt::CaseInsensitive;
+#else
+    constexpr auto caseSensitivity = Qt::CaseSensitive;
+#endif
+    if (value.compare(prefix, caseSensitivity) != 0 &&
+        !value.startsWith(prefix + QLatin1Char('/'), caseSensitivity)) {
+        return relativePath;
+    }
     const qsizetype cut = prefix.size();
     if (value.size() == cut) return QString();
     return value.mid(cut + 1);
@@ -226,7 +229,7 @@ AgentFileReadResult AgentFileTools::read(const QString &root, const QString &rel
         result.binary = true;
         result.errorCode = QStringLiteral("unsupported_operation");
         result.error = makeError(Agent::ErrorKind::EgressBlocked,
-                                 QCoreApplication::translate("AgentFileTools", "检测到二进制内容，只能读取文件名、哈希等元数据。"));
+                                 QCoreApplication::translate("AgentFileTools", "检测到二进制内容，只能读取文件名、哈希等元数据。归档（zip / jar）请改用 fs.listArchive 列条目、fs.readArchiveEntry 读条目。"));
         return result;
     }
     const QString text = QString::fromUtf8(result.raw);
@@ -349,9 +352,11 @@ AgentWriteResult AgentFileTools::commitWrite(const QString &root, const AgentWri
         return result;
     }
     AgentWinPath::Info current;
-    const bool exists = AgentWinPath::resolveExisting(root, normalized, false, &current, &problem);
+    QString existingErrorCode;
+    const bool exists = AgentWinPath::resolveExisting(root, normalized, false, &current, &problem,
+                                                       &existingErrorCode);
     if (plan.creatingNew) {
-        if (exists) {
+        if (exists || existingErrorCode != QStringLiteral("not_found")) {
             result.errorCode = QStringLiteral("integrity_failure");
             result.error = makeError(Agent::ErrorKind::ToolError,
                                      QCoreApplication::translate("AgentFileTools", "待新建的文件在提交前已存在，已拒绝覆盖。"));

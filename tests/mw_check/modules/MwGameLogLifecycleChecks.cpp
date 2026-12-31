@@ -1,4 +1,6 @@
 #include "Support.hpp"
+#include <QAction>
+#include <QClipboard>
 int MwGameLogLifecycleChecks(const bool settingsWired, MainWindow &window, QComboBox * &gameLogWindowModeCombo, QComboBox * &priorityCombo, QSpinBox * &windowWidthSpin, QSpinBox * &windowHeightSpin, QComboBox * &windowModeCombo, QLabel * &windowSizeTimes) {
     // NOTE: 「实例名进窗口标题」那一半在这个工程里量不到（那要一个真会话，而离线跑不出
     // 真会话）。这里量得到的是"开关关着一个窗都不建 / 开着就建、同一份只建一个、
@@ -423,12 +425,17 @@ int MwGameLogLifecycleChecks(const bool settingsWired, MainWindow &window, QComb
                                                                 "[12:00:02] [main/WARN]: 警告一条\n"
                                                                 "[12:00:03] [main/ERROR]: 出错一条\n"
                                                                 "[12:00:04] [main/FATAL]: 全完了\n"
-                                                                "认不出级别的一条续行\n")));
+                                                                "认不出级别的一条续行 --accessToken HideOnCopy\n")));
         QApplication::processEvents();
         const QList<GameLogWindow *> levelWindows = openLogWindows();
         GameLogWindow *levelWin = levelWindows.isEmpty() ? nullptr : levelWindows.first();
         check(levelWin != nullptr, "AE6 前提：换一份会话照样建窗（这一节全靠它）");
         if (levelWin != nullptr) {
+            levelWin->copyAction()->trigger();
+            const QString copied = QGuiApplication::clipboard()->text();
+            check(!copied.contains("HideOnCopy") && copied.contains("调试一条") &&
+                      copied.contains("出错一条") && levelWin->allLogText().contains("HideOnCopy"),
+                  "AE6 复制全部时保留各档日志，只遮盖副本里的凭据");
             // ① 认级别：五档各一条；最后那行认不出级别，会沿用 FATAL 的颜色与筛选归属，
             // 但它只是上一条日志的续行，不应把顶部的“日志记录数”再加一次。
             const int expect[GameLogWindow::levelCount()] = {1, 1, 1, 1, 1};   // Debug/Info/Warn/Error/Fatal

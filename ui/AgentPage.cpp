@@ -28,10 +28,12 @@
 #include <QPushButton>
 #include <QResizeEvent>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QSignalBlocker>
 #include <QSizePolicy>
 #include <QStringList>
 #include <QVBoxLayout>
+#include <QWheelEvent>
 #include <algorithm>
 
 using namespace AgentPageParts;
@@ -59,7 +61,7 @@ AgentPage::AgentPage(QWidget *parent)
 
     buildHeader(chat, chatLayout);
     buildStream(chat, chatLayout);
-    buildChipBar(chat, chatLayout);
+    buildWorkflowStatus(chat, chatLayout);
     buildComposer(chat, chatLayout);
     root->addWidget(chat, 1);
 
@@ -131,6 +133,14 @@ void AgentPage::showInstanceMenu(const QList<AgentView::InstanceOption> &instanc
     QPushButton *follow = menu->addRow(QStringLiteral("agentInstanceFollowHome"), QStringLiteral("home"),
                                        QCoreApplication::translate("AgentPage", "跟随主页"), lockedId.isEmpty());
     connect(follow, &QPushButton::clicked, this, pick(QString()));
+    if (m_strictEgress && lockedId.startsWith(QLatin1String("client:"))) {
+        auto *preview = menu->addRow(QStringLiteral("agentInstanceSummary"), QStringLiteral("edit"),
+                                     QCoreApplication::translate("AgentPage", "预览实例概况…"));
+        connect(preview, &QPushButton::clicked, this, [this, menu] {
+            menu->close();
+            emit instanceSummaryRequested();
+        });
+    }
     auto *search = MainWindowPageLayout::makeSearchEdit(menu, QStringLiteral("agentInstanceSearch"),
         QCoreApplication::translate("AgentPage", "搜索客户端或服务端"));
     menu->layout()->addWidget(search);
@@ -196,12 +206,6 @@ void AgentPage::openMoreMenu() {
                                                                      : QCoreApplication::translate("AgentPage", "固定"));
     markOpen(m_moreButton, true);
     static_cast<PopMenu *>(m_moreMenu)->popBelow(m_moreButton);
-}
-
-void AgentPage::refreshChipBar() {
-    if (m_chipBar == nullptr) return;
-    // 思考强度胶囊不显示时整行收起，不留空白。
-    m_chipBar->setVisible(m_reasoningChip->isVisibleTo(m_chipBar));
 }
 
 namespace {
@@ -271,12 +275,6 @@ QString AgentPage::permissionModeText() const {
 
 void AgentPage::openPermissionMenu() {
     if (m_permissionButton == nullptr) return;
-    if (m_drawerOpen) closeSessionDrawer(false);
-    if (m_permissionMenu != nullptr && m_permissionMenu->isVisible()) {
-        m_permissionMenu->close();
-        return;
-    }
-    if (m_permissionMenu != nullptr) m_permissionMenu->deleteLater();
     const QList<PermissionOption> options = permissionOptions();
     const QFontMetrics titleFm(pxFont(font(), 13.5, QFont::DemiBold));
     const QFontMetrics descFm(pxFont(font(), 12));
@@ -293,32 +291,60 @@ void AgentPage::openPermissionMenu() {
         (window() != nullptr && window()->width() > 32) ? window()->width() - 16 : kColumnMax;
     const int maxWidth = qMax(260, qMin(composerW, winW));
     const int menuWidth = qBound(260, idealWidth, maxWidth);
-    auto *menu = new PopMenu(this, QStringLiteral("agentPermissionMenu"), menuWidth);
-    m_permissionMenu = menu;
+    QList<MenuOption> rows;
+    for (const PermissionOption &opt : options)
+        rows.append({QString::fromLatin1(opt.key), opt.title, opt.description});
+    openCapsuleMenu(m_permissionMenu, m_permissionButton, m_permissionChevron,
+                    QStringLiteral("agentPermissionMenu"), QStringLiteral("agentPermissionOption_"),
+                    menuWidth, rows, m_permissionMode, [this](const QString &key) {
+                        setPermissionMode(key);
+                        emit permissionModeChosen(key);
+                    });
+}
+
+void AgentPage::openReasoningMenu() {
+    QList<MenuOption> rows;
+    for (const auto &[value, name] : std::as_const(m_reasoningLevels))
+        rows.append({value, name, QString()});
+    openCapsuleMenu(m_reasoningMenu, m_reasoningChip, m_reasoningChevron,
+                    QStringLiteral("agentReasoningMenu"), QStringLiteral("agentReasoningOption_"), 180,
+                    rows, reasoningLevel(), [this](const QString &level) {
+                        setReasoningLevels(m_reasoningLevels, level);
+                        emit reasoningLevelChosen(level);
+                    });
+}
+
+void AgentPage::openCapsuleMenu(QFrame *&slot, QPushButton *anchor, Popups::ChevronRotator *chevron,
+                                const QString &name, const QString &rowPrefix, int width,
+                                const QList<MenuOption> &options, const QString &current,
+                                const std::function<void(const QString &)> &pick) {
+    if (m_drawerOpen) closeSessionDrawer(false);
+    if (slot != nullptr && slot->isVisible()) {
+        slot->close();
+        return;
+    }
+    if (slot != nullptr) slot->deleteLater();
+    auto *menu = new PopMenu(this, name, width);
+    slot = menu;
     menu->setAttribute(Qt::WA_DeleteOnClose);
-    if (m_permissionChevron != nullptr) m_permissionChevron->watchPopup(menu);
-    connect(menu, &QObject::destroyed, this, [this, menu] {
-        if (m_permissionMenu == menu) m_permissionMenu = nullptr;
-        markOpen(m_permissionButton, false);
+    if (chevron != nullptr) chevron->watchPopup(menu);
+    connect(menu, &QObject::destroyed, this, [owner = &slot, anchor, menu] {
+        if (*owner == menu) *owner = nullptr;
+        markOpen(anchor, false);
     });
     QPushButton *selectedRow = nullptr;
-    for (const PermissionOption &opt : options) {
-        const QString key = QString::fromLatin1(opt.key);
-        const bool selected = key == m_permissionMode;
-        QPushButton *row = menu->addOptionRow(
-            QStringLiteral("agentPermissionOption_") + key, opt.title, opt.description, selected);
+    for (const MenuOption &option : options) {
+        const bool selected = option.key == current;
+        QPushButton *row = menu->addOptionRow(rowPrefix + option.key, option.title, option.description, selected);
         if (selected) selectedRow = row;
-        connect(row, &QPushButton::clicked, this, [this, menu, key] {
+        connect(row, &QPushButton::clicked, this, [menu, anchor, pick, key = option.key] {
             menu->close();
-            setPermissionMode(key);
-            emit permissionModeChosen(key);
-            if (m_permissionButton != nullptr) {
-                m_permissionButton->setFocus(Qt::PopupFocusReason);
-            }
+            pick(key);
+            anchor->setFocus(Qt::PopupFocusReason);
         });
     }
-    markOpen(m_permissionButton, true);
-    menu->popAbove(m_permissionButton, m_composerRow);
+    markOpen(anchor, true);
+    menu->popAbove(anchor, m_composerRow);
     menu->focusRow(selectedRow);
 }
 
@@ -334,12 +360,18 @@ void AgentPage::setReasoningLevels(const QList<QPair<QString, QString>> &levels,
         }
     }
     const bool available = levels.size() > 1;
-    m_reasoningChip->setVisible(available);
     if (available) {
-        m_reasoningChip->setText(QCoreApplication::translate("AgentPage", "思考：%1")
-                                     .arg(levels.at(m_reasoningIndex).second));
+        const QString text = QCoreApplication::translate("AgentPage", "思考：%1")
+                                 .arg(levels.at(m_reasoningIndex).second);
+        m_reasoningValue->setText(text);
+        m_reasoningChip->setAccessibleName(text);
+        m_reasoningChip->setMinimumWidth(m_reasoningChip->layout()->sizeHint().width());
     }
-    refreshChipBar();
+    m_reasoningChip->setVisible(available);
+    m_composerBar->itemAt(m_composerBar->indexOf(m_reasoningChip) + 1)
+        ->spacerItem()
+        ->changeSize(available ? 4 : 0, 0, QSizePolicy::Fixed);
+    m_composerBar->invalidate();
 }
 
 QString AgentPage::reasoningLevel() const {
@@ -369,6 +401,10 @@ void AgentPage::showNotice(const QString &text, const QString &actionText) {
     if (!text.isEmpty()) scrollToLatestIfSticky();
 }
 
+QString AgentPage::noticeText() const {
+    return m_noticeText != nullptr ? m_noticeText->text() : QString();
+}
+
 void AgentPage::setLongConversationHint(bool visible) {
     if (m_longHint == nullptr) return;
     m_longHint->setVisible(visible);
@@ -392,8 +428,18 @@ void AgentPage::updateEmptyState() {
 }
 
 void AgentPage::updateComposerHint() {
-    // 「Enter 发送」只在输入框空着时露出来（样张 .composer），未配置时也收起。
-    m_keyHint->setVisible(m_configured && m_composer->toPlainText().isEmpty());
+    // 「Enter 发送」只在输入框空着时露出来（样张 .composer），未配置时也收起；
+    // 底栏放不下时先收它，权限档与思考档两颗胶囊不压缩。
+    int needed = m_keyHint->sizeHint().width();
+    for (int i = 0; i < m_composerBar->count(); ++i) {
+        QLayoutItem *item = m_composerBar->itemAt(i);
+        if (item->widget() == m_keyHint) continue;
+        if (item->spacerItem() != nullptr) needed += item->sizeHint().width();
+        else if (!item->isEmpty()) needed += item->sizeHint().width() + m_composerBar->spacing();
+    }
+    const QMargins margins = m_composerRow->layout()->contentsMargins();
+    m_keyHint->setVisible(m_configured && m_composer->toPlainText().isEmpty() &&
+                          needed <= m_composerRow->width() - margins.left() - margins.right());
 }
 
 void AgentPage::updateSendEnabled() {
@@ -465,6 +511,23 @@ bool AgentPage::eventFilter(QObject *watched, QEvent *event) {
             return true;
         }
     }
+    if (m_scroll != nullptr &&
+        (watched == m_scroll->viewport() || watched == m_scroll->verticalScrollBar()) &&
+        event->type() == QEvent::Wheel) {
+        const auto *wheel = static_cast<QWheelEvent *>(event);
+        if (wheel->modifiers() == Qt::NoModifier) {
+            QScrollBar *bar = m_scroll->verticalScrollBar();
+            const int dy = !wheel->pixelDelta().isNull() ? wheel->pixelDelta().y()
+                                                         : wheel->angleDelta().y();
+            if (bar != nullptr && bar->maximum() > bar->minimum()) {
+                if (dy > 0) {
+                    m_stickyBottom = false;
+                } else if (dy < 0 && bar->value() >= bar->maximum() - 8) {
+                    m_stickyBottom = true;
+                }
+            }
+        }
+    }
     if (m_scroll != nullptr && (watched == m_scroll || watched == m_scroll->viewport()) &&
         event->type() == QEvent::KeyPress) {
         auto *key = static_cast<QKeyEvent *>(event);
@@ -473,13 +536,18 @@ bool AgentPage::eventFilter(QObject *watched, QEvent *event) {
             return true;
         }
     }
-    if (watched == m_permissionButton && event->type() == QEvent::KeyPress) {
+    if ((watched == m_permissionButton || watched == m_reasoningChip) && event->type() == QEvent::KeyPress) {
         const int key = static_cast<QKeyEvent *>(event)->key();
         if (key == Qt::Key_Return || key == Qt::Key_Enter || key == Qt::Key_Space ||
             key == Qt::Key_Down || key == Qt::Key_Up) {
-            openPermissionMenu();
+            if (watched == m_permissionButton) openPermissionMenu();
+            else openReasoningMenu();
             return true;
         }
+    }
+    if (watched == m_composerRow &&
+        (event->type() == QEvent::Resize || event->type() == QEvent::LayoutRequest)) {
+        updateComposerHint();
     }
     if (watched == m_moreMenu && event->type() == QEvent::Hide) markOpen(m_moreButton, false);
     return ThemeBackground::eventFilter(watched, event);

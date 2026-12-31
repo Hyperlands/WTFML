@@ -94,6 +94,12 @@ struct Row {
     int channel = 0;
     /// 鼠标停上去的整行提示（正文太长时看全文）。空 = 不挂。
     QString tooltip;
+    /// 这一行是**服务端包**那一行（不是客户端版本本身）。
+    ///
+    /// 点它发的是 `serverPackActivated()` —— 和点客户端版本那一行是两件事（一个是装成实例，
+    /// 一个是下载并解压成一台服务端）。左边那个方块也换成服务端包那一枚（见
+    /// `ResourceDetailMarks::serverPackBadge()`）。
+    bool serverPack = false;
 };
 
 /// 一个组（组头 + 组里那些版本）。
@@ -206,6 +212,8 @@ public:
     /// 没被别人占着 —— 但读它的地方（验证工程、这一页自己的激活处理）必须都走这个
     /// 函数，别再写一遍字面量。
     static int rowKeyRole();
+    /// 服务端包那一行挂在**哪一格角色**上（`Row::serverPack`）。同样别写字面量。
+    static int rowServerPackRole();
 
     // ---------- 验证工程用的读数（产品侧不用）----------
     QList<QPushButton *> chips() const;
@@ -214,8 +222,12 @@ public:
     /// 粗体，和下载页那四张表里「没取到」那句是同一个形状），读它之前先看
     /// `placeholderText()` 是不是空。
     int groupCount() const;
-    /// 组里版本行的总数（不含组头）。
+    /// 组里版本行的总数（不含组头）。**服务端包那一行也算在里面**（它也是组里的一个子条目）。
     int versionRowCount() const;
+    /// 服务端包行的总数（不含组头）。验证工程读它。
+    int serverPackRowCount() const;
+    /// 第 @p group 个组里第 @p row 行是不是服务端包那一行（越界回 false）。
+    bool rowIsServerPack(int group, int row) const;
     /// 第 @p index 颗 chip 上那行字（越界回空串）。**认身份用 key，这个是给人看的对照**。
     QString chipTextAt(int index) const;
     /// 第 @p index 颗 chip 的 key（越界回空串）。
@@ -249,6 +261,8 @@ signals:
     void modSettingsRequested();
     /// 用户点了某一个具体版本（`Row::key` 原样带回去）= 要下它。
     void rowActivated(const QString &key);
+    /// 用户点了某一版的**服务端包**那一行（`Row::key` 原样带回去 = 那一版的版本 id）。
+    void serverPackActivated(const QString &key);
 
 private:
     void rebuildChips();
@@ -315,4 +329,10 @@ QString channelLetter(int channel);
 QColor channelLetterColor();
 /// 画一个（给列表行的 DecorationRole）。
 QPixmap channelBadge(int channel, int size);
+/// 服务端包那一行的方块底色（蓝 —— 和发布渠道那三档的绿 / 橙 / 红都分得开）。
+QColor serverPackColor();
+/// 服务端包那个字母（`S`）。
+QString serverPackLetter();
+/// 画一个服务端包的方块（给那一行的 DecorationRole）。
+QPixmap serverPackBadge(int size);
 }  // namespace ResourceDetailMarks

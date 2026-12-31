@@ -1,4 +1,5 @@
 #include "controllers/ResourceInstallController.hpp"
+#include "util/RegionPolicy.hpp"
 #include "controllers/ResourcePageController.hpp"
 #include "TextMarks.hpp"
 
@@ -44,6 +45,14 @@ void ResourcePageController::setup() {
             &ResourcePageController::onShowSnapshotsChanged);
     connect(m_page, &ResourceDetailPage::rowActivated, this,
             &ResourcePageController::downloadVersion);
+    connect(m_page, &ResourceDetailPage::serverPackActivated, this,
+            &ResourcePageController::downloadServerPack);
+    // 服务端包那一发（按文件号问单文件接口）也由这一层认 —— 和版本列表、前置名字那几发
+    // 同一条规矩：按钥匙认人，不是这一页等的那一发就丢。
+    if (m_owner.m_resourceStore != nullptr) {
+        connect(m_owner.m_resourceStore, &ResourceStore::curseForgeServerPackFinished, this,
+                &ResourcePageController::onServerPackFinished);
+    }
     connect(m_page, &ResourceDetailPage::versionSourceRequested, this,
             &ResourcePageController::selectVersionSource);
     // 开浏览器 / 复制名字**由这一层动手**（那一页只发信号）：开浏览器要走
@@ -51,7 +60,7 @@ void ResourcePageController::setup() {
     // 复制要能进日志。
     connect(m_page, &ResourceDetailPage::openExternalRequested, this,
             [this](const QString &url) {
-                if (url.isEmpty()) {
+                if (url.isEmpty() || RegionPolicy::blocksMcmod(QUrl(url))) {
                     return;
                 }
                 m_owner.appendLog(tr("正在打开 %1。").arg(url));
@@ -117,8 +126,12 @@ void ResourcePageController::refreshVersions() {
     m_page->setLoading(tr("正在读取版本列表…"));
     // 详情页要的是**整份**版本清单：CurseForge 的 `/files` 默认只回第一页 50 条，
     // 不翻页的话按游戏版本筛选后只剩第一页里的那几条（Sodium 26.2 只剩 2 条）。
+    // 从实例模组页进入时把已知的游戏版本和加载器交给接口，让镜像先在服务端过滤，
+    // 避免为了一份只显示 26.4 的详情串行翻过几百个无关版本。
+    const QString gameVersion = m_state.preselectedGameVersion;
+    const QString loader = gameVersion.isEmpty() ? QString() : m_state.preferredLoader;
     m_owner.m_resourceStore->fetchVersions(m_state.requestKey, m_state.projectId, m_state.source,
-                                          QString(), QString(), /*allPages=*/true);
+                                          gameVersion, loader, /*allPages=*/true);
 }
 
 void ResourcePageController::selectVersionSource(const QString &key) {
@@ -135,6 +148,8 @@ void ResourcePageController::selectVersionSource(const QString &key) {
     m_state.dependencyAskedIds.clear();
     m_state.dependencyRequestKey.clear();
     m_state.dependencies.clear();
+    m_state.serverPackRequestKey.clear();
+    m_state.serverPackVersionId.clear();
     m_page->setDependencies({});
     refreshVersions();
 }
@@ -197,6 +212,9 @@ bool ResourcePageController::open(const QString &iconKey, const QString &kindKey
     // 这一个资源的前置也问不出来。
     m_state.dependencyAskedIds.clear();
     m_state.dependencyRequestKey.clear();
+    // 服务端包那一发同理：换了一个资源，上一个资源还在飞的那一发回来时不该当成这一页的。
+    m_state.serverPackRequestKey.clear();
+    m_state.serverPackVersionId.clear();
     // 钥匙里游戏版本和加载器都空 = **不筛**（"这个资源一共发过哪些版本"）。
     // 这也正是它和树那条路的钥匙不会撞的原因：树上那把一定带着一个游戏版本号。
     m_state.requestKey = ResourceCatalog::versionsRequestKey(
@@ -212,14 +230,16 @@ bool ResourcePageController::open(const QString &iconKey, const QString &kindKey
     // 按钮 —— 摆一颗点了没反应的键比不摆糟。
     header.openLabel = ResourceCatalog::sourceLabel(hit->source);
     header.openUrl = ResourceCatalog::projectPageUrl(hit->source, kind, hit->slug);
-    header.mcmodUrl = ResourceCatalog::mcmodSearchUrl(hit->title);
+    if (!RegionPolicy::restricted()) header.mcmodUrl = ResourceCatalog::mcmodSearchUrl(hit->title);
     if (!header.openUrl.isEmpty()) header.platformLinks.append({header.openLabel, header.openUrl});
     if (kind == ResourceCatalog::Kind::Mod) {
         const auto match = ModNameIndex::local().match(hit->source, hit->projectId, header.openUrl, hit->title);
         if (match.entry != nullptr) {
             header.title = ModNameIndex::displayName(hit->title, match.entry);
-            header.mcmodUrl = match.entry->wikiUrl();
-            header.mcmodDirect = true;
+            if (!RegionPolicy::restricted()) {
+                header.mcmodUrl = match.entry->wikiUrl();
+                header.mcmodDirect = true;
+            }
         }
         if (match.projectIdentity) {
             const auto alternate = hit->source == ResourceCatalog::Source::Modrinth
@@ -408,6 +428,9 @@ void ResourcePageController::fillGroups(bool positionInitialVersion) {
     QList<ResourceDetail::Group> groups;
     int initialGroup = -1;
     int bestMatch = -1;
+    // 服务端包只存在于 CurseForge 的整合包上（Modrinth 没有这个概念，整格恒空）。
+    const bool offersServerPacks = m_state.kind == ResourceCatalog::Kind::Modpack &&
+                                   m_state.source == ResourceCatalog::Source::CurseForge;
     // 第三个参数 = 从实例进来时那个实例的加载器（**小写**，见 loaderGroupKey）：同一个游戏
     // 版本里把它的组排到前面（要求「对应的模组加载器的版本放在前面」）。不是从实例
     // 进来的那一次是空串 = 照旧按固定的 fabric/forge/neoforge/quilt 次序。
@@ -441,6 +464,20 @@ void ResourcePageController::fillGroups(bool positionInitialVersion) {
                 row.tooltip = file->filename;
             }
             out.rows.append(row);
+            if (offersServerPacks && entry.serverPack.has()) {
+                // 紧跟在客户端那一行下面：服务端包是**这一版**的，不是另一版。
+                ResourceDetail::Row packRow;
+                packRow.key = entry.id;
+                packRow.serverPack = true;
+                packRow.title = tr("服务端包");
+                // 清单里带着文件时写文件名（和客户端那一行的小字同一套）；没带着就只说
+                // 「点一下去问」—— 文件号对用户没有意义，不摆上去。
+                packRow.subText = entry.serverPack.file.filename.isEmpty()
+                                      ? tr("点击后获取这一版的服务端包并解压为服务端")
+                                      : entry.serverPack.file.filename;
+                packRow.tooltip = entry.serverPack.file.filename;
+                out.rows.append(packRow);
+            }
         }
         if (positionInitialVersion && out.expanded) {
             const bool exactGroup = group.gameVersion == (m_state.showSnapshots ? pre : preFolded);
@@ -568,6 +605,72 @@ void ResourcePageController::downloadVersion(const QString &versionId) {
     // 行在、这份清单里没有它：正常走不到（那些行就是从这份清单摆出来的）。
 }
 
+void ResourcePageController::downloadServerPack(const QString &versionId) {
+    if (!m_state.open || versionId.isEmpty() || m_owner.m_resourceStore == nullptr) {
+        return;
+    }
+    // 只有 CurseForge 的整合包有服务端包（见 fillGroups 里那句）；别的来源 / 别的类
+    // 压根不该出现那一行，走到这里也什么都不做。
+    if (m_state.kind != ResourceCatalog::Kind::Modpack ||
+        m_state.source != ResourceCatalog::Source::CurseForge) {
+        return;
+    }
+    const ResourceCatalog::VersionEntry *chosen = nullptr;
+    for (const ResourceCatalog::VersionEntry &entry : m_state.versions) {
+        if (entry.id == versionId) {
+            chosen = &entry;
+            break;
+        }
+    }
+    if (chosen == nullptr || !chosen->serverPack.has()) {
+        return;
+    }
+    const QString requestKey = ResourceCatalog::serverPackRequestKey(
+        m_state.projectId, chosen->serverPack.fileId);
+    if (m_state.serverPackRequestKey == requestKey) {
+        return;  // 同一发还在飞：用户连点两下不该发两发
+    }
+    m_state.serverPackVersionId = versionId;
+    if (!chosen->serverPack.file.url.isEmpty()) {
+        // 清单里已经带着能用的地址：一个请求都不多发。
+        m_state.serverPackRequestKey.clear();
+        m_owner.installModpackServerPack(m_state.title, *chosen, chosen->serverPack.file);
+        return;
+    }
+    m_state.serverPackRequestKey = requestKey;
+    m_owner.m_resourceStore->fetchCurseForgeServerPack(requestKey, m_state.projectId,
+                                                       chosen->serverPack.fileId);
+}
+
+void ResourcePageController::onServerPackFinished(const QString &requestKey,
+                                                  const QString &projectId, const QString &fileId,
+                                                  const ResourceCatalog::FileEntry &file,
+                                                  const QString &problem) {
+    if (!m_state.open || requestKey.isEmpty() || requestKey != m_state.serverPackRequestKey) {
+        return;  // 不是这一页等的那一发（页已经收了、或者用户又点了另一版）
+    }
+    m_state.serverPackRequestKey.clear();
+    const QString versionId = m_state.serverPackVersionId;
+    m_state.serverPackVersionId.clear();
+    const ResourceCatalog::VersionEntry *chosen = nullptr;
+    for (const ResourceCatalog::VersionEntry &entry : m_state.versions) {
+        if (entry.id == versionId) {
+            chosen = &entry;
+            break;
+        }
+    }
+    // 清单换过了 / 换来源了：手上这一发对应的版本已经不在这一页上，丢掉。
+    if (chosen == nullptr || chosen->serverPack.fileId != fileId || projectId != m_state.projectId) {
+        return;
+    }
+    if (!problem.isEmpty()) {
+        m_owner.appendLog(tr("未获取到「%1」的服务端包：%2").arg(m_state.title, problem));
+        InlineMessage::warning(m_owner.m_ui->overlay(), tr("无法下载服务端包"), problem);
+        return;
+    }
+    m_owner.installModpackServerPack(m_state.title, *chosen, file);
+}
+
 void ResourcePageController::onDownloadFinished(const QString &label, bool success,
                                             const QString &errorMessage) {
     // 无界面安装（#209 D1）的收尾归 `ResourceInstallController`：它要按盘上的实际字节写
@@ -646,19 +749,59 @@ void ResourcePageController::onDownloadFinished(const QString &label, bool succe
         return;
     }
 
+    // 服务端包那一单：下完接着解压成一台服务端（`installServerPackArchive()`）。和上面
+    // 整合包那一单同一条规矩 —— 按 label + 任务号认自己的那一单、成功才 take、收尾排到
+    // 下一轮（这里是 DownloadManager 的信号栈，直接开解压会崩）。
+    const bool ownsPendingServerPack = !label.isEmpty() && ledgerTask != Tasks::invalidTaskId() &&
+        label == m_owner.m_downloadTaskLedger->resourceLabel() &&
+        m_owner.m_pendingServerPackInstalls.value(label).taskId == ledgerTask;
+    if (success && ownsPendingServerPack) {
+        const MainWindow::PendingServerPackInstall pending =
+            m_owner.m_pendingServerPackInstalls.take(label);
+        const Tasks::TaskId activeTask = ledgerTask;
+        m_owner.m_downloadTaskLedger->clear();
+        if (pending.gameRoot != AppPaths::minecraftDir()) {
+            m_owner.finishTask(activeTask, false, MainWindow::tr("请切换回原游戏目录后重试本次安装。"));
+            return;
+        }
+        if (activeTask != Tasks::invalidTaskId() && m_owner.m_activityCenter->tasks()->has(activeTask)) {
+            Tasks::TaskManager *tasks = m_owner.m_activityCenter->tasks();
+            if (tasks->snapshot(activeTask).steps.isEmpty()) {
+                tasks->setSteps(activeTask, MainWindowViewData::serverPackSteps());
+            }
+            tasks->setStepState(activeTask, 0, Tasks::TaskStepState::Done);
+            tasks->setStepState(activeTask, 1, Tasks::TaskStepState::Running,
+                                tr("服务端包已下载，正在解压…"));
+            tasks->setProgress(activeTask, 0, 0);
+            tasks->setDetail(activeTask, tr("正在解压服务端包…"));
+        }
+        m_owner.appendLog(TextMarks::done(tr("%1 下载完成：%2").arg(label, errorMessage)));
+        // 不弹"下载完成"：下回来只是第一步，紧接着就是解压（同整合包那一单的理由）。
+        m_owner.beginFolderSwitchHold();
+        QTimer::singleShot(0, this, [this, pending, activeTask] {
+            m_owner.installServerPackArchive(pending.path, pending.serverName, pending.packTitle,
+                                             pending.gameRoot, activeTask);
+            m_owner.endFolderSwitchHold();
+        });
+        return;
+    }
+
     if (!m_owner.m_downloadTaskLedger->resourceLabel().isEmpty()
         && label == m_owner.m_downloadTaskLedger->resourceLabel()
         && m_owner.m_downloadTaskLedger->task() != Tasks::invalidTaskId()) {
         const Tasks::TaskId task = m_owner.m_downloadTaskLedger->task();
         m_owner.m_downloadTaskLedger->clearTask();
         m_owner.m_downloadTaskLedger->setResourceLabel(QString());
-        if (!userCancelled && !success && ownsPendingImport) {
+        if (!userCancelled && !success && (ownsPendingImport || ownsPendingServerPack)) {
             m_owner.m_activityCenter->tasks()->setStepState(
                 task, 0, Tasks::TaskStepState::Failed, errorMessage);
         }
         if (userCancelled) {
             if (ownsPendingImport) {
                 m_owner.m_pendingModpackImports.remove(label);
+            }
+            if (ownsPendingServerPack) {
+                m_owner.m_pendingServerPackInstalls.remove(label);
             }
             m_owner.m_activityCenter->tasks()->cancel(task);
             // 重试资格跟着松开（别的任务收尾时不许把它挪走 —— 见 owner() 那段）。

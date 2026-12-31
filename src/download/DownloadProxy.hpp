@@ -13,8 +13,8 @@
 // Manual —— 用户自己填 `host:port`（可以带 `socks5://` 前缀）。
 //
 // 这一层是**纯判据**（没有 QtNetwork、不碰任何全局状态）：怎么解析、怎么归一、认不出来
-// 算什么，唯一出处都在这里；真把它装到进程上的是 `LauncherPreferencesController::
-// syncDownloadProxy()`（`QNetworkProxy::setApplicationProxy`），测试可以直接核这里。
+// 算什么，唯一出处都在这里；哪些请求跟随代理在 `net/LauncherProxyFactory`，把它装到进程上的是
+// `LauncherPreferencesController::syncDownloadProxy()`。
 //
 // NOTE: 只认一个地址，没有"例外列表 / 用户名密码"。理由是这一项要解决的是"启动器连不上
 // 网、而系统里配的代理它没走对"这件事；带认证的代理眼下用系统那一档填更省事。

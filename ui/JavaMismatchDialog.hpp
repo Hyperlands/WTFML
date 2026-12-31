@@ -53,10 +53,13 @@ public:
      * 别拼出「Java 」这种句子。
      * @param javaPath 实例指定的那条路径。只在正文里露出来，让用户知道改的是哪一个文件。
      * @param parent 父窗口。
+     * @param global true = 对不上的那条 Java 来自**全局设置**（「跟随全局」且手动指定），
+     *        不是实例钉的。正文换成「全局设置的 Java」，其余（三个选择、不再提醒）相同 ——
+     *        两条路一个框，不再一边弹框一边只弹一句硬错误。
      */
     JavaMismatchDialog(const QString &instanceName, int expectedMajor, int actualMajor,
                        const QString &actualVersionText, const QString &javaPath,
-                       QWidget *parent = nullptr);
+                       QWidget *parent = nullptr, bool global = false);
 
     /// 用户点的哪个按钮。没点就关了窗口 = Abort。
     Choice choice() const { return m_choice; }
@@ -70,7 +73,8 @@ public:
     /// 正文那段话。抽成静态函数是为了让**文案本身**能被验证工程按字面核对
     /// （"实例名和两个版本号都在里面"这种事，写成断言比肉眼看图可靠）。
     static QString messageText(const QString &instanceName, int expectedMajor, int actualMajor,
-                               const QString &actualVersionText, const QString &javaPath);
+                               const QString &actualVersionText, const QString &javaPath,
+                               bool global = false);
 
     // ---------- 控件的 objectName ----------
     // 验证工程靠这些名字认控件，别改回按文字去认。

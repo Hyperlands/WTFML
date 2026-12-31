@@ -84,6 +84,7 @@ void InstanceFilesPage::refresh() {
     if (m_list == nullptr) {
         return;
     }
+    updateDirectoryWatch();
     rememberScrollAnchor();
     const QStringList dirs = scanDirectories();
     // **这一发也得把信号挡着**（真机踩到）。`clear()` 会发一次

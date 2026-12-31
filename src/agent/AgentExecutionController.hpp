@@ -79,6 +79,11 @@ public:
     void setLimits(const Limits &limits) { m_limits = limits; }
     Limits limits() const { return m_limits; }
 
+    /// 当前权限档（#B3）：控制器从 `AgentSettings::permissionMode()` 同步。缺省 Ask（最保守档），
+    /// 只有「自动审批」/「完全访问」才自动放行只读工具的追加预算申请。
+    void setPermissionMode(AgentPermissionMode mode) { m_permissionMode = mode; }
+    AgentPermissionMode permissionMode() const { return m_permissionMode; }
+
     /// 新的一次故障处置开始（换会话/换处置/首次发送时调）：清计数、epoch+1、回到 Collecting。
     void beginIncident();
     void setSessionId(const QString &id) {
@@ -109,6 +114,9 @@ public:
 
     /// 给界面/报告用：这一轮已经拿到的证据 id，与每次操作的账。
     QStringList evidenceIds() const;
+    /// 本会话认得的全部证据 id（控制器账本 ∪ 工作流 ∪ 持久化处置状态，去重保序）。
+    /// 压缩状态块用它：重启后内存账本是空的，只看 `evidenceIds()` 会把已采证据报成 `none`（#502-6）。
+    QStringList knownEvidenceIds() const;
     /// #317 E3：把 skill 正文并进这条用户消息的 `modelContext`，按 `loadedSkills` 去重并记账。
     /// 用户消息在控制器里拼，状态在这层，所以入口放这里；@return 本次真的附上的 id。
     QStringList attachSkillsToUserMessage(Agent::Message *message, const QStringList &ids);
@@ -161,6 +169,8 @@ public:
     void beginToolBatch() override;
     /// 重复检测在这一层做（要按状态失效），所以让 Loop 别再自己缓存一份。
     bool allowsResultReuse(const Agent::ToolCall &) const override { return false; }
+    /// 并发只读看内层引擎怎么记账：内层按 call.id 记账才放行（#499 第 2 项）。
+    bool allowsConcurrentRead(const Agent::ToolCall &call) const override;
 
     static QString budgetToolName() { return QStringLiteral("workflow.requestBudget"); }
     static QString blockedToolName() { return QStringLiteral("workflow.reportBlocked"); }
@@ -170,6 +180,13 @@ public:
 private:
     /// 规范化签名：工具名 + 键排序后的参数。
     static QString signatureOf(const Agent::ToolCall &call);
+    /// `invoke()` 的原逻辑；外层 `invoke()` 只多一步预算可见化（#B3）。
+    AgentToolResult invokeRouted(const Agent::ToolCall &call);
+    /// 预算可见化（#B3）：把 `{tool, used, limit, remaining}` 写进结果的 `data.budget`；
+    /// `Limits` 里没有预算的工具不写。
+    void attachBudget(const QString &internal, AgentToolResult *result) const;
+    /// 只读工具在「自动审批」/「完全访问」档的追加申请自动放行（#B3）。
+    bool autoGrantsBudget(const QString &tool) const;
     /// 这次调用会不会改变实例状态（成功了就要让 epoch 前进）。
     static bool changesState(const QString &internal, AgentRisk risk,
                              const AgentToolResult &result);
@@ -208,14 +225,14 @@ private:
     int usedFor(const QString &internal) const;
     /// 记一次用量（按工具落在"按状态"或"按故障事件"那一份上）。
     void countUse(const QString &internal);
-    /// 本会话认得的全部证据 id（控制器账本 ∪ 工作流 ∪ 持久化处置状态，去重保序）。
-    QStringList knownEvidenceIds() const;
     /// 把 `m_workflow` 的计划同步进 `m_repairState.plan`；有变化才回调落盘（#209 B2-2）。
     void syncPlanRecord();
 
     AgentToolEngine *m_inner = nullptr;
     AgentWorkflow *m_workflow = nullptr;
     Limits m_limits;
+    /// 权限档（#B3）：只影响 `workflow.requestBudget` 的自动放行。
+    AgentPermissionMode m_permissionMode = AgentPermissionMode::Ask;
     /// 按故障事件计的预算（不随状态变化回额度）。
     QSet<QString> m_perIncident;
 
@@ -261,6 +278,11 @@ private:
     /// 上次回了不可重试错误的签名 → 那次的错误结果：不再执行第二次，回的时候把上一次的
     /// 错误码与摘要一起带上，模型才分得清「同一个错」与「被误伤」。
     QHash<QString, AgentToolResult> m_hardFailures;
+    /// 封口当时的磁盘现场指纹：仅用于 `not_found` 在外部现场变化后自动解封。
+    QHash<QString, QString> m_hardFailureFingerprints;
+    /// 签名 → 原地重试类失败（事务冲突 / 工作区登记失效 / 网络 / 超时）已经发生过几次。
+    /// 这几类不立即封口：用完 `AgentToolError::kMaxStepRetries` 次才封。
+    QHash<QString, int> m_retryableFailures;
     /// 参数被 `$from` 改写过的那一发：改写后的签名 → 模型原始签名。
     /// 封口只认模型自己那一发；改写后的签名不能进封口表，否则同批的兄弟调用会被连坐。
     QHash<QString, QString> m_rewriteOrigin;
@@ -295,4 +317,7 @@ private:
     QHash<QString, Agent::ToolCall> m_approvalCalls;  ///< 键 = approvalId
     QHash<QString, int> m_approvalPlanIndex;          ///< 键 = approvalId
     QHash<QString, int> m_pendingPlanIndex;           ///< 键 = 签名（异步挂起的那一发）
+    /// 派发时接受了哪些参数别名（`data.argumentNotes`）；键 = 归一后的调用签名。
+    /// 审批放行与异步完成的结果从别的出口回来，在 `onResult` 里按签名补回结果。
+    QHash<QString, QJsonArray> m_argumentNotes;
 };

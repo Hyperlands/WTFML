@@ -11,6 +11,7 @@
 
 #pragma once
 
+#include <QJsonArray>
 #include <QString>
 
 class AgentArtifactStore {
@@ -30,6 +31,17 @@ public:
     bool readModel(const QString &sessionId, const QString &artifactId, int offset, int length,
                    QString *content, QString *problem = nullptr, int *nextOffset = nullptr);
 
+    /// 在模型可读 artifact 内按字面子串检索并附上下文行；每条命中均重新脱敏。
+    ///
+    /// 同一超长行内相距超过片段半径的多处命中各自成段；相邻行命中的上下文窗口重叠时并成
+    /// 一段；整次结果的字符数受 @p maxChars 约束（<= 0 用 `defaultSearchMaxChars()`），
+    /// 放不下的段不返回，`truncated` 与 `nextOffset` 告诉模型从哪一字符偏移接着检索或读取。
+    bool searchModel(const QString &sessionId, const QString &artifactId, const QString &query,
+                     int maxMatches, int contextLines, bool caseSensitive, QJsonArray *matches,
+                     int *totalLines = nullptr, int *totalChars = nullptr,
+                     QString *problem = nullptr, int maxChars = 0, bool *truncated = nullptr,
+                     int *nextOffset = nullptr, int startOffset = 0);
+
     /// 本地用户显式导出/查看原始存档；**不经过工具层**。
     bool readLocalRaw(const QString &sessionId, const QString &artifactId, QString *content,
                       QString *problem = nullptr);
@@ -42,6 +54,8 @@ public:
     /// 会话目录里密文的总字节数（配额判断与界面显示用）。
     qint64 sessionBytes(const QString &sessionId) const;
     static qint64 defaultSessionQuotaBytes();
+    /// `artifact.search` 单次结果的默认字符预算。
+    static int defaultSearchMaxChars();
 
 private:
     bool put(const QString &sessionId, const QString &content, bool modelReadable,

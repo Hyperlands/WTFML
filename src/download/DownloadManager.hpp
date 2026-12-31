@@ -92,7 +92,7 @@ struct AssetIndex {
  */
 enum class VerifyMode {
     AlwaysDownload,
-    ExistsOnly,   // 文件存在就算好（用于海量 asset，全量哈希会让界面卡住几秒）
+    ExistsOnly,   // 非空文件且已知大小相符，跳过资源对象的全量哈希
     SizeAndSha1,  // 先比字节数，再比 SHA1（用于客户端 jar 和 library）
 };
 
@@ -139,13 +139,11 @@ public:
     // 设置是**发请求那一刻**读的，所以改完立刻对下一次下载生效，不用重建对象。
 
     /// @param useMirror true = 走镜像源（BMCLAPI，第三方服务）。
-    void setUseMirror(bool useMirror) { m_useMirror = useMirror; }
+    void setUseMirror(bool useMirror);
     bool useMirror() const { return m_useMirror; }
 
     /// 版本清单的地址覆盖（**只有验证工程会填**）。空 = 官方地址；非空时**不再走镜像**。
-    void setVersionManifestUrlOverride(const QString &url) {
-        m_versionManifestUrlOverride = url.trimmed();
-    }
+    void setVersionManifestUrlOverride(const QString &url);
 
     /// 现在这一刻还该不该走镜像 = 用户选了镜像源，**而且**镜像没因为太慢被临时降级。
     /// 凡是"要不要换成镜像地址"的判断都问它，别直接读 m_useMirror —— 降级是运行期发生的，
@@ -229,6 +227,9 @@ public:
     /// NOTE: 验证工程压 `setNoFirstByteGiveUpMs()` 时元数据期限跟着它一起降（看门狗里取
     /// 两者的较小值），否则逐条用例会被这 4 秒拖住。
     static constexpr qint64 kMetadataNoFirstByteGiveUpMs = 4 * 1000;
+
+    /// 单版 JSON 在解析前整份留在内存，限制网络响应大小。
+    static constexpr qint64 kMaxVersionMetadataBytes = 8 * 1024 * 1024;
 
     /// 一台落点主机被判死之后，多久之内再转到它就直接 abort（毫秒）。
     /// 两分钟：BMCLAPI 的轮换大概就是分钟级的，久了会一直错过刚恢复的那台。
@@ -710,6 +711,8 @@ public:
                               qint64 expectedSize, VerifyMode mode,
                               const std::atomic_bool *cancel = nullptr);
     void parseVersionManifest(const QJsonDocument &json);
+    bool loadVersionManifestCache();
+    void saveVersionManifestCache(const QJsonDocument &json) const;
     void parseVersionJson(const QJsonDocument &json);
     QList<Library> extractLibraries(const QJsonObject &versionJson);
     AssetIndex extractAssetIndex(const QJsonObject &versionJson);
@@ -1168,6 +1171,10 @@ private:
     void queueNetworkJob(const QString &url, const QString &destinationPath,
                          const QString &expectedSha1, qint64 expectedSize,
                          const QString &officialUrl, const DownloadRange &range);
+
+    /// 本地校验与复用都未命中后，禁止的地址在发请求前直接记为失败。
+    bool rejectBlockedMirror(const QString &url, const QString &destinationPath,
+                             const QString &expectedSha1, qint64 expectedSize);
 
     /// 往后台池里丢新作业，直到 m_reuseActive 到 4 条。
     void pumpReuseQueue();

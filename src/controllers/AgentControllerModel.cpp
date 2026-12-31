@@ -22,6 +22,7 @@
 #include "agent/AgentAttachmentPolicy.hpp"
 #include "agent/AgentProviderAdapters.hpp"
 #include "agent/AgentSecretStore.hpp"
+#include "agent/AgentWebSearch.hpp"
 
 #include <QCoreApplication>
 #include <QTimer>
@@ -30,14 +31,8 @@
 
 using namespace AgentControllerInternals;
 
-namespace {
-
-/// 设置页的草稿与已保存的配置是不是同一个接口地址（已存的密钥只属于这个地址）。
-bool sameEndpoint(const QString &left, const QString &right) {
-    return left.trimmed().compare(right.trimmed(), Qt::CaseInsensitive) == 0;
-}
-
-}  // namespace
+using AgentProviderAdapters::modelSecretId;
+using AgentProviderAdapters::sameEndpoint;
 
 QString AgentController::imageCapabilityKey(const QString &baseUrl, const QString &model,
                                            const QString &authMode) const {
@@ -75,8 +70,8 @@ QString AgentController::imageSupportNote(const QString &imageInput, const QStri
     const auto cached = m_imageCapabilities.constFind(imageCapabilityKey(baseUrl, model, authMode));
     if (cached != m_imageCapabilities.constEnd() && cached->supports.has_value()) {
         return cached->supports.value()
-                   ? QCoreApplication::translate("AgentController", "已向接口实测：该模型接受图片输入")
-                   : QCoreApplication::translate("AgentController", "已向接口实测：该模型不接受图片输入");
+                   ? QCoreApplication::translate("AgentController", "已向接口检测：该模型接受图片输入")
+                   : QCoreApplication::translate("AgentController", "已向接口检测：该模型不接受图片输入");
     }
     const auto listed = m_listedImageSupport.constFind(baseUrl.trimmed());
     if (listed != m_listedImageSupport.constEnd()) {
@@ -91,9 +86,9 @@ QString AgentController::imageSupportNote(const QString &imageInput, const QStri
     if (entry.id.isEmpty()) entry = AgentProviderCatalog::findModelAnywhere(model);
     if (!entry.id.isEmpty() && entry.supportsImages) {
         return QCoreApplication::translate("AgentController",
-                                           "内置清单标注支持图片输入；发送图片前仍会向接口实测一次");
+                                           "内置清单标注支持图片输入；发送图片前仍会向接口检测一次");
     }
-    return QCoreApplication::translate("AgentController", "尚未确认；发送图片前会先向接口实测一次");
+    return QCoreApplication::translate("AgentController", "尚未确认；发送图片前会先向接口检测一次");
 }
 
 void AgentController::requestImageProbe(
@@ -109,7 +104,7 @@ void AgentController::requestImageProbe(
             auto pending = std::exchange(m_imageProbeDone, nullptr);
             if (!pending) return;
             pending(false, false,
-                    QCoreApplication::translate("AgentController", "接口没有回应这次实测。"));
+                    QCoreApplication::translate("AgentController", "接口未响应本次检测。"));
         });
     }
     m_imageProbeDone = std::move(done);
@@ -135,6 +130,16 @@ void AgentController::requestImageProbe(
     m_client->probeImageSupport(request);
 }
 
+void AgentController::cancelImageProbe() {
+    if (m_imageProbeWatchdog != nullptr) m_imageProbeWatchdog->stop();
+    if (m_imageProbeConnection) {
+        disconnect(m_imageProbeConnection);
+        m_imageProbeConnection = {};
+    }
+    m_imageProbeDone = nullptr;
+    m_imageProbePending = false;
+}
+
 void AgentController::onSettingsImageProbeRequested() {
     AgentSettingsPage *page = m_settingsPage;
     if (page == nullptr || m_imageProbePending) return;
@@ -151,8 +156,7 @@ void AgentController::onSettingsImageProbeRequested() {
     }
     QString key = page->apiKey();
     if (key.isEmpty() && !page->clearKeyRequested() && sameEndpoint(draft.baseUrl, m_profile.baseUrl)) {
-        key = AgentSecretStore::read(m_profile.id.isEmpty() ? QStringLiteral("default") : m_profile.id)
-                  .secret;
+        key = currentApiKey();
     }
     // 没密钥测不了：云端会直接 401。保持「发送前实测」那句说明，别每换一个模型就去撞一次。
     if (key.isEmpty() && draft.authMode != QLatin1String("none") &&
@@ -249,7 +253,7 @@ AgentProviderProfile coreProfile(const AgentView::ProviderDraft &draft) {
 QString AgentController::currentApiKey() const {
     if (!m_testApiKey.isEmpty()) return m_testApiKey;
     if (m_profile.id.isEmpty()) return {};
-    return AgentSecretStore::read(m_profile.id).secret;
+    return AgentSecretStore::read(modelSecretId(m_profile)).secret;
 }
 
 void AgentController::refreshApiState() {
@@ -283,6 +287,23 @@ void AgentController::refreshApiState() {
     emit configuredChanged(m_configured);
 }
 
+QList<AgentView::WebSearchService> AgentController::webSearchServices() {
+    QList<AgentView::WebSearchService> list;
+    list.append({QStringLiteral("auto"), QCoreApplication::translate("AgentController", "自动"), {}, false, false, {}});
+    for (const AgentWebSearch::Provider &provider : AgentWebSearch::providers()) {
+        AgentView::WebSearchService service{provider.id, provider.name, provider.keyUrl,
+                                            provider.keyMode == AgentWebSearch::KeyMode::Required, false, {}};
+        if (provider.keyMode != AgentWebSearch::KeyMode::None) {
+            const AgentSecretStore::ReadResult secret =
+                AgentSecretStore::read(AgentSettings::webSearchSecretId(provider.id));
+            service.hasKey = secret.ok;
+            service.keyBackend = AgentSecretStore::backendKey(secret.backend);
+        }
+        list.append(service);
+    }
+    return list;
+}
+
 QString AgentController::configurationProblem() const {
     QString problem;
     if (!AgentProviderAdapters::validateProfile(m_profile, &problem)) {
@@ -311,8 +332,9 @@ void AgentController::openSettings() {
     }
     if (m_settingsPage != nullptr) {
         // 已经开着/收着：把值重摆一遍再让它露头。
-        m_settingsPage->setProfile(viewProfile(m_profile), AgentSecretStore::hasSecret(m_profile.id),
-                                   AgentSecretStore::read(m_profile.id).backend ==
+        const auto secret = AgentSecretStore::read(modelSecretId(m_profile));
+        m_settingsPage->setProfile(viewProfile(m_profile), secret.ok,
+                                   secret.backend ==
                                            AgentSecretStore::Backend::DpapiFallback
                                        ? QStringLiteral("dpapi-fallback")
                                        : QStringLiteral("credential-manager"));
@@ -320,12 +342,18 @@ void AgentController::openSettings() {
         m_settingsPage->setImageSupportNote(imageSupportNote(
             m_profile.imageInput, m_profile.providerId, m_profile.baseUrl, m_profile.model,
             m_profile.authMode));
+        // 复用窗口时这三项也按现在的设置重摆：漏掉的话页面显示的是上一次打开时的旧值。
+        m_settingsPage->setWebSearch(webSearchServices(), AgentSettings::webSearchProvider(),
+                                     AgentSettings::webSearchEndpoint());
+        m_settingsPage->setDiagnoseCommands(AgentSettings::diagnoseCommandsEnabled());
+        m_settingsPage->setRepairCases(AgentSettings::repairCasesEnabled());
+        m_settingsPage->setGameAsk(AgentSettings::gameAskEnabled());
         m_overlay->showPage(m_settingsPage, QCoreApplication::translate("AgentController", "API 与模型设置"));
         return;
     }
     auto *page = new AgentSettingsPage(nullptr);
     m_settingsPage = page;
-    const AgentSecretStore::ReadResult secret = AgentSecretStore::read(m_profile.id);
+    const AgentSecretStore::ReadResult secret = AgentSecretStore::read(modelSecretId(m_profile));
     page->setProfile(viewProfile(m_profile), secret.ok,
                      secret.backend == AgentSecretStore::Backend::DpapiFallback
                          ? QStringLiteral("dpapi-fallback")
@@ -334,9 +362,11 @@ void AgentController::openSettings() {
     page->setImageSupportNote(imageSupportNote(m_profile.imageInput, m_profile.providerId,
                                                m_profile.baseUrl, m_profile.model,
                                                m_profile.authMode));
-    page->setWebSearchEndpoint(AgentSettings::webSearchEndpoint());
+    page->setWebSearch(webSearchServices(), AgentSettings::webSearchProvider(),
+                       AgentSettings::webSearchEndpoint());
     page->setDiagnoseCommands(AgentSettings::diagnoseCommandsEnabled());
     page->setRepairCases(AgentSettings::repairCasesEnabled());
+    page->setGameAsk(AgentSettings::gameAskEnabled());
     connect(page, &AgentSettingsPage::saveRequested, this, &AgentController::onSettingsSave);
     connect(page, &AgentSettingsPage::testRequested, this, &AgentController::onSettingsTest);
     // #456：这条原先漏接，「拉取模型列表」点了什么都不发生；MwAgentCheck 有用例守着。
@@ -363,53 +393,86 @@ void AgentController::onSettingsSave() {
     AgentProviderProfile profile = coreProfile(page->profile());
     profile.id = m_profile.id.isEmpty() ? QStringLiteral("default") : m_profile.id;
     // #389：外发确认记录不属于设置页里的字段；地址没变就沿用原来那一份。
-    profile.imageEgressAcknowledged = m_profile.imageEgressAcknowledged;
+    const bool unchanged = sameEndpoint(profile.baseUrl, m_profile.baseUrl);
+    profile.imageEgressAcknowledged = unchanged && m_profile.imageEgressAcknowledged;
     QString problem;
     if (!AgentProviderAdapters::validateProfile(profile, &problem) ||
         !profile.validateEnumFields(&problem)) {
         page->setStatus(problem, true);
         return;
     }
-
-    const QString newKey = page->apiKey();
-    if (!newKey.isEmpty()) {
-        AgentSecretStore::Backend backend = AgentSecretStore::Backend::Unavailable;
-        QString keyProblem;
-        if (!AgentSecretStore::write(profile.id, newKey, &backend, &keyProblem)) {
-            // 两条路都失败：保留旧 key，也不保存这次改动，避免出现“配置变了但 key 没变”的错觉。
-            page->setStatus(keyProblem, true);
-            return;
-        }
-        profile.storageBackend = AgentSecretStore::backendKey(backend);
-        m_testApiKey.clear();
-    } else if (page->clearKeyRequested()) {
-        QString keyProblem;
-        if (!AgentSecretStore::clear(profile.id, &keyProblem)) {
-            page->setStatus(keyProblem, true);
-            return;
-        }
-        m_testApiKey.clear();
-    }
-
-    if (!AgentSettings::saveProfile(profile, &problem)) {
-        page->setStatus(problem, true);
+    // 搜索服务先查齐再动手：留在原页时，前面的密钥和配置也都还没写。
+    if (page->webSearchKeyMissing()) {
+        page->setStatus(QCoreApplication::translate("AgentController", "尚未填写搜索服务密钥。"), true);
         return;
     }
-    AgentSettings::setActiveProfileId(profile.id);
-    AgentSettings::setStrictEgress(page->strictEgress());
-    // Stage 3：SearXNG 地址必须是 http/https；诊断命令开关原样保存（默认关闭）。
-    const QString endpoint = page->webSearchEndpoint();
-    if (!endpoint.isEmpty()) {
-        const QUrl url(endpoint);
+    const bool searxng = page->webSearchService() == QLatin1String("searxng");
+    if (searxng) {
+        const QUrl url(page->webSearchEndpoint());
         if (!url.isValid() || (url.scheme() != QStringLiteral("http") &&
                                url.scheme() != QStringLiteral("https"))) {
             page->setStatus(QCoreApplication::translate("AgentController", "SearXNG 地址须为 http/https。"), true);
             return;
         }
     }
-    AgentSettings::setWebSearchEndpoint(endpoint);
+
+    const QString newKey = page->apiKey();
+    const QString oldSlot = modelSecretId(m_profile);
+    const QString slot = modelSecretId(profile);
+    if (!unchanged && newKey.isEmpty() && !page->clearKeyRequested() &&
+        profile.authMode != QLatin1String("none") && AgentSecretStore::hasSecret(oldSlot)) {
+        page->setStatus(QCoreApplication::translate("AgentController",
+            "接口地址已更改，请填写新密钥或清除已存密钥。"), true);
+        return;
+    }
+    if (!newKey.isEmpty()) {
+        AgentSecretStore::Backend backend = AgentSecretStore::Backend::Unavailable;
+        QString keyProblem;
+        if (!AgentSecretStore::write(slot, newKey, &backend, &keyProblem)) {
+            // 两条路都失败：保留旧 key，也不保存这次改动，避免出现“配置变了但 key 没变”的错觉。
+            page->setStatus(keyProblem, true);
+            return;
+        }
+        profile.storageBackend = AgentSecretStore::backendKey(backend);
+        m_testApiKey.clear();
+    } else if (page->clearKeyRequested() || !unchanged) {
+        QString keyProblem;
+        if (!AgentSecretStore::clear(slot, &keyProblem)) {
+            page->setStatus(keyProblem, true);
+            return;
+        }
+        m_testApiKey.clear();
+    }
+
+    const QHash<QString, QString> webKeys = page->webSearchKeyChanges();
+    for (auto it = webKeys.cbegin(); it != webKeys.cend(); ++it) {
+        const QString id = AgentSettings::webSearchSecretId(it.key());
+        AgentSecretStore::Backend backend = AgentSecretStore::Backend::Unavailable;
+        if (!(it->isEmpty() ? AgentSecretStore::clear(id, &problem)
+                            : AgentSecretStore::write(id, *it, &backend, &problem))) {
+            page->setStatus(problem, true);
+            return;
+        }
+    }
+
+    if (!AgentSettings::saveProfile(profile, &problem)) {
+        page->setStatus(problem, true);
+        return;
+    }
+    if (!unchanged && !oldSlot.isEmpty() && !AgentSecretStore::clear(oldSlot, &problem))
+        qWarning() << "Could not clear previous model credential";
+    AgentSettings::setActiveProfileId(profile.id);
+    AgentSettings::setStrictEgress(page->strictEgress());
+    AgentSettings::setWebSearchProvider(page->webSearchService());
+    // 选着别家时地址那一行是收起的，没查过，保留上次存的。
+    if (searxng) AgentSettings::setWebSearchEndpoint(page->webSearchEndpoint());
     AgentSettings::setDiagnoseCommandsEnabled(page->diagnoseCommands());
     AgentSettings::setRepairCasesEnabled(page->repairCases());
+    // 游戏内提问（#204，步 148）：模组按需下载，开关由关改开并保存时当场取一次清单 ——
+    // 这样下次点启动时盘上已经有清单，不用在启动那一趟现等。旧值是关、新值也是关时不取。
+    const bool gameAskBefore = AgentSettings::gameAskEnabled();
+    AgentSettings::setGameAskEnabled(page->gameAsk());
+    if (page->gameAsk() && !gameAskBefore) emit bridgeModRequested();
     if (m_toolEngine != nullptr) m_toolEngine->setStrictEgress(page->strictEgress());
     if (m_launcherTools != nullptr) m_launcherTools->setStrictEgress(page->strictEgress());
     if (m_compositeEngine != nullptr) m_compositeEngine->setStrictEgress(page->strictEgress());
@@ -435,8 +498,8 @@ void AgentController::onSettingsTest() {
         return;
     }
     QString key = page->apiKey();
-    if (key.isEmpty()) {
-        key = AgentSecretStore::read(profile.id).secret;
+    if (key.isEmpty() && !page->clearKeyRequested() && sameEndpoint(profile.baseUrl, m_profile.baseUrl)) {
+        key = currentApiKey();
     }
     if (key.isEmpty() && profile.authMode != QLatin1String("none")) {
         page->setTestResult(QCoreApplication::translate("AgentController", "无可用的 API Key；"
@@ -477,9 +540,7 @@ void AgentController::onSettingsModelsRequested() {
     QString key = page->apiKey();
     if (key.isEmpty() && !page->clearKeyRequested()) {
         if (sameEndpoint(draft.baseUrl, m_profile.baseUrl)) {
-            key = AgentSecretStore::read(m_profile.id.isEmpty() ? QStringLiteral("default")
-                                                                : m_profile.id)
-                      .secret;
+            key = currentApiKey();
         } else if (draft.authMode != QLatin1String("none") &&
                    !AgentProviderCatalog::isLocalBaseUrl(draft.baseUrl)) {
             page->setModelsNote(
@@ -546,7 +607,11 @@ void AgentController::onSettingsDeleteProfile() {
         QStringList{QCoreApplication::translate("AgentController", "删除"), QCoreApplication::translate("AgentController", "取消")}, 1, 0);
     if (choice != 0) return;
     QString problem;
-    if (!AgentSecretStore::clear(m_profile.id, &problem) ||
+    const QString slot = modelSecretId(m_profile);
+    if ((!slot.isEmpty() && !AgentSecretStore::clear(slot, &problem)) ||
+        (!m_profile.endpointBoundSecret && !m_profile.id.startsWith(QLatin1String("model-"), Qt::CaseInsensitive) &&
+         !m_profile.id.startsWith(QLatin1String("web-search-"), Qt::CaseInsensitive) &&
+         !AgentSecretStore::clear(m_profile.id, &problem)) ||
         !AgentSettings::removeProfile(m_profile.id, &problem)) {
         if (m_settingsPage != nullptr) m_settingsPage->setStatus(problem, true);
         return;
@@ -555,7 +620,7 @@ void AgentController::onSettingsDeleteProfile() {
     m_testApiKey.clear();
     refreshApiState();
     if (m_settingsPage != nullptr) {
-        const AgentSecretStore::ReadResult secret = AgentSecretStore::read(m_profile.id);
+        const AgentSecretStore::ReadResult secret = AgentSecretStore::read(modelSecretId(m_profile));
         m_settingsPage->setProfile(viewProfile(m_profile), secret.ok, QString());
         m_settingsPage->setStatus(QCoreApplication::translate("AgentController", "配置已删除。"), false);
         m_settingsPage->accept();

@@ -130,6 +130,43 @@ int runPresetDependencyChecks() {
         if (!completed) task->cancel();
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     }
+    // 只读预检（#469）：把依赖闭包算出来交回 `Result::plan`，不下载、不落盘、不写执行记录。
+    {
+        QTemporaryDir root; QEventLoop loop; bool completed = false;
+        Presets::PresetModInstaller::Result result;
+        const int before = downloads;
+        auto *task = new Presets::PresetModInstaller(nullptr, &store);
+        task->setPlanOnly(true);
+        Presets::ModReference ref; ref.platform = "modrinth"; ref.projectId = "alt";
+        QTimer::singleShot(4000, &loop, &QEventLoop::quit);
+        task->start({ref}, root.path(), "1.20.1", "fabric", {}, [] { return false; },
+            [&](auto value) { result = value; completed = true; loop.quit(); });
+        if (!completed) loop.exec();
+        check(completed && result.planOnly && result.ok && result.plan.ok && result.plan.rows.size() == 2
+                && downloads == before && !QFile::exists(root.path() + "/mods")
+                && !QFile::exists(root.path() + "/wtfml.preset-mod-install.json"),
+            "read-only preflight resolves the closure without downloading or writing anything");
+        if (!completed) task->cancel();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    }
+    {
+        QTemporaryDir root; QEventLoop loop; bool completed = false;
+        Presets::PresetModInstaller::Result result;
+        const int before = downloads;
+        auto *task = new Presets::PresetModInstaller(nullptr, &store);
+        task->setPlanOnly(true);
+        Presets::ModReference ref; ref.platform = "modrinth"; ref.projectId = "missing";
+        QTimer::singleShot(4000, &loop, &QEventLoop::quit);
+        task->start({ref}, root.path(), "1.20.1", "fabric", {}, [] { return false; },
+            [&](auto value) { result = value; completed = true; loop.quit(); });
+        if (!completed) loop.exec();
+        check(completed && result.planOnly && !result.ok && !result.plan.ok && result.plan.rows.size() == 1
+                && result.plan.rows.first().status == Presets::ModInstallStatus::Missing
+                && downloads == before && !QFile::exists(root.path() + "/mods"),
+            "read-only preflight reports an unresolvable plan without touching the disk");
+        if (!completed) task->cancel();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    }
     Presets::ModInstallPlan plan;
     Presets::ModInstallRow row; row.key = "modrinth:missing"; row.title = "Missing"; row.status = Presets::ModInstallStatus::Missing;
     plan.rows.append(row); plan.ok = false;

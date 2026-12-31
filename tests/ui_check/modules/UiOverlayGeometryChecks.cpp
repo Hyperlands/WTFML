@@ -874,9 +874,9 @@ int UiOverlayGeometryChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * 
         // primary confirm + neutral cancel, dynamic text on checkbox toggle, at most one scrollbar).
         {
             const QString uncheckedText = QStringLiteral(
-                "将更新 12 项。下方列出依赖变化与需确认项，更新不会自动补装或删除模组。本预览不代表完整的依赖检查，也不保证游戏能正常启动。");
+                "将更新 12 项。下方列出依赖变化与需确认项，更新不会自动补装或删除模组。本预览不代表完整的兼容性检查，也不保证游戏能正常启动。");
             const QString checkedText = QStringLiteral(
-                "将更新 12 项。更新完成后将检查并补装缺失的必装前置，不会删除现有模组。本预览不代表完整的依赖检查，也不保证游戏能正常启动。");
+                "将更新 12 项。更新完成后将检查并补装缺失的必装前置，不会删除现有模组。本预览不代表完整的兼容性检查，也不保证游戏能正常启动。");
             InlineMessageBox preview(MessageKind::Question, QStringLiteral("模组更新差异"),
                                      uncheckedText,
                                      {QStringLiteral("确认更新"), QStringLiteral("取消")}, 0, -1);
@@ -893,7 +893,7 @@ int UiOverlayGeometryChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * 
             diffEdit->setPlainText(longLines.join(QStringLiteral("\n\n────────────────\n\n")));
             diffEdit->setMinimumHeight(180);
             preview.setContent(diffEdit);
-            QCheckBox *checkDeps = preview.setCheckBox(QStringLiteral("检查新增依赖并补全"));
+            QCheckBox *checkDeps = preview.setCheckBox(QStringLiteral("检查新增前置并补全"));
             QObject::connect(checkDeps, &QCheckBox::toggled, &preview,
                              [&preview, uncheckedText, checkedText](bool checked) {
                                  preview.setBodyText(checked ? checkedText : uncheckedText);
@@ -919,7 +919,7 @@ int UiOverlayGeometryChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * 
                       confirmBtn->isDefault(),
                   "★ #135 确认更新为主按钮、取消为普通按钮");
             check(checkDeps != nullptr && !checkDeps->isChecked(),
-                  "★ #135 「检查新增依赖并补全」默认不勾选");
+                  "★ #135 「检查新增前置并补全」默认不勾选");
 
             auto *bodyLabel = preview.findChild<QLabel *>(InlineMessageBox::textLabelName());
             auto *bodyScroll = preview.findChild<QScrollArea *>(InlineMessageBox::textScrollName());

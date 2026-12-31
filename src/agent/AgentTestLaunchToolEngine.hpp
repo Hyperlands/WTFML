@@ -16,16 +16,23 @@
 #include <QJsonObject>
 #include <QString>
 
+#include <atomic>
+#include <memory>
+
 class AgentTestLaunchToolEngine : public AgentToolEngine {
 public:
     using ContextProvider = std::function<AgentToolContext(QString *problem)>;
 
     AgentTestLaunchToolEngine(AgentLaunchHost *host, ContextProvider provider);
+    ~AgentTestLaunchToolEngine() override;
 
     static QList<AgentToolSpec> specs();
     static bool parseOptions(const QJsonObject &arguments, AgentTestLaunchOptions *options,
                              QString *problem);
-    static QJsonObject summaryJson(const AgentTestLaunchSummary &summary);
+    /// @param symptomKey `repair.verify` 传入的症状键：与本次的致命信号比对，全不命中时
+    ///                  `targetSymptomResolved` 为 true（空串 = 没有可比对的症状）。
+    static QJsonObject summaryJson(const AgentTestLaunchSummary &summary,
+                                   const QString &symptomKey = QString());
 
     QJsonArray schemas() const override;
     AgentToolResult invoke(const Agent::ToolCall &call) override;
@@ -53,4 +60,7 @@ private:
     QHash<QString, Pending> m_pending;
     Agent::ToolCall m_activeCall;
     bool m_active = false;
+    /// 存活令牌（#498）：宿主回调是异步的，引擎在 `AgentController::shutdown()` 里被删掉之后
+    /// 晚到的回调靠它直接返回，不去碰已销毁的成员。
+    std::shared_ptr<std::atomic_bool> m_alive = std::make_shared<std::atomic_bool>(true);
 };

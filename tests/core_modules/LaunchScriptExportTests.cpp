@@ -58,6 +58,14 @@ int runLaunchScriptExportTests() {
     check(!offlineScript.contains(QStringLiteral("WTFML_MC_ACCESS_TOKEN")),
           "LX2 离线那一份不带正版前言（没有令牌可提供）");
 
+    auto paths = offline;
+    paths.args = {QStringLiteral("--folder"), QStringLiteral(R"(D:\Game Files\)"),
+                 QStringLiteral(R"(D:\Game Files\\)"), QStringLiteral(R"(D:\Game\)"),
+                 QStringLiteral("--last")};
+    check(LaunchScriptExport::compose(paths).contains(
+              QStringLiteral(R"(--folder "D:\Game Files\\" "D:\Game Files\\\\" D:\Game\ --last)")),
+          "LX2 带空格的目录在闭引号前保留末尾反斜杠，后续游戏参数保持独立");
+
     // ---- LX3 程序名空着 ⇒ 裸 java ----
     LaunchScriptExport::Input noJava = offline;
     noJava.program = QString();

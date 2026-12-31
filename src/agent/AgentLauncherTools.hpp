@@ -24,6 +24,8 @@
 #include <QString>
 #include <QStringList>
 
+#include <atomic>
+#include <memory>
 #include <utility>
 
 class AgentLauncherTools : public AgentToolEngine {
@@ -31,6 +33,7 @@ public:
     using ContextProvider = std::function<AgentToolContext(QString *problem)>;
 
     AgentLauncherTools(AgentLauncherHost *host, ContextProvider provider);
+    ~AgentLauncherTools() override;
 
     static QList<AgentToolSpec> specs();
     /// `resources.search` / `resources.install` 的规格（同一条登记路径，见 specs()）。
@@ -46,6 +49,8 @@ public:
     void cancelPending() override;
     bool handles(const QString &internalName) const override;
     void setCompletionSink(AgentToolSink sink) override { m_sink = std::move(sink); }
+    /// 在飞的异步调用按 call.id 记账（`m_async`），只读调用之间可以并发（#499 第 2 项）。
+    bool allowsConcurrentRead(const Agent::ToolCall &call) const override;
 
     void setStrictEgress(bool strict) { m_strictEgress = strict; }
     void setHost(AgentLauncherHost *host) { m_host = host; }
@@ -70,6 +75,8 @@ private:
             ResourceInstall,
             /// 选择本机已发现的一个 Java 主版本（写入设置，不返回路径）。
             JavaSelect,
+            /// 升级预检（`upgrade.preflight`）：只读，批准后才发平台查询。
+            UpgradePreflight,
         };
         Kind kind = Kind::Generic;
         Agent::ToolCall call;
@@ -105,6 +112,8 @@ private:
         AgentHostBackupPlan plan;
         QString reason;
         AgentHostBackupRef backup;
+        // UpgradePreflight：`upgrade.inspect` 给出的目标 id。
+        QString targetId;
     };
 
     AgentToolResult handleInstanceList(const Agent::ToolCall &call, const AgentToolContext &context);
@@ -124,6 +133,8 @@ private:
     AgentToolResult handleCrashReadFull(const Agent::ToolCall &call,
                                         const AgentToolContext &context);
     AgentToolResult handleIntegrity(const Agent::ToolCall &call, const AgentToolContext &context);
+    /// `instance.classpath`：这一份版本会放进 classpath 的条目，以及每一条在不在盘上。
+    AgentToolResult handleClasspath(const Agent::ToolCall &call, const AgentToolContext &context);
     AgentToolResult handleModsList(const Agent::ToolCall &call, const AgentToolContext &context);
     AgentToolResult handleModsSetEnabled(const Agent::ToolCall &call,
                                          const AgentToolContext &context);
@@ -145,6 +156,10 @@ private:
                                         const AgentToolContext &context);
     AgentToolResult handleUpgradeInspect(const Agent::ToolCall &call,
                                          const AgentToolContext &context);
+    /// `upgrade.preflight`：出卡（或自动放行）后让宿主跑只读预检，结果经 sink 回来。
+    AgentToolResult handleUpgradePreflight(const Agent::ToolCall &call,
+                                           const AgentToolContext &context);
+    AgentToolResult startUpgradePreflight(const Pending &pending);
     AgentToolResult handleLoaderListVersions(const Agent::ToolCall &call,
                                              const AgentToolContext &context);
     AgentToolResult handleLoaderInspect(const Agent::ToolCall &call,
@@ -166,6 +181,16 @@ private:
                                            const AgentToolContext &context);
     /// 批准之后按 token 取回宿主里的 plan 并开始下载；结果经 sink 回来。
     AgentToolResult startResourceInstall(const Pending &pending);
+    /// 发起一次宿主异步调用（#498）：宿主当场就有答案（假宿主、缓存命中、已经装过）就照旧
+    /// 同步交回最终结果；否则记进在飞表并回 Pending，结果经 sink 回来。
+    /// @param begin 返回 false = 宿主没接上（`problem` 已填），按 @p startErrorCode 交回错误。
+    AgentToolResult runHostAsync(
+        const Agent::ToolCall &call, const QString &pendingSummary, const QString &startErrorCode,
+        const std::function<bool(const AgentToolSink &sink, QString *problem)> &begin);
+    /// `backup.create` / `backup.restore` / `loader.install` 放行后的异步执行。
+    AgentToolResult startBackupCreate(const Pending &pending);
+    AgentToolResult startBackupRestore(const Pending &pending);
+    AgentToolResult startLoaderInstall(const Pending &pending);
 
     /// 异步结果交回：从在飞表里摘掉这一发，再走 sink（没有 sink 时丢弃）。
     void deliver(const Agent::ToolCall &call, const AgentToolResult &result);
@@ -193,9 +218,12 @@ private:
     AgentLauncherHost *m_host = nullptr;
     ContextProvider m_provider;
     QHash<QString, Pending> m_pending;
-    /// 在飞的异步调用（`resources.*`）：结果从 sink 回来；取消后迟到的结果丢掉。
+    /// 在飞的异步调用（`resources.*` / `backup.*` / `loader.*`）：结果从 sink 回来；取消后迟到的结果丢掉。
     QHash<QString, Agent::ToolCall> m_async;
     AgentToolSink m_sink;
+    /// 存活令牌（#498）：宿主回调是异步的，引擎在 `AgentController::shutdown()` 里被删掉之后
+    /// 晚到的回调靠它直接返回，不去碰已销毁的成员。
+    std::shared_ptr<std::atomic_bool> m_alive = std::make_shared<std::atomic_bool>(true);
     /// `resources.search` 的会话级放行（键 = 会话 + 实例，同平台查询那一套）。
     QSet<QString> m_platformApproved;
     bool m_strictEgress = false;

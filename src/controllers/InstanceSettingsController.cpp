@@ -4,6 +4,7 @@
 #include "controllers/InstanceMaintenanceController.hpp"
 #include "util/AppPaths.hpp"
 #include "util/WriteDirectoryGuard.hpp"
+#include "launcher/InstanceGameArguments.hpp"
 #include "manage/InstanceFiles.hpp"
 #include "manage/InstanceMetaFile.hpp"
 #include "manage/InstanceGroupStore.hpp"
@@ -368,8 +369,13 @@ bool InstanceSettingsController::apply(const QString &versionId, const Edit &edi
     const bool groupChanged = edit.chosenGroupId != edit.homeGroupAtOpen;
     const bool wasPinned = m_groups != nullptr && m_groups->isPinned(instanceKey(versionId));
     const bool pinChanged = edit.pinned != wasPinned;
+    const QJsonObject savedMeta = m_versions->versionMeta(versionId);
+    // 手工编辑过的数组可能无法解析。只改别的设置时，原样保留这份数据。
+    if (InstanceGameArguments::fromMeta(savedMeta).lines != edit.gameArgs) {
+        fields.insert(InstanceGameArguments::field(), InstanceGameArguments::toMeta(edit.gameArgs));
+    }
     if (!iconWritten && !groupChanged && !pinChanged
-        && InstanceMetaFile::fieldsAlreadyEqual(m_versions->versionMeta(versionId), fields)) {
+        && InstanceMetaFile::fieldsAlreadyEqual(savedMeta, fields)) {
         return true;
     }
 

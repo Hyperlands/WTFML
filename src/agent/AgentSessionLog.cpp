@@ -14,6 +14,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonDocument>
 #include <QVersionNumber>
 
@@ -86,6 +87,19 @@ QString protectSensitiveText(const QString &text, bool encrypted) {
 QString pathFor(const QString &sessionId) {
     if (!safeId(sessionId)) return {};
     return AgentPaths::logsDir() + QLatin1Char('/') + sessionId + QStringLiteral(".log");
+}
+
+bool clearFiles(const QString &directory, const QString &sessionId) {
+    if (directory.isEmpty() || !safeId(sessionId)) return false;
+    std::lock_guard<std::mutex> guard(lock());
+    const QFileInfo root(directory);
+    if (root.isSymLink() || root.isJunction()) return false;
+    const QString path = QDir(directory).filePath(sessionId + QStringLiteral(".log"));
+    for (const QString &file : {path, path + QStringLiteral(".1")}) {
+        const QFileInfo info(file);
+        if (info.isSymLink() || info.isJunction() || (info.exists() && !QFile::remove(file))) return false;
+    }
+    return true;
 }
 
 void append(const QString &sessionId, const QString &category, const QString &text) {

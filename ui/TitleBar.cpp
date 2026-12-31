@@ -54,6 +54,8 @@ constexpr int kWindowButtonWidth = 46;
 constexpr int kWindowButtonsRightMargin = 0;
 constexpr int kRadius = 10;
 constexpr int kHoverAnimationMs = 120;
+constexpr qreal kNavDotSize = 7;
+constexpr int kNavDotPulseMs = 1400;
 constexpr int kSlideAnimationMs = 180;
 /// 比这个窄就按图标轨画（宽度动画过程中也按这条判）。
 constexpr int kCompactButtonWidth = 80;
@@ -69,18 +71,19 @@ QColor blendedColor(const QColor &from, const QColor &to, qreal progress) {
 }
 
 TitleBarButton::NavIcon iconForIndex(int index) {
-    // 按**序号**认，不按文字：条上的字是 `MainWindowUI` 那五个标签的文本，会跟着界面语言变
+    // 按**序号**认，不按文字：条上的字是 `MainWindowUI` 那六个标签的文本，会跟着界面语言变
     //（装了英文翻译时就是英文）。按文字认等于每加一门语言都要来这里加一列，漏了就是几个
     // "没有图标"的按钮。
     //
-    // 顺序契约：和 `MainWindowUI` 里那五个 `addTab` 的先后一致（home / instance / download /
-    // settings / agent，见 `homeTabIndex()` 那一组常量）。加语言不动这里；**重排页面**才要动。
+    // 顺序契约：和 `MainWindowUI` 里那六个 `addTab` 的先后一致（home / instance / download /
+    // multiplayer / settings / agent，见 `homeTabIndex()` 那一组常量）。加语言不动这里；**重排页面**才要动。
     switch (index) {
     case 0: return TitleBarButton::NavIcon::Home;
     case 1: return TitleBarButton::NavIcon::Instances;
     case 2: return TitleBarButton::NavIcon::Download;
-    case 3: return TitleBarButton::NavIcon::Settings;
-    case 4: return TitleBarButton::NavIcon::Agent;
+    case 3: return TitleBarButton::NavIcon::Multiplayer;
+    case 4: return TitleBarButton::NavIcon::Settings;
+    case 5: return TitleBarButton::NavIcon::Agent;
     default: break;
     }
     return TitleBarButton::NavIcon::None;
@@ -91,6 +94,7 @@ QString iconName(TitleBarButton::NavIcon icon) {
     case TitleBarButton::NavIcon::Home: return QStringLiteral("home");
     case TitleBarButton::NavIcon::Instances: return QStringLiteral("manage");
     case TitleBarButton::NavIcon::Download: return QStringLiteral("download");
+    case TitleBarButton::NavIcon::Multiplayer: return QStringLiteral("users");
     case TitleBarButton::NavIcon::Settings: return QStringLiteral("settings");
     case TitleBarButton::NavIcon::Agent: return QStringLiteral("agent");
     case TitleBarButton::NavIcon::Toolbox: return QStringLiteral("toolbox");
@@ -213,6 +217,26 @@ TitleBarButton::TitleBarButton(Glyph glyph, const QColor &hoverColor, const QCol
 
 void TitleBarButton::setNavIcon(NavIcon icon) {
     m_icon = icon;
+    update();
+}
+
+void TitleBarButton::setNavDot(NavDot dot) {
+    if (m_dot == dot) return;
+    m_dot = dot;
+    if (dot == NavDot::Busy || dot == NavDot::Warn) {
+        if (m_dotPulse == nullptr) {
+            m_dotPulse = new QVariantAnimation(this);
+            m_dotPulse->setDuration(kNavDotPulseMs);
+            m_dotPulse->setLoopCount(-1);
+            m_dotPulse->setKeyValueAt(0.0, 1.0);
+            m_dotPulse->setKeyValueAt(0.5, 0.35);
+            m_dotPulse->setKeyValueAt(1.0, 1.0);
+            connect(m_dotPulse, &QVariantAnimation::valueChanged, this, qOverload<>(&QWidget::update));
+        }
+        if (Anim::enabled()) m_dotPulse->start();
+    } else if (m_dotPulse != nullptr) {
+        m_dotPulse->stop();
+    }
     update();
 }
 
@@ -418,6 +442,19 @@ void TitleBarButton::paintEvent(QPaintEvent *) {
         const qreal iconX = compact ? (width() - kNavIconSize) / 2.0 : kNavPaddingX;
         const QRectF iconBox(iconX, (height() - kNavIconSize) / 2.0, kNavIconSize, kNavIconSize);
         VersionIcons::paintLine(p, iconName(m_icon), iconBox, ink);
+        if (m_dot != NavDot::None) {
+            const Theme::Tokens t = Theme::tokens();
+            QColor dot = m_dot == NavDot::Ok ? t.ok : m_dot == NavDot::Warn ? t.warn
+                         : m_dot == NavDot::Danger ? t.danger : t.primary;
+            if (m_dotPulse != nullptr && m_dotPulse->state() == QAbstractAnimation::Running)
+                dot.setAlphaF(m_dotPulse->currentValue().toReal());
+            // 宽轨在行尾，图标轨贴图标右上角。
+            const QPointF at = compact ? QPointF(iconBox.right() - 3, iconBox.top() - 2)
+                                       : QPointF(width() - kNavPaddingX - kNavDotSize, (height() - kNavDotSize) / 2.0);
+            p.setPen(Qt::NoPen);
+            p.setBrush(dot);
+            p.drawEllipse(QRectF(at, QSizeF(kNavDotSize, kNavDotSize)));
+        }
         if (compact) return;
         p.setFont(font());
         p.setPen(ink);

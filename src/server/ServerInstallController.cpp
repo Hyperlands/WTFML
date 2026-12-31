@@ -338,7 +338,7 @@ void ServerInstallController::onVersionManifest(QNetworkReply *reply, const QStr
         // 清单现在固定镜像优先，故冷安装也必须保留官方兜底。
         // 只识别默认镜像地址，测试覆盖地址失败时不得偷偷访问公网。
         const QString official = DownloadManager::officialVersionManifestUrl();
-        if (attempted == QUrl(DownloadManager::mirrorUrl(official))) {
+        if (attempted != QUrl(official) && attempted == QUrl(DownloadManager::mirrorUrl(official))) {
             QNetworkRequest fallback{QUrl(official)};
             m_metadataReply = RequestBudget::ControlGet::start(
                 this, m_network, fallback, HttpClient::kDefaultTimeoutMs,

@@ -472,6 +472,36 @@ void runModpackExportPipelineTests(const QString &sandbox) {
                   "#294-2 离线：合并型目录名不顶成版本号", vm.instanceMinecraftVersion(idOffline));
         }
 
+        // ---- 步 128 A1：自带 jar 的加载器实例，显示用的版本也得是 Minecraft 版本 ----
+        //
+        // 真机上主页把 Forge 实例写成「Minecraft 1.20.1-forge-47.4.32」：③b 从实例自己那份
+        // json 的 `id` 开始找，而那串以数字开头、没有空白，离线判据就认了。链既然走到了
+        // 原版那一层，就先认链的末端。
+        {
+            const QString idForgeJar = QStringLiteral("1.20.1-forge-47.4.32");
+            writeJson(idForgeJar, QByteArrayLiteral("{\"id\":\"1.20.1-forge-47.4.32\","
+                                                    "\"inheritsFrom\":\"1.20.1\"}"));
+            writeJson(QStringLiteral("1.20.1"), QByteArrayLiteral("{\"id\":\"1.20.1\"}"));
+            check(vm.instanceDisplayGameVersion(idForgeJar) == QStringLiteral("1.20.1"),
+                  "★ 步128 显示用版本：`1.20.1-forge-47.4.32`（父目录在）得 1.20.1",
+                  vm.instanceDisplayGameVersion(idForgeJar));
+
+            // 父目录不在：链上最后那一层仍然是 json 的 inheritsFrom 指着的那串。
+            const QString idForgeNoParent = QStringLiteral("1.20.2-forge-47.4.32");
+            writeJson(idForgeNoParent, QByteArrayLiteral("{\"id\":\"1.20.2-forge-47.4.32\","
+                                                         "\"inheritsFrom\":\"1.20.2\"}"));
+            check(vm.instanceDisplayGameVersion(idForgeNoParent) == QStringLiteral("1.20.2"),
+                  "★ 步128 显示用版本：`1.20.2-forge-47.4.32`（父目录不在）也取链的末端 1.20.2",
+                  vm.instanceDisplayGameVersion(idForgeNoParent));
+
+            // 薄 json：目录名不是版本号（`1.20.1-T35`），文件里 `id` 写的就是版本号。
+            const QString idThinNamed = QStringLiteral("1.20.1-T35");
+            writeJson(idThinNamed, QByteArrayLiteral("{\"id\":\"1.20.1\"}"));
+            check(vm.instanceDisplayGameVersion(idThinNamed) == QStringLiteral("1.20.1"),
+                  "★ 步128 显示用版本：`1.20.1-T35`（json 的 id 写 1.20.1）仍得 1.20.1",
+                  vm.instanceDisplayGameVersion(idThinNamed));
+        }
+
         // ---- 加载器：从 libraries 的 maven 坐标认（形状都照真机上量过的那几种抄）----
         const auto loaderCase = [&](const QString &id, const QByteArray &libraries) {
             writeJson(id, QByteArrayLiteral("{\"id\":\"") + id.toUtf8() +

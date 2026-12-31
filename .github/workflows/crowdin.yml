@@ -18,12 +18,12 @@ jobs:
       contents: write
       pull-requests: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
 
       - name: Sync catalogs with Crowdin
-        uses: crowdin/github-action@v3
+        uses: crowdin/github-action@c056ce8775da27bb0648edc1b2164349b2a25cc0 # v3
         with:
           config: .github/crowdin.yml
           upload_sources: true

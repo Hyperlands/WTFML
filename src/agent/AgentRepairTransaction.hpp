@@ -12,6 +12,8 @@
 
 #pragma once
 
+#include "../settings/EffectiveJavaSettings.hpp"
+
 #include <QDateTime>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -94,7 +96,26 @@ struct AgentRepairTransactionRecord {
     /// 准备工作区就失败、基线一个字节都没记下的 `failed` 不算：它锁不住任何东西，
     /// 旧版本留下的那些就是这种，不该让下一个事务先去回滚它。
     bool blocksInstance() const;
+    /// 事务是否从未进入提交阶段（无原件备份且状态不是 committing/committed）：
+    /// 未提交事务从未改过原实例的文件与设置，回滚只需关闭事务、不碰原实例。
+    bool isUncommitted(bool hasLegacyBackup = false) const;
 };
+
+/// 把事务里暂存的设置增量（`settings.set` 记下的 `{old, new}`）盖到一份全局 Java 值上。
+///
+/// 事务内 `settings.set` 提交前不改全局设置，而 `repair.verify` 要拿**修完之后的设置**去启动：
+/// 不盖的话验证仍用旧的内存 / JVM 参数 / Java 路径，把本来有效的修复判成没修好。
+/// 盖在全局那一层（而不是合成之后的结果上），验证才等于提交后真启动的那一套。
+///
+/// 只认 `memory.auto` / `memory.xmx` / `memory.xms` / `java.path` / `java.autoSelect` /
+/// `args.extraJvm`；其余键（`launch.*`）不参与启动参数，不碰。类型不对的项当没有。
+///
+/// @param settings `AgentRepairTransactionRecord::settings`。
+/// @param io 全局那一层的值（`GlobalJavaSettings::effective()` 的副本），有暂存值就盖上去。
+/// @param autoSelect 有暂存的 `java.autoSelect` 时写进去；没有就不动。
+/// @return 盖过任何一项时为 true。
+bool applyStagedJavaSettings(const QJsonObject &settings, EffectiveJavaSettings *io,
+                             bool *autoSelect = nullptr);
 
 class AgentRepairTransactionStore {
 public:

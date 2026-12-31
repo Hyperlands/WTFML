@@ -237,28 +237,37 @@ void WindowChrome::applyFrame() {
     m_frameApplyPending = false;
 
     // 1) 标题栏收进客户区：顶上那一段非客户区（标题 + 上边框）给负的 customMargins。
-    // 左右下三边留着 —— 那是系统那圈看不见的缩放边（外面那 1px 可见边 DWM 总画在客户区外，
-    // 跟着客户区走：实测把客户区往外扩 1px，它也外移 1px，所以不去动它）。
-    // 最大化时那一档在 handleNativeEvent 的 WM_NCCALCSIZE 里自己算（见那边）。
-    RECT frame{0, 0, 0, 0};
+    // Win11 连左右下三边一起收，那是 handleNativeEvent 的 WM_NCCALCSIZE 做的（文件头【窗口边不画线】）；
+    // customMargins 在那里只用来让 Qt 最大化时算对边距，收过一次就不再改 —— 改它 Qt 会顺手改窗口大小。
+    // 最大化时那一档也在 WM_NCCALCSIZE 里自己算（见那边）。
+    const bool edgeless = WindowEdge::enabled();
+    RECT frame{0, 0, 0, 0}, wr{}, cr{};
+    POINT origin{0, 0};
+    GetWindowRect(hwnd, &wr);
+    GetClientRect(hwnd, &cr);
+    ClientToScreen(hwnd, &origin);
     const LONG style = GetWindowLongW(hwnd, GWL_STYLE);
     const LONG exStyle = GetWindowLongW(hwnd, GWL_EXSTYLE);
     AdjustWindowRectExForDpi(&frame, DWORD(style), FALSE, DWORD(exStyle), GetDpiForWindow(hwnd));
     const QMargins margins(0, int(frame.top), 0, 0);
-    if (!m_marginsApplied || margins != m_appliedMargins) {
-        if (auto *native = m_window->windowHandle()->nativeInterface<QNativeInterface::Private::QWindowsWindow>()) {
-            native->setCustomMargins(margins);
-            m_appliedMargins = margins;
-            m_marginsApplied = true;
-        }
+    const bool stale = !m_marginsApplied || margins != m_appliedMargins;
+    m_marginsApplied = true;  // 先记：setCustomMargins 会同步回来一条 WM_NCCALCSIZE
+    if (auto *native = m_window->windowHandle()->nativeInterface<QNativeInterface::Private::QWindowsWindow>();
+        native != nullptr && stale && (!edgeless || native->customMargins().isNull())) {
+        native->setCustomMargins(margins);
+        m_appliedMargins = margins;
     }
 
-    // 1b) 同一个平台窗口对象换了新 HWND：Qt 记着 customMargins 没变，不会再触发 SWP_FRAMECHANGED，
-    // 新 HWND 的系统标题栏就留着。客户区顶比窗口顶低一截 = 标题栏还在：窗口矮一截、重算非客户区
-    // （Qt 的 WM_NCCALCSIZE 按记着的 customMargins 把客户区顶上去，客户区尺寸不变）。
-    if (margins.top() < 0 && !IsZoomed(hwnd) && !IsIconic(hwnd)) {
-        POINT origin{0, 0};
-        RECT wr{};
+    // 1b) 新 HWND 还带着系统边框：重算非客户区，客户区保持 Qt 要的位置（横向）和大小。
+    if (edgeless && !IsZoomed(hwnd)) {
+        if (cr.right != wr.right - wr.left || cr.bottom != wr.bottom - wr.top) {
+            SetWindowPos(hwnd, nullptr, origin.x, wr.top, cr.right, cr.bottom, SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        }
+    } else if (margins.top() < 0 && !IsZoomed(hwnd)) {
+        // Win10：同一个平台窗口对象换了新 HWND 时，Qt 记着 customMargins 没变，不会再触发 SWP_FRAMECHANGED，
+        // 新 HWND 的系统标题栏就留着。客户区顶比窗口顶低一截 = 标题栏还在：窗口矮一截、重算非客户区
+        // （Qt 的 WM_NCCALCSIZE 按记着的 customMargins 把客户区顶上去，客户区尺寸不变）。
+        origin = POINT{0, 0};
         ClientToScreen(hwnd, &origin);
         GetWindowRect(hwnd, &wr);
         const int caption = origin.y - wr.top;
@@ -333,12 +342,47 @@ bool WindowChrome::handleNativeEvent(void *message, qintptr *result) {
         // 最大化：窗口矩形四边各伸出屏外一圈缩放边。按 customMargins 那套算，顶边会跟着标题栏一起收、
         // 落到屏幕上沿往上一圈缩放边的地方（内容最上面那几像素在屏外）；左右下给可见边的那 1px 也会出屏。
         // 这一档自己算：系统默认结果的左右下正好贴屏，顶边改成窗口上沿往下一圈缩放边。
-        if (msg->wParam == FALSE || !IsZoomed(msg->hwnd)) return false;
+        if (msg->wParam == FALSE) return false;
         auto *params = reinterpret_cast<NCCALCSIZE_PARAMS *>(msg->lParam);
+        m_zoomedFrame = IsZoomed(msg->hwnd) != FALSE;
+        if (!m_zoomedFrame) {
+            // Win11 平时：客户区 = 整个窗口矩形，系统没有地方画那 1px 可见边（文件头【窗口边不画线】）。
+            if (!m_marginsApplied || !WindowEdge::enabled() || IsIconic(msg->hwnd)) return false;
+            *result = 0;
+            return true;
+        }
         const LONG windowTop = params->rgrc[0].top;
         DefWindowProcW(msg->hwnd, msg->message, msg->wParam, msg->lParam);
         params->rgrc[0].top = windowTop + resizeBorderPhysical(GetDpiForWindow(msg->hwnd));
         *result = 0;
+        return true;
+    }
+    case WM_GETMINMAXINFO: {
+        // 从最大化还原时系统先问这一条，Qt 记着的还是最大化那档的边距，会把最小尺寸多算一圈边框、窗口被顶宽。
+        const QWindow *handle = m_window->windowHandle();
+        if (!m_marginsApplied || !WindowEdge::enabled() || handle == nullptr) return false;
+        auto *info = reinterpret_cast<MINMAXINFO *>(msg->lParam);
+        const qreal dpr = handle->devicePixelRatio();
+        const QSize least = handle->minimumSize(), most = handle->maximumSize();
+        if (least.width() > 0) info->ptMinTrackSize.x = qRound(least.width() * dpr);
+        if (least.height() > 0) info->ptMinTrackSize.y = qRound(least.height() * dpr);
+        if (most.width() < QWIDGETSIZE_MAX) info->ptMaxTrackSize.x = qRound(most.width() * dpr);
+        if (most.height() < QWIDGETSIZE_MAX) info->ptMaxTrackSize.y = qRound(most.height() * dpr);
+        *result = 0;
+        return true;
+    }
+    case WM_GETDPISCALEDSIZE: {
+        // 换到 DPI 不同的屏：窗口就是客户区，按比例缩放即可。Qt 会再减一遍 customMargins，窗口就矮了一截。
+        RECT wr{};
+        const UINT dpi = GetDpiForWindow(msg->hwnd);
+        if (!m_marginsApplied || !WindowEdge::enabled() || IsZoomed(msg->hwnd) || IsIconic(msg->hwnd) || dpi == 0 ||
+            !GetWindowRect(msg->hwnd, &wr)) {
+            return false;
+        }
+        auto *size = reinterpret_cast<SIZE *>(msg->lParam);
+        size->cx = MulDiv(wr.right - wr.left, int(msg->wParam), int(dpi));
+        size->cy = MulDiv(wr.bottom - wr.top, int(msg->wParam), int(dpi));
+        *result = TRUE;
         return true;
     }
     case WM_ENTERSIZEMOVE:
@@ -352,6 +396,11 @@ bool WindowChrome::handleNativeEvent(void *message, qintptr *result) {
         // 也不是跨线程 SetWindowPos（实测 InSendMessageEx 为 0），带的标志位含 0x80000（Qt 自己的 resize、DPI 变化、
         // 显示隐藏都不带），而且一定改大小。所以：循环外、没最小化、改大小、带这一位 = 贴靠，把大小和位置都按住。
         // shortcut: 0x80000 是未公开的标志位，在 Win11 实测；换了系统版本若贴靠又出现，来这里重新量标志位。
+        // 从最大化还原的那一下不给 Qt：它拿最大化的边距校正布局最小尺寸，窗口会被撑大一圈（最小尺寸由 WM_GETMINMAXINFO 保住）。
+        if (m_zoomedFrame && WindowEdge::enabled() && !IsZoomed(msg->hwnd) && !IsIconic(msg->hwnd)) {
+            *result = DefWindowProcW(msg->hwnd, msg->message, msg->wParam, msg->lParam);
+            return true;
+        }
         if (!m_ownMove || m_inSizeMove) return false;
         auto *pos = reinterpret_cast<WINDOWPOS *>(msg->lParam);
         if ((pos->flags & SWP_NOSIZE) != 0 || (pos->flags & 0x80000) == 0 || IsIconic(msg->hwnd)) return false;
@@ -376,6 +425,18 @@ bool WindowChrome::handleNativeEvent(void *message, qintptr *result) {
             const int w = wr.right - wr.left;
             if (py >= 0 && py < band) {
                 *result = px < band * 2 ? HTTOPLEFT : (px >= w - band * 2 ? HTTOPRIGHT : HTTOP);
+                return true;
+            }
+            // 左右下三边的系统边框也收掉了，照样自己认；做窄一点，别压住贴边的滚动条和按钮。
+            const int side = band / 2;
+            const int h = wr.bottom - wr.top;
+            const bool left = px < side, right = px >= w - side, bottom = py >= h - side;
+            const bool fixed = m_window->minimumWidth() == m_window->maximumWidth() ||
+                               m_window->minimumHeight() == m_window->maximumHeight();
+            if (WindowEdge::enabled() && !fixed && (left || right || bottom)) {
+                if (py >= h - band * 2 && px < band * 2) *result = HTBOTTOMLEFT;
+                else if (py >= h - band * 2 && px >= w - band * 2) *result = HTBOTTOMRIGHT;
+                else *result = left ? HTLEFT : (right ? HTRIGHT : HTBOTTOM);
                 return true;
             }
         }

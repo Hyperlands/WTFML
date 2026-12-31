@@ -476,6 +476,7 @@ int UiFilesRowsCheck(QApplication &app);
 int UiSettingsShotsCheck(QApplication &app);
 int UiFoldMotionChecks(QApplication &app);
 int UiHudChecks(QApplication &app);
+int UiMultiplayerCheck(QApplication &app);
 int UiLoadingStateChecks(QApplication &app);
 /// 设计系统默认生效：光秃秃的列表 / 文本框 / 栈拿到默认、退出口、手动接线不重播。
 int UiDesignDefaultsChecks(QApplication &app);
@@ -512,6 +513,8 @@ int UiColumnProportionsChecks(QComboBox * &installed, QPushButton * &startBtn, Q
 int UiSettingsLayoutChecks(MainWindowUI &ui, QTabWidget * &tabs);
 int UiInstanceGroupingChecks(MainWindowUI &ui, QTreeWidget * &instanceList);
 int UiGroupEditorChecks();
+/// 设置「启动器数据」那一组（#519）：清理缓存按类别分堆、一堆问一次；「自动清理旧备份」开关。
+int UiCacheCleanCheck();
 int UiInstanceOverridesChecks();
 int UiContentPagesChecks();
 int UiServerPageChecks(InstanceSettingsDialog &dialog);

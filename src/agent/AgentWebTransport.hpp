@@ -1,11 +1,11 @@
 /**
  * @file AgentWebTransport.hpp
- * @brief 联网工具用的解析与 HTTP 取出接口（可替换，测试用假实现）。
+ * @brief 联网工具用的解析与 HTTP 收发接口（可替换，测试用假实现）。
  *
- * 生产实现是 `QtAgentWebTransport`：强制直连（不走系统代理）、手动跟随重定向、连**已校验
- * 的 IP**、用原 host 做 Host 头与 TLS 主机名校验。
+ * 两条路：直连**已校验的 IP**（`hostHeader` / `peerVerifyName` 带原 host），或按域名走启动器的
+ * 代理设置（`followProxy`）。都不跟随重定向，由调用方逐跳重查。
  *
- * 两个回调都只在主线程触发；解析用异步 `QHostInfo`，不在 UI 线程上阻塞等 DNS。
+ * 回调只在主线程触发；解析用异步 `QHostInfo`，不在 UI 线程上阻塞等 DNS。
  */
 
 #pragma once
@@ -15,17 +15,21 @@
 #include <QByteArray>
 #include <QHostAddress>
 #include <QList>
+#include <QPair>
 #include <QString>
 #include <QUrl>
 
 #include <functional>
 
 struct AgentHttpRequest {
-    QUrl pinnedUrl;          ///< host 已经是校验过的 IP
-    QString hostHeader;      ///< 原 host（带非默认端口时含 :port）
-    QString peerVerifyName;  ///< 原 host，用于 TLS SNI / 证书主机名
-    int timeoutMs = AgentWebPolicy::kTimeoutMs;
-    QString accept;
+    QUrl url;                ///< 直连时 host 是校验过的 IP；走代理或访问搜索服务时是原域名
+    QString hostHeader;      ///< 只在连 IP 时填：原 host（带非默认端口时含 :port）
+    QString peerVerifyName;  ///< 只在连 IP 时填：原 host，用于 TLS SNI / 证书主机名
+    bool followProxy = false;  ///< 走启动器的「代理」设置；假 = 直连
+    int timeoutMs = AgentWebPolicy::kTimeoutMs;  ///< 从发出到收完的总时限
+    QByteArray method = QByteArrayLiteral("GET");
+    QList<QPair<QByteArray, QByteArray>> headers;
+    QByteArray body;
 };
 
 struct AgentHttpResponse {
@@ -48,8 +52,12 @@ public:
 
     /// 解析目标 host 的**全部** A/AAAA。
     virtual void resolve(const QString &host, ResolveCallback done) = 0;
-    /// 发一次 GET（不跟重定向）。
-    virtual void get(const AgentHttpRequest &request, ResponseCallback done) = 0;
+    /// 按启动器的「代理」设置，访问这个网址是否经过代理。
+    virtual bool usesProxy(const QUrl &url) = 0;
+    /// 发一次请求（不跟重定向）。
+    virtual void send(const AgentHttpRequest &request, ResponseCallback done) = 0;
+    /// 掐断全部在途请求。
+    virtual void abortAll() = 0;
 };
 
 /// Host 头的值：host + 非默认端口。

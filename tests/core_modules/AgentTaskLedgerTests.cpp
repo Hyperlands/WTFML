@@ -67,12 +67,15 @@ struct Rig {
     AgentTaskLedger ledger{&workflow};
     /// 每个任务号收到过几发 `taskFinished`（终态只该落一次）。
     QHash<Tasks::TaskId, int> finished;
+    /// 引擎的 `committing()` 此刻怎么说（#498：写回实例文件的那一段才置位）。
+    bool committing = false;
     Rig() {
         ledger.setTaskManager(&tasks);
         ledger.setContextProvider([] {
             return AgentTaskLedger::Context{QStringLiteral("session-1"), QStringLiteral("demo"),
                                             QStringLiteral("Demo")};
         });
+        ledger.setCommittingProvider([this] { return committing; });
         QObject::connect(&tasks, &Tasks::TaskManager::taskFinished, &tasks,
                          [this](Tasks::TaskId id, bool) { ++finished[id]; });
     }
@@ -309,12 +312,19 @@ void runAgentTaskLedgerTests() {
         rig.approvePlan(twoSteps());
         const Tasks::TaskId plan = rig.ledger.planTask();
         check(rig.ledger.owns(plan) && rig.ledger.canCancel(plan), "AT5 计划任务可从任务中心取消");
-        rig.ledger.onToolStarted(callOf(QStringLiteral("c"), QStringLiteral("repair.finish")));
+        const Agent::ToolCall finish = callOf(QStringLiteral("c"), QStringLiteral("repair.finish"));
+        rig.ledger.onToolStarted(finish);
+        rig.ledger.onApprovalRequested(finish);
+        check(rig.ledger.canCancel(plan) && rig.tasks.snapshot(plan).capabilities.canCancel,
+              "AT5 repair.finish 停在审批卡上（还没开始写盘）时照样能取消");
+        rig.committing = true;
+        rig.ledger.onApprovalResolved(true);
         check(!rig.ledger.canCancel(plan) && !rig.tasks.snapshot(plan).capabilities.canCancel &&
                   rig.tasks.snapshot(plan).capabilities.cancelBlockedReason ==
                       QStringLiteral("正在写回实例文件，完成后才能取消。"),
-              "AT5 repair.finish 写回中不能取消，并说明原因");
-        rig.ledger.onToolFinished(callOf(QStringLiteral("c"), QStringLiteral("repair.finish")), resultOf(true));
+              "AT5 提交真正开始写回后不能取消，并说明原因");
+        rig.committing = false;
+        rig.ledger.onToolFinished(finish, resultOf(true));
         check(rig.ledger.canCancel(plan), "AT5 写回结束后又能取消");
         check(rig.ledger.cancelFromTaskCenter(plan), "AT5 取消成功");
         check(rig.tasks.snapshot(plan).state == Tasks::TaskState::Cancelled &&

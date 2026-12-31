@@ -16,6 +16,7 @@
 #include <QJsonParseError>
 #include <QJsonValue>
 #include <QSaveFile>
+#include <QThread>
 #include "util/WriteDirectoryGuard.hpp"
 #include <QUuid>
 
@@ -861,17 +862,42 @@ bool InstanceGroupStore::writeThrough(const QList<Group> &groups, const QJsonObj
     // QSaveFile：先写同目录的临时文件、commit() 时才改名覆盖。断电或崩溃只会留下
     // "旧内容完好"，绝不会留下半截 JSON —— 这个文件坏掉的后果是**全部分组一起失效**，
     // 比"这次没写成"糟得多。
-    QSaveFile file(path);
-    if (!file.open(QIODevice::WriteOnly)) {
-        return fail(tr("无法写入 %1。").arg(QDir::toNativeSeparators(path)));
-    }
     // 缩进输出：这是用户可能拿记事本打开看的文件（里面是他自己起的分组名）。
     const auto bytes = QJsonDocument(candidate).toJson(QJsonDocument::Indented);
-    if (file.write(bytes) != bytes.size()) {
-        file.cancelWriting();
-        return fail(tr("写入 %1 不完整，原文件未替换。").arg(QDir::toNativeSeparators(path)));
+    enum class SaveFailure { None, Open, Write, Commit };
+    SaveFailure failure = SaveFailure::None;
+    QString lastError;
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        if (attempt > 0) {
+            QThread::msleep(30);
+        }
+        QSaveFile file(path);
+        if (!file.open(QIODevice::WriteOnly)) {
+            failure = SaveFailure::Open;
+            lastError = file.errorString();
+            continue;
+        }
+        if (file.write(bytes) != bytes.size()) {
+            failure = SaveFailure::Write;
+            lastError = file.errorString();
+            file.cancelWriting();
+            continue;
+        }
+        if (file.commit()) {
+            failure = SaveFailure::None;
+            break;
+        }
+        failure = SaveFailure::Commit;
+        lastError = file.errorString();
     }
-    if (!file.commit()) {
+    if (failure != SaveFailure::None) {
+        qWarning() << "InstanceGroupStore::save failed:" << path << lastError;
+        if (failure == SaveFailure::Open) {
+            return fail(tr("无法写入 %1。").arg(QDir::toNativeSeparators(path)));
+        }
+        if (failure == SaveFailure::Write) {
+            return fail(tr("写入 %1 不完整，原文件未替换。").arg(QDir::toNativeSeparators(path)));
+        }
         return fail(tr("写入 %1 失败。").arg(QDir::toNativeSeparators(path)));
     }
 

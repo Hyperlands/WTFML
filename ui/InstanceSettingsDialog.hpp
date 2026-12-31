@@ -106,6 +106,7 @@ public:
         std::optional<QString> javaPath;
         std::optional<int> xmx;
         std::optional<int> xms;
+        /// 分配方式（自动 / 手动）。没有值 = 跟随全局（见「分配方式」那一行）。
         std::optional<bool> autoMemory;
         std::optional<QString> extraJvmArgs;
         std::optional<QString> windowMode;
@@ -117,6 +118,7 @@ public:
         /// 是一份**有值**的覆盖，意思是"这个实例不要包装器"（全局配了它也不要）。
         /// 用户要回到"跟随全局"，走的是那一格旁边的档位下拉框（选「跟随全局」）。
         std::optional<QString> launchWrapper;
+        QStringList gameArgs;  ///< 玩家追加的游戏选项，和 JVM 参数分开。
     };
 
     /// 「窗口模式」那个下拉框里的一项：显示的字 + 存进 meta 的代号。
@@ -157,6 +159,9 @@ public:
         int windowHeight = 0;
         /// 全局那一份启动包装器（空 = 全局也没配）。用来写「跟随全局（当前 …）」那句话。
         QString launchWrapper;
+        /// 主页正选中这个实例：它启动时内存跟设置页走，这一页上的分配方式与最大内存
+        /// 在它不被主页选中时生效。由调用方按 `MainWindow::memoryFollowsSettings()` 填。
+        bool memoryFollowsGlobal = false;
     };
 
     /**
@@ -195,9 +200,9 @@ public:
     /// 两个框的值一起收，选跟随时两个都不收"（见 .cpp 里那一行）。**不会**出现只有宽
     /// 有值的情况。
     ///
-    /// NOTE: 「内存分配」那一档整行不显示（它和最大内存说的是同一件事，只保留那个拖动的）
-    /// ⇒ 这里**不产出 autoMemory** 覆盖。`Override::autoMemory` 字段还在（老数据、
-    /// 老测试要用），只是这一页永远不填它；读侧 `resolveJavaSettings()` 也当它不存在。
+    /// NOTE: 「分配方式」那一行有三档：跟随全局（不产出 `autoMemory`）、自动分配
+    /// （`autoMemory = true`）、手动分配（`autoMemory = false`）。自动档下 Xmx / Xms
+    /// 不写 —— 界面这时是禁用的，值由启动时现算。
     Override override() const;
 
     /// 高级选项里那两行之一：**追加**在命令行最后的 JVM 参数（写进 meta 的 jvmArgs，
@@ -224,8 +229,8 @@ public:
     /// 本文件不 include 任何 src/ 下的头，也就够不着 renameInstance()。
     QString instanceName() const;
 
-    /// 自动内存是不是**有效**开着。这一页没有「内存分配」那一项，所以只看全局那份
-    /// （见 .cpp 里 effectiveAutoMemory()）。
+    /// 自动内存是不是**有效**开着（见 .cpp 里 effectiveAutoMemory()）：自己选了自动 /
+    /// 手动就听自己的；跟随全局时看全局那一档，而自己钉了最大内存的按手动算。
     /// 界面用它决定下面两个数字框禁不禁用；验证工程用它当"这个实例这次是自动还是手动"
     /// 的判据。
     bool effectiveAutoMemory() const;
@@ -994,6 +999,23 @@ public:
         return QStringLiteral("instanceBrowseJavaButton");
     }
     static QString memoryMaxSpinName() { return QStringLiteral("instanceMemoryMaxSpin"); }
+    /// 「分配方式」那一行的下拉框（跟随全局 / 自动分配 / 手动分配）与它下面那句说明。
+    static QString memoryModeComboName() { return QStringLiteral("instanceMemoryModeCombo"); }
+    static QString memoryModeHintName() { return QStringLiteral("instanceMemoryModeHint"); }
+    /// 「分配方式」那三档的下标。**档位的唯一出处就是这三个数** —— 读侧、写侧和验证工程
+    /// 都走它们，别在别处再写一遍 `0` / `1` / `2`。
+    static int memoryModeFollowIndex() { return 0; }
+    static int memoryModeAutoIndex() { return 1; }
+    static int memoryModeManualIndex() { return 2; }
+    /// 「分配方式」那三档的文字。**这三句是产品文案**，验证工程按它们核对而不是自己拼。
+    static QString memoryModeFollowText() { return QCoreApplication::translate("InstanceSettingsDialog", "跟随全局"); }
+    static QString memoryModeAutoText() { return QCoreApplication::translate("InstanceSettingsDialog", "自动分配"); }
+    static QString memoryModeManualText() { return QCoreApplication::translate("InstanceSettingsDialog", "手动分配"); }
+    /// 主页正选中这个实例时，「分配方式」那一行下面那句话。
+    static QString memoryBoundHint() {
+        return QCoreApplication::translate("InstanceSettingsDialog",
+                                           "主页正选中此实例：启动时内存按设置页的分配，这里的设置在它不被主页选中时生效。");
+    }
     /// 「最大内存」那一行左半边那根条（和设置页同一套，见 MemorySlider.hpp）。
     static QString memoryMaxSliderName() { return QStringLiteral("instanceMemoryMaxSlider"); }
     /// 对象还在、还在跟着盘上的值走，但**整行不显示**。名字留着是因为验证工程还按它找
@@ -1007,6 +1029,9 @@ public:
     static QString windowSizeTimesName() { return QStringLiteral("instanceWindowSizeTimes"); }
     static QString extraJvmArgsEditName() {
         return QStringLiteral("instanceExtraJvmArgsEdit");
+    }
+    static QString gameArgsEditName() {
+        return QStringLiteral("instanceGameArgsEdit");
     }
     static QString appendJvmArgsEditName() {
         return QStringLiteral("instanceAppendJvmArgsEdit");
@@ -1624,6 +1649,8 @@ signals:
     /// 「Fabric API」那一行（#167）靠它让升级页目标栏那一格跟上。
     void upgradeModChoiceChanged(const QString &file);
     void resourcePackPageEntered();
+    /// 文件管理页重新扫描目录后通知控制器更新资源识别和图标。
+    void filePagesRefreshed();
     /// 左栏底部的固定入口；真正启动仍统一交给 MainWindow 的启动链。
     void launchInstanceRequested();
 
@@ -1774,6 +1801,9 @@ signals:
      */
     void restoreSnapshotRequested();
     void inspectRecoveryRequested();
+    /// 用户点了备份与操作页那颗「打开快照文件夹」（#519）：开的是实例快照所在的备份目录，
+    /// 只读、不碰盘。哪一档目录由接的人决定（`MainWindow::openBackupFolder(Kind::Instance)`）。
+    void openSnapshotFolderRequested();
     void gameDefaultsRequested(GameDefaultsAction action);
 
     /**
@@ -2107,6 +2137,9 @@ private:
     /// 认不出来的 field（或那一格没建出来）**回 false = 跟随全局** —— 这是"没建出来 =
     /// 没有覆盖"那个方向，正是 override() 想要的（少写一份覆盖比多写一份安全）。
     bool isCustomChoice(const QString &field) const;
+
+    /// 「分配方式」那一行现在停在第几档（启动页还没建出来 = 跟随全局那一档）。
+    int memoryModeIndex() const;
 
     /// 摆某一项的档位（`custom` = true 就是「自定义」）。**不发任何信号**。
     ///
@@ -2507,6 +2540,8 @@ private:
     QString m_pinnedGroupId;
     QLineEdit *m_javaPathEdit = nullptr;
     QComboBox *m_javaRuntimeCombo = nullptr;
+    QComboBox *m_memoryModeCombo = nullptr;
+    QLabel *m_memoryModeHint = nullptr;
     QSpinBox *m_memoryMaxSpin = nullptr;
     MemorySlider *m_memoryMaxSlider = nullptr;
     QSpinBox *m_memoryMinSpin = nullptr;
@@ -2533,6 +2568,9 @@ private:
     /// 用单行输入就得在"读出来拼成一行"和"存回去切成数组"之间来回切，而那个来回是
     /// **有损**的：`-Dfoo=bar baz` 会被切成两条。一条一行则原样进原样出。
     QPlainTextEdit *m_appendJvmArgsEdit = nullptr;
+    QPlainTextEdit *m_gameArgsEdit = nullptr;
+    QLabel *m_gameArgsHint = nullptr;
+    void updateGameArgs(bool save);
     QCheckBox *m_warnJavaMismatchCheck = nullptr;
     QPushButton *m_advancedToggle = nullptr;
     QWidget *m_advancedBox = nullptr;

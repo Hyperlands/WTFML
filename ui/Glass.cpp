@@ -14,6 +14,7 @@
 #include <QEvent>
 #include <QOperatingSystemVersion>
 #include <QPainter>
+#include <QImageReader>
 #include <QResizeEvent>
 #include <QSettings>
 #include <QThread>
@@ -466,6 +467,7 @@ QImage boxBlur(const QImage &source, int radius) {
 
 Backdrop::Backdrop(QWidget *parent) : QWidget(parent) {
     setObjectName(QStringLiteral("glassBackdrop"));
+    if (window() != nullptr) window()->installEventFilter(this);
     m_debounce = new QTimer(this);
     m_debounce->setSingleShot(true);
     m_debounce->setInterval(kDebounceMs);
@@ -527,6 +529,12 @@ bool Backdrop::eventFilter(QObject *watched, QEvent *event) {
         default:
             break;
         }
+    } else if (watched == window() && event->type() == QEvent::WindowStateChange &&
+               (window()->windowState() & Qt::WindowMinimized)) {
+        // 系统最小化会给子控件发 spontaneous hideEvent，不能依赖普通隐藏分支。
+        // 最小化期间不会绘制主窗口，背景图和模糊副本可以安全释放，恢复时按需重建。
+        m_painted = false;
+        releaseImageCache();
     }
     return QWidget::eventFilter(watched, event);
 }
@@ -583,7 +591,10 @@ void Backdrop::fadeHeroTo(qreal target) {
 void Backdrop::hideEvent(QHideEvent *event) {
     QWidget::hideEvent(event);
     // 窗口真的收起来了（不是最小化）：下次露面先按终值画，不在露面那一刻淡一次。
-    if (!event->spontaneous()) m_painted = false;
+    if (!event->spontaneous()) {
+        m_painted = false;
+        releaseImageCache();
+    }
 }
 
 QRect Backdrop::heroRect() const {
@@ -603,17 +614,36 @@ QColor Backdrop::tint() const {
     return base;
 }
 
-QImage Backdrop::sourceImage() {
+QImage Backdrop::sourceImage(const QSize &decodeSize) {
     const Theme::PartImage custom = Theme::partImage(Theme::Part::PageBackground);
     const QString builtIn = QStringLiteral(":/assets/scenes/%1.jpg").arg(sceneId());
     const QString path = custom.isSet() ? custom.path : builtIn;
-    if (path != m_sourceKey || m_source.isNull()) {
+    const QSize target = decodeSize.isValid()
+        ? QSize(qMax(1, decodeSize.width()), qMax(1, decodeSize.height())) : QSize();
+    if (path != m_sourceKey || m_source.isNull() ||
+        (target.isValid() && (m_source.width() < target.width() || m_source.height() < target.height()))) {
         m_sourceKey = path;
         // 解码走 `Theme::cachedImage()`：页面底（`ThemeBackground`）铺的常常就是同一张图，
         // 各解一遍等于同一份文件解两三次。
-        m_source = Theme::cachedImage(path);
+        QImageReader reader(path);
+        reader.setAutoTransform(true);
+        if (target.isValid()) {
+            const QSize sourceSize = reader.size();
+            reader.setScaledSize(sourceSize.isValid()
+                ? sourceSize.scaled(target, Qt::KeepAspectRatioByExpanding) : target);
+        }
+        m_source = reader.read();
         // 用户那张读不出来（拔了 U 盘之类）：退回主题自带的风景，不报错。
-        if (m_source.isNull() && custom.isSet()) m_source = Theme::cachedImage(builtIn);
+        if (m_source.isNull() && custom.isSet()) {
+            QImageReader fallback(builtIn);
+            fallback.setAutoTransform(true);
+            if (target.isValid()) {
+                const QSize sourceSize = fallback.size();
+                fallback.setScaledSize(sourceSize.isValid()
+                    ? sourceSize.scaled(target, Qt::KeepAspectRatioByExpanding) : target);
+            }
+            m_source = fallback.read();
+        }
     }
     return m_source;
 }
@@ -623,7 +653,7 @@ void Backdrop::rebuildNow() {
     const qreal dpr = devicePixelRatioF();
     const QSize device = (QSizeF(size()) * dpr).toSize();
     if (device.isEmpty()) return;
-    const QImage source = sourceImage();
+    const QImage source = sourceImage(device);
     const Theme::Tokens t = Theme::tokens();
     const bool dark = darkTokens();
 
@@ -667,7 +697,7 @@ void Backdrop::rebuildHero() {
         return;
     }
     m_heroKey = key;
-    QImage sharp = coverScaled(sourceImage(), device, t.page).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    QImage sharp = coverScaled(sourceImage(device), device, t.page).convertToFormat(QImage::Format_ARGB32_Premultiplied);
     {
         // 设计稿 tokens.md 第 4 节：四层 hero-veil 色渐变压暗角（左侧线性、底部线性、左上径向
         // 压标题、启动区径向），亮主题再在导航轨下加一层雾。逻辑像素按 dpr 换算。
@@ -717,6 +747,18 @@ void Backdrop::rebuildHero() {
     m_heroPixmap = QPixmap::fromImage(sharp);
     m_heroPixmap.setDevicePixelRatio(dpr);
     m_heroCacheRect = hero;
+}
+
+void Backdrop::releaseImageCache() {
+    m_source = {};
+    m_frost = {};
+    m_frostSmall = {};
+    m_heroPixmap = {};
+    m_heroSmall = {};
+    m_sourceKey.clear();
+    m_frostKey.clear();
+    m_heroKey.clear();
+    m_heroCacheRect = {};
 }
 
 QColor Backdrop::brightestUnder(const QWidget *widget) const {

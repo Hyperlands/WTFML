@@ -32,6 +32,7 @@
 #include "SettingsPageParts.hpp"
 #include "SupportCore.hpp"
 #include "SupportFakes.hpp"
+#include "controllers/InstanceIconController.hpp"
 
 // ---------- 模态窗：登录成功/失败都要弹窗，而模态窗会卡住 exec() ----------
 // 产品约定是"挡住操作的错误必须弹窗"（不能只写日志），所以登录失败会弹，成功也会弹。
@@ -805,6 +806,7 @@ void runCopyAndSavePageTests();
 // Qt 的行为还在不在、放回去之后选中项丢没丢、树露着的那一趟是不是当场放回。
 // =========================================================================
 void runInstanceTreeScrollTests();
+void runLiveInstanceRefreshTests();
 
 // =========================================================================
 // T28. 文件管理那几页顶上那条搜索 + 按钮下面那栏状态里的「可更新」
@@ -843,6 +845,20 @@ void runUpdateCheckSourceFallbackTests();
 // 版本列表给的正是 B 那一份 ⇒ 两条都该有结论，而且**各只有一条**。
 // =========================================================================
 void runUpdateCheckSameProjectFallbackTests();
+
+// 开实例设置会在后台反查文件图标，走的也是 version_files / fingerprints：数请求次数前先等它发完。
+inline bool waitForIconLookup(QWidget &window) {
+    auto *icons = window.findChild<InstanceIconController *>();
+    return icons != nullptr && pumpUntil([icons] {
+        const auto busy = [icons] {
+            const auto threads = icons->findChildren<QThread *>();
+            return std::any_of(threads.cbegin(), threads.cend(), [](QThread *t) { return !t->isFinished(); });
+        };
+        if (busy()) return false;
+        QCoreApplication::sendPostedEvents(icons, QEvent::MetaCall);  // 线程刚结束时结果可能还排在队列里
+        return !busy();  // 处理结果时可能替新开的那一页又起一趟
+    }, 20000);
+}
 
 /// 按 objectName 找**最新那一代**控件（同一个名字下面同时躺着好几代的时候取最后一个）。
 ///
@@ -1019,6 +1035,7 @@ void runDependencyAndBatchTests();
 // 在 verify 的 ZZ 一节里钉死，这一节不重复量 —— 这里量的是**它们真的被用上了**。
 // =========================================================================
 void runServerProcessTests();
+int runServerSessionOwnerFixture(int argc, char *argv[]);
 
 // =========================================================================
 // T42. 「服务端设置」那一整页（M4-4）
@@ -1102,7 +1119,7 @@ int MwNonInteractiveInstallCheck(QApplication &app);
 int MwPlayerSkinChecks(MainWindow &window);
 int MwHomeQuickCollapseChecks(MainWindow &window);
 int MwJavaPreferencesChecks(const bool settingsWired, MainWindow &window, QComboBox * &javaVersionCombo, QCheckBox * &javaWarn, QComboBox * &memoryMode, QLabel * &memoryHint, QSpinBox * &maxSpin, QComboBox * &behaviourCombo, QComboBox * &sourceCombo, QPlainTextEdit * &jvmEdit, MemorySlider * &maxSlider);
-int MwMemoryPreferencesChecks(const bool settingsWired, const QString &kDecorated, MainWindow &window, QComboBox * &installed, QComboBox * &memoryMode, QLabel * &memoryHint, QSpinBox * &maxSpin, QComboBox * &behaviourCombo, QComboBox * &sourceCombo, QPlainTextEdit * &jvmEdit, SettingsParts::CommitOnFocusOut * &applyJvm, MemorySlider * &maxSlider);
+int MwMemoryPreferencesChecks(const bool settingsWired, const QString &kRenamed, MainWindow &window, QComboBox * &installed, QComboBox * &memoryMode, QLabel * &memoryHint, QSpinBox * &maxSpin, QComboBox * &behaviourCombo, QComboBox * &sourceCombo, QPlainTextEdit * &jvmEdit, SettingsParts::CommitOnFocusOut * &applyJvm, MemorySlider * &maxSlider);
 int MwJavaSelectionChecks(const QDir &root);
 int MwFolderSwitchingChecks(const QDir &root, MainWindow &window);
 int MwLoginCompletionChecks();
@@ -1115,6 +1132,7 @@ int MwIntegrityActionsChecks(const QDir &root);
 int MwInstanceOverviewChecks(const QDir &root, const QDir &versionsDir);
 int MwOverridePersistenceChecks(const QDir &root, const QString &settingsDir, const QDir &versionsDir, QSpinBox * &maxSpin, MemorySlider * &maxSlider);
 int MwRunStateLifecycleChecks(const QDir &root, const QDir &versionsDir);
+int MwBridgeModLaunchChecks(const QDir &root, const QDir &versionsDir);
 int MwInstalledVersionsChecks(const QDir &versionsDir, MainWindow &window, QStackedWidget * &gameStack, QLineEdit * &installNameEdit, QLabel * &installNameError, QPushButton * &installBtn, QPushButton * &installBackBtn, GlobalJavaSettings * &windowJava, const std::function<void(const QString &)> &pinGlobalJava, const std::function<void()> &unpinGlobalJava, FakeNetwork &fakeNet);
 int MwDownloadNavigationChecks(MainWindow &window);
 int MwVersionActivationChecks(MainWindow &window, QTreeWidget * &versionTree, QStackedWidget * &gameStack, QLineEdit * &installNameEdit, QLabel * &installTargetLabel, QPushButton * &installBackBtn);
@@ -1130,3 +1148,4 @@ int MwGameLogLifecycleChecks(const bool settingsWired, MainWindow &window, QComb
 /// 智能体页 + 假模型客户端的真主窗口检查（专门模块 mw_check_agent）。
 int MwAgentChecks(QApplication &app);
 int MwHudChecks(QApplication &app);
+int MwMultiplayerCheck(QApplication &app);

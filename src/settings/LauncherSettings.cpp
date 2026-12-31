@@ -5,10 +5,12 @@
  */
 
 #include "LauncherSettings.hpp"
+#include "util/RegionPolicy.hpp"
 #include "../ui/HomeQuickLimit.hpp"
 #include "../ui/UiLanguage.hpp"
 #include "util/ServerPing.hpp"
 #include "util/SettingsSyncRetry.hpp"
+#include "util/SecretProtector.hpp"
 #include <QHostAddress>
 
 #include <QDebug>
@@ -30,6 +32,8 @@ static constexpr const char kAfterLaunch[] = "Launcher/AfterLaunch";
 // 启动时开哪个窗口（`full` / `hud`）。和 AfterLaunch 同一个前缀：都是"启动时怎么摆"。
 static constexpr const char kStartupView[] = "Launcher/StartupView";
 static constexpr const char kHudAnchor[] = "Launcher/HudAnchor";
+static constexpr const char kGameAskTile[] = "Launcher/GameAskTile";
+static constexpr const char kGameAskScale[] = "Launcher/GameAskScale";
 static constexpr const char kFolders[] = "Launcher/Folders";
 static constexpr const char kCurrentFolder[] = "Launcher/CurrentFolder";
 static constexpr const char kFolderNames[] = "Launcher/FolderNames";
@@ -78,8 +82,21 @@ static constexpr const char kMainWindowWidth[] = "Launcher/MainWindowWidth";
 static constexpr const char kMainWindowHeight[] = "Launcher/MainWindowHeight";
 static constexpr const char kWarnDuplicateLaunch[] = "Launcher/WarnDuplicateLaunch";
 static constexpr const char kWarnWorldLoss[] = "Launcher/WarnWorldLoss";
+// 「自动清理旧备份」（设置「启动器数据」，#519，默认开）：启动那趟回收要不要带上程序自己做的
+// 备份（还原前、升级前、智能体写 / 修 / 装之前的那几份），落盘超过 7 天的删掉。
+static constexpr const char kAutoCleanProgramBackups[] = "Launcher/AutoCleanProgramBackups";
 /// 用户自己填的 CurseForge API key（空 = 走那台不要 key 的社区镜像）。
 static constexpr const char kCurseForgeApiKey[] = "Launcher/CurseForgeApiKey";
+const QByteArray kCurseForgeMagic = QByteArrayLiteral("WTFML-CURSEFORGE-1\n");
+
+bool persistCurseForgeKey(const QString &key) {
+    const QByteArray stored = SecretProtector::protect(key.toUtf8(), kCurseForgeMagic);
+    if (!key.isEmpty() && stored.isEmpty()) return false;
+    return SettingsSyncRetry::write([&](QSettings &settings) {
+        if (key.isEmpty()) settings.remove(kCurseForgeApiKey);
+        else settings.setValue(kCurseForgeApiKey, stored);
+    });
+}
 /// CurseForge 接口的地址覆盖。**只有验证工程会写它**（见 .hpp 里那条 NOTE）：
 /// 这里的 `load()` 读、`save()` **刻意不写**。
 static constexpr const char kCurseForgeApiBase[] = "Launcher/CurseForgeApiBase";
@@ -266,7 +283,30 @@ void LauncherSettings::setHudAnchor(const QPoint &anchor) {
     save();
 }
 
+void LauncherSettings::setGameAskTile(const QPointF &ratio) {
+    if (m_gameAskTile == ratio) {
+        return;
+    }
+    m_gameAskTile = ratio;
+    save();
+}
+
+DownloadSource LauncherSettings::downloadSource() const {
+    // 只覆盖生效值，保存别的设置时保留玩家在大陆选择的来源。
+    return RegionPolicy::restricted() ? DownloadSource::Official : m_downloadSource;
+}
+
+void LauncherSettings::setGameAskScale(int percent) {
+    percent = GameHudPercent::normalize(percent);
+    if (m_gameAskScale == percent) {
+        return;
+    }
+    m_gameAskScale = percent;
+    save();
+}
+
 void LauncherSettings::setDownloadSource(DownloadSource source) {
+    if (RegionPolicy::restricted()) return;
     if (m_downloadSource == source) {
         return;
     }
@@ -317,15 +357,12 @@ void LauncherSettings::setProxyManualText(const QString &text) {
     save();
 }
 
-void LauncherSettings::setCurseForgeApiKey(const QString &apiKey) {
-    // 存下来的就是用户打进去的那串，但两头的空白修掉（从网页上复制 key 时很容易带一个
-    // 尾随空格，而带空格的 key 会一路变成一个 403，看着像"key 不对"）。
+bool LauncherSettings::setCurseForgeApiKey(const QString &apiKey) {
     const QString trimmed = apiKey.trimmed();
-    if (m_curseForgeApiKey == trimmed) {
-        return;
-    }
+    if (m_curseForgeApiKey == trimmed && !trimmed.isEmpty()) return true;
+    if (!persistCurseForgeKey(trimmed)) return false;
     m_curseForgeApiKey = trimmed;
-    save();
+    return true;
 }
 
 void LauncherSettings::setDownloadAutoIntoInstance(bool autoIntoInstance) {
@@ -464,6 +501,14 @@ void LauncherSettings::setWarnWorldLoss(bool warn) {
         return;
     }
     m_warnWorldLoss = warn;
+    save();
+}
+
+void LauncherSettings::setAutoCleanProgramBackups(bool enabled) {
+    if (m_autoCleanProgramBackups == enabled) {
+        return;
+    }
+    m_autoCleanProgramBackups = enabled;
     save();
 }
 
@@ -639,6 +684,10 @@ void LauncherSettings::load() {
         m_hasHudAnchor = true;
         m_hudAnchor = anchor.toPoint();
     }
+    if (const QVariant tile = settings.value(kGameAskTile); tile.canConvert<QPointF>()) {
+        m_gameAskTile = tile.toPointF();
+    }
+    m_gameAskScale = GameHudPercent::normalize(settings.value(kGameAskScale, m_gameAskScale).toInt());
     m_downloadSource = downloadSourceFromKey(
         settings.value(kDownloadSource, downloadSourceKey(m_downloadSource)).toString());
     // 默认值取当前成员（构造时 = 判据层那个出厂值）：load() 被调第二次而盘上是空的时值留着。
@@ -706,8 +755,21 @@ void LauncherSettings::load() {
     // 不会把一个"看不懂的值"变成弹窗，这个方向是安全的。
     m_warnDuplicateLaunch = settings.value(kWarnDuplicateLaunch, m_warnDuplicateLaunch).toBool();
     m_warnWorldLoss = settings.value(kWarnWorldLoss, m_warnWorldLoss).toBool();
-    // 两头的空白在**读回来的这一侧也修**：盘上那份可以是手改的（见 setCurseForgeApiKey()）。
-    m_curseForgeApiKey = settings.value(kCurseForgeApiKey, m_curseForgeApiKey).toString().trimmed();
+    // 「自动清理旧备份」默认开。盘上认不出来的值给 false = 关掉自动清理 —— 那个方向是
+    // "少删一点"，不会替用户把备份清掉。
+    m_autoCleanProgramBackups =
+        settings.value(kAutoCleanProgramBackups, m_autoCleanProgramBackups).toBool();
+    // 旧版存的是 QString。二进制值解密失败时禁止当文本发送，其他设置保存时也不能覆盖它。
+    const QVariant storedKey = settings.value(kCurseForgeApiKey);
+    m_curseForgeApiKey.clear();
+    if (storedKey.typeId() == QMetaType::QByteArray) {
+        m_curseForgeApiKey = QString::fromUtf8(
+            SecretProtector::unprotect(storedKey.toByteArray(), kCurseForgeMagic)).trimmed();
+    } else if (storedKey.typeId() == QMetaType::QString) {
+        m_curseForgeApiKey = storedKey.toString().trimmed();
+        if (!m_curseForgeApiKey.isEmpty() && !persistCurseForgeKey(m_curseForgeApiKey))
+            qWarning() << "CurseForge credential migration failed";
+    }
     // NOTE: 这一项**只有验证工程会写**（见头里那条），产品从不写它（save() 里没有它）。
     m_curseForgeApiBaseOverride =
         settings.value(kCurseForgeApiBase, m_curseForgeApiBaseOverride).toString().trimmed();
@@ -715,6 +777,12 @@ void LauncherSettings::load() {
         settings.value(kModrinthApiBase, m_modrinthApiBaseOverride).toString().trimmed();
     m_versionManifestUrlOverride =
         settings.value(kVersionManifestUrl, m_versionManifestUrlOverride).toString().trimmed();
+    if (RegionPolicy::restricted()) {
+        // 这几项只用于验证工程。受限时，旧设置也不能改变正式下载和元数据源。
+        m_curseForgeApiBaseOverride.clear();
+        m_modrinthApiBaseOverride.clear();
+        m_versionManifestUrlOverride.clear();
+    }
     m_sessionServerBaseOverride =
         settings.value(kSessionServerBase, m_sessionServerBaseOverride).toString().trimmed();
     m_textureBaseOverride =
@@ -763,6 +831,8 @@ QVariantMap LauncherSettings::persistedValues() const {
     values.insert(QString::fromLatin1(kAfterLaunch), behaviourKey(m_launcherBehaviour));
     values.insert(QString::fromLatin1(kStartupView), startupViewKey(m_startupView));
     if (m_hasHudAnchor) values.insert(QString::fromLatin1(kHudAnchor), QVariant(m_hudAnchor));
+    if (m_gameAskTile) values.insert(QString::fromLatin1(kGameAskTile), QVariant(*m_gameAskTile));
+    values.insert(QString::fromLatin1(kGameAskScale), QVariant(m_gameAskScale));
     values.insert(QString::fromLatin1(kDownloadSource), downloadSourceKey(m_downloadSource));
     values.insert(QString::fromLatin1(kDownloadConcurrency), QVariant(m_downloadConcurrency));
     values.insert(QString::fromLatin1(kDownloadSpeedLimit), QVariant(m_downloadSpeedLimit));
@@ -791,7 +861,8 @@ QVariantMap LauncherSettings::persistedValues() const {
     values.insert(QString::fromLatin1(UiLanguage::kSettingsKey), UiLanguage::normalizedSetting(m_language));
     values.insert(QString::fromLatin1(kWarnDuplicateLaunch), QVariant(m_warnDuplicateLaunch));
     values.insert(QString::fromLatin1(kWarnWorldLoss), QVariant(m_warnWorldLoss));
-    values.insert(QString::fromLatin1(kCurseForgeApiKey), m_curseForgeApiKey);
+    values.insert(QString::fromLatin1(kAutoCleanProgramBackups),
+                  QVariant(m_autoCleanProgramBackups));
     // NOTE: `kCurseForgeApiBase` / `kModrinthApiBase` / 那四个地址覆盖**刻意不在这里** ——
     // 那几个键是验证工程的口子，产品一写就等于把用户自己指的地址抹掉（见 .hpp 里那条 NOTE）。
     return values;

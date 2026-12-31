@@ -19,7 +19,25 @@ QString escapeHtml(const QString &text) {
     return escaped;
 }
 
-QString inlineMarkdown(const QString &text) {
+/// 从 @p from 起的裸网址有多长；不是网址返回 0。句末标点、Markdown 记号和多出来的右括号不算在内。
+qsizetype bareUrlLength(const QString &text, qsizetype from) {
+    // 网址后面常常直接跟中文：非 ASCII 字只在 `/`、`=`、`_`、`-`、`(` 后面才算网址的一部分（wiki/红石）。
+    static const QRegularExpression pattern(
+        QStringLiteral(R"(https?://(?:[!#-&(-;=?-Z_a-z~]|(?<=[/=_(-])[^\x00-\x7f\p{P}\p{Z}]+)+)"),
+        QRegularExpression::CaseInsensitiveOption | QRegularExpression::UseUnicodePropertiesOption);
+    const QRegularExpressionMatch match =
+        pattern.match(text, from, QRegularExpression::NormalMatch, QRegularExpression::AnchorAtOffsetMatchOption);
+    if (!match.hasMatch()) return 0;
+    QStringView url = match.capturedView();
+    while (QStringView(u".,;:!?*_~").contains(url.back()) ||
+           (url.back() == QLatin1Char(')') && url.count(QLatin1Char(')')) > url.count(QLatin1Char('(')))) {
+        url.chop(1);
+    }
+    return url.size() > url.indexOf(QLatin1String("//")) + 2 ? url.size() : 0;
+}
+
+/// @p links 为假时不认链接：链接文字里再出现网址，不能套一层链接。
+QString inlineMarkdown(const QString &text, bool links = true) {
     QString result;
     result.reserve(text.size());
     int i = 0;
@@ -37,14 +55,30 @@ QString inlineMarkdown(const QString &text) {
             const int end = text.indexOf(QStringLiteral("**"), i + 2);
             if (end > i) {
                 result += QStringLiteral("<b>") +
-                          inlineMarkdown(text.mid(i + 2, end - i - 2)) + QStringLiteral("</b>");
+                          inlineMarkdown(text.mid(i + 2, end - i - 2), links) + QStringLiteral("</b>");
                 i = end + 2;
                 continue;
             }
         }
-        if (text.at(i) == QLatin1Char('[')) {
+        if (links && (text.at(i) == QLatin1Char('h') || text.at(i) == QLatin1Char('H'))) {
+            if (const qsizetype length = bareUrlLength(text, i); length > 0) {
+                const QString url = escapeHtml(text.mid(i, length));
+                result += QStringLiteral("<a href=\"%1\">%1</a>").arg(url);
+                i += int(length);
+                continue;
+            }
+        }
+        if (links && text.at(i) == QLatin1Char('[')) {
             const int close = text.indexOf(QStringLiteral("]("), i + 1);
-            const int end = close >= 0 ? text.indexOf(QLatin1Char(')'), close + 2) : -1;
+            int end = close >= 0 ? text.indexOf(QLatin1Char(')'), close + 2) : -1;
+            // 网址自己带括号（…/Foo_(bar)）：配上对的那个右括号才是结尾。
+            while (end > close) {
+                const QStringView url = QStringView(text).mid(close + 2, end - close - 2);
+                if (url.count(QLatin1Char('(')) <= url.count(QLatin1Char(')'))) break;
+                const int next = text.indexOf(QLatin1Char(')'), end + 1);
+                if (next < 0) break;
+                end = next;
+            }
             if (close > i && end > close) {
                 const QString label = text.mid(i + 1, close - i - 1);
                 const QString url = text.mid(close + 2, end - close - 2);
@@ -52,19 +86,27 @@ QString inlineMarkdown(const QString &text) {
                      url.startsWith(QLatin1String("http://"))) &&
                     !url.contains(QLatin1Char('"')) && !url.contains(QLatin1Char('\''))) {
                     result += QStringLiteral("<a href=\"") + escapeHtml(url) +
-                              QStringLiteral("\">") + inlineMarkdown(label) +
+                              QStringLiteral("\">") + inlineMarkdown(label, false) +
                               QStringLiteral("</a>");
                     i = end + 1;
                     continue;
                 }
             }
         }
-        if (text.at(i) == QLatin1Char('*') || text.at(i) == QLatin1Char('_')) {
+        // 词中间的下划线（mod_id）不是强调，否则会一路配到后面网址里的下划线。
+        const bool insideWord = text.at(i) == QLatin1Char('_') && i > 0 && text.at(i - 1).isLetterOrNumber();
+        // 数字两边都是 `*`（`3*3` 是乘法，不是斜体）：原样留着，不当强调的开关。
+        // 开头与结尾那一个 `*` 也按同一条判，所以只看左右各一个字。
+        const bool betweenDigits = text.at(i) == QLatin1Char('*') && i > 0 &&
+                                   text.at(i - 1).isDigit() && i + 1 < text.size() &&
+                                   text.at(i + 1).isDigit();
+        if (!insideWord && !betweenDigits &&
+            (text.at(i) == QLatin1Char('*') || text.at(i) == QLatin1Char('_'))) {
             const QChar marker = text.at(i);
             const int end = text.indexOf(marker, i + 1);
             if (end > i + 1) {
                 result += QStringLiteral("<i>") +
-                          inlineMarkdown(text.mid(i + 1, end - i - 1)) + QStringLiteral("</i>");
+                          inlineMarkdown(text.mid(i + 1, end - i - 1), links) + QStringLiteral("</i>");
                 i = end + 1;
                 continue;
             }
@@ -129,6 +171,12 @@ QString toHtml(const QString &markdown) {
             }
             continue;
         }
+        // 游戏内回答的合成表与图片标记（`AgentAnswerSteps`）：只给游戏里的卡片用，不当正文显示；没写完的半截也不闪出来。
+        if (trimmed.startsWith(QLatin1String("[[recipe:")) ||
+            trimmed.startsWith(QLatin1String("[[image:"))) {
+            flushParagraph();
+            continue;
+        }
         if (trimmed.startsWith(QLatin1Char('|')) && trimmed.endsWith(QLatin1Char('|'))) {
             flushParagraph();
             closeList();
@@ -187,14 +235,18 @@ QString toHtml(const QString &markdown) {
         const bool bullet = trimmed.startsWith(QLatin1String("- ")) ||
                             trimmed.startsWith(QLatin1String("* "));
         // 有序列表「1. 」「2) 」：模型最常给的分步写法，不认就会挤成一段。
-        static const QRegularExpression numbered(QStringLiteral(R"(^\d{1,3}[.)] )"));
+        static const QRegularExpression numbered(QStringLiteral(R"(^(\d{1,3})[.)] )"));
         const QRegularExpressionMatch number = numbered.match(trimmed);
         if (bullet || number.hasMatch()) {
             flushParagraph();
             if (inList && ordered != !bullet) closeList();
             if (!inList) {
                 ordered = !bullet;
-                html += ordered ? QStringLiteral("<ol>") : QStringLiteral("<ul>");
+                // 被空行或说明段落隔开的编号照原文的号接着排，不从 1 重来。
+                const int start = ordered ? number.captured(1).toInt() : 1;
+                html += !ordered   ? QStringLiteral("<ul>")
+                        : start == 1 ? QStringLiteral("<ol>")
+                                     : QStringLiteral("<ol start=\"%1\">").arg(start);
                 inList = true;
             }
             const QString item = bullet ? trimmed.mid(2) : trimmed.mid(number.capturedLength());

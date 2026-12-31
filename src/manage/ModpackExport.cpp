@@ -443,6 +443,7 @@ QString instanceExclusionReason(const QString &relativePath, const QString &inst
         const char *reason;
     };
     static const Rule kDirRules[] = {
+        {".wtfml", QT_TRANSLATE_NOOP("ModpackExport", "启动器保存的实例设置")},
         {"logs", QT_TRANSLATE_NOOP("ModpackExport", "日志")},
         {"crash-reports", QT_TRANSLATE_NOOP("ModpackExport", "崩溃报告")},
         {"natives", QT_TRANSLATE_NOOP("ModpackExport", "启动器解压出的运行时文件")},
@@ -471,6 +472,9 @@ QString instanceExclusionReason(const QString &relativePath, const QString &inst
         {"icon.png", QT_TRANSLATE_NOOP("ModpackExport", "启动器保存的实例图标")},
         {InstanceFiles::kModpackCoverFileName, QT_TRANSLATE_NOOP("ModpackExport", "启动器保存的实例图标")},
         {"launcher_accounts.json", QT_TRANSLATE_NOOP("ModpackExport", "登录凭据")},
+        {"accounts.json", QT_TRANSLATE_NOOP("ModpackExport", "登录凭据")},
+        {"launcher_accounts_microsoft_store.json", QT_TRANSLATE_NOOP("ModpackExport", "登录凭据")},
+        {"wtfml.import-report.json", QT_TRANSLATE_NOOP("ModpackExport", "启动器保存的实例设置")},
         {"launcher_msa_credentials.bin", QT_TRANSLATE_NOOP("ModpackExport", "登录凭据")},
         {"launcher_profiles.json", QT_TRANSLATE_NOOP("ModpackExport", "其他启动器的账号状态")},
         {"usernamecache.json", QT_TRANSLATE_NOOP("ModpackExport", "账号名缓存")},
@@ -495,7 +499,7 @@ QString instanceExclusionReason(const QString &relativePath, const QString &inst
     const QString lower = first.toLower();
 
     for (const Rule &rule : kDirRules) {
-        if (lower == QLatin1String(rule.name)) {
+        if (first.compare(QLatin1String(rule.name), Qt::CaseInsensitive) == 0) {
             return QCoreApplication::translate("ModpackExport", rule.reason);
         }
     }
@@ -515,7 +519,7 @@ QString instanceExclusionReason(const QString &relativePath, const QString &inst
             return QCoreApplication::translate("ModpackExport", "启动器保存的实例设置");
         }
         for (const Rule &rule : kFileRules) {
-            if (lower == QLatin1String(rule.name)) {
+            if (first.compare(QLatin1String(rule.name), Qt::CaseInsensitive) == 0) {
                 return QCoreApplication::translate("ModpackExport", rule.reason);
             }
         }
@@ -544,33 +548,25 @@ namespace {
 ///
 /// 所以链接目录**本身就不进去**（不进包、不数里面）：包里存不下一份联接，而"把实例外面的
 /// 文件打进包"恰恰是这一层要避免的事。放在 skippedDirs 里如实报出去，别静默少东西。
-/// 文件那一边不受影响（一个指向文件的链接就是一份文件，照收，Prism 也这么做）。
+/// 文件链接同样可能指向实例外的私人文件，导出时一并跳过。
 bool isLinkToElsewhere(const QFileInfo &info) {
     return info.isJunction() || info.isSymLink();
 }
 
 /// 一个被排除掉的目录**连里面的东西**一共有多少个文件（只数，不读内容）。
 ///
-/// NOTE: 目录**不跟符号链接**（和主枚举同一份 flags，那里有完整来路）：跟了可能绕回自己，
-/// 而"数出无限多个文件"这种事既没法报错也没法收场。文件那一边跟着（一个指向文件的
-/// 链接就是一份文件）。用显式栈而不是递归，理由和主枚举一样。
+/// 链接目录连计数也不进入，避免越过实例边界或重复扫描。
 int countFilesUnder(const QString &dirPath) {
     int count = 0;
     QStringList stack;
     stack.append(dirPath);
     while (!stack.isEmpty()) {
         const QDir dir(stack.takeLast());
-        count += dir.entryInfoList(QDir::Files | QDir::NoDotAndDotDot | QDir::Hidden,
-                                   QDir::NoSort)
-                     .size();
-        const QFileInfoList subs =
-            dir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks | QDir::Hidden,
-                              QDir::NoSort);
-        for (const QFileInfo &sub : subs) {
-            if (isLinkToElsewhere(sub)) {
-                continue;
-            }
-            stack.append(sub.absoluteFilePath());
+        const auto entries = dir.entryInfoList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden,
+                                               QDir::NoSort);
+        for (const QFileInfo &entry : entries) {
+            if (entry.isFile()) ++count;
+            else if (!isLinkToElsewhere(entry) && entry.isDir()) stack.append(entry.absoluteFilePath());
         }
     }
     return count;
@@ -581,6 +577,10 @@ int countFilesUnder(const QString &dirPath) {
 CollectResult collectInstanceFiles(const QString &instanceDir, const IncludeOptions &options) {
     CollectResult result;
     const QDir root(instanceDir);
+    if (isLinkToElsewhere(QFileInfo(root.absolutePath()))) {
+        result.problem = QCoreApplication::translate("ModpackExport", "实例目录是链接，无法安全导出。");
+        return result;
+    }
     if (!root.exists()) {
         result.problem =
             QObject::tr("未找到此实例目录：%1").arg(QDir::toNativeSeparators(instanceDir));
@@ -615,8 +615,7 @@ CollectResult collectInstanceFiles(const QString &instanceDir, const IncludeOpti
         seenDirs.insert(dirKey);
 
         const QDir dir(frame.absolute);
-        // 目录**不跟符号链接**（跟了可能绕回自己，而"枚举出无限深"是没法报错的东西）；
-        // 文件那一边跟着（一个指向文件的符号链接就是一份文件，Prism 也是这么做的）。
+        // 文件和目录都跳过链接，避免把实例外的内容打进可分享的包。
         // `QDir::Hidden`：**隐藏文件也要收**。实例里带点的东西不少（`.packignore`、
         // 加载器自己写的状态文件），而"这一个该不该进包"由排除表说了算 —— 让"名字带不带点"
         // 这个跟我们无关的差别去决定要不要，是最容易漏文件的那种漏法。
@@ -637,7 +636,6 @@ CollectResult collectInstanceFiles(const QString &instanceDir, const IncludeOpti
                 const QString shown = prefix.left(prefix.size() - 1);
                 if (!result.skippedDirs.contains(shown)) {
                     result.skippedDirs.append(shown);
-                    result.skippedFileCount += countFilesUnder(entry.absoluteFilePath());
                 }
                 continue;
             }
@@ -652,7 +650,9 @@ CollectResult collectInstanceFiles(const QString &instanceDir, const IncludeOpti
                 // 连数都不该数）。
                 if (!result.skippedDirs.contains(shown)) {
                     result.skippedDirs.append(shown);
-                    result.skippedFileCount += countFilesUnder(entry.absoluteFilePath());
+                    if (options.countSkippedFiles) {
+                        result.skippedFileCount += countFilesUnder(entry.absoluteFilePath());
+                    }
                 }
                 continue;
             }
@@ -668,8 +668,9 @@ CollectResult collectInstanceFiles(const QString &instanceDir, const IncludeOpti
                 frame.prefix.isEmpty() &&
                 ((!resolved.jarName.isEmpty() && entry.fileName() == resolved.jarName) ||
                  (!resolved.jsonName.isEmpty() && entry.fileName() == resolved.jsonName));
-            if (isOwnVersionFile || !instanceExclusionReason(relative, instanceId, options).isEmpty()) {
-                ++result.skippedFileCount;
+            if (isLinkToElsewhere(entry) || isOwnVersionFile ||
+                !instanceExclusionReason(relative, instanceId, options).isEmpty()) {
+                if (options.countSkippedFiles) ++result.skippedFileCount;
                 continue;
             }
             result.files.append({relative, entry.size()});

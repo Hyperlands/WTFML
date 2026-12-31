@@ -1,7 +1,9 @@
 #include "Support.hpp"
+#include "net/DownloadRequest.hpp"
 #include <QUrlQuery>
 #include "download/ResourceStore.hpp"
 #include "download/StreamedFile.hpp"
+#include "support/RegionScope.hpp"
 
 #include <QEventLoop>
 #include <QTimer>
@@ -82,10 +84,12 @@ public:
     ManifestRaceNetwork(QObject *owner, Response response) : QNetworkAccessManager(owner), response(std::move(response)) {}
     int requests = 0;
     QList<QUrl> urls;
+    QList<int> redirectPolicies;
     std::function<void(QNetworkReply *, bool)> stalled;
 protected:
     QNetworkReply *createRequest(Operation, const QNetworkRequest &request, QIODevice *) override {
         urls.append(request.url());
+        redirectPolicies.append(request.attribute(QNetworkRequest::RedirectPolicyAttribute).toInt());
         const auto reply = response(request.url(), ++requests);
         return new ManifestRaceReply(request, reply.first, reply.second, this, stalled);
     }
@@ -109,6 +113,11 @@ QByteArray manifestBody(const QByteArray &id) {
     return "{\"versions\":[{\"id\":\"" + id + "\",\"type\":\"release\",\"url\":\"https://example.test/version.json\"}]}";
 }
 void runManifestRaceScenario(int scenario) {
+    // 这四个场景量的是「两条清单请求只发一次信号」。`fetchVersionManifest()` 开头会先把
+    // 上一次成功的清单从盘上读出来交给界面（`versions/.wtfml/cache/version-manifest.json`），
+    // 而场景 0 跑完就把一份写进去了 —— 不先删掉的话，从场景 1 起每一场都多一发缓存信号，
+    // 判据（`emissions == 1`）量的就不是竞速本身了。
+    QFile::remove(AppPaths::versionManifestCachePath());
     ManifestRaceNetwork *network = nullptr;
     DownloadManager manager(nullptr, [&](QObject *owner) {
         network = new ManifestRaceNetwork(owner, [scenario](const QUrl &url, int number) {
@@ -131,6 +140,297 @@ void runManifestRaceScenario(int scenario) {
     check(emissions == 1 && (scenario == 2 ? versions.isEmpty() : versions.size() == 1 && versions.first().id == expected),
           "manifest race emits once, validates payloads, cancels losers and rejects stale refreshes",
           QStringLiteral("scenario %1 / signals %2 / entries %3").arg(scenario).arg(emissions).arg(versions.size()));
+}
+
+void runRegionalRedirects() {
+    const RegionScope region(u"US");
+    ManifestRaceNetwork network(nullptr, [](const QUrl &, int) {
+        return qMakePair(QByteArray("NO_DATA"), 0);
+    });
+    const QUrl entry(QStringLiteral("http://example.test/library"));
+    auto *reply = DownloadRequest::send(&network, QNetworkRequest(entry));
+    int allowed = 0;
+    QObject::connect(reply, &QNetworkReply::redirectAllowed, reply, [&] { ++allowed; });
+    reply->redirected(QUrl(QStringLiteral("https://files.example.test/library")));
+    reply->redirected(QUrl(QStringLiteral("/file")));
+    check(allowed == 2 && !reply->isFinished(), "受限地区仍允许官方站点跳转到 HTTPS 及相对路径");
+    reply->redirected(QUrl(QStringLiteral("https://MOD.MCIMIRROR.TOP./files/example.jar")));
+    check(allowed == 3 && !reply->isFinished() && !reply->property(DownloadRequest::kBlockedMirrorProperty).toBool(),
+          "非大陆地区允许 HTTPS 跳转到 MCIM，包括带末尾点的域名");
+    reply->redirected(entry);
+    check(allowed == 3 && reply->error() == QNetworkReply::OperationCanceledError &&
+              !reply->property(DownloadRequest::kBlockedMirrorProperty).toBool(),
+          "经 MCIM 跳转到 HTTPS 后仍禁止降级");
+    const QUrl mcim(QStringLiteral("https://mod.mcimirror.top/"));
+    for (const auto *host : {"bmclapi2.bangbang93.com", "BMCLAPI2.BANGBANG93.COM.",
+                             "mirrors.tuna.tsinghua.edu.cn", "MAVEN.CREEPERHOST.NET"}) {
+        auto *redirect = DownloadRequest::send(&network, QNetworkRequest(mcim));
+        redirect->redirected(QUrl(QStringLiteral("https://%1/file").arg(QString::fromLatin1(host))));
+        check(redirect->error() == QNetworkReply::OperationCanceledError &&
+                  redirect->property(DownloadRequest::kBlockedMirrorProperty).toBool(),
+              "从 MCIM 跳向受限镜像仍被拦截", host);
+    }
+    QNetworkRequest sameOrigin(entry);
+    sameOrigin.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::SameOriginRedirectPolicy);
+    const auto sent = DownloadRequest::send(&network, sameOrigin)->request();
+    check(sent.attribute(QNetworkRequest::RedirectPolicyAttribute).toInt() == QNetworkRequest::SameOriginRedirectPolicy,
+          "保留已有的同源重定向约束");
+}
+
+void runRegionalCacheChecks() {
+    const RegionScope region(u"US");
+    QTemporaryDir directory;
+    check(directory.isValid(), "旧下载记录缓存测试目录可用");
+    if (!directory.isValid()) return;
+    ManifestRaceNetwork *network = nullptr;
+    DownloadManager manager(nullptr, [&](QObject *owner) {
+        network = new ManifestRaceNetwork(owner, [](const QUrl &, int) {
+            return qMakePair(QByteArray("NOT_FOUND"), 0);
+        });
+        return network;
+    });
+    const QString path = directory.filePath(QStringLiteral("cached.bin"));
+    const QByteArray data("regional-cache");
+    const QString hash = synth::sha1Of(data);
+    const auto indexBytes = QByteArrayLiteral("{\"objects\":{\"test\":{\"hash\":\"") + hash.toLatin1() + "\"}}}";
+    const AssetIndex index{QStringLiteral("regional"), synth::sha1Of(indexBytes), indexBytes.size(),
+                           QStringLiteral("https://bmclapi2.bangbang93.com/indexes/regional.json"), data.size()};
+    const QString indexPath = AssetNames::indexPath(AppPaths::assetsDir(),
+                                                   AssetNames::storedIndexId(index.id, index.sha1));
+    writeFileAt(path, data);
+    writeFileAt(indexPath, indexBytes);
+    writeFileAt(AppPaths::assetsDir() + QStringLiteral("/objects/") + hash.left(2) + '/' + hash, data);
+    const auto run = [&] {
+        QEventLoop loop;
+        int completions = 0;
+        QObject::connect(&manager, &DownloadManager::allDownloadsFinished, &loop, [&](bool) {
+            ++completions;
+            loop.quit();
+        });
+        manager.beginBatch();
+        manager.downloadFile(QStringLiteral("https://bmclapi2.bangbang93.com/data/cached.bin"),
+                             path, hash, data.size());
+        manager.downloadAssets(index);
+        manager.endBatch();
+        QTimer::singleShot(2000, &loop, &QEventLoop::quit);
+        if (!completions) loop.exec();
+        return completions == 1 && !manager.isBusy() && network->urls.isEmpty();
+    };
+    check(run() && manager.stats().skipped == 2 && manager.stats().failed == 0,
+          "旧记录只剩镜像地址时仍复用校验通过的文件和资源索引，全程不发请求");
+    writeFileAt(path, QByteArray(data.size(), 'x'));
+    writeFileAt(indexPath, QByteArray(indexBytes.size(), 'x'));
+    check(run() && manager.stats().failed == 2 && manager.stats().done == 2 &&
+              manager.stats().failedPaths.contains(path) && manager.stats().failedPaths.contains(indexPath) &&
+              manager.failedJobs().size() == 2,
+          "缓存同大小但摘要不符时拒绝镜像，文件和索引都进入失败清单");
+}
+
+void runRegionalRedirectFallbacks() {
+    const RegionScope region(u"US");
+    QTemporaryDir directory;
+    check(directory.isValid(), "下载跳转测试目录可用");
+    if (!directory.isValid()) return;
+    const QUrl edge(QStringLiteral("https://edge.forgecdn.net/files/123/456/example.jar"));
+    const QUrl mirror(QStringLiteral("https://mod.mcimirror.top/files/123/456/example.jar"));
+    const QUrl direct(QStringLiteral("https://mediafilez.forgecdn.net/files/123/456/example.jar"));
+    const QUrl modrinth(QStringLiteral("https://cdn.modrinth.com/data/example/versions/v/example.jar"));
+    ManifestRaceNetwork *network = nullptr;
+    DownloadManager manager(nullptr, [&](QObject *owner) {
+        network = new ManifestRaceNetwork(owner, [&](const QUrl &url, int) {
+            if (url == mirror) return qMakePair(QByteArray("NOT_FOUND"), 0);
+            return qMakePair(QByteArray(url == direct ? "ok" : "NO_DATA"), 0);
+        });
+        network->stalled = [](QNetworkReply *reply, bool) {
+            reply->redirected(QUrl(QStringLiteral("https://bmclapi2.bangbang93.com/files/example.jar")));
+        };
+        return network;
+    });
+    const QString hash = synth::sha1Of("ok");
+    const QString forgePath = directory.filePath(QStringLiteral("forge.jar"));
+    int completions = 0;
+    QEventLoop loop;
+    QObject::connect(&manager, &DownloadManager::allDownloadsFinished, &loop, [&](bool) {
+        ++completions;
+        loop.quit();
+    });
+    manager.beginBatch();
+    manager.downloadFile(edge.toString(), forgePath, hash, 2);
+    manager.downloadFile(modrinth.toString(), directory.filePath(QStringLiteral("mod.jar")), {}, 2);
+    manager.endBatch();
+    QTimer::singleShot(2000, &loop, &QEventLoop::quit);
+    if (!completions) loop.exec();
+    check(completions == 1 && !manager.isBusy() && manager.stats().failed == 1 &&
+              network->urls == QList<QUrl>{edge, modrinth, mirror, direct} && readBytesAt(forgePath) == "ok",
+          "跳转到 BMCLAPI 被拦后，有摘要的 CurseForge 文件依次尝试 MCIM 和官方直连，整批只收尾一次");
+    check(manager.failedJobs().size() == 1 && manager.failedJobs().first().url == modrinth.toString() &&
+              manager.failedJobs().first().reason == RegionPolicy::mirrorUnavailable(),
+          "无摘要的 Modrinth 文件不自动切到 MCIM，保留原始地址及地区限制原因");
+
+    network->urls.clear();
+    manager.beginBatch();
+    manager.downloadFile(edge.toString(), directory.filePath(QStringLiteral("cancel.jar")), hash, 2);
+    manager.endBatch();
+    manager.cancelBatch();
+    check(network->urls == QList<QUrl>{edge} && !manager.isBusy() && completions == 1,
+          "用户取消下载时不尝试备用源，也不重复报告完成");
+}
+
+void runOfficialOnlyManifest() {
+    const RegionScope region(u"US");
+    // 上次在大陆取到的清单含两条记录。模拟本次刷新失败，仍能单独使用其中的官方记录。
+    writeFileAt(AppPaths::versionManifestCachePath(), R"({"versions":[
+        {"id":"old","type":"release","url":"https://bmclapi2.bangbang93.com/version/old/json"},
+        {"id":"keep","type":"release","url":"https://piston-meta.mojang.com/keep.json"}
+    ]})");
+    ManifestRaceNetwork *network = nullptr;
+    DownloadManager manager(nullptr, [&](QObject *owner) {
+        network = new ManifestRaceNetwork(owner, [](const QUrl &, int) {
+            return qMakePair(QByteArray("NETWORK_FAILURE"), 5);
+        });
+        return network;
+    });
+    const QUrl official(DownloadManager::officialVersionManifestUrl());
+    const QUrl metadata(QStringLiteral("https://piston-meta.mojang.com/keep.json"));
+    manager.setUseMirror(true);
+    manager.setVersionManifestUrlOverride(
+        QStringLiteral("https://bmclapi2.bangbang93.com/mc/game/version_manifest.json"));
+    check(!manager.useMirror() && !manager.mirrorPreferred() && QUrl(manager.versionManifestUrl()) == official,
+          "非大陆地区忽略镜像开关和旧清单镜像地址");
+    int manifests = 0;
+    int failures = 0;
+    QEventLoop loop;
+    QObject::connect(&manager, &DownloadManager::versionManifestFetched, &loop, [&](const auto &versions) {
+        ++manifests;
+        check(versions.size() == 1 && versions.first().id == QStringLiteral("keep"),
+              "非大陆地区只保留旧清单中的官方记录");
+        loop.quit();
+    });
+    manager.fetchVersionManifest();
+    check(manifests == 1, "刷新前先交付可用的缓存清单");
+    QTimer::singleShot(2000, &loop, &QEventLoop::quit);
+    loop.exec();
+    check(manifests == 2 && network->urls == QList<QUrl>{official},
+          "官方清单只请求一次，失败后无需等待镜像即可结束刷新");
+    if (manifests != 2) return;
+    QObject::connect(&manager, &DownloadManager::versionJsonFetched, &loop, [&](const QJsonObject &json) {
+        if (json.isEmpty()) ++failures;
+        loop.quit();
+    });
+    manager.fetchVersionJson(QStringLiteral("keep"));
+    if (!failures) loop.exec();
+    check(failures == 1 && network->urls == QList<QUrl>{official, metadata},
+          "官方版本 JSON 请求失败时不改用 BMCLAPI");
+}
+
+void runRegionalFiles(QStringView country) {
+    const RegionScope region(country);
+    QTemporaryDir directory;
+    check(directory.isValid(), "地区策略下载测试目录可用");
+    if (!directory.isValid()) return;
+    const QUrl library(QStringLiteral("https://maven.neoforged.net/releases/net/test/library.jar"));
+    const QUrl client(QStringLiteral("https://piston-data.mojang.com/client.jar"));
+    const QUrl modrinth(QStringLiteral("https://cdn.modrinth.com/data/test/versions/v/mod.jar"));
+    const QUrl modrinthMirror(QStringLiteral("https://mod.mcimirror.top/data/test/versions/v/mod.jar"));
+    // 旧记录用带末尾点的地址，避免丢掉显式备用地址后自动生成同一个 URL 也能通过。
+    const QUrl legacyMirror(QStringLiteral("https://MOD.MCIMIRROR.TOP./data/test/versions/v/mod.jar"));
+    const QUrl edge(QStringLiteral("https://edge.forgecdn.net/files/123/456/mod.jar"));
+    const QUrl forgeMirror(QStringLiteral("https://mod.mcimirror.top/files/123/456/mod.jar"));
+    const QUrl direct(QStringLiteral("https://mediafilez.forgecdn.net/files/123/456/mod.jar"));
+    const QUrl mcim(QStringLiteral("https://MOD.MCIMIRROR.TOP./data/test/versions/v/direct.jar"));
+    ManifestRaceNetwork *network = nullptr;
+    DownloadManager manager(nullptr, [&](QObject *owner) {
+        network = new ManifestRaceNetwork(owner, [&](const QUrl &url, int) {
+            // 故意给 CurseForge 的 MCIM 备用地址返回同长度、不同摘要的正文。
+            if (url == forgeMirror) return qMakePair(QByteArray("no"), 5);
+            const bool ok = url == library || url == direct || url == mcim || url == modrinthMirror ||
+                            url == legacyMirror;
+            return qMakePair(QByteArray(ok ? "ok" : "NOT_FOUND"), 5);
+        });
+        return network;
+    });
+    const QStringList mirrors{
+        QStringLiteral("https://bmclapi2.bangbang93.com/version/old/client"),
+        QStringLiteral("https://BMCLAPI2.BANGBANG93.COM./data/test/versions/v/mod.jar"),
+        QStringLiteral("https://mirrors.tuna.tsinghua.edu.cn/Adoptium/test.zip"),
+        QStringLiteral("https://maven.creeperhost.net/net/test/library.jar")};
+    manager.beginBatch();
+    for (const auto &url : mirrors) {
+        manager.downloadFile(url, directory.filePath(QUrl(url).fileName()));
+    }
+    manager.endBatch();
+    const auto blocked = manager.stats();
+    check(network->urls.isEmpty() && !manager.isBusy() && blocked.failed == mirrors.size() &&
+              blocked.done == blocked.total && blocked.failedPaths.size() == mirrors.size(),
+          "受限地区仍拒绝 BMCLAPI、清华和 CreeperHost，逐个记录失败且不发请求");
+
+    const QString hash = QString::fromLatin1(QCryptographicHash::hash("ok", QCryptographicHash::Sha1).toHex());
+    int completions = 0;
+    bool success = false;
+    QEventLoop loop;
+    QObject::connect(&manager, &DownloadManager::allDownloadsFinished, &loop, [&](bool ok) {
+        ++completions;
+        success = ok;
+        loop.quit();
+    });
+    manager.beginBatch();
+    manager.downloadFile(mirrors.last(), directory.filePath(QStringLiteral("library.jar")), hash, 2,
+                         VerifyMode::SizeAndSha1, library.toString());
+    manager.downloadClientJar(QStringLiteral("1.21.1"), client.toString(),
+                              directory.filePath(QStringLiteral("client.jar")), hash, 2);
+    manager.downloadFile(mcim.toString(), directory.filePath(QStringLiteral("mcim.jar")), hash, 2);
+    manager.downloadFile(modrinth.toString(), directory.filePath(QStringLiteral("modrinth.jar")), hash, 2);
+    manager.downloadFile(edge.toString(), directory.filePath(QStringLiteral("forge.jar")), hash, 2);
+    manager.endBatch();
+    QTimer::singleShot(2000, &loop, &QEventLoop::quit);
+    if (!completions) loop.exec();
+    check(completions == 1 && !success && manager.stats().failed == 1 && network->urls.size() == 8 &&
+              manager.failedJobs().size() == 1 && manager.failedJobs().first().url == client.toString(),
+          "受限地区只有客户端文件失败，仍不回退到 BMCLAPI");
+    for (const auto &url : {library, client, mcim, modrinth, modrinthMirror, edge, forgeMirror, direct}) {
+        check(network->urls.count(url) == 1, "受限地区每个允许的下载地址请求一次", url.toString());
+    }
+    check(readBytesAt(directory.filePath(QStringLiteral("library.jar"))) == "ok",
+          "旧任务的首选地址为 CreeperHost 时直接下载原始 NeoForge 依赖");
+    check(readBytesAt(directory.filePath(QStringLiteral("mcim.jar"))) == "ok",
+          "受限地区允许直接下载 MCIM 文件");
+    check(network->urls.indexOf(modrinth) < network->urls.indexOf(modrinthMirror) &&
+              readBytesAt(directory.filePath(QStringLiteral("modrinth.jar"))) == "ok",
+          "带 SHA-1 的 Modrinth 文件从官方 CDN 回退到 MCIM");
+    check(network->urls.indexOf(edge) < network->urls.indexOf(forgeMirror) &&
+              network->urls.indexOf(forgeMirror) < network->urls.indexOf(direct) &&
+              readBytesAt(directory.filePath(QStringLiteral("forge.jar"))) == "ok",
+          "带 SHA-1 的 CurseForge 文件回退到 MCIM，摘要不符时改用官方直连");
+
+    // 启用恢复记录后首次派发延到下一轮事件循环，正好在发请求前暂停。
+    network->urls.clear();
+    const QString resumed = directory.filePath(QStringLiteral("resumed.jar"));
+    const QString resumedMcim = directory.filePath(QStringLiteral("resumed-mcim.jar"));
+    const QString resumedFallback = directory.filePath(QStringLiteral("resumed-fallback.jar"));
+    {
+        const RegionScope mainland(u"CN");
+        manager.beginBatch();
+        const bool enabled = manager.enableCheckpoint(directory.filePath(QStringLiteral("region.receipt")), {});
+        manager.downloadFile(mirrors.last(), resumed, hash, 2, VerifyMode::SizeAndSha1, library.toString());
+        manager.downloadFile(mcim.toString(), resumedMcim, hash, 2);
+        manager.downloadFile(modrinth.toString(), resumedFallback, hash, 2,
+                             VerifyMode::SizeAndSha1, legacyMirror.toString());
+        manager.endBatch();
+        check(enabled && manager.pauseBatch() && network->urls.isEmpty(), "在大陆暂停镜像优先的下载");
+    }
+    const bool restored = manager.resumeBatch();
+    check(restored && manager.canPauseBatch(), "切到受限地区后原记录仍可恢复和再次暂停");
+    if (restored && manager.isBusy()) {
+        QTimer::singleShot(2000, &loop, &QEventLoop::quit);
+        loop.exec();
+    }
+    check(completions == 2 && success && network->urls.size() == 4 &&
+              network->urls.count(library) == 1 && readBytesAt(resumed) == "ok" &&
+              network->urls.count(mcim) == 1 && readBytesAt(resumedMcim) == "ok" &&
+              network->urls.count(modrinth) == 1 && network->urls.count(legacyMirror) == 1 &&
+              network->urls.indexOf(modrinth) < network->urls.indexOf(legacyMirror) &&
+              readBytesAt(resumedFallback) == "ok",
+          "跨地区恢复时保留旧任务的 MCIM 直连和备用地址，CreeperHost 仍改走官方地址");
 }
 }
 
@@ -228,7 +528,97 @@ void runDownloadConcurrencyTests() {
                       DownloadManager::kMaxConcurrentDownloads, 1),
               "★ ZO3 两参数那个版本就是拿出厂那一档问的（老断言不跟着改动漂）");
     }
+    runRegionalRedirects();
+    runRegionalRedirectFallbacks();
+    runRegionalCacheChecks();
+    runOfficialOnlyManifest();
+    runRegionalFiles(u"US");
+    runRegionalFiles(u"");
     for (int scenario = 0; scenario < 4; ++scenario) runManifestRaceScenario(scenario);
+    {
+        ManifestRaceNetwork *network = nullptr;
+        DownloadManager manager(nullptr, [&](QObject *owner) {
+            network = new ManifestRaceNetwork(owner, [](const QUrl &, int number) {
+                if (number == 1) return qMakePair(manifestBody("fixture"), 1);
+                // 尾部空格不影响 JSON 解析，只有大小超限会拒绝这份响应。
+                return qMakePair(QByteArray("{\"id\":\"fixture\"}") +
+                                 QByteArray(DownloadManager::kMaxVersionMetadataBytes, ' '), 1);
+            });
+            return network;
+        });
+        manager.setVersionManifestUrlOverride(QStringLiteral("https://example.test/manifest"));
+        QEventLoop loop;
+        QObject::connect(&manager, &DownloadManager::versionManifestFetched, &loop,
+                         [&](const auto &) { manager.fetchVersionJson(QStringLiteral("fixture")); });
+        bool rejected = false;
+        QObject::connect(&manager, &DownloadManager::versionJsonFetched, &loop, [&](const QJsonObject &json) {
+            rejected = json.isEmpty();
+            loop.quit();
+        });
+        manager.fetchVersionManifest();
+        QTimer::singleShot(3000, &loop, &QEventLoop::quit);
+        loop.exec();
+        check(rejected && network->requests == 3 && manager.getVersionJson().isEmpty(),
+              "版本 JSON 超过大小上限后按原有策略换源，备用源也执行上限");
+    }
+    {
+        QTemporaryDir directory;
+        check(directory.isValid(), "安装器校验测试目录可用");
+        if (!directory.isValid()) return;
+        const QString official = LoaderMeta::neoforgeInstallerUrl(QStringLiteral("21.1.251"));
+        const QString mirror = DownloadManager::mirrorUrl(official);
+        const QString jar = directory.filePath(QUrl(official).fileName());
+        const QByteArray oldJar("PK\x03\x04-old");
+        const QByteArray newJar("PK\x03\x04-new");
+        const auto sha1 = QString::fromLatin1(QCryptographicHash::hash(newJar, QCryptographicHash::Sha1).toHex());
+        for (bool verified : {false, true}) {
+            writeFileAt(jar, oldJar);
+            ManifestRaceNetwork *network = nullptr;
+            DownloadManager manager(nullptr, [&](QObject *owner) {
+                network = new ManifestRaceNetwork(owner, [&](const QUrl &url, int) {
+                    return qMakePair(url == QUrl(official) ? newJar : oldJar, 1);
+                });
+                return network;
+            });
+            manager.setUseMirror(true);
+            QEventLoop loop;
+            bool finished = false;
+            QObject::connect(&manager, &DownloadManager::allDownloadsFinished, &loop,
+                             [&](bool ok) { finished = ok; loop.quit(); });
+            manager.downloadFile(mirror, jar, verified ? sha1 : QString(), -1, VerifyMode::SizeAndSha1, official);
+            QTimer::singleShot(2500, &loop, &QEventLoop::quit);
+            if (!finished) loop.exec();
+            if (verified) {
+                check(finished && network->urls == QList<QUrl>{QUrl(mirror), QUrl(official)} &&
+                          readBytesAt(jar) == newJar,
+                      "旧缓存和镜像均与官方摘要不符时重新取官方文件并校验");
+            } else {
+                check(finished && network->urls == QList<QUrl>{QUrl(official)} &&
+                          network->redirectPolicies.value(0) == QNetworkRequest::SameOriginRedirectPolicy &&
+                          readBytesAt(jar) == newJar,
+                      "无摘要安装器重试不复用旧缓存，不发镜像请求，禁止跨源重定向");
+            }
+        }
+    }
+    {
+        QTemporaryDir directory;
+        check(directory.isValid(), "资源大小校验测试目录可用");
+        if (!directory.isValid()) return;
+        const QString path = directory.filePath(QStringLiteral("asset"));
+        writeFileAt(path, "o");
+        DownloadManager manager(nullptr, [](QObject *owner) {
+            return new ManifestRaceNetwork(owner, [](const QUrl &, int) { return qMakePair(QByteArray("ok"), 1); });
+        });
+        const auto hash = QString::fromLatin1(QCryptographicHash::hash("ok", QCryptographicHash::Sha1).toHex());
+        QEventLoop loop;
+        bool success = false;
+        QObject::connect(&manager, &DownloadManager::allDownloadsFinished, &loop,
+                         [&](bool ok) { success = ok; loop.quit(); });
+        manager.downloadFile(QStringLiteral("https://example.test/asset"), path, hash, 2, VerifyMode::ExistsOnly);
+        QTimer::singleShot(2000, &loop, &QEventLoop::quit);
+        if (!success) loop.exec();
+        check(success && readBytesAt(path) == "ok", "已知大小的资源对象截短后会被重新下载");
+    }
     {
         QTemporaryDir directory;
         check(directory.isValid(), "流式下载测试目录可用");
@@ -485,6 +875,35 @@ void runDownloadConcurrencyTests() {
               "ForgeCDN 分段先探测直连节点，回退完整下载时保留原换源顺序");
     }
 
+    {
+        const RegionScope region(u"US");
+        ManifestRaceNetwork *network = nullptr;
+        ResourceStore store(nullptr, [&](QObject *owner) {
+            network = new ManifestRaceNetwork(owner, [](const QUrl &, int number) {
+                return qMakePair(QByteArray(number == 1 ? "NETWORK_FAILURE" : "[]"), 5);
+            });
+            return network;
+        });
+        bool success = false;
+        QEventLoop loop;
+        QObject::connect(&store, &ResourceStore::versionsFinished, &loop,
+                         [&](const QString &, const auto &, const QString &problem) {
+            success = problem.isEmpty();
+            loop.quit();
+        });
+        store.fetchVersions(QStringLiteral("modrinth-official"), QStringLiteral("sodium"),
+                            ResourceCatalog::Source::Modrinth, QStringLiteral("1.21.1"));
+        QTimer::singleShot(3000, &loop, &QEventLoop::quit);
+        loop.exec();
+        const QUrl official = network->urls.value(0);
+        QUrl mirror = official;
+        mirror.setHost(QStringLiteral("mod.mcimirror.top"));
+        mirror.setPath(QStringLiteral("/modrinth") + official.path());
+        check(success && official.host() == QLatin1String("api.modrinth.com") &&
+                  network->urls == QList<QUrl>{official, mirror},
+              "非大陆地区 Modrinth 版本接口返回 503 后切换 MCIM，保留筛选参数");
+    }
+
     for (int status : {200, 404, 503}) {
         ManifestRaceNetwork *network = nullptr;
         ResourceStore store(nullptr, [&](QObject *owner) {
@@ -517,6 +936,57 @@ void runDownloadConcurrencyTests() {
         check(completions == 1 && urlsOk &&
                   (status == 200 ? reason.isEmpty() : reason.contains(QString::number(status))),
               "Modrinth 版本请求在暂时性故障时切换一次，保留筛选和最终错误", reason);
+    }
+
+    {
+        // JEI 等维护时间很长的项目会有几千个 Modrinth 版本。未筛选的响应可能超过通用
+        // 2 MiB 元数据上限，版本详情页应该使用版本清单专用上限而不是把它当作网络失败。
+        QJsonArray entries;
+        for (int i = 0; i < 9000; ++i) {
+            entries.append(QJsonObject{
+                {QStringLiteral("id"), QStringLiteral("fixture-%1").arg(i)},
+                {QStringLiteral("version_number"), QStringLiteral("1.%1.0").arg(i)},
+                {QStringLiteral("name"), QStringLiteral("fixture version with a deliberately long name %1").arg(i)},
+                {QStringLiteral("version_type"), QStringLiteral("release")},
+                {QStringLiteral("date_published"), QStringLiteral("2026-01-01T00:00:00Z")},
+                {QStringLiteral("game_versions"), QJsonArray{QStringLiteral("1.21.1")}},
+                {QStringLiteral("loaders"), QJsonArray{QStringLiteral("forge")}},
+                {QStringLiteral("files"), QJsonArray{QJsonObject{
+                    {QStringLiteral("url"), QStringLiteral("https://cdn.example.test/fixture-%1.jar").arg(i)},
+                    {QStringLiteral("filename"), QStringLiteral("fixture-%1.jar").arg(i)},
+                    {QStringLiteral("size"), 123456},
+                    {QStringLiteral("hashes"), QJsonObject{{QStringLiteral("sha1"), QString(40, QLatin1Char('a'))}}},
+                    {QStringLiteral("primary"), true},
+                }}}
+            });
+        }
+        const QByteArray body = QJsonDocument(entries).toJson(QJsonDocument::Compact);
+        ManifestRaceNetwork *network = nullptr;
+        ResourceStore store(nullptr, [&](QObject *owner) {
+            network = new ManifestRaceNetwork(owner, [body](const QUrl &, int) {
+                return qMakePair(body, 5);
+            });
+            return network;
+        });
+        QEventLoop loop;
+        QList<ResourceCatalog::VersionEntry> got;
+        QString problem;
+        QObject::connect(&store, &ResourceStore::versionsFinished, &loop,
+                         [&](const QString &, const auto &versions, const QString &why) {
+            got = versions;
+            problem = why;
+            loop.quit();
+        });
+        store.fetchVersions(QStringLiteral("modrinth-large"), QStringLiteral("u6dRKJwZ"),
+                            ResourceCatalog::Source::Modrinth, QString(), QString(), false);
+        QTimer::singleShot(5000, &loop, &QEventLoop::quit);
+        loop.exec();
+        check(body.size() > RequestBudget::kDefaultBodyLimit &&
+                  body.size() < ResourceStore::kVersionListBodyLimit && problem.isEmpty() &&
+                  got.size() == 9000 && network != nullptr && network->requests == 1,
+              "JEI 这类大型 Modrinth 版本清单不会被 2 MiB 通用上限截断",
+              QStringLiteral("body=%1 versions=%2 problem=%3")
+                  .arg(body.size()).arg(got.size()).arg(problem));
     }
 
     {

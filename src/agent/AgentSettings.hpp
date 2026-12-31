@@ -59,6 +59,8 @@ struct AgentProviderProfile {
     bool imageEgressAcknowledged = false;
     /// credential-manager / dpapi-fallback；只用于界面显示，不代表值本身。
     QString storageBackend = QStringLiteral("credential-manager");
+    /// 旧配置只按 id 存密钥。保存新配置后，即使旧凭据清理失败也不能再次迁移。
+    bool endpointBoundSecret = true;
 
     bool isValid() const { return !id.isEmpty() && !baseUrl.isEmpty() && !model.isEmpty(); }
 
@@ -85,7 +87,15 @@ public:
     static QString activeProfileId();
     static void setActiveProfileId(const QString &profileId);
 
-    /// Stage 3：SearXNG 实例地址（`web.search` 用）。空 = 没配，联网搜索不可用。
+    /// 搜索服务：`auto`（默认）或 `AgentWebSearch::providers()` 里的 id。没选过、但旧版填过
+    /// SearXNG 地址的，按 `searxng` 算。
+    static QString webSearchProvider();
+    static void setWebSearchProvider(const QString &providerId);
+    /// 这家搜索服务的密钥在 `AgentSecretStore` 里的 id（和模型密钥同一套加密，按服务分开存）。
+    static QString webSearchSecretId(const QString &providerId) {
+        return QStringLiteral("web-search-") + providerId;
+    }
+    /// 自建 SearXNG 的地址，只在搜索服务选 `searxng` 时用。
     static QString webSearchEndpoint();
     static void setWebSearchEndpoint(const QString &endpoint);
     /// Stage 3：诊断命令总开关，**默认关闭**（§9.5.1）。
@@ -94,10 +104,17 @@ public:
     /// P2 修复病例库，**默认关闭**：关着的时候既不落盘也不参与排序。
     static bool repairCasesEnabled();
     static void setRepairCasesEnabled(bool enabled);
+    /// 游戏内提问（#204），**默认关闭**：开着时启动游戏会带上桥接的端口与令牌、下发 `game.*`
+    /// 三个只读工具，并按需下载配套的模组 jar；关着时一个都不带、也不下发、也不下载。
+    /// 设置页的开关由界面那一层读写这一项。
+    static bool gameAskEnabled();
+    static void setGameAskEnabled(bool enabled);
 
     static QString webSearchKey() { return QStringLiteral("Agent/WebSearchEndpoint"); }
+    static QString webSearchProviderKey() { return QStringLiteral("Agent/WebSearchProvider"); }
     static QString diagnoseCommandsKey() { return QStringLiteral("Agent/DiagnoseCommands"); }
     static QString repairCasesKey() { return QStringLiteral("Agent/RepairCases"); }
+    static QString gameAskKey() { return QStringLiteral("Agent/GameAsk"); }
 
     static QString profilesKey() { return QStringLiteral("Agent/Profiles"); }
     static QString activeKey() { return QStringLiteral("Agent/ActiveProfile"); }

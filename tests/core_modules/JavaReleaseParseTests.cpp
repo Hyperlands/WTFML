@@ -56,6 +56,34 @@ void runJavaReleaseParseTests() {
 
     {
         QTemporaryDir fixture;
+        check(fixture.isValid(), "旧 Java 测试目录已创建");
+        if (fixture.isValid()) {
+            const auto beforeGame = AppPaths::minecraftDirOverride();
+            const auto beforeLauncher = AppPaths::launcherDataRootOverride();
+            AppPaths::setMinecraftDir(fixture.filePath("game"));
+            AppPaths::setLauncherDataRootOverride(fixture.filePath("launcher"));
+            const auto runtime = fixture.filePath("game/java/99");
+            const auto java = runtime + QStringLiteral("/bin/java.exe");
+            writeFileAt(java, "fixture");
+            writeFileAt(runtime + "/release", "JAVA_VERSION=\"99.0.1\"\n");
+            const auto options = GlobalJavaSettings::scanAvailableJavaPaths(AppPaths::javaDir());
+            check(options.value(99).contains(java) && GlobalJavaSettings::scanLocalJavaVersions().value(99) == java,
+                  "旧版游戏目录 Java 可用于补充缺失的主版本");
+            QString chosen;
+            check(GlobalJavaSettings::installerJavaFor(99, runtime, &chosen, nullptr) && chosen == java,
+                  "安装器把配置的运行时目录解析到 java.exe");
+            const auto current = AppPaths::javaVersionDir(99);
+            writeFileAt(current + "/bin/java.exe", "fixture");
+            writeFileAt(current + "/release", "JAVA_VERSION=\"99.0.2\"\n");
+            check(GlobalJavaSettings::scanLocalJavaVersions().value(99) == current + "/bin/java.exe",
+                  "现有运行时优先于游戏目录里的旧版运行时");
+            AppPaths::setLauncherDataRootOverride(beforeLauncher);
+            AppPaths::setMinecraftDir(beforeGame);
+        }
+    }
+
+    {
+        QTemporaryDir fixture;
         const QString before = AppPaths::minecraftDir();
         AppPaths::setMinecraftDir(fixture.path());
         const QString java17Root = AppPaths::javaVersionDir(17);
@@ -106,6 +134,29 @@ void runJavaReleaseParseTests() {
         check(GlobalJavaSettings::setJavaRegistered(second, false) &&
                   GlobalJavaSettings::addedJavaPaths() == before && QFileInfo::exists(second),
               "移除后保留实际文件和其它登记");
+    }
+
+    section("M2. 离线兜底：游戏版本 → Java 主版本对照表");
+    {
+        const QList<QPair<QString, int>> versionCases = {
+            {QStringLiteral("1.12.2"), 8},  {QStringLiteral("1.16.5"), 8},
+            {QStringLiteral("1.17"), 16},   {QStringLiteral("1.17.1"), 16},
+            {QStringLiteral("1.18"), 17},   {QStringLiteral("1.19.4"), 17},
+            {QStringLiteral("1.20.4"), 17}, {QStringLiteral("1.20.5"), 21},
+            {QStringLiteral("1.20.6"), 21}, {QStringLiteral("1.21.1"), 21},
+            {QStringLiteral("1.21.11"), 21},{QStringLiteral("26.1"), 25},
+            {QStringLiteral("26.4"), 25},   {QStringLiteral("26.4.1"), 25},
+            {QStringLiteral("1.21.4-pre1"), 21},
+            // 快照号与乱写的版本不在表里，不猜
+            {QStringLiteral("25w14a"), 0},  {QStringLiteral(""), 0},
+            {QStringLiteral("not-a-version"), 0},
+        };
+        for (const auto &c : versionCases) {
+            const int got = GlobalJavaSettings::javaMajorForGameVersion(c.first);
+            check(got == c.second,
+                  QStringLiteral("对照表 %1 -> Java %2").arg(c.first).arg(c.second),
+                  QStringLiteral("实际 %1").arg(got));
+        }
     }
 
     // 真机对账：本机扫出来的每个运行时，两个来源必须说同一个版本。

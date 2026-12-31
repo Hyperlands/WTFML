@@ -83,6 +83,8 @@ struct ItemType {
     QString id;
     QString name;
     QSet<QString> supportedEnchantments;
+    bool canCombineItems = false;
+    bool needsMaterial = false;
 };
 
 const QList<ItemType> &itemTypes();
@@ -233,6 +235,8 @@ struct Goal {
     QMap<QString, int> minimumLevels;
     Objective objective = Objective::Levels;
     bool rename = false;
+    /// 固定首件为基底，在满足所有目标的方案中先提高所选附魔等级，再减少额外附魔。
+    bool maximizeSelected = false;
 };
 
 struct Routes {

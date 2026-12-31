@@ -52,6 +52,11 @@ public:
     /// 账本晚于控制器建（MainWindow 里任务中心后建）；没接上之前什么都不记。
     void setTaskManager(Tasks::TaskManager *tasks) { m_tasks = tasks; }
     void setContextProvider(std::function<Context()> provider) { m_context = std::move(provider); }
+    /// 「正在写回实例文件」的现答（#498）：接引擎的 `committing()`。没接就按「没在写」算。
+    /// 停在审批卡上、回滚、以及验证/建工作区期间都算「可以取消」。
+    void setCommittingProvider(std::function<bool()> provider) {
+        m_committing = std::move(provider);
+    }
     void attach(AgentLoop *loop);
 
     // ---- 事件（attach() 接到循环信号上；测试直接调） ----
@@ -97,6 +102,8 @@ private:
     void failPlanRow();
     void setWaiting(Tasks::TaskId id, bool waiting, const QString &detail);
     void setCancelBlocked(Tasks::TaskId id, const QString &reason);
+    /// 按引擎此刻的 `committing()` 重算「能不能取消」（#498）。
+    void syncCancelBlocked();
     void cancelWith(Tasks::TaskId *id, const QString &detail);
     Context context() const { return m_context ? m_context() : Context{}; }
 
@@ -114,5 +121,6 @@ private:
     bool m_planUnrecovered = false;
     bool m_awaitingApproval = false;
     bool m_rejected = false;       ///< 刚拒绝：随后那条失败结果不再改判
-    bool m_committing = false;     ///< repair.finish 正在写回
+    /// 「此刻是不是有事务正在写回实例文件」的现答（接引擎的 `committing()`）。
+    std::function<bool()> m_committing;
 };

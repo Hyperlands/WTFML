@@ -127,7 +127,7 @@ bool McpTrustStore::save(const QList<McpServerConfig> &servers, QString *problem
     QSaveFile file(serversPath());
     if (!file.open(QIODevice::WriteOnly) || file.write(payload) != payload.size() ||
         !file.commit()) {
-        if (problem != nullptr) *problem = QCoreApplication::translate("McpTrustStore", "MCP 配置写盘失败。");
+        if (problem != nullptr) *problem = QCoreApplication::translate("McpTrustStore", "MCP 配置写入磁盘失败。");
         return false;
     }
     return true;
@@ -259,7 +259,7 @@ bool McpTrustStore::saveConfirmations(QString *problem) const {
     QSaveFile file(confirmationsPath());
     if (!file.open(QIODevice::WriteOnly) || file.write(payload) != payload.size() ||
         !file.commit()) {
-        if (problem != nullptr) *problem = QCoreApplication::translate("McpTrustStore", "MCP 确认记录写盘失败。");
+        if (problem != nullptr) *problem = QCoreApplication::translate("McpTrustStore", "MCP 确认记录写入磁盘失败。");
         return false;
     }
     return true;

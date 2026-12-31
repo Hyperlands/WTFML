@@ -27,6 +27,8 @@ void runAgentCredentialStoreTests() {
     check(read.ok && read.secret == QStringLiteral("sk-test-1234567890abcdef"),
           "凭据：后备往返一致", read.problem);
     check(!AgentSecretStore::backendKey(read.backend).isEmpty(), "凭据：backend 有稳定字符串");
+    check(!AgentSecretStore::clear(QString(), &problem) && AgentSecretStore::hasSecret(profileId),
+          "凭据：空 id 不会清除整组后备密钥");
 
     // 隔离档案必须在自己的 INI 中保存 DPAPI 密文。
     QSettings fallback(QSettings::IniFormat, QSettings::UserScope,

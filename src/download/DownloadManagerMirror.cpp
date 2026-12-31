@@ -8,6 +8,7 @@
  */
 
 #include "DownloadManager.hpp"
+#include "../util/RegionPolicy.hpp"
 
 #include "../util/DownloadDiagnostics.hpp"
 
@@ -64,6 +65,7 @@ void DownloadManager::setMirrorBaseOverride(const QString &base) {
 }
 
 QString DownloadManager::mirrorUrl(const QString &officialUrl) {
+    if (RegionPolicy::restricted()) return officialUrl;
     const QUrl url(officialUrl);
     const QString host = url.host();
     const QString path = url.path();
@@ -125,12 +127,21 @@ QString DownloadManager::endpoint(const QString &officialUrl) const {
     return mirrorPreferred() ? mirrorUrl(officialUrl) : officialUrl;
 }
 
+void DownloadManager::setVersionManifestUrlOverride(const QString &url) {
+    const QString value = url.trimmed();
+    m_versionManifestUrlOverride = RegionPolicy::blocksMirror(QUrl(value)) ? QString() : value;
+}
+
 QString DownloadManager::versionManifestUrl() const {
     // 覆盖（验证工程）下不套镜像：那条地址就是测试自己的假服务器。
     if (!m_versionManifestUrlOverride.isEmpty()) {
         return m_versionManifestUrlOverride;
     }
     return mirrorUrl(officialVersionManifestUrl());
+}
+
+void DownloadManager::setUseMirror(bool useMirror) {
+    m_useMirror = useMirror && !RegionPolicy::restricted();
 }
 
 bool DownloadManager::mirrorPreferred() const {

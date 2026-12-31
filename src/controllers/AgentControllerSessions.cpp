@@ -11,6 +11,7 @@
 #include "AgentPage.hpp"
 
 #include "AgentControllerInternals.hpp"
+#include "AgentWebCard.hpp"
 
 #include "agent/AgentSessionLog.hpp"
 #include "agent/AgentToolDetailText.hpp"
@@ -40,6 +41,7 @@ AgentView::SessionMeta viewMeta(const AgentSessionMeta &meta) {
     view.pinned = meta.pinned;
     view.encrypted = meta.encrypted;
     view.corrupt = meta.corrupt;
+    view.unfinished = meta.unfinished;
     return view;
 }
 
@@ -79,6 +81,7 @@ bool hasUnfinishedTransaction(AgentRepairState::Store &states,
 void AgentController::loadInitialSession() {
     QStringList problems;
     m_store.finalizePendingDeletions(&problems);
+    m_store.pruneOrphanedSessionData(&problems);
     QList<AgentSessionMeta> metas;
     m_store.list(&metas, nullptr);
     if (!problems.isEmpty() && m_page != nullptr) {
@@ -96,8 +99,17 @@ void AgentController::loadInitialSession() {
     if (m_page != nullptr) m_page->setSessions(viewMetas(metas));
     // 启动后落在空白新对话（#10）：会话文件留到玩家真发第一句话时才建（`ensureBlankSession()`），
     // 旧会话都在左侧列表里。只有最近那条还有没收尾的修复事务时才打开它 —— 玩家得找得到正在修的东西。
-    const QString latest = metas.constFirst().id;
-    if (hasUnfinishedTransaction(m_repairState, m_transactions, latest)) {
+    // 列表把置顶会话排在最前，`constFirst()` 不一定是最近更新的那条：按 `updatedAt` 现算。
+    QString latest;
+    QDateTime latestAt;
+    for (const AgentSessionMeta &meta : metas) {
+        if (!hasUnfinishedTransaction(m_repairState, m_transactions, meta.id)) continue;
+        if (latest.isEmpty() || meta.updatedAt > latestAt) {
+            latest = meta.id;
+            latestAt = meta.updatedAt;
+        }
+    }
+    if (!latest.isEmpty()) {
         selectSession(latest);
         return;
     }
@@ -143,6 +155,8 @@ void AgentController::selectSession(const QString &sessionId) {
 
 void AgentController::openSession(const QString &sessionId, bool resetHud) {
     if (sessionId.isEmpty()) return;
+    // #498：换会话先把挂起的图片实测收掉，否则它回来时会把这边的消息与附件发进新会话。
+    cancelImageProbe();
     // 上一会话还没排上去的那段正文先刷进它自己，再切换。
     flushAssistantUpdate();
     // #389：缩略图与 data URL 按会话缓存，换会话就清。
@@ -168,8 +182,9 @@ void AgentController::openSession(const QString &sessionId, bool resetHud) {
     }
     if (!m_session.pendingApproval.isEmpty()) {
         // 重启/切回后旧审批不能自动执行，只能作废并重新请求。
+        // 只是看一眼旧会话：作废过期审批不该把它顶到列表最上面（`keepUpdatedAt`）。
         m_session.pendingApproval = {};
-        m_store.save(m_session, false, nullptr);
+        m_store.save(m_session, false, nullptr, /*keepUpdatedAt=*/true);
         if (m_page != nullptr) {
             m_page->showNotice(QCoreApplication::translate("AgentController", "上次未完成的审批已作废；需要重新请求并确认。"));
         }
@@ -197,7 +212,7 @@ void AgentController::openSession(const QString &sessionId, bool resetHud) {
     }
     m_lastContextPercent = 0;
     updateLongConversationHint();
-    refreshChipBar();
+    refreshComposerChips();
 }
 
 void AgentController::updateHeader() {
@@ -286,8 +301,20 @@ void AgentController::upsertPageToolCard(const AgentView::ToolCard &card) {
     if (m_page != nullptr) m_page->upsertToolCard(card);
     // HUD 不画工具卡，只留一行状态（方案 §4.2）：进行中写「<显示名>…」，结束就收起这一行。
     const bool running = card.status == AgentView::ToolCardStatus::Running;
-    emit hudToolStatus(running ? card.title + QStringLiteral("…") : QString(),
-                       running && card.mutating);
+    // 联网那张卡的标题本身就是「正在搜索「…」」，原样给出去。
+    const bool web = card.id.startsWith(QLatin1String("web:"));
+    emit hudToolStatus(!running ? QString() : web ? card.title : card.title + QStringLiteral("…"),
+                       running && card.mutating, running && web);
+}
+
+bool AgentController::refreshWebCard(const QString &callId, const QString &toolName) {
+    if (!AgentWebCard::isWebTool(toolName)) return false;
+    const AgentView::ToolCard card =
+        AgentWebCard::build(m_session.messages, callId, m_loop->busy(),
+                            m_loop->state() == AgentLoop::State::AwaitingApproval);
+    if (card.id.isEmpty()) return false;
+    upsertPageToolCard(card);
+    return true;
 }
 
 void AgentController::showPageApproval(const QJsonObject &request) {
@@ -375,6 +402,7 @@ bool AgentController::ensureBlankSession(bool resetHud) {
 }
 
 bool AgentController::onNewSession() {
+    cancelImageProbe();
     if (!ensureBlankSession(/*resetHud=*/true)) return false;
     emit hudConversationReset();
     m_lastContextPercent = 0;
@@ -413,10 +441,13 @@ void AgentController::onDelete(const QString &sessionId) {
     if (sessionId.isEmpty()) return;
     const int choice = InlineMessage::ask(
         m_overlay, MessageKind::Question, QCoreApplication::translate("AgentController", "删除会话"),
-        QCoreApplication::translate("AgentController", "只会删除会话正文、恢复快照、本会话 artifacts "
-                                                       "和该会话的日志；文件维护备份会保留。确认删除？"),
+        QCoreApplication::translate("AgentController",
+                                    "将删除本会话的正文、恢复快照、附件、缓存、artifacts、"
+                                    "关联事务、工作区和日志；文件维护备份会保留。确认删除？"),
         QStringList{QCoreApplication::translate("AgentController", "删除"), QCoreApplication::translate("AgentController", "取消")}, 1, 0);
     if (choice != 0) return;
+    // #498：删的正是当前会话时，挂起的图片实测要一并收掉。
+    if (m_session.meta.id == sessionId) cancelImageProbe();
 
     if (m_session.meta.id == sessionId && m_loop->busy()) {
         m_loop->cancel();
@@ -471,11 +502,44 @@ void AgentController::onEncryptToggled(bool encrypted) {
     m_session.meta.encrypted = encrypted;
     if (m_page != nullptr) {
         m_page->setEncryptionChecked(encrypted);
-        m_page->showNotice(encrypted ? QCoreApplication::translate("AgentController", "本会话已加密存储（绑定当前 Windows 用户）")
-                                     : QCoreApplication::translate("AgentController", "此会话改为明文存储"));
+        m_page->showNotice(encrypted ? QCoreApplication::translate("AgentController", "正文已加密，绑定当前 Windows 用户。历史附件、快照及日志可在「存储范围与迁移」中处理。")
+                                     : QCoreApplication::translate("AgentController", "当前正文和新附件改为明文，历史附件、快照与日志保持原样。"));
     }
     refreshSessions();
 }
+
+void AgentController::onStorageHistoryRequested() {
+    if (m_overlay == nullptr || m_session.meta.id.isEmpty()) return;
+    const QString id = m_session.meta.id;
+    const QString title = tr("存储范围与迁移");
+    const QString scope = tr("正文随开关重写，标题和时间始终为明文。\n"
+                             "新附件和新快照随开关存储。旧附件和旧快照需单独迁移。\n"
+                             "日志文件不加密。开启后新消息只记摘要，旧日志仍可能含消息片段。");
+    if (!m_session.meta.encrypted) {
+        InlineMessage::information(m_overlay, title, scope + tr("\n先开启加密存储，即可迁移此会话的历史数据。"));
+        return;
+    }
+    if (m_loop->busy()) {
+        InlineMessage::information(m_overlay, title, scope + tr("\n请等当前回复结束后再迁移。"));
+        return;
+    }
+    bool clearLogs = false;
+    const int choice = InlineMessage::ask(
+        m_overlay, MessageKind::Question, title, scope,
+        {tr("迁移历史数据"), tr("取消")}, 1, -1, false,
+        tr("迁移会用当前 Windows 用户加密此会话的旧附件和恢复快照。保留原有恢复点。"),
+        tr("迁移成功后删除该会话的新旧日志，无法撤销"), &clearLogs);
+    if (choice != 0 || m_session.meta.id != id || !m_session.meta.encrypted || m_loop->busy()) return;
+    QString problem;
+    if (!m_store.encryptHistory(id, clearLogs, &problem)) {
+        InlineMessage::warning(m_overlay, title, problem);
+        return;
+    }
+    if (m_page != nullptr)
+        m_page->showNotice(clearLogs ? tr("历史附件和快照已加密，旧日志已清除。")
+                                     : tr("历史附件和快照已加密，旧日志已保留。"));
+}
+
 
 bool AgentController::deleteSessionForTest(const QString &sessionId) {
     if (sessionId.isEmpty()) return false;
@@ -539,10 +603,23 @@ void AgentController::onExport(const QString &sessionId) {
 QList<AgentView::ToolCard> AgentController::toolCardsFromHistory() const {
     QList<AgentView::ToolCard> cards;
     QString lastVisibleMessageId;
+    bool webShown = false;  // 这一轮的联网卡已经摆过了
     for (const Agent::Message &message : m_session.messages) {
+        if (message.role == Agent::Role::User) webShown = false;
         if (message.role != Agent::Role::Tool) {
             lastVisibleMessageId = message.id;
             continue;
+        }
+        if (AgentWebCard::isWebTool(message.toolName)) {
+            if (webShown) continue;
+            const AgentView::ToolCard web =
+                AgentWebCard::build(m_session.messages, message.toolCallId, m_loop->busy(),
+                                    m_loop->state() == AgentLoop::State::AwaitingApproval);
+            if (!web.id.isEmpty()) {
+                webShown = true;
+                cards.append(web);
+                continue;
+            }
         }
         AgentView::ToolCard card;
         card.id = message.toolCallId.isEmpty() ? message.id : message.toolCallId;

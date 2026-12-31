@@ -25,6 +25,10 @@ namespace AgentProviderAdapters {
 bool validateBaseUrl(const QString &baseUrl, bool *isLocalOrLan = nullptr, QString *problem = nullptr);
 bool validateProfile(const AgentProviderProfile &profile, QString *problem = nullptr);
 
+/// 密钥跟随配置和接口根地址。主机名忽略大小写，路径区分大小写。
+QString modelSecretId(const AgentProviderProfile &profile);
+bool sameEndpoint(const QString &left, const QString &right);
+
 QString chatCompletionsUrl(const AgentProviderProfile &profile);
 QString modelsUrl(const AgentProviderProfile &profile);
 

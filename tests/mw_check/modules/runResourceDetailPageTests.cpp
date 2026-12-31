@@ -1,5 +1,6 @@
 #include "Support.hpp"
 #include "LoadingState.hpp"
+#include "controllers/ResourceSearchController.hpp"
 void runResourceDetailPageTests() {
     {
         ResourceDetailPage page;
@@ -26,6 +27,65 @@ void runResourceDetailPageTests() {
         QApplication::processEvents();
         check(tree->itemAt(QPoint(30, 2)) == tree->topLevelItem(0),
               "详情分组重建后不执行上一份列表的延迟定位");
+    }
+    {
+        // 服务端包那一行：它紧跟在客户端那一行下面、方块不是渠道色、点它发的是**另一条信号**。
+        ResourceDetailPage page;
+        page.resize(800, 430);
+        page.show();
+        ResourceDetail::Group group;
+        group.title = QStringLiteral("Forge 1.20.1");
+        ResourceDetail::Row client;
+        client.key = QStringLiteral("8448903");
+        client.title = QStringLiteral("5.10.17");
+        client.channel = 0;
+        ResourceDetail::Row pack;
+        pack.key = client.key;
+        pack.title = QStringLiteral("服务端包");
+        pack.serverPack = true;
+        group.rows = {client, pack};
+        page.setGroups({group});
+        QTreeWidget *list = page.versionList();
+        check(list != nullptr && page.versionRowCount() == 2 && page.serverPackRowCount() == 1 &&
+                  !page.rowIsServerPack(0, 0) && page.rowIsServerPack(0, 1) &&
+                  !page.rowIsServerPack(0, 2),
+              "ZJ0b 服务端包那一行紧跟在客户端那一行下面（组里两条，只有一条是服务端包）",
+              QStringLiteral("%1 行 / %2 条服务端包")
+                  .arg(page.versionRowCount())
+                  .arg(page.serverPackRowCount()));
+        if (list != nullptr && list->topLevelItemCount() == 1 &&
+            list->topLevelItem(0)->childCount() == 2) {
+            const QPixmap clientBadge = list->topLevelItem(0)->child(0)
+                                            ->data(0, MainWindowUI::rowIconRole())
+                                            .value<QPixmap>();
+            const QPixmap packBadge = list->topLevelItem(0)->child(1)
+                                          ->data(0, MainWindowUI::rowIconRole())
+                                          .value<QPixmap>();
+            check(!clientBadge.isNull() && !packBadge.isNull() &&
+                      clientBadge.toImage() != packBadge.toImage() &&
+                      packBadge.size() == QSize(ResourceDetailMarks::badgeSize(),
+                                                ResourceDetailMarks::badgeSize()),
+                  "ZJ0b 两行的方块不一样（服务端包那一枚不是渠道色，大小照旧）");
+            QString clientKey;
+            QString packKey;
+            bool clientFired = false;
+            bool packFired = false;
+            QObject::connect(&page, &ResourceDetailPage::rowActivated, &page,
+                             [&](const QString &key) { clientFired = true; clientKey = key; });
+            QObject::connect(&page, &ResourceDetailPage::serverPackActivated, &page,
+                             [&](const QString &key) { packFired = true; packKey = key; });
+            QMetaObject::invokeMethod(list, "itemClicked", Qt::DirectConnection,
+                                      Q_ARG(QTreeWidgetItem *, list->topLevelItem(0)->child(0)),
+                                      Q_ARG(int, 0));
+            check(clientFired && clientKey == QStringLiteral("8448903") && !packFired,
+                  "ZJ0b 点客户端那一行发的是 rowActivated（钥匙是版本 id）", clientKey);
+            QMetaObject::invokeMethod(list, "itemClicked", Qt::DirectConnection,
+                                      Q_ARG(QTreeWidgetItem *, list->topLevelItem(0)->child(1)),
+                                      Q_ARG(int, 0));
+            check(packFired && packKey == QStringLiteral("8448903"),
+                  "ZJ0b 点服务端包那一行发的是 serverPackActivated（钥匙还是那一版的版本 id）",
+                  packKey);
+        }
     }
     FakeResourceApi api;
     check(api.start(), "ZJ0 本地假接口起来了");
@@ -74,14 +134,19 @@ void runResourceDetailPageTests() {
 
     // 接口根地址是 MainWindow **构造那一刻**读进去的，所以先写 ini 再造窗口（和 ZI 同一个做法）。
     const QString kBaseKey = QStringLiteral("Launcher/CurseForgeApiBase");
-    const auto restoreBase = [kBaseKey] {
+    const QString kMrBaseKey = QStringLiteral("Launcher/ModrinthApiBase");
+    const QVariant savedMrBase = QSettings().value(kMrBaseKey);
+    const auto restoreBase = [kBaseKey, kMrBaseKey, savedMrBase] {
         QSettings sandbox;
         sandbox.remove(kBaseKey);
+        if (savedMrBase.isValid()) sandbox.setValue(kMrBaseKey, savedMrBase);
+        else sandbox.remove(kMrBaseKey);
         sandbox.sync();
     };
     {
         QSettings sandbox;
         sandbox.setValue(kBaseKey, api.baseUrl());
+        sandbox.setValue(kMrBaseKey, api.baseUrl().chopped(2) + QStringLiteral("v2"));
         sandbox.sync();
     }
     // 身份：一个**新加的离线账号**（外观走本地，不发外网请求）。
@@ -129,11 +194,14 @@ void runResourceDetailPageTests() {
         const QString key = ResourceCatalog::kindKey(ResourceCatalog::Kind::Mod);
         QComboBox *sourceCombo = ui == nullptr ? nullptr : ui->getDownloadFilterSourceCombo(key);
         QPushButton *searchButton = ui == nullptr ? nullptr : ui->getDownloadFilterSearchButton(key);
+        QPushButton *nextPage = ui == nullptr ? nullptr : ui->getDownloadResourceNextPage(key);
+        QLineEdit *searchEdit = ui == nullptr ? nullptr : ui->getDownloadSearchEdit(key);
         QTreeWidget *tree = ui == nullptr ? nullptr : ui->getDownloadResourceTree(key);
         QTabWidget *tabs = ui == nullptr ? nullptr : ui->getTabWidget();
         OverlayHost *overlay = ui == nullptr ? nullptr : ui->overlay();
         QComboBox *installed = ui == nullptr ? nullptr : ui->getInstalledVersionCombo();
-        const bool haveAll = sourceCombo != nullptr && searchButton != nullptr && tree != nullptr
+        const bool haveAll = sourceCombo != nullptr && searchButton != nullptr && nextPage != nullptr &&
+                             searchEdit != nullptr && tree != nullptr
                              && tabs != nullptr && overlay != nullptr && installed != nullptr;
         check(haveAll, "ZJ1 模组那一页的控件都在（来源框 / 搜索键 / 结果树 / 选项卡 / 覆盖层 /"
                        "「已安装版本」下拉框）");
@@ -161,8 +229,7 @@ void runResourceDetailPageTests() {
         QApplication::processEvents();
 
         // 来源**先**切成 CurseForge：下面翻左栏那一列分类时，万一那一页顺手发一发
-        // 「最热门的」，那一发也得落在假接口上（Modrinth 那条根地址是写死的，喂不过去，
-        // 会真打到 api.modrinth.com）。
+        // 「最热门的」，也会按本节夹具用的 CurseForge 响应解析。
         const int cfIndex =
             sourceCombo->findData(ResourceCatalog::sourceKey(ResourceCatalog::Source::CurseForge));
         check(cfIndex >= 0, "ZJ1 来源框里找得到 CurseForge");
@@ -212,6 +279,140 @@ void runResourceDetailPageTests() {
                   tree->topLevelItem(1)->data(0, VersionTreeDelegate::titleSuffixRole()).toString().isEmpty(),
               "Mod search shows localized and original names together, and preserves names without a translation");
         if (namedResults) saveDetailShot(QStringLiteral("mod-search-names"));
+
+        // ---- 翻页：先关预取，单独量失败/重试/回退 ----
+        ResourceSearchController::setPrefetchNextPageForTest(false);
+        api.holdCurseForgeSearchReplies = false;
+        api.searchBody = QByteArrayLiteral(R"({"data":[
+          {"id":2990000000,"name":"Page one","slug":"page-one",
+            "latestFilesIndexes":[{"gameVersion":"1.21.1","modLoader":4}]}
+        ],"pagination":{"index":0,"pageSize":20,"resultCount":1,"totalCount":3}})");
+        searchEdit->setText(QStringLiteral("1.21.1 page-one"));
+        searchButton->click();
+        auto *prevPage = ui->getDownloadResourcePrevPage(key);
+        auto *pageLabel = ui->getDownloadResourcePageLabel(key);
+        const bool readyForNext = pumpUntil([&] {
+            return tree->topLevelItemCount() == 1 && nextPage->isVisible() && nextPage->isEnabled();
+        }, 5000);
+        check(readyForNext && prevPage != nullptr && pageLabel != nullptr &&
+                  !prevPage->isEnabled() && pageLabel->text() == QStringLiteral("第 1 页"),
+              "Resource search shows the pager as soon as the first page arrives (第 1 页, 上一页 disabled)");
+        if (readyForNext && prevPage != nullptr && pageLabel != nullptr) {
+            QTreeWidgetItem *oldRow = tree->topLevelItem(0);
+            oldRow->setExpanded(true);
+            searchEdit->setText(QStringLiteral("unsent-query"));
+            api.searchStatus = 404;
+            nextPage->click();
+            const bool retryOffered = pumpUntil([&] {
+                return nextPage->isEnabled() && nextPage->toolTip().contains(QStringLiteral("404"));
+            }, 5000);
+            check(retryOffered && tree->topLevelItem(0) == oldRow && oldRow->isExpanded() &&
+                      pageLabel->text() == QStringLiteral("第 1 页") && nextPage->isVisible() &&
+                      nextPage->text().contains(QStringLiteral("重试")),
+                  "A failed next page leaves the current page untouched and offers 重试下一页",
+                  QStringLiteral("enabled=%1 text=%2 tooltip=%3 sameRow=%4 expanded=%5 page=%6")
+                      .arg(nextPage->isEnabled())
+                      .arg(nextPage->text(), nextPage->toolTip())
+                      .arg(tree->topLevelItemCount() > 0 && tree->topLevelItem(0) == oldRow)
+                      .arg(oldRow->isExpanded())
+                      .arg(pageLabel->text()));
+            api.searchStatus = 200;
+            api.searchBody = QByteArrayLiteral(R"({"data":[
+              {"id":2990000000,"name":"Page one","slug":"page-one"},
+              {"id":2990000001,"name":"Page two","slug":"page-two"}
+            ],"pagination":{"index":1,"pageSize":20,"resultCount":2,"totalCount":3}})");
+            nextPage->click();
+            const bool paged = pumpUntil([&] {
+                return tree->topLevelItemCount() == 2 && pageLabel->text() == QStringLiteral("第 2 页");
+            }, 5000);
+            const auto pageRequests = api.requests.filter(QStringLiteral("searchFilter=page-one"))
+                                                   .filter(QStringLiteral("index=1"));
+            check(paged && tree->topLevelItem(0)->text(0) == QStringLiteral("Page one") &&
+                      tree->topLevelItem(1)->text(0) == QStringLiteral("Page two") &&
+                      prevPage->isEnabled() && !nextPage->isEnabled() &&
+                      pageRequests.size() == 2 &&
+                      pageRequests.filter(QStringLiteral("gameVersion=1.21.1")).size() == 2,
+                  "「重试下一页」重试的是下一页，成功后就换成那一页（不再追加到旧列表）",
+                  pageRequests.join(QLatin1Char('\n')));
+            if (paged) {
+                api.requests.clear();
+                prevPage->click();
+                const bool back = pumpUntil([&] {
+                    return tree->topLevelItemCount() == 1 &&
+                           pageLabel->text() == QStringLiteral("第 1 页");
+                }, 5000);
+                check(back && tree->topLevelItem(0)->text(0) == QStringLiteral("Page one") &&
+                          api.requests.isEmpty() && !prevPage->isEnabled(),
+                      "Going back re-renders the cached page without another request");
+            }
+        }
+
+        // ---- 一站在飞时也能翻页；慢站迟到的游标补进当前页 ----
+        const int allIndex = sourceCombo->findData(QStringLiteral("all"));
+        const int cfIndexValue = sourceCombo->findData(QStringLiteral("curseforge"));
+        check(allIndex >= 0 && cfIndexValue >= 0, "Resource search offers 全部 / CurseForge");
+        if (allIndex >= 0) {
+            sourceCombo->setCurrentIndex(allIndex);
+            api.holdCurseForgeSearchReplies = true;
+            api.requests.clear();
+            api.searchBody = QByteArrayLiteral(R"({"data":[{"id":2990000010,"name":"Combined CF"}],
+              "pagination":{"index":0,"pageSize":20,"resultCount":1,"totalCount":3},
+              "hits":[{"project_id":"mr-first","title":"Combined MR"}],"offset":0,"limit":20,"total_hits":2})");
+            searchEdit->setText(QStringLiteral("slow-cf-fixture"));
+            searchButton->click();
+            const bool fastPlatformShown = pumpUntil([&] {
+                return tree->topLevelItemCount() == 1 && nextPage->isEnabled();
+            }, 5000);
+            check(fastPlatformShown,
+                  "CurseForge 还在路上时，先回来的平台已经能翻页（不再等另一站回信）");
+            if (fastPlatformShown) {
+                nextPage->click();
+                check(pumpUntil([&] { return pageLabel->text() == QStringLiteral("第 2 页"); }, 3000),
+                      "CurseForge 未回时点击下一页能立刻翻过去");
+                check(api.requests.filter(QStringLiteral("/v1/mods/search?"))
+                          .filter(QStringLiteral("index=1")).isEmpty(),
+                      "还没有 CurseForge 的下一页游标时不乱发请求");
+                api.holdCurseForgeSearchReplies = false;
+                api.releaseSearchReplies();
+                check(pumpUntil([&] { return tree->topLevelItemCount() >= 2; }, 5000),
+                      "CurseForge 上一页迟到后把这一站补进当前页，不是整页缺席");
+            }
+            api.holdCurseForgeSearchReplies = false;
+            api.releaseSearchReplies();
+            sourceCombo->setCurrentIndex(cfIndexValue);
+        }
+
+        // ---- 预取：第一页一收尾就拉下一页，点过去不再等 ----
+        if (cfIndexValue >= 0) {
+            ResourceSearchController::setPrefetchNextPageForTest(true);
+            sourceCombo->setCurrentIndex(cfIndexValue);
+            api.searchBody = QByteArrayLiteral(R"({"data":[
+              {"id":2990000000,"name":"Page one","slug":"page-one"}
+            ],"pagination":{"index":0,"pageSize":20,"resultCount":1,"totalCount":3}})");
+            api.requests.clear();
+            searchEdit->setText(QStringLiteral("prefetch-fixture"));
+            searchButton->click();
+            const bool firstPage = pumpUntil([&] {
+                return pageLabel != nullptr && pageLabel->text() == QStringLiteral("第 1 页") &&
+                       nextPage->isEnabled();
+            }, 5000);
+            const bool prefetched = pumpUntil([&] {
+                return api.requests.filter(QStringLiteral("index=1")).size() == 1;
+            }, 5000);
+            check(firstPage && prefetched, "第一页收尾后自动预取下一页");
+            if (prefetched) {
+                const int before = api.requests.filter(QStringLiteral("index=1")).size();
+                nextPage->click();
+                check(pumpUntil([&] {
+                          return pageLabel != nullptr && pageLabel->text() == QStringLiteral("第 2 页") &&
+                                 tree->topLevelItemCount() == 1;
+                      }, 3000) &&
+                          api.requests.filter(QStringLiteral("index=1")).size() == before,
+                      "预取好的下一页点了就出来，不再重复请求");
+            }
+            ResourceSearchController::setPrefetchNextPageForTest(true);
+        }
+        searchEdit->clear();
         api.searchBody = originalSearchBody;
         api.requests.clear();
         searchButton->click();

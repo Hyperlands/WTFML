@@ -31,6 +31,8 @@ struct AgentRepairBeginResult {
 struct AgentRepairBudgetRequest {
     qint64 requestedMb = 0;    ///< 模型显式给的 `diskBudgetMb`；0 = 省略，按实测自动批
     bool userConfirmed = false; ///< 超过自动上限的预算已经过一张用户确认卡
+    QString sessionId;         ///< 归属智能体会话；创建事务与工作区时即刻写入
+    QString sessionTitle;      ///< 归属智能体会话标题；提交备份清单用
 };
 
 struct AgentRepairFinishResult {
@@ -65,4 +67,7 @@ public:
     /// @param commit true = 提交到原实例；false = 回滚/丢弃工作区。
     virtual bool finishTransaction(const QString &transactionId, bool commit,
                                    const FinishCompletion &done, QString *problem) = 0;
+    /// 取消在飞的那一次 `beginTransaction()`（#498）：宿主把取消位置位，收尾时不把事务记成
+    /// ready，而是记 cancelled 并清掉工作区。提交（`finishTransaction(commit=true)`）期间不响应。
+    virtual void cancelBegin() {}
 };

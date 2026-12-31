@@ -229,9 +229,10 @@ void runAgentToolDetailTextTests() {
         check(blocked >= 5 && modelSentenceWithIdentifier >= 3,
               "★ 规则拒绝：事务中直接改原实例的几个工具都被拒，且模型句里确有参数名（断言有对象）",
               QStringLiteral("blocked=%1 withIdentifier=%2").arg(blocked).arg(modelSentenceWithIdentifier));
-        // 工作流前置：缺 workspaceId。
+        // 工作流前置：确有活动事务时缺 workspaceId（#500：没有事务也没有获批计划时不再硬拦）。
         AgentApprovalPolicy::Context wf;
         wf.workflowActive = true;
+        wf.hasActiveTransaction = true;
         Agent::ToolCall write;
         write.name = QStringLiteral("fs.write");
         const AgentApprovalPolicy::Verdict missing = AgentApprovalPolicy::decide(write, wf);
@@ -253,6 +254,14 @@ void runAgentToolDetailTextTests() {
                   "★ 系统原文：卡片摘要里不出现系统错误原文，只留「无法创建临时文件。」", text.summary);
             check(AgentApprovalPolicy::playerReason(QStringLiteral("写入失败，没有冒号的句子")).isEmpty(),
                   "系统原文：没有冒号的句子不登记");
+            // 英文界面：系统句子没有全角冒号，按第一个半角冒号加空格截断，句末补半角句号。
+            const QString english = QStringLiteral("Couldn't create the temp file: ") + system;
+            check(AgentApprovalPolicy::rememberSystemTextReason(english) == english,
+                  "★ 系统原文：英文句子同样把完整原句原样返回给模型");
+            check(AgentApprovalPolicy::playerReason(english) ==
+                      QStringLiteral("Couldn't create the temp file."),
+                  "★ 系统原文：英文句子按第一个半角冒号截断，句末补半角句号",
+                  AgentApprovalPolicy::playerReason(english));
         }
         // #294-6：未知工具的详情里不许露出 `rejectedBy：executionController` 这类记账字段。
         {
@@ -263,8 +272,8 @@ void runAgentToolDetailTextTests() {
                             {QStringLiteral("hint"), QStringLiteral("换一条路。")},
                             {QStringLiteral("hardFailure"), false},
                             {QStringLiteral("errorCode"), QStringLiteral("unsupported_operation")},
-                            {QStringLiteral("cardReason"), QStringLiteral("这个会话没有这个工具，已跳过。")}});
-            check(unknown.summary == QStringLiteral("这个会话没有这个工具，已跳过。") &&
+                            {QStringLiteral("cardReason"), QStringLiteral("当前会话没有该工具，已跳过。")}});
+            check(unknown.summary == QStringLiteral("当前会话没有该工具，已跳过。") &&
                       !unknown.detail.contains(QStringLiteral("executionController")) &&
                       !unknown.detail.contains(QStringLiteral("rejectedBy")) &&
                       !unknown.detail.contains(QStringLiteral("换一条路")),

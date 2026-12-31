@@ -53,6 +53,8 @@ struct Entry {
     QString accountName;
     /// 同实例并发序号（1 起：#1, #2…；仅单份运行且未多开时为 0，不显示序号）。
     int instanceNumber = 0;
+    /// 这一行是重开启动器后接回来的（没有实时输出，日志只能看实例自己写的那一份）。
+    bool adopted = false;
 
     // 服务端进程字段
     QString serverId;

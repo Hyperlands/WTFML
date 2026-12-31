@@ -140,7 +140,7 @@ StartupDiagnosis::Inputs MainWindow::startupDiagnosisInputs(const QString &versi
                                   .value(QStringLiteral("majorVersion"))
                                   .toInt(-1);
 
-    const JavaSettingsOverride override = javaOverrideFromJson(m_versionManager->versionMeta(versionId));
+    const JavaSettingsOverride override = javaOverrideForLaunch(versionId);
     const EffectiveJavaSettings java = resolveJavaSettings(m_javaSettings->effective(), override);
     inputs.configuredJavaPath = java.javaPath;
     inputs.autoSelectJava = m_javaSettings->autoSelectJava() && !override.javaPath.has_value();

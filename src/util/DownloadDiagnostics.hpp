@@ -55,6 +55,8 @@ void line(const QString &text);
 /// 启动环境快照：构建形态、版本、系统、路径、代理、TLS、磁盘余量。
 /// 一次启动记一次 —— 排查"只有他的机器失败"时，最先要看的就是这一份。
 void logEnvironment();
+/// 网页请求按当前「代理」设置实际走哪里；换设置后重写一次。
+void logEffectiveProxy();
 
 /// URL 的展示形式：去掉用户名 / 口令。日志会被用户原样发回来，不该带着凭据。
 QString safeUrl(const QString &url);

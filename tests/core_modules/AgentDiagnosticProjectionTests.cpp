@@ -163,6 +163,22 @@ void runAgentDiagnosticProjectionTests() {
                   !jsonContains(projected, QStringLiteral("D:/mc")),
               "投影：integrity 带 profile 且不含绝对路径");
     }
+    {
+        // `profile.unknown=true` + `ok=true` = 这一趟**没核对**（Fabric / Quilt 推不出坐标）。
+        // 不写这一句，模型会把「没核对」读成「档案没问题」。
+        VersionIntegrity::Report unverified = integrity;
+        unverified.profile.unknown = true;
+        unverified.profile.ok = true;
+        const QJsonObject projected =
+            AgentDiagnosticProjection::integrity(unverified, sampleFacts(), nullptr);
+        check(projected.contains(QStringLiteral("profileNote")),
+              "投影：profile 未核对时给出 profileNote");
+        VersionIntegrity::Report verified = integrity;
+        const QJsonObject plain =
+            AgentDiagnosticProjection::integrity(verified, sampleFacts(), nullptr);
+        check(!plain.contains(QStringLiteral("profileNote")),
+              "投影：核对过的 profile 不带 profileNote");
+    }
 
     // ---------- 空结果 ----------
     StartupDiagnosis::Report empty;
@@ -351,5 +367,147 @@ void runAgentDiagnosticProjectionTests() {
             }
         }
         check(sawModResolution, "失败信号：模组解析冲突 kind=mod_resolution");
+
+        // 无害可选兼容 WARN 排在致命 Mixin 注入失败之前：摘要必须指向真正的致命错误。
+        const QString mixedLog = QStringLiteral(
+            "[stdout] [21:27:56] [main/WARN] [mixin/]: Error loading class: "
+            "com/simibubi/create/content/fluids/spout/FillingBySpout "
+            "(java.lang.ClassNotFoundException: com.simibubi.create.content.fluids.spout.FillingBySpout)\n"
+            "[stdout] [21:28:05] [Render thread/ERROR] [ne.mi.fm.ja.FMLModContainer/LOADING]: "
+            "Failed to load class com.github.alexthe666.citadel.Citadel\n"
+            "org.spongepowered.asm.mixin.transformer.throwables.MixinTransformerError: "
+            "An unexpected critical error was encountered\n"
+            "Caused by: org.spongepowered.asm.mixin.injection.throwables.InjectionError: "
+            "Critical injection failure: in citadel_fix.mixins.json:CitadelUpdateCheckMixin failed injection check\n");
+        const AgentDiagnosticProjection::LaunchFailureFindings mixed =
+            AgentDiagnosticProjection::launchFailureFindings(mixedLog);
+        check(mixed.summary.contains(QStringLiteral("InjectionError")) &&
+                  mixed.summary.contains(QStringLiteral("citadel_fix.mixins.json")) &&
+                  !mixed.summary.contains(QStringLiteral("FillingBySpout")),
+              "失败信号：致命 Mixin/Caused by 异常优先于前面的无害 WARN ClassNotFoundException",
+              mixed.summary);
+
+        // 游戏自己报的「classpath 上有文件不存在」是**根因**（后面那句 NoClassDefFoundError
+        // 只是症状）：必须单独立一条信号，且路径只留 libraries/ 相对路径或文件名。
+        const QString classpathLog = QStringLiteral(
+            "[stdout] [16:04:34] [main/WARN]: Class path entries reference missing files: "
+            "D:\\WTFtest\\.minecraft\\libraries\\org\\lwjgl\\lwjgl-freetype\\3.4.1\\"
+            "lwjgl-freetype-3.4.1.jar, D:\\WTFtest\\.minecraft\\libraries\\org\\example\\local-only\\"
+            "1.0\\local-only-1.0.jar\n"
+            "[stdout] [16:04:36] [main/INFO]: Loading Minecraft 26.2 with Fabric Loader 0.19.5\n"
+            "java.lang.NoClassDefFoundError: org/lwjgl/util/freetype/FreeType\n");
+        const AgentDiagnosticProjection::LaunchFailureFindings classpath =
+            AgentDiagnosticProjection::launchFailureFindings(classpathLog);
+        bool sawClasspath = false;
+        QStringList classpathPaths;
+        for (const QJsonValue &value : classpath.failureSignals) {
+            const QJsonObject signal = value.toObject();
+            if (signal.value(QStringLiteral("kind")).toString() !=
+                QStringLiteral("classpath_missing")) {
+                continue;
+            }
+            sawClasspath = true;
+            for (const QJsonValue &path : signal.value(QStringLiteral("missingPaths")).toArray()) {
+                classpathPaths.append(path.toString());
+            }
+        }
+        check(sawClasspath && classpathPaths.size() == 2,
+              "失败信号：classpath 缺文件单独立一条 classpath_missing",
+              classpathPaths.join(QStringLiteral(" | ")));
+        check(classpathPaths.value(0).startsWith(QStringLiteral("libraries/org/lwjgl/lwjgl-freetype/")) &&
+                  !classpathPaths.join(QStringLiteral("|")).contains(QStringLiteral("WTFtest")),
+              "失败信号：classpath 缺失路径归一成 libraries/ 相对路径",
+              classpathPaths.join(QStringLiteral(" | ")));
+        check(classpath.summary.contains(QStringLiteral("类路径")),
+              "失败信号：摘要优先说 classpath 缺失（根因），不是后面的异常",
+              classpath.summary);
+
+        // A6：authlib 401、DNS/连接超时、模组更新检查失败与 Can't ping 归非致命，
+        // 既不进 failureSummary，也不否决一次验证。
+        const QString noiseLog = QStringLiteral(
+            "[12:00:01] [Render thread/ERROR]: Failed to fetch user properties\n"
+            "com.mojang.authlib.exceptions.AuthenticationException: 401 Unauthorized\n"
+            "[12:00:02] [main/WARN]: java.net.UnknownHostException: sessionserver.mojang.com\n"
+            "[12:00:03] [main/WARN]: Failed to check for updates\n"
+            "[12:00:04] [main/INFO]: Sound engine started\n");
+        const AgentDiagnosticProjection::LaunchFailureFindings noise =
+            AgentDiagnosticProjection::launchFailureFindings(noiseLog);
+        QStringList noiseKinds;
+        for (const QJsonValue &value : noise.nonFatalSignals) {
+            noiseKinds.append(value.toObject().value(QStringLiteral("kind")).toString());
+        }
+        check(noise.failureSignals.isEmpty() && noise.summary.isEmpty(),
+              "A6：只有环境噪音时没有致命信号与摘要", noise.summary);
+        check(noiseKinds.contains(QStringLiteral("authlib_auth")) &&
+                  noiseKinds.contains(QStringLiteral("network")) &&
+                  noiseKinds.contains(QStringLiteral("mod_update_check")),
+              "A6：authlib / DNS / 更新检查归入 nonFatalSignals", noiseKinds.join(QLatin1Char(',')));
+
+        // 非致命与致命混在一起：摘要只取致命项。
+        const QString mixedNoiseLog = QStringLiteral(
+            "[12:00:01] [Render thread/ERROR]: Failed to fetch user properties\n"
+            "[12:00:02] [main/ERROR] [mixin/]: Mixin apply failed\n"
+            "org.spongepowered.asm.mixin.transformer.throwables.MixinApplyError: "
+            "examplemod.mixins.json:ExampleMixin\n");
+        const AgentDiagnosticProjection::LaunchFailureFindings mixedNoise =
+            AgentDiagnosticProjection::launchFailureFindings(mixedNoiseLog);
+        check(!mixedNoise.nonFatalSignals.isEmpty() &&
+                  mixedNoise.summary.contains(QStringLiteral("MixinApplyError")) &&
+                  !mixedNoise.summary.contains(QStringLiteral("user properties")),
+              "A6：混在一起时摘要只取致命项", mixedNoise.summary);
+
+        // PR1：MC 26.2 隔离离线启动日志的真实噪音组合（脱敏）：
+        // authlib 401 + Realms SignedJWT + pack metadata 降级 WARN 续行 JsonParseException + Xaero 更新检查。
+        const QString mc262NoiseLog = QStringLiteral(
+            "[stdout] [11:00:00] [main/WARN]: Error loading class: "
+            "example/mod/OptionalTarget (java.lang.ClassNotFoundException: example.mod.OptionalTarget)\n"
+            "[stdout] [11:00:07] [Download-2/ERROR]: Failed to fetch user properties\n"
+            "com.mojang.authlib.exceptions.InvalidCredentialsException: Status: 401\n"
+            "Caused by: MinecraftClientHttpException[type=HTTP_ERROR, status=401]\n"
+            "[stdout] [11:00:12] [Render thread/WARN]: io exception while checking patreon: Online mod data expired!\n"
+            "[stdout] [11:00:12] [Render thread/WARN]: Error reading pack metadata, attempting fallback type\n"
+            "com.google.gson.JsonParseException: Pack declares support for version newer than 64\n"
+            "[stdout] [11:00:13] [Download-2/INFO]: Could not authorize you against Realms server: "
+            "java.lang.RuntimeException: Failed to parse into SignedJWT: 0\n"
+            "[stdout] [11:00:13] [Download-2/ERROR]: Failed to fetch Realms feature flags\n"
+            "com.mojang.realmsclient.exception.RealmsServiceException: Realms authentication error with message "
+            "'java.lang.RuntimeException: Failed to parse into SignedJWT: 0'\n"
+            "[stdout] [11:00:15] [Render thread/ERROR]: io exception while checking versions: Online mod data expired!\n"
+            "[stdout] [11:00:15] [Render thread/INFO]: Sound engine started\n"
+            "[stdout] [11:00:18] [Download-2/ERROR]: Couldn't connect to realms\n"
+            "com.mojang.realmsclient.exception.RealmsServiceException: Realms authentication error with message "
+            "'java.lang.RuntimeException: Failed to parse into SignedJWT: 0'\n");
+        const AgentDiagnosticProjection::LaunchFailureFindings mc262Noise =
+            AgentDiagnosticProjection::launchFailureFindings(mc262NoiseLog);
+        QStringList mc262NoiseKinds;
+        for (const QJsonValue &value : mc262Noise.nonFatalSignals) {
+            mc262NoiseKinds.append(value.toObject().value(QStringLiteral("kind")).toString());
+        }
+        check(mc262Noise.failureSignals.isEmpty() && mc262Noise.summary.isEmpty(),
+              "PR1：MC 26.2 离线噪音（Realms/pack metadata/更新检查/authlib）不进 failureSignals",
+              mc262Noise.summary);
+        check(mc262NoiseKinds.contains(QStringLiteral("authlib_auth")) &&
+                  mc262NoiseKinds.contains(QStringLiteral("mod_update_check")) &&
+                  mc262NoiseKinds.contains(QStringLiteral("realms_auth")),
+              "PR1：authlib_auth / mod_update_check / realms_auth 归入 nonFatalSignals",
+              mc262NoiseKinds.join(QLatin1Char(',')));
+
+        // PR1：噪音块之后紧跟致命 MixinApplyError 或 [INFO] 后的裸异常仍会被挑出。
+        const QString mc262ThenFatal = mc262NoiseLog + QStringLiteral(
+            "[stdout] [11:00:19] [main/ERROR] [mixin/]: Mixin apply failed\n"
+            "org.spongepowered.asm.mixin.transformer.throwables.MixinApplyError: "
+            "examplemod.mixins.json:ExampleMixin\n");
+        const AgentDiagnosticProjection::LaunchFailureFindings fatalAfterNoise =
+            AgentDiagnosticProjection::launchFailureFindings(mc262ThenFatal);
+        check(fatalAfterNoise.summary.contains(QStringLiteral("MixinApplyError")),
+              "PR1：噪音后的致命异常不被吞掉", fatalAfterNoise.summary);
+
+        const QString infoThenBareException = mc262NoiseLog + QStringLiteral(
+            "[stdout] [11:00:19] [main/INFO]: Starting game loop\n"
+            "java.lang.IllegalStateException: unexpected crash after info\n");
+        const AgentDiagnosticProjection::LaunchFailureFindings bareAfterInfo =
+            AgentDiagnosticProjection::launchFailureFindings(infoThenBareException);
+        check(bareAfterInfo.summary.contains(QStringLiteral("IllegalStateException")),
+              "PR1：INFO 日志头会重置噪音块状态，后续裸异常仍被捕获", bareAfterInfo.summary);
     }
 }

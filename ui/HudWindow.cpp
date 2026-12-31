@@ -1,5 +1,6 @@
 #include "HudWindow.hpp"
 
+#include "AgentApprovalCard.hpp"
 #include "Animations.hpp"
 #include "GlassPopover.hpp"
 #include "HudConversation.hpp"
@@ -26,13 +27,13 @@
 #include <QParallelAnimationGroup>
 #include <QPropertyAnimation>
 #include <QPushButton>
-#include <QScreen>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QRegularExpression>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QVariantAnimation>
+#include <QWheelEvent>
 #include <QWindow>
 
 #include <algorithm>
@@ -42,7 +43,7 @@
 
 namespace HudParts {
 namespace {
-constexpr int kRowH = 40;
+constexpr int kRowH = 40;           // 这几个都是系数为 1 时的尺寸
 constexpr int kFailH = 32;
 constexpr int kPopupPadding = 6;   // 和下拉弹层同一个内边距
 constexpr int kPopupSlide = 4;     // 和下拉弹层同一段滑入
@@ -55,23 +56,22 @@ constexpr int kNoticeFadeMs = 200;
 bool keyboardReason(Qt::FocusReason reason) {
     return reason == Qt::TabFocusReason || reason == Qt::BacktabFocusReason;
 }
-
-QFont pixelFont(QFont font, int px) {
-    font.setPixelSize(px);
-    return font;
-}
 }  // namespace
 
 /// 圆形小按钮的公共部分：悬停 / 按下重画、键盘焦点才画焦点圈。
 class RoundButton : public QAbstractButton {
 public:
-    explicit RoundButton(int side, QWidget *parent) : QAbstractButton(parent) {
+    explicit RoundButton(int side, QWidget *parent) : QAbstractButton(parent), m_side(side) {
         setFixedSize(side, side);
         setAttribute(Qt::WA_Hover, true);
         setFocusPolicy(Qt::TabFocus);
     }
+    void setScale(qreal scale) { setFixedSize(HudScale::px(m_side, scale), HudScale::px(m_side, scale)); }
 
 protected:
+    /// 画的时候都按原来的边长画，缩放交给画笔。
+    QRect face() const { return QRect(0, 0, m_side, m_side); }
+    void fit(QPainter &p) const { p.scale(qreal(width()) / m_side, qreal(height()) / m_side); }
     bool event(QEvent *event) override {
         if (event->type() == QEvent::HoverEnter || event->type() == QEvent::HoverLeave) update();
         return QAbstractButton::event(event);
@@ -90,11 +90,12 @@ protected:
         if (!m_keyboardFocus || !hasFocus()) return;
         p.setPen(QPen(Theme::tokens().focus, 2));
         p.setBrush(Qt::NoBrush);
-        p.drawEllipse(QRectF(rect()).adjusted(1, 1, -1, -1));
+        p.drawEllipse(QRectF(face()).adjusted(1, 1, -1, -1));
     }
     bool hot() const { return isEnabled() && (underMouse() || isDown()); }
 
 private:
+    int m_side;
     bool m_keyboardFocus = false;
 };
 
@@ -116,18 +117,21 @@ protected:
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing, true);
         if (m_open || hot()) {
+            const qreal radius = 10.0 * width() / face().width();
             p.setPen(Qt::NoPen);
             p.setBrush(m_open ? t.selected : t.fillPress);
-            p.drawRoundedRect(QRectF(rect()), 10, 10);
+            p.drawRoundedRect(QRectF(rect()), radius, radius);
         }
-        const QRect box(width() / 2 - 12, height() / 2 - 12, 24, 24);
+        const int side = 24 * width() / face().width();  // 图标按实际大小取，不靠画笔放大
+        const QRect box(width() / 2 - side / 2, height() / 2 - side / 2, side, side);
         if (!m_has) p.setOpacity(0.4);  // 没有实例：灰着的方块
         if (m_has && !m_icon.isNull()) {
             m_icon.paint(&p, box);
         } else {
-            p.drawPixmap(box, VersionIcons::isoBlock(VersionIcons::isoBlockKindFor(m_title), 24));
+            p.drawPixmap(box, VersionIcons::isoBlock(VersionIcons::isoBlockKindFor(m_title), side));
         }
         p.setOpacity(1.0);
+        fit(p);
         paintFocus(p);
     }
 
@@ -142,10 +146,15 @@ private:
 class InstanceRow final : public QAbstractButton {
 public:
     explicit InstanceRow(QWidget *parent) : QAbstractButton(parent) {
-        setFixedHeight(kRowH);
+        setScale(1.0);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         setAttribute(Qt::WA_Hover, true);
         setFocusPolicy(Qt::NoFocus);
+    }
+    void setScale(qreal scale) {
+        m_scale = scale;
+        setFixedHeight(px(kRowH));
+        update();
     }
     void setInstance(const HudWindow::Instance &item) {
         m_item = item;
@@ -159,7 +168,7 @@ public:
     void setCurrent(bool on) { m_current = on; update(); }
     bool isCurrent() const { return m_current; }
     void setKeyHot(bool on) { m_keyHot = on; update(); }
-    QSize sizeHint() const override { return QSize(200, kRowH); }
+    QSize sizeHint() const override { return QSize(px(200), px(kRowH)); }
 
 protected:
     bool event(QEvent *event) override {
@@ -175,21 +184,22 @@ protected:
         if (m_current || hot) {
             p.setPen(Qt::NoPen);
             p.setBrush(m_current ? t.selected : t.fillPress);
-            p.drawRoundedRect(QRectF(r), 8, 8);
+            p.drawRoundedRect(QRectF(r), 8 * m_scale, 8 * m_scale);
         }
-        const QRect cover(r.left() + 10, r.center().y() - 13 + 1, 26, 26);
+        const int side = px(26);
+        const QRect cover(r.left() + px(10), r.center().y() - side / 2 + 1, side, side);
         if (!m_item.icon.isNull()) {
             m_item.icon.paint(&p, cover);
         } else {
-            p.drawPixmap(cover, VersionIcons::isoBlock(VersionIcons::isoBlockKindFor(m_item.title), 26));
+            p.drawPixmap(cover, VersionIcons::isoBlock(VersionIcons::isoBlockKindFor(m_item.title), side));
         }
-        const int right = r.right() - 10;
+        const int right = r.right() - px(10);
         const QColor ink = m_current ? Theme::textTone(t.accentInk, t.deep) : t.text;
-        const QFont name = pixelFont(font(), Theme::textSize(Theme::TextRole::Body));
-        const QFont small = pixelFont(font(), Theme::textSize(Theme::TextRole::Caption));
+        const QFont name = HudScale::font(font(), Theme::TextRole::Body, m_scale);
+        const QFont small = HudScale::font(font(), Theme::TextRole::Caption, m_scale);
         const int subWidth = m_item.subtitle.isEmpty() ? 0 : QFontMetrics(small).horizontalAdvance(m_item.subtitle);
-        const int textLeft = r.left() + 46;
-        const QRect nameBox(textLeft, r.top(), qMax(0, right - textLeft - (subWidth > 0 ? subWidth + 12 : 0)), r.height());
+        const int textLeft = r.left() + px(46);
+        const QRect nameBox(textLeft, r.top(), qMax(0, right - textLeft - (subWidth > 0 ? subWidth + px(12) : 0)), r.height());
         p.setFont(name);
         p.setPen(ink);
         p.drawText(nameBox, Qt::AlignLeft | Qt::AlignVCenter,
@@ -205,7 +215,10 @@ protected:
     }
 
 private:
+    int px(qreal value) const { return HudScale::px(value, m_scale); }
+
     HudWindow::Instance m_item;
+    qreal m_scale = 1.0;
     bool m_current = false;
     bool m_keyHot = false;
 };
@@ -240,7 +253,8 @@ protected:
         const Theme::Tokens t = Theme::tokens();
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing, true);
-        const QRectF r = QRectF(rect()).adjusted(1, 1, -1, -1);
+        fit(p);
+        const QRectF r = QRectF(face()).adjusted(1, 1, -1, -1);
         if (m_starting && !m_stop) {
             const QRectF ring = r.adjusted(4, 4, -4, -4);
             p.setBrush(Qt::NoBrush);
@@ -296,12 +310,13 @@ protected:
         const Theme::Tokens t = Theme::tokens();
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing, true);
+        fit(p);
         if (hot()) {
             p.setPen(Qt::NoPen);
             p.setBrush(t.fillPress);
-            p.drawEllipse(QRectF(rect()));
+            p.drawEllipse(QRectF(face()));
         }
-        const QRectF box(width() / 2.0 - 7, height() / 2.0 - 7, 14, 14);
+        const QRectF box(face().width() / 2.0 - 7, face().height() / 2.0 - 7, 14, 14);
         VersionIcons::paintLine(p, m_icon, box, hot() ? t.text : t.secondary, 1.6);
         paintFocus(p);
     }
@@ -319,12 +334,13 @@ public:
         setFrameShape(QFrame::NoFrame);
     }
     bool above = true;
+    qreal radius = GlassPopover::kRadius;
 
 protected:
     void paintEvent(QPaintEvent *) override {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing, true);
-        Popups::paintSurface(p, QRectF(rect()), GlassPopover::kRadius);
+        Popups::paintSurface(p, QRectF(rect()), radius);
     }
     void showEvent(QShowEvent *event) override {
         QFrame::showEvent(event);
@@ -341,12 +357,13 @@ public:
         Popups::preparePopup(this);
     }
     bool above = false;
+    qreal radius = GlassPopover::kRadius;
 
 protected:
     void paintEvent(QPaintEvent *) override {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing, true);
-        Popups::paintSurface(p, QRectF(rect()), GlassPopover::kRadius);
+        Popups::paintSurface(p, QRectF(rect()), radius);
     }
     void showEvent(QShowEvent *event) override {
         QWidget::showEvent(event);
@@ -359,13 +376,9 @@ class NoticeRow final : public QWidget {
 public:
     explicit NoticeRow(QWidget *parent) : QWidget(parent) {
         setObjectName(QStringLiteral("hudFailRow"));
-        setFixedHeight(kFailH);
         auto *row = new QHBoxLayout(this);
-        row->setContentsMargins(12, 0, 4, 0);
-        row->setSpacing(8);
         m_text = new QLabel(this);
         m_text->setObjectName(QStringLiteral("hudFailText"));
-        m_text->setFont(pixelFont(m_text->font(), Theme::textSize(Theme::TextRole::Caption)));
         m_text->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         row->addWidget(m_text, 1);
         expand = new QPushButton(HudWindow::tr("打开完整界面"), this);
@@ -375,6 +388,15 @@ public:
         m_timer = new QTimer(this);
         m_timer->setSingleShot(true);
         connect(m_timer, &QTimer::timeout, this, [this]() { vanish(); });
+        setScale(1.0);
+    }
+    void setScale(qreal scale) {
+        m_scale = scale;
+        setFixedHeight(HudScale::px(kFailH, scale));
+        layout()->setContentsMargins(HudScale::px(12, scale), 0, HudScale::px(4, scale), 0);
+        layout()->setSpacing(HudScale::px(8, scale));
+        m_text->setFont(HudScale::font(m_text->font(), Theme::TextRole::Caption, scale));
+        HudScale::setBodyFont({expand}, scale);
     }
     void showReason(const QString &reason) {
         m_reason = reason;
@@ -401,7 +423,7 @@ protected:
         p.setRenderHint(QPainter::Antialiasing, true);
         p.setPen(Qt::NoPen);
         p.setBrush(Theme::tokens().dangerSoft);
-        p.drawRoundedRect(QRectF(rect()), 8, 8);
+        p.drawRoundedRect(QRectF(rect()), 8 * m_scale, 8 * m_scale);
     }
     void resizeEvent(QResizeEvent *event) override {
         QWidget::resizeEvent(event);
@@ -435,10 +457,18 @@ private:
     QLabel *m_text = nullptr;
     QTimer *m_timer = nullptr;
     QString m_reason;
+    qreal m_scale = 1.0;
 };
 }  // namespace HudParts
 
 using namespace HudParts;
+
+namespace {
+/// 桌面上底边中点在 @p anchor 的输入条按几倍画。
+qreal scaleAt(const QPoint &anchor) {
+    return HudScale::forScreen(HudScale::screenOf(QRect(anchor - QPoint(0, HudWindow::kHeight / 2), QSize(1, 1))).geometry.size());
+}
+}  // namespace
 
 HudWindow::HudWindow(QWidget *parent) : QWidget(parent, Qt::Window) {
     setObjectName(QStringLiteral("hudWindow"));
@@ -448,18 +478,17 @@ HudWindow::HudWindow(QWidget *parent) : QWidget(parent, Qt::Window) {
     // 工具窗：不占任务栏按钮（最小化收进托盘，§12.1）；默认置顶，游戏运行期间由 MainWindow 临时取消。
     setWindowFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint);
     setAttribute(Qt::WA_TranslucentBackground, true);
-    setFixedSize(kWidth, kHeight);
 
-    // ---- 胶囊条：尺寸、内边距、间距照第一版（ff1a4230）那条 ----
+    // ---- 胶囊条：尺寸、内边距、间距（在 setScale() 里）照第一版（ff1a4230）那条 ----
     auto *bar = new QHBoxLayout(this);
-    bar->setContentsMargins(14, 8, 10, 8);
-    bar->setSpacing(10);
     m_brand = new TitleBarButton(TitleBarButton::Glyph::Logo, QColor(), QColor(), this);
     m_brand->setObjectName(QStringLiteral("hudBrand"));
     m_brand->setToolTip(tr("打开完整界面"));
     m_brand->setAccessibleName(tr("打开完整界面"));
     m_brand->installEventFilter(this);
-    connect(m_brand, &QAbstractButton::clicked, this, &HudWindow::brandExpandRequested);
+    m_brandSide = m_brand->minimumWidth();
+    connect(m_brand, &QAbstractButton::clicked, this,
+            [this]() { m_inGame ? emit tileRequested() : emit brandExpandRequested(); });
     bar->addWidget(m_brand);
     // 当前实例图标在 ▷ 左边（用户 11-30 看 d9cf2cdd 样张后定）；先建先进 Tab 序：W → 图标 → ▷ → 输入框 → 最小化。
     m_chip = new InstanceChip(this);
@@ -481,7 +510,6 @@ HudWindow::HudWindow(QWidget *parent) : QWidget(parent, Qt::Window) {
     bar->addWidget(m_input, 1);
     m_hint = new QLabel(tr("Enter 发送"), this);
     m_hint->setObjectName(QStringLiteral("hudEnterHint"));
-    m_hint->setFont(pixelFont(m_hint->font(), Theme::textSize(Theme::TextRole::Caption)));
     m_hint->setForegroundRole(QPalette::PlaceholderText);
     bar->addWidget(m_hint);
     m_minimize = new IconButton(QStringLiteral("min"), this);
@@ -489,7 +517,8 @@ HudWindow::HudWindow(QWidget *parent) : QWidget(parent, Qt::Window) {
     m_minimize->setToolTip(QCoreApplication::translate("TitleBar", "最小化"));
     m_minimize->setAccessibleName(QCoreApplication::translate("TitleBar", "最小化"));
     // 最小化后去哪（托盘）由 B3 接线定，这里只交出去。
-    connect(m_minimize, &QAbstractButton::clicked, this, &HudWindow::minimizeRequested);
+    connect(m_minimize, &QAbstractButton::clicked, this,
+            [this]() { m_inGame ? emit tileRequested() : emit minimizeRequested(); });
     bar->addWidget(m_minimize);
 
     // ---- 实例列表弹层 ----
@@ -497,7 +526,6 @@ HudWindow::HudWindow(QWidget *parent) : QWidget(parent, Qt::Window) {
     Popups::suppressAnchorReplay(m_popup, m_chip);
     m_popup->installEventFilter(this);
     auto *popupLayout = new QVBoxLayout(m_popup);
-    popupLayout->setContentsMargins(kPopupPadding, kPopupPadding, kPopupPadding, kPopupPadding);
     popupLayout->setSpacing(0);
     m_scroll = new QScrollArea(m_popup);
     m_scroll->setObjectName(QStringLiteral("hudInstanceList"));
@@ -518,11 +546,8 @@ HudWindow::HudWindow(QWidget *parent) : QWidget(parent, Qt::Window) {
     popupLayout->addWidget(m_scroll);
     m_empty = new QWidget(m_popup);
     m_empty->setObjectName(QStringLiteral("hudEmpty"));
-    m_empty->setFixedHeight(kRowH);
     {
         auto *row = new QHBoxLayout(m_empty);
-        row->setContentsMargins(10, 0, 2, 0);
-        row->setSpacing(8);
         auto *text = new QLabel(QCoreApplication::translate("MainWindowUI", "暂无实例"), m_empty);
         text->setObjectName(QStringLiteral("hudEmptyText"));
         row->addWidget(text);
@@ -540,7 +565,6 @@ HudWindow::HudWindow(QWidget *parent) : QWidget(parent, Qt::Window) {
 
     // ---- 下方浮层：对话（进度条在最上）、失败原因、登录卡 ----
     m_panel = new BelowPanel(this);
-    m_panel->setFixedWidth(kWidth);
     m_panel->installEventFilter(this);
     m_autoCollapse = new QTimer(this);
     m_autoCollapse->setSingleShot(true);
@@ -550,8 +574,6 @@ HudWindow::HudWindow(QWidget *parent) : QWidget(parent, Qt::Window) {
         fitPanel();
     });
     auto *panelLayout = new QVBoxLayout(m_panel);
-    panelLayout->setContentsMargins(kPanelPadding, kPanelPadding, kPanelPadding, kPanelPadding);
-    panelLayout->setSpacing(kPanelPadding);
     panelLayout->setSizeConstraint(QLayout::SetNoConstraint);
     // 未配置 API 时的本地搜索：输入框里打版本名 / 版本号，命中的实例摆在这里。
     m_searchResults = new QWidget(m_panel);
@@ -578,7 +600,6 @@ HudWindow::HudWindow(QWidget *parent) : QWidget(parent, Qt::Window) {
     searchLayout->addWidget(m_searchScroll);
     m_searchEmpty = new QLabel(m_searchResults);
     m_searchEmpty->setObjectName(QStringLiteral("hudLocalSearchEmpty"));
-    m_searchEmpty->setFixedHeight(kRowH);
     m_searchEmpty->setAlignment(Qt::AlignCenter);
     m_searchEmpty->setForegroundRole(QPalette::PlaceholderText);
     m_searchEmpty->hide();
@@ -587,6 +608,10 @@ HudWindow::HudWindow(QWidget *parent) : QWidget(parent, Qt::Window) {
     panelLayout->addWidget(m_searchResults);
     m_conv = new HudConversation(m_panel);
     m_conv->hide();
+    // 后装的先收到：游戏里 Ctrl + 滚轮是调大小，不滚对话。
+    m_conv->scrollArea()->viewport()->installEventFilter(this);
+    m_conv->scrollArea()->verticalScrollBar()->installEventFilter(this);
+    m_conv->approvalCard()->installEventFilter(this);
     connect(m_conv, &HudConversation::contentChanged, this, [this]() {
         m_convCollapsed = false;
         queueFitPanel();
@@ -616,6 +641,10 @@ HudWindow::HudWindow(QWidget *parent) : QWidget(parent, Qt::Window) {
     m_overlay->setBarePrompts(true);
     m_overlay->installEventFilter(this);
 
+    setScale(1.0);
+    connect(HudScale::watch(), &HudScale::Watch::screensChanged, this, [this]() {
+        if (!m_inGame) setAnchor(anchor());  // 游戏里由 GameAskController 重摆
+    });
     Theme::follow(this, [this]() { restyle(); });
     restyle();
     refreshInput();
@@ -669,6 +698,7 @@ void HudWindow::rebuildRows() {
     m_rows.clear();
     for (const Instance &item : std::as_const(m_instances)) {
         auto *row = new InstanceRow(m_rowsHost);
+        row->setScale(m_scale);
         row->setObjectName(QStringLiteral("hudInstanceRow"));
         row->setInstance(item);
         connect(row, &QAbstractButton::clicked, this, [this, row]() { pick(int(m_rows.indexOf(row))); });
@@ -696,48 +726,144 @@ void HudWindow::syncState() {
                        : empty    ? QCoreApplication::translate("MainWindowUI", "暂无实例")
                                   : QCoreApplication::translate("MainWindowUI", "启动游戏"));
     m_play->setAccessibleName(m_play->toolTip());
+    // 游戏里不换实例、不启动：图标收起，▷ 只在能停的时候出来。
+    m_chip->setVisible(!m_inGame);
+    m_play->setVisible(!m_inGame || stop);
+    const QString brand = m_inGame ? tr("收回小方") : tr("打开完整界面");
+    m_brand->setToolTip(brand);
+    m_brand->setAccessibleName(brand);
+    const QString last = m_inGame ? tr("收回小方") : QCoreApplication::translate("TitleBar", "最小化");
+    m_minimize->setToolTip(last);
+    m_minimize->setAccessibleName(last);
 }
 
 QPoint HudWindow::anchor() const {
     const QRect g = geometry();
-    return QPoint(g.x() + kWidth / 2, g.y() + kHeight);
+    return QPoint(g.x() + width() / 2, g.y() + height());
 }
 
 void HudWindow::setAnchor(const QPoint &point) {
     // 按客户区摆（move() 摆的是外框，差一圈边框）。
-    setGeometry(point.x() - kWidth / 2, point.y() - kHeight, kWidth, kHeight);
+    m_nudged = false;  // 新位置就是新的原处
+    if (!m_inGame) {
+        setScale(scaleAt(point));
+        setGeometry(capsuleAt(point));
+        return;
+    }
+    setGeometry(point.x() - width() / 2, point.y() - height(), width(), height());
+}
+
+QRect HudWindow::capsuleAt(const QPoint &anchor) {
+    const qreal scale = scaleAt(anchor);
+    const QSize size(HudScale::px(kWidth, scale), HudScale::px(kHeight, scale));
+    return QRect(QPoint(anchor.x() - size.width() / 2, anchor.y() - size.height()), size);
 }
 
 QPoint HudWindow::defaultAnchor(const QRect &available) {
-    return QPoint(available.left() + available.width() / 2, available.top() + available.height() / 3 + kHeight / 2);
+    const QPoint middle(available.left() + available.width() / 2, available.top() + available.height() / 3);
+    return middle + QPoint(0, HudScale::px(kHeight, scaleAt(middle)) / 2);
 }
 
 void HudWindow::setPinned(bool pinned) {
-    if (isPinned() == pinned) return;
-    // QWidget::setWindowFlag 会重建原生窗口、把它藏起来；只改标志再交给 QWindow，窗口原地换层。
-    const Qt::WindowFlags flags = windowFlags().setFlag(Qt::WindowStaysOnTopHint, pinned);
-    overrideWindowFlags(flags);
-    if (QWindow *window = windowHandle()) window->setFlags(flags);
-    const Qt::WindowFlags panelFlags = m_panel->windowFlags().setFlag(Qt::WindowStaysOnTopHint, pinned);
-    m_panel->overrideWindowFlags(panelFlags);
-    if (QWindow *window = m_panel->windowHandle()) window->setFlags(panelFlags);
-    // Windows 上换标志会把分层窗口的 WS_EX_LAYERED 先抹掉再加回，系统里那份画面就清空了；之后 Qt 只按脏区补图，
-    // 胶囊只回来重画过的那几块。所以换完必须整窗重画。以后别处要在运行中给透明窗换标志，也照这样做。
-    update();
-    m_panel->update();
+    m_pinned = pinned;
+    applyFlags();
+}
+
+void HudWindow::applyFlags() {
+    const bool top = m_pinned || m_inGame;
+    if (isPinned() == top && windowFlags().testFlag(Qt::WindowDoesNotAcceptFocus) == m_inGame) return;
+    for (QWidget *w : {static_cast<QWidget *>(this), static_cast<QWidget *>(m_panel)}) {
+        Qt::WindowFlags flags = w->windowFlags();
+        flags.setFlag(Qt::WindowStaysOnTopHint, top);
+        flags.setFlag(Qt::WindowDoesNotAcceptFocus, m_inGame);
+        // QWidget::setWindowFlag 会重建原生窗口、把它藏起来；只改标志再交给 QWindow，窗口原地换层。
+        w->overrideWindowFlags(flags);
+        if (QWindow *window = w->windowHandle()) window->setFlags(flags);
+        // Windows 上换标志会把分层窗口的 WS_EX_LAYERED 先抹掉再加回，系统里那份画面就清空了；之后 Qt 只按脏区补图，
+        // 胶囊只回来重画过的那几块。所以换完必须整窗重画。以后别处要在运行中给透明窗换标志，也照这样做。
+        w->update();
+    }
+}
+
+QRect HudWindow::room() const {
+    return m_inGame ? HudScale::roomFor(geometry(), m_gameBounds) : HudScale::screenOf(geometry()).available;
+}
+
+void HudWindow::setScale(qreal scale) {
+    if (m_scale == scale) return;
+    m_scale = scale;
+    setFixedSize(px(kWidth), px(kHeight));
+    layout()->setContentsMargins(px(14), px(8), px(10), px(8));
+    layout()->setSpacing(px(10));
+    m_brand->setFixedSize(px(m_brandSide), px(m_brandSide));
+    m_chip->setScale(scale);
+    m_play->setScale(scale);
+    m_minimize->setScale(scale);
+    HudScale::setBodyFont({m_input, m_searchEmpty}, scale);
+    for (QWidget *child : m_empty->findChildren<QWidget *>()) HudScale::setBodyFont({child}, scale);
+    m_hint->setFont(HudScale::font(m_hint->font(), Theme::TextRole::Caption, scale));
+    for (QWidget *layer : {static_cast<QWidget *>(m_popup), static_cast<QWidget *>(m_panel)})
+        layer->setStyleSheet(HudScale::buttons(scale));
+    m_popup->radius = m_panel->radius = GlassPopover::kRadius * scale;
+    m_popup->layout()->setContentsMargins(px(kPopupPadding), px(kPopupPadding), px(kPopupPadding), px(kPopupPadding));
+    m_empty->setFixedHeight(px(kRowH));
+    m_empty->layout()->setContentsMargins(px(10), 0, px(2), 0);
+    m_empty->layout()->setSpacing(px(8));
+    m_searchEmpty->setFixedHeight(px(kRowH));
+    m_searchScroll->setFixedHeight(qMin(int(m_searchRows.size()), kMaxVisibleRows) * px(kRowH));
+    for (InstanceRow *row : m_rows + m_searchRows) row->setScale(scale);
+    m_panel->setFixedWidth(px(kWidth));
+    m_panel->layout()->setContentsMargins(px(kPanelPadding), px(kPanelPadding), px(kPanelPadding), px(kPanelPadding));
+    m_panel->layout()->setSpacing(px(kPanelPadding));
+    m_failRow->setScale(scale);
+    m_conv->setScale(scale);
+    if (m_panel->isVisible()) fitPanel();
+}
+
+void HudWindow::enterGame(const QRect &bounds, const QString &askKey, qreal scale) {
+    const bool same = m_inGame && askKey == m_askKey;
+    m_gameBounds = bounds;
+    setScale(scale);
+    if (same) return;
+    collapseList();
+    if (!m_inGame) m_input->clear();
+    m_inGame = true;
+    m_askKey = askKey;
+    m_nudged = false;
+    m_autoCollapse->stop();
+    setAttribute(Qt::WA_ShowWithoutActivating, true);
+    applyFlags();
+    refreshInput();
+    syncState();
+}
+
+void HudWindow::leaveGame() {
+    if (!m_inGame) return;
+    m_inGame = false;
+    m_nudged = false;
+    m_askKey.clear();
+    m_input->clear();
+    setAttribute(Qt::WA_ShowWithoutActivating, false);
+    applyFlags();
+    refreshInput();
+    syncState();
+}
+
+QRect HudWindow::brandRect() const {
+    layout()->activate();  // 从没显示过的窗口还没排版，W 停在 (0, 0)：量出来少一个左内边距
+    return QRect(mapToGlobal(m_brand->pos()), m_brand->size());
 }
 
 void HudWindow::nudgeInside(int extra) {
-    QScreen *where = screen() != nullptr ? screen() : QGuiApplication::primaryScreen();
-    const QRect avail = where->availableGeometry().adjusted(8, 8, -8, -8);  // 和 PopupPlacement 留一样的边
+    const QRect avail = room().adjusted(8, 8, -8, -8);  // 和 PopupPlacement 留一样的边
     const QRect bar = geometry();
     QPoint to = bar.topLeft();
-    to.setX(std::clamp(bar.left(), avail.left(), qMax(avail.left(), avail.right() - kWidth + 1)));
-    const int gap = 7;
+    to.setX(std::clamp(bar.left(), avail.left(), qMax(avail.left(), avail.right() - width() + 1)));
+    const int gap = px(6) + 1;
     const bool fitsAbove = bar.top() - gap - extra >= avail.top();
     const bool fitsBelow = bar.bottom() + gap + extra <= avail.bottom();
     if (!fitsAbove && !fitsBelow) to.setY(avail.top() + extra + gap);  // 上下都放不下：挪到上方刚好放得下
-    to.setY(std::clamp(to.y(), avail.top(), qMax(avail.top(), avail.bottom() - kHeight + 1)));
+    to.setY(std::clamp(to.y(), avail.top(), qMax(avail.top(), avail.bottom() - height() + 1)));
     if (to == bar.topLeft()) return;
     if (!m_nudged) {
         m_home = pos();
@@ -757,13 +883,12 @@ void HudWindow::placePopup() {
     m_scroll->setVisible(!empty);
     m_empty->setVisible(empty);
     const int rows = empty ? 1 : qMin(int(m_rows.size()), kMaxVisibleRows);
-    m_scroll->setFixedHeight(empty ? 0 : rows * kRowH);
-    const QSize size(kWidth, rows * kRowH + 2 * kPopupPadding);  // 和胶囊同宽、左右对齐
+    m_scroll->setFixedHeight(empty ? 0 : rows * px(kRowH));
+    const QSize size(width(), rows * px(kRowH) + 2 * px(kPopupPadding));  // 和胶囊同宽、左右对齐
     m_popup->setFixedSize(size);
     nudgeInside(size.height());
     const QRect bar = geometry();
-    QScreen *where = screen() != nullptr ? screen() : QGuiApplication::primaryScreen();
-    const QRect placed = PopupPlacement::around(bar, size, where->availableGeometry());
+    const QRect placed = PopupPlacement::around(bar, size, room(), false, px(6));
     m_popup->above = placed.top() < bar.top();
     m_popup->move(placed.topLeft());
     // 第 0 行（当前实例）贴着输入条：列表在上方时倒着摆，在下方时正着摆。
@@ -776,7 +901,7 @@ void HudWindow::placePopup() {
 }
 
 void HudWindow::expandList() {
-    if (isListExpanded() || !isVisible()) return;
+    if (isListExpanded() || !isVisible() || m_inGame) return;
     hideSearchResults();
     placePopup();
     int highlight = 0;
@@ -834,7 +959,7 @@ void HudWindow::setAutoCollapseMs(int launchMs, int taskMs) {
 }
 
 int HudWindow::autoCollapseDelayMs() const {
-    if (m_conv == nullptr || !m_conv->hasContent() || m_convCollapsed) return -1;
+    if (m_conv == nullptr || !m_conv->hasContent() || m_convCollapsed || m_inGame) return -1;
     // 流式回话还没收尾（如 play.launch 启动先成、智能体收尾句随后到）或待登录行在场时不计时，避免先收起又顶开。
     if (m_conv->isStreaming() || m_conv->needsLogin()) return -1;
     switch (m_conv->state()) {
@@ -892,11 +1017,16 @@ void HudWindow::setAgentConfigured(bool configured) {
 }
 
 void HudWindow::refreshInput() {
-    m_input->setReadOnly(false);
-    m_input->setPlaceholderText(m_configured ? configuredPlaceholder() : localSearchPlaceholder());
+    // 游戏里在聊天栏提问，这里只写按哪个键。
+    m_input->setReadOnly(m_inGame);
+    m_input->setAttribute(Qt::WA_TransparentForMouseEvents, m_inGame);
+    m_input->setFocusPolicy(m_inGame ? Qt::NoFocus : Qt::StrongFocus);
+    m_input->setPlaceholderText(m_inGame       ? tr("按「%1」键提问").arg(m_askKey)
+                                : m_configured ? configuredPlaceholder()
+                                               : localSearchPlaceholder());
     m_input->setCursor(Qt::IBeamCursor);
     m_hint->setText(tr("Enter 发送"));
-    m_hint->setVisible(m_configured);
+    m_hint->setVisible(m_configured && !m_inGame);
     if (m_configured) hideSearchResults();
 }
 
@@ -947,6 +1077,7 @@ void HudWindow::refreshSearchResults(bool forceRebuild) {
     for (int i = 0; i < matches.size(); ++i) {
         const Instance &item = m_instances.at(matches.at(i));
         auto *row = new InstanceRow(m_searchRowsHost);
+        row->setScale(m_scale);
         row->setObjectName(QStringLiteral("hudLocalSearchRow"));
         row->setInstance(item);
         row->setCurrent(item.id == m_currentId);
@@ -963,7 +1094,7 @@ void HudWindow::refreshSearchResults(bool forceRebuild) {
         m_searchRows.append(row);
     }
     m_searchScroll->setVisible(!matches.isEmpty());
-    m_searchScroll->setFixedHeight(qMin(int(matches.size()), kMaxVisibleRows) * kRowH);
+    m_searchScroll->setFixedHeight(qMin(int(matches.size()), kMaxVisibleRows) * px(kRowH));
     if (m_instances.isEmpty()) {
         m_searchEmpty->setText(QCoreApplication::translate("MainWindowUI", "暂无实例"));
     } else {
@@ -1015,7 +1146,7 @@ void HudWindow::fitPanel() {
                 m_watchedCard = card;
                 card->installEventFilter(this);
             }
-            const int areaWidth = kWidth - 2 * kPanelPadding;
+            const int areaWidth = width() - 2 * px(kPanelPadding);
             const int hfw = (areaWidth > 0 && card->hasHeightForWidth())
                                 ? card->heightForWidth(areaWidth)
                                 : -1;
@@ -1050,17 +1181,17 @@ void HudWindow::fitPanel() {
     if (conv) {
         // 浮层整块不超过 kPanelMaxHeight：先扣掉内边距和别的行，剩下的给对话（超出它自己滚）。
         int others = 0;
-        if (!m_failRow->isHidden()) others += m_failRow->sizeHint().height() + kPanelPadding;
-        if (prompt) others += m_overlayArea->height() + kPanelPadding;
-        m_conv->fitHeight(kWidth - 2 * kPanelPadding, kPanelMaxHeight - 2 * kPanelPadding - others);
+        const int padding = px(kPanelPadding);
+        if (!m_failRow->isHidden()) others += m_failRow->sizeHint().height() + padding;
+        if (prompt) others += m_overlayArea->height() + padding;
+        m_conv->fitHeight(width() - 2 * padding, px(kPanelMaxHeight) - 2 * padding - others);
     }
     m_panel->layout()->invalidate();
     m_panel->layout()->activate();
     const int height = m_panel->layout()->sizeHint().height();
     nudgeInside(height);
-    QScreen *where = screen() != nullptr ? screen() : QGuiApplication::primaryScreen();
     // 挂在输入条下方、隔一道缝；下方放不下才翻到上方。
-    const QRect placed = PopupPlacement::around(geometry(), QSize(m_panel->width(), height), where->availableGeometry(), true);
+    const QRect placed = PopupPlacement::around(geometry(), QSize(m_panel->width(), height), room(), true, px(6));
     m_panel->above = placed.top() < geometry().top();
     const bool appearing = !m_panel->isVisible();
     // 位置和大小一次落定：翻到上方时若先长高再挪，每次折行都会先往下长一帧再顶回去。
@@ -1085,8 +1216,8 @@ void HudWindow::queueFitPanel() {
 
 void HudWindow::showAgentMessage(const AgentView::Message &message) { m_conv->upsertMessage(message); }
 
-void HudWindow::showToolStatus(const QString &displayName, bool mutating) {
-    m_conv->setToolStatus(displayName, mutating);
+void HudWindow::showToolStatus(const QString &displayName, bool mutating, bool spelledOut) {
+    m_conv->setToolStatus(displayName, mutating, spelledOut);
 }
 
 void HudWindow::showApproval(const QJsonObject &request) { m_conv->showApproval(request); }
@@ -1164,13 +1295,16 @@ void HudWindow::fadeOut(const std::function<void()> &done) {
 }
 
 void HudWindow::paintEvent(QPaintEvent *) {
-    // 全圆角胶囊，半透明玻璃面（#451 定的 c-translucent）：透得出桌面，不垫实底、不贴风景、不模糊。
-    // 玻璃色原样（深色 α .74）放在浅色桌面上会发白、条上的浅色字发虚，所以底色压暗、透明度提到至少 .84。
-    const Theme::Tokens t = Theme::tokens();
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing, true);
     const QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
-    const qreal radius = r.height() / 2;
+    paintGlass(p, r, r.height() / 2);
+}
+
+void HudWindow::paintGlass(QPainter &p, const QRectF &r, qreal radius) {
+    // 全圆角胶囊，半透明玻璃面（#451 定的 c-translucent）：透得出桌面，不垫实底、不贴风景、不模糊。
+    // 玻璃色原样（深色 α .74）放在浅色桌面上会发白、条上的浅色字发虚，所以底色压暗、透明度提到至少 .84。
+    const Theme::Tokens t = Theme::tokens();
     QPainterPath capsule;
     capsule.addRoundedRect(r, radius, radius);
     QColor fill = t.glass.darker(Theme::isDark() ? 150 : 107);
@@ -1202,8 +1336,7 @@ void HudWindow::mouseMoveEvent(QMouseEvent *event) {
         const QPoint to = event->globalPosition().toPoint() - m_dragOffset;
         if (to != pos()) {
             m_dragMoved = true;
-            m_nudged = false;  // 用户自己摆的位置就是新的原处
-            move(to);
+            dragTo(to);
         }
         return;
     }
@@ -1211,10 +1344,32 @@ void HudWindow::mouseMoveEvent(QMouseEvent *event) {
 }
 
 void HudWindow::mouseReleaseEvent(QMouseEvent *event) {
-    if (m_dragging && m_dragMoved) emit dragFinished();
+    if (m_dragging && m_dragMoved) finishDrag();
     m_dragging = false;
     m_dragMoved = false;
     QWidget::mouseReleaseEvent(event);
+}
+
+void HudWindow::dragTo(QPoint to) {
+    m_nudged = false;  // 用户自己摆的位置就是新的原处
+    if (m_inGame) {
+        const QRect box(to, size());
+        to = HudScale::keepInside(box, HudScale::roomFor(box, m_gameBounds)).topLeft();
+    }
+    move(to);
+}
+
+void HudWindow::finishDrag() {
+    if (m_inGame) {
+        emit gameDragFinished();
+        return;
+    }
+    const QRect sized = capsuleAt(anchor());
+    if (sized.size() != size()) {  // 换了一块屏幕：换成它的大小，放大后别伸出去
+        const QRect box = HudScale::keepInside(sized, HudScale::screenOf(sized).available);
+        setAnchor(QPoint(box.left() + box.width() / 2, box.top() + box.height()));
+    }
+    emit dragFinished();
 }
 
 void HudWindow::closeEvent(QCloseEvent *event) {
@@ -1229,6 +1384,10 @@ void HudWindow::keyPressEvent(QKeyEvent *event) {
         return;
     }
     QWidget::keyPressEvent(event);
+}
+
+void HudWindow::wheelEvent(QWheelEvent *event) {
+    if (!m_inGame || !HudScale::zoomGame(event)) QWidget::wheelEvent(event);
 }
 
 void HudWindow::moveEvent(QMoveEvent *event) {
@@ -1257,6 +1416,7 @@ void HudWindow::changeEvent(QEvent *event) {
 
 bool HudWindow::eventFilter(QObject *watched, QEvent *event) {
     const QEvent::Type type = event->type();
+    if (type == QEvent::Wheel && m_inGame && watched != m_input && HudScale::zoomGame(static_cast<QWheelEvent *>(event))) return true;
     if (watched == m_brand) {
         // 品牌标：单击 = 打开完整界面；按住拖过一小段 = 拖窗。
         auto *me = static_cast<QMouseEvent *>(event);
@@ -1271,13 +1431,12 @@ bool HudWindow::eventFilter(QObject *watched, QEvent *event) {
                 m_dragOffset = m_brandPressAt - pos();
             }
             if (m_brandDragging) {
-                m_nudged = false;
-                move(at - m_dragOffset);
+                dragTo(at - m_dragOffset);
                 return true;
             }
         } else if (type == QEvent::MouseButtonRelease && m_brandDragging) {
             m_brandDragging = false;
-            emit dragFinished();
+            finishDrag();
             return true;
         }
         return false;
@@ -1381,5 +1540,7 @@ bool HudWindow::eventFilter(QObject *watched, QEvent *event) {
         // 调用方 openPrompt() 之后才往卡片里填内容：下一拍再量。
         QTimer::singleShot(0, this, [this]() { fitPanel(); });
     }
+    // 确认卡的预览框晚一拍才定下高度：跟着重量一次，不然多出来的高度会把上面那句话撑高。
+    if (watched == m_conv->approvalCard() && type == QEvent::LayoutRequest) queueFitPanel();
     return QWidget::eventFilter(watched, event);
 }

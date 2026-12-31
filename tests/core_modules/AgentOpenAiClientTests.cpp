@@ -163,6 +163,7 @@ void runAgentOpenAiClientTests() {
     request.purpose = QStringLiteral("compaction");
     request.stream = false;
     request.reasoningEcho = QStringLiteral("send-back");
+    request.reasoningEffort = QStringLiteral("medium");
     request.messages.first().modelContext = QStringLiteral("Workflow state: collect");
     Agent::Message assistant;
     assistant.role = Agent::Role::Assistant;
@@ -185,6 +186,8 @@ void runAgentOpenAiClientTests() {
     check(jsonRequest.value(QStringLiteral("stream")).isBool() && !jsonRequest.value(QStringLiteral("stream")).toBool() &&
               jsonMessages.at(2).toObject().value(QStringLiteral("reasoning_content")).toString() == assistant.reasoning,
           "#163 实际 API 请求按配置发送非流式与历史推理");
+    check(jsonRequest.value(QStringLiteral("reasoning_effort")).toString() == QStringLiteral("medium"),
+          "#502 思考强度随请求下发到线上负载");
 
     prepareResponse("200 OK", "text/event-stream",
         "data: {\"choices\":[{\"delta\":{\"content\":\"ready\"},\"finish_reason\":\"stop\"}],\"usage\":null}\n\n"
@@ -206,9 +209,18 @@ void runAgentOpenAiClientTests() {
     auto sseMessages = sseRequest.value(QStringLiteral("messages")).toArray();
     const bool grewByOne = sseMessages.size() == jsonMessages.size() + 1 && !jsonMessages.isEmpty();
     if (grewByOne) sseMessages.removeLast();
-    check(grewByOne && sseMessages == jsonMessages &&
+    // #502-6：send-back 只回传当前工具循环里的推理；这一条 assistant 已经在最后一条用户消息之前，
+    // 它的 reasoning_content 不再发出去。
+    QJsonArray earlierEcho = jsonMessages;
+    if (earlierEcho.size() > 2) {
+        QJsonObject earlier = earlierEcho.at(2).toObject();
+        earlier.remove(QStringLiteral("reasoning_content"));
+        earlierEcho.replace(2, earlier);
+    }
+    check(grewByOne && sseMessages == earlierEcho &&
+              !sseMessages.at(2).toObject().contains(QStringLiteral("reasoning_content")) &&
               sseRequest.value(QStringLiteral("tools")) == jsonRequest.value(QStringLiteral("tools")),
-          "#163 实际 API 请求保留已有消息和工具定义");
+          "#163 实际 API 请求保留已有消息和工具定义（历史轮推理不再回传）");
 
     const auto runChat = [&](const QString &id) {
         request.requestId = id;
@@ -584,6 +596,56 @@ void runAgentOpenAiClientTests() {
     check(failures == 1 && captured.kind == Agent::ErrorKind::Protocol && records.size() == 1 &&
               wireRequests.size() == 1,
           "#207 SSE 解析失败后中止只交付一次协议错误和用量记录");
+
+    // ---------- #502-3：error: null 不算错误；HTTP 200 的 JSON 体不再被 SSE 解析吞掉 ----------
+    queuedResponses.clear();
+    request.stream = true;
+    prepareResponse("200 OK", "text/event-stream",
+        "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}],\"error\":null}\n\n"
+        "data: {\"choices\":[{\"delta\":{\"content\":\"!\"},\"finish_reason\":\"stop\"}],\"error\":null}\n\n"
+        "data: [DONE]\n\n");
+    runChat(QStringLiteral("req-error-null"));
+    check(successes == 1 && failures == 0,
+          "#502-3 流式分片里的 error: null 不算协议错误",
+          Agent::errorKey(captured.kind) + QStringLiteral(" / ") + captured.message);
+
+    prepareResponse("200 OK", "application/json",
+        R"({"error":{"message":"This model's maximum context length is 8192 tokens. Please reduce the length of the messages."}})");
+    runChat(QStringLiteral("req-json-error-body"));
+    check(failures == 1 && captured.kind == Agent::ErrorKind::ContextOverflow,
+          "#502-3 流式请求收到 HTTP 200 的 JSON 错误体时按错误体分类，不再报空响应",
+          Agent::errorKey(captured.kind) + QStringLiteral(" / ") + captured.message);
+
+    prepareResponse("200 OK", "application/json",
+        R"({"choices":[{"message":{"content":"non-stream reply"},"finish_reason":"stop"}]})");
+    runChat(QStringLiteral("req-json-body"));
+    check(successes == 1 && failures == 0,
+          "#502-3 流式请求收到 HTTP 200 的非流式补全时照常交付正文",
+          Agent::errorKey(captured.kind) + QStringLiteral(" / ") + captured.message);
+
+    prepareResponse("200 OK", "text/event-stream",
+        "data: {\"error\":{\"message\":\"Rate limit reached, please try again later.\"}}\n\n");
+    runChat(QStringLiteral("req-sse-error-object"));
+    check(failures == 1 && captured.kind == Agent::ErrorKind::RateLimited && captured.retryable,
+          "#502-3 SSE 里的真实 error 对象按错误体分类并可重试",
+          Agent::errorKey(captured.kind) + QStringLiteral(" / ") + captured.message);
+
+    // ---------- #502-6：解析 Retry-After 退避时间 ----------
+    const QByteArray retryBody = R"({"error":{"message":"slow down"}})";
+    response = "HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/json\r\nRetry-After: 3\r\n"
+               "Connection: close\r\nContent-Length: " + QByteArray::number(retryBody.size()) +
+               "\r\n\r\n" + retryBody;
+    runChat(QStringLiteral("req-retry-after-seconds"));
+    check(failures == 1 && captured.kind == Agent::ErrorKind::RateLimited &&
+              captured.retryAfterSec == 3,
+          "#502-6 解析 Retry-After 秒数", QString::number(captured.retryAfterSec));
+    response = "HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\n"
+               "Retry-After: Wed, 21 Oct 2015 07:28:00 GMT\r\nConnection: close\r\nContent-Length: " +
+               QByteArray::number(retryBody.size()) + "\r\n\r\n" + retryBody;
+    runChat(QStringLiteral("req-retry-after-date"));
+    check(failures == 1 && captured.retryAfterSec == 0,
+          "#502-6 解析 Retry-After 的 HTTP 日期（已过期按 0 算）",
+          QString::number(captured.retryAfterSec));
 
     request.baseUrl = QStringLiteral("http://api.example.com/v1");
     runChat(QStringLiteral("req-invalid-settings"));
@@ -1011,5 +1073,174 @@ void runAgentOpenAiClientTests() {
         }
 
         request.sessionId = QStringLiteral("session-a");
+    }
+
+    // ---------- P0：流式/非流式 tool_calls 拼接与参数容错 ----------
+    {
+        queuedResponses.clear();
+        request.stream = true;
+        request.tools = {};
+        request.purpose = QStringLiteral("chat");
+        request.messages = {user};
+        int localSuccesses = 0;
+        auto runReply = [&](const QString &id) -> Agent::ModelReply {
+            Agent::ModelReply out;
+            request.requestId = id;
+            failures = successes = localSuccesses = 0;
+            captured = {};
+            const auto conn = QObject::connect(
+                &client, &AgentModelClient::finished, &loop,
+                [&](const QString &reqId, const Agent::ModelReply &reply) {
+                    if (reqId != request.requestId) return;
+                    ++localSuccesses;
+                    out = reply;
+                    loop.quit();
+                });
+            deadline.start(4000);
+            client.start(request);
+            if (failures + localSuccesses == 0) loop.exec();
+            deadline.stop();
+            QObject::disconnect(conn);
+            return out;
+        };
+        auto describeReply = [&](const Agent::ModelReply &reply) {
+            const Agent::ToolCall call = reply.message.toolCalls.value(0);
+            return QStringLiteral("ok=%1 fail=%2 calls=%3 id=%4 name=%5 path=%6 err=%7 argErr=%8 raw=%9")
+                .arg(localSuccesses)
+                .arg(failures)
+                .arg(reply.message.toolCalls.size())
+                .arg(call.id, call.name, call.arguments.value(QStringLiteral("path")).toString(),
+                     captured.message, call.argumentsError, call.rawArguments);
+        };
+
+        // 1. 后续分片重复下发完整函数名时不拼成 fs_readfs_read；正常拆段（fs_ + read）照旧拼接。
+        prepareResponse("200 OK", "text/event-stream",
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call-dup\","
+            "\"function\":{\"name\":\"fs_read\",\"arguments\":\"{\\\"path\\\":\"}}]}}]}\n\n"
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,"
+            "\"function\":{\"name\":\"fs_read\",\"arguments\":\"\\\"a.toml\\\"}\"}}]},"
+            "\"finish_reason\":\"tool_calls\"}]}\n\n"
+            "data: [DONE]\n\n");
+        const Agent::ModelReply dupName = runReply(QStringLiteral("req-p0-dup-name"));
+        check(localSuccesses == 1 && failures == 0 && dupName.message.toolCalls.size() == 1 &&
+                  dupName.message.toolCalls.first().name == QStringLiteral("fs_read") &&
+                  dupName.message.toolCalls.first().arguments.value(QStringLiteral("path")) ==
+                      QLatin1String("a.toml"),
+              "P0：流式重复下发完整函数名时不重复拼接", describeReply(dupName));
+
+        prepareResponse("200 OK", "text/event-stream",
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call-split\","
+            "\"function\":{\"name\":\"fs_\",\"arguments\":\"\"}}]}}]}\n\n"
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,"
+            "\"function\":{\"name\":\"read\",\"arguments\":\"{\\\"path\\\":\\\"b.toml\\\"}\"}}]},"
+            "\"finish_reason\":\"tool_calls\"}]}\n\n"
+            "data: [DONE]\n\n");
+        const Agent::ModelReply splitName = runReply(QStringLiteral("req-p0-split-name"));
+        check(localSuccesses == 1 && failures == 0 && splitName.message.toolCalls.size() == 1 &&
+                  splitName.message.toolCalls.first().name == QStringLiteral("fs_read") &&
+                  splitName.message.toolCalls.first().arguments.value(QStringLiteral("path")) ==
+                      QLatin1String("b.toml"),
+              "P0：流式拆段函数名仍正常拼接", describeReply(splitName));
+
+        // 2. 分片省略 index 时按当前槽归并参数。
+        prepareResponse("200 OK", "text/event-stream",
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"id\":\"call-noidx\","
+            "\"function\":{\"name\":\"fs_read\",\"arguments\":\"{\\\"path\\\":\"}}]}}]}\n\n"
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{"
+            "\"function\":{\"arguments\":\"\\\"c.toml\\\"}\"}}]},"
+            "\"finish_reason\":\"tool_calls\"}]}\n\n"
+            "data: [DONE]\n\n");
+        const Agent::ModelReply noIdx = runReply(QStringLiteral("req-p0-no-index"));
+        check(localSuccesses == 1 && failures == 0 && noIdx.message.toolCalls.size() == 1 &&
+                  noIdx.message.toolCalls.first().name == QStringLiteral("fs_read") &&
+                  noIdx.message.toolCalls.first().arguments.value(QStringLiteral("path")) ==
+                      QLatin1String("c.toml"),
+              "P0：流式 tool_calls 省略 index 时续片归并到当前槽位", describeReply(noIdx));
+
+        // 3. arguments 为 JSON 对象或双重编码 JSON 字符串时均可解析；缺失 id 自动补兜底。
+        prepareResponse("200 OK", "application/json",
+            R"({"choices":[{"message":{"tool_calls":[{"function":{"name":"fs_read","arguments":{"path":"obj.toml"}}}]},"finish_reason":"tool_calls"}]})");
+        request.stream = false;
+        const Agent::ModelReply objArgs = runReply(QStringLiteral("req-p0-obj-args"));
+        check(localSuccesses == 1 && failures == 0 && objArgs.message.toolCalls.size() == 1 &&
+                  !objArgs.message.toolCalls.first().id.isEmpty() &&
+                  objArgs.message.toolCalls.first().arguments.value(QStringLiteral("path")) ==
+                      QLatin1String("obj.toml"),
+              "P0：非流式对象形态 arguments 可解析且缺失 id 自动生成", describeReply(objArgs));
+
+        prepareResponse("200 OK", "text/event-stream",
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call-dbl\","
+            "\"function\":{\"name\":\"fs_read\",\"arguments\":\"\\\"{\\\\\\\"path\\\\\\\":\\\\\\\"dbl.toml\\\\\\\"}\\\"\"}}]},"
+            "\"finish_reason\":\"tool_calls\"}]}\n\n"
+            "data: [DONE]\n\n");
+        request.stream = true;
+        const Agent::ModelReply dblArgs = runReply(QStringLiteral("req-p0-dbl-args"));
+        check(localSuccesses == 1 && failures == 0 && dblArgs.message.toolCalls.size() == 1 &&
+                  dblArgs.message.toolCalls.first().arguments.value(QStringLiteral("path")) ==
+                      QLatin1String("dbl.toml") &&
+                  dblArgs.message.toolCalls.first().argumentsError.isEmpty(),
+              "P0：双重 JSON 编码的 arguments 可解包", describeReply(dblArgs));
+
+        // 4. 损坏的 JSON 参数保留 argumentsError 与 rawArguments，不再静默变 {}。
+        prepareResponse("200 OK", "text/event-stream",
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call-bad\","
+            "\"function\":{\"name\":\"fs_read\",\"arguments\":\"{\\\"path\\\":\\\"cut\"}}]},"
+            "\"finish_reason\":\"tool_calls\"}]}\n\n"
+            "data: [DONE]\n\n");
+        const Agent::ModelReply badArgs = runReply(QStringLiteral("req-p0-bad-args"));
+        check(localSuccesses == 1 && failures == 0 && badArgs.message.toolCalls.size() == 1 &&
+                  !badArgs.message.toolCalls.first().argumentsError.isEmpty() &&
+                  badArgs.message.toolCalls.first().rawArguments.contains(QStringLiteral("cut")),
+              "P0：损坏的 arguments JSON 保留 parseError 与 rawArguments", describeReply(badArgs));
+
+        // 5. SSE 分片拆在 `data: ` 与 `{...}` 之间时，不在流中途误切到非流式 JSON 路径。
+        QTcpServer splitServer;
+        check(splitServer.listen(QHostAddress::LocalHost, 0), "客户端：SSE 拆包假服务器启动");
+        const QByteArray part1 = "data: ";
+        const QByteArray part2 =
+            "{\"choices\":[{\"delta\":{\"content\":\"split-ok\"},\"finish_reason\":\"stop\"}]}\n\n"
+            "data: [DONE]\n\n";
+        QObject::connect(&splitServer, &QTcpServer::newConnection, &splitServer, [&] {
+            QTcpSocket *socket = splitServer.nextPendingConnection();
+            if (socket == nullptr) return;
+            QObject::connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+            QObject::connect(socket, &QTcpSocket::readyRead, socket,
+                             [socket, part1, part2, data = QByteArray(), responded = false]() mutable {
+                if (responded) return;
+                data.append(socket->readAll());
+                const qsizetype headerEnd = data.indexOf("\r\n\r\n");
+                if (headerEnd < 0) return;
+                int contentLength = 0;
+                for (const QByteArray &line : data.left(headerEnd).split('\n')) {
+                    if (line.toLower().startsWith("content-length:")) {
+                        contentLength = line.mid(15).trimmed().toInt();
+                    }
+                }
+                if (data.size() < headerEnd + 4 + contentLength) return;
+                responded = true;
+                const QByteArray header =
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n"
+                    "Content-Length: " + QByteArray::number(part1.size() + part2.size()) + "\r\n\r\n";
+                socket->write(header + part1);
+                socket->flush();
+                QTimer::singleShot(30, socket, [socket, part2] {
+                    socket->write(part2);
+                    socket->flush();
+                    socket->disconnectFromHost();
+                });
+            });
+        });
+        const QString savedBaseUrl = request.baseUrl;
+        request.baseUrl = QStringLiteral("http://127.0.0.1:%1").arg(splitServer.serverPort());
+        request.stream = true;
+        const Agent::ModelReply splitSse = runReply(QStringLiteral("req-sse-split-sniff"));
+        request.baseUrl = savedBaseUrl;
+        check(localSuccesses == 1 && failures == 0 &&
+                  splitSse.message.content == QStringLiteral("split-ok"),
+              "#502-3 SSE 分片拆在 data: 与 { 之间时仍按流式完成",
+              QStringLiteral("ok=%1 fail=%2 content=%3 err=%4")
+                  .arg(localSuccesses)
+                  .arg(failures)
+                  .arg(splitSse.message.content, captured.message));
     }
 }

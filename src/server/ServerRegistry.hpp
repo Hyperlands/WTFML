@@ -37,6 +37,7 @@
 
 #include "download/ServerInstall.hpp"
 #include "server/ServerModel.hpp"
+#include "server/ServerStartScript.hpp"
 
 namespace ServerRegistry {
 
@@ -63,6 +64,16 @@ struct Entry {
     bool installed = false;
     QString launchJar;      ///< 启动用的根目录 JAR 文件名。参数文件启动的服务端留空。
     QString launchJarProblem; ///< 无法安全选择 JAR 时的原因。
+
+    /// 根目录里被采用的启动脚本（`.bat`）文件名；空 = 没有采用任何脚本。
+    QString startScript;
+    /// 根目录有 `.bat` 却没采用时给用户看的那句原因；空 = 根目录没有 `.bat`，或已采用。
+    QString startScriptProblem;
+    /// 采用的那份脚本解析出来的启动参数（`ok == true` 时才有效）。
+    ServerStartScript::Parsed startScriptArgs;
+    /// Forge / NeoForge 那张 `win_args.txt` 的相对路径（`/` 分隔）；没有 = 空。
+    /// 没安装记录时靠它拼出启动命令（见 `forgeArgsLaunchPlan()`）。
+    QString forgeArgsPath;
 
     QString gameVersion;    ///< 游戏版本（我们记的；反推出来的档没有）
     QString loaderVersion;  ///< 加载器版本（同上）
@@ -92,7 +103,14 @@ bool serverExists(const QString &serverId);
 Entry describe(const QString &serverId, QString *problemOut = nullptr);
 
 /// 使用实际入口生成启动参数，文件名中的空格仍属于同一个参数。
+///
+/// 根目录里有认得出来的启动脚本时以**脚本**为准：入口、程序参数与脚本自己的 JVM 参数都取自
+/// 它，启动器自己的内存那几项插在 `Plan::launchJvmArgsIndex`（= 脚本 JVM 参数之后、入口之前）。
 ServerInstall::Plan jarLaunchPlan(const Entry &entry);
+
+/// 没有安装记录的 Forge / NeoForge：按目录里那两张参数文件拼出启动命令
+/// （`@user_jvm_args.txt @<win_args.txt> nogui`，内存那几项夹在两张文件中间）。
+ServerInstall::Plan forgeArgsLaunchPlan(const Entry &entry);
 
 struct RuntimeVersion {
     QString gameVersion;

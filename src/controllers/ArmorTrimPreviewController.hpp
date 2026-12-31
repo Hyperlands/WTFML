@@ -1,4 +1,5 @@
 #pragma once
+#include <QCoreApplication>
 #include <QObject>
 #include <QPointer>
 #include <QHash>
@@ -13,6 +14,7 @@ class ResumableDownload;
 
 /// Runtime-only resources; never installs an instance or writes to an existing client JAR.
 class ArmorTrimPreviewController final : public QObject {
+    Q_DECLARE_TR_FUNCTIONS(ArmorTrimPreviewController)
 public:
     /// @param overlay 问「确认下载」时开在内容区中间的那一块（全仓「不出现独立窗口」，
     /// 下载确认也走它）。

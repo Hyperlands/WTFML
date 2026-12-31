@@ -1,4 +1,5 @@
 #include "controllers/TaskDetailController.hpp"
+#include "util/DiagnosticRedaction.hpp"
 
 #include "InlineMessage.hpp"
 #include "MainWindowUI.hpp"
@@ -287,7 +288,7 @@ void TaskDetailController::copySummary(const QString &key) {
     if (!item.errorSummary.isEmpty()) {
         lines << QString() << item.errorSummary;
     }
-    QGuiApplication::clipboard()->setText(lines.join(QLatin1Char('\n')));
+    QGuiApplication::clipboard()->setText(DiagnosticRedaction::text(lines.join(QLatin1Char('\n'))));
     log(tr("此任务的摘要已复制到剪贴板。"));
 }
 

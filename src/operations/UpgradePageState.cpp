@@ -5,27 +5,9 @@
 #include "UpgradePageState.hpp"
 #include <QCoreApplication>
 
-#include <QCryptographicHash>
 #include <QVersionNumber>
 
 namespace UpgradePageState {
-namespace {
-
-QString combine(const State &state) {
-    // 目标版本 / 加载器 + 选择的已选键；名字不进来（改名不该让检查作废）。
-    return state.target.gameVersion + QLatin1Char('\n') + state.target.loaderKey + QLatin1Char('\n')
-           + state.target.loaderVersion + QLatin1Char('\n')
-           + state.selection.state.ordered().join(QLatin1Char(','));
-}
-
-
-}  // namespace
-
-QString planFingerprint(const State &state) {
-    const QString material = combine(state);
-    return QString::fromLatin1(
-        QCryptographicHash::hash(material.toUtf8(), QCryptographicHash::Sha1).toHex());
-}
 
 bool setTargetVersion(State &state, const QString &gameVersion) {
     if (state.target.gameVersion == gameVersion) {
@@ -77,11 +59,6 @@ bool setInstanceName(State &state, const QString &name, const QString &sourceId,
     return true;
 }
 
-void markReportChecked(State &state) {
-    state.checkedFingerprint = planFingerprint(state);
-    state.reportValid = true;
-}
-
 Blocker firstBlocker(const State &state) {
     if (state.targetOlder) return Blocker::TargetOlder;
     const bool versionMissing = state.target.gameVersion.trimmed().isEmpty();
@@ -105,12 +82,6 @@ Blocker firstBlocker(const State &state) {
         && !state.selection.state.contains(QStringLiteral("mods"))) {
         return Blocker::ConfigWithoutMods;
     }
-    if (!state.reportValid) {
-        return Blocker::ReportMissing;
-    }
-    if (state.checkedFingerprint != planFingerprint(state)) {
-        return Blocker::ReportStale;
-    }
     return Blocker::None;
 }
 
@@ -130,10 +101,6 @@ QString blockerText(Blocker blocker) {
         return QCoreApplication::translate("UpgradePageState", "至少选择一类要迁移的内容。");
     case Blocker::ConfigWithoutMods:
         return QCoreApplication::translate("UpgradePageState", "已选中模组配置，未选中模组文件。请同时迁移模组，或取消迁移相关配置。");
-    case Blocker::ReportMissing:
-        return QCoreApplication::translate("UpgradePageState", "请执行兼容性检查后确认迁移。");
-    case Blocker::ReportStale:
-        return QCoreApplication::translate("UpgradePageState", "目标或选择已更改，需要重新检查。");
     case Blocker::None:
         break;
     }

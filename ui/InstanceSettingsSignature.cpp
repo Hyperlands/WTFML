@@ -26,6 +26,7 @@ QStringList signatureOf(const Inputs &inputs) {
            << optionalText(inputs.windowMode) << optionalNumber(inputs.windowWidth)
            << optionalNumber(inputs.windowHeight)
            << inputs.appendArgs
+           << QStringLiteral("game:") + inputs.gameArgs.join(QLatin1Char('\n'))
            << QStringLiteral("warn:%1").arg(inputs.warnJavaMismatch ? 1 : 0)
            << inputs.iconSignature
            << QStringLiteral("group:") + inputs.groupId

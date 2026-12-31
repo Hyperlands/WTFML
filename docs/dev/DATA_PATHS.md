@@ -16,16 +16,18 @@
 
 | 路径 | 内容 |
 | --- | --- |
-| `logs/wtfml.log` | 启动器本次启动日志，每次启动重写 |
+| `logs/wtfml.log` | 启动器本次启动日志，每次启动时轮转，保留最近 10 份旧档 |
 | `logs/wtfml-YYYYMMDD-HHmmss.log` | 上一次启动日志轮转存档，保留最近 10 份 |
 | `logs/wtfml-download.log` | 下载诊断明细（`WTFML_DIAG_DOWNLOAD` 构建或 `WTFML_DOWNLOAD_DEBUG=1` 时启用，每次启动截断） |
 | `java/<主版本>/` | 启动器下载或管理的 Java 运行时 |
 | `skins/` | 玩家皮肤与披风缓存：`profile-<uuid>.json`、`<url sha1>.png`、`default-<uuid>-<版本>-<贴图>.png` |
+| `skins/manual-<账号键>.png`、`skins/manual-<账号键>.txt` | 离线账号的手动皮肤副本和模型设置。删除账号默认保留，可勾选同时移除 |
 | `wtfml.tasks` | 任务中心任务历史账本（最近 50 条已完成任务） |
 | `wtfml.download-recovery` | 直链下载暂停/恢复执行记录（DPAPI 密文，最多 64 条） |
 | `wtfml.folders` | 实例分组与收藏（组、归属、展开/置顶/愚人节迁移标记）；跨游戏文件夹共用 |
 | `wtfml.history` | 最近游玩记录与累计游玩时长；跨游戏文件夹共用 |
 | `wtfml.updates` | 忽略/固定模组更新的记录；跨游戏文件夹共用 |
+| `wtfml.game-sessions` | 运行中游戏会话的账（进程号、进程创建时间、实例、身份、游戏目录、实际启动的程序；带模组启动的那几份另有一栏 `environment`，是那一趟环境变量的 DPAPI 密文 base64，明文令牌不落盘）。启动器关掉后游戏还在跑时，重开靠它接回；对不上的记录在重开或切目录时当场清掉 |
 | `download-batches/<uuid>.receipt` | 可恢复下载批次记录（最多 64 份，DPAPI 密文） |
 
 ## 3. 游戏目录
@@ -41,7 +43,7 @@
 
 | 路径 | 内容 |
 | --- | --- |
-| `versions/<id>/wtfml.meta` | 实例显示名、稳定 id、加载器信息、按实例的 Java/内存/窗口设置、自定义图标标记与跳过 Java 提醒开关 |
+| `versions/<id>/wtfml.meta` | 实例显示名、稳定 id、加载器信息、按实例的 Java/内存/窗口设置、追加 JVM 参数（`jvmArgs`）和游戏参数（`gameArgs`）、自定义图标标记与跳过 Java 提醒开关 |
 | `versions/<id>/icon.png` | 用户给实例挑的本地图标 |
 | `versions/<id>/wtfml.cover.png` | 整合包封面缓存 |
 | `versions/<id>/wtfml.importing` | 正在安装/导入的标记（含来源类型与清单指纹） |
@@ -54,7 +56,7 @@
 | `versions/<id>/wtfml.update-changes.json` | 实例升级核心/模组变更明细（保留最近 20 趟） |
 | `versions/<id>/wtfml.upgrade-history.json` | 该实例的升级历史 |
 | `versions/<id>/.wtfml/pack-source/` | MultiMC/Prism 导入时保留的 `mmc-pack.json`、`patches/`、`instance.cfg` 等原包信息 |
-| `versions/<id>/.wtfml-natives-ok` | natives 解压完成标记 |
+| `versions/<id>/natives/.wtfml-natives-ok` | natives 解压完成标记 |
 | `versions/<id>/*.wtfml.lock` | 资源包顺序等配置文件的短暂互斥锁 |
 
 `versions/.wtfml-staging/<uuid>/` 是复制实例时的同卷暂存目录，成功后改名为正式实例。
@@ -66,9 +68,9 @@
 | `presets/` | 本地预设库：`index.json`、`<预设 id>/manifest.json`、`<预设 id>/files/`、`drafts/`、`backups/<实例 id>/`、`.preset-summaries.json` |
 | `cache/agent-workspaces/<工作区 id>/` | 智能体测试启动/修复事务的隔离实例副本；登记与日志在 `%LOCALAPPDATA%\WTFML\agent\workspaces` |
 | `cache/ascii/<实例 id 哈希>/` | Java 8 的 ASCII 路径别名（`game`、`natives` 为目录联接，`jars/` 为硬链接，必须与游戏目录同卷） |
-| `cache/backups/worlds/` | 用户创建的世界备份 ZIP |
-| `cache/backups/instances/` | 用户创建的实例快照 ZIP（原地升级前完整快照也在这里） |
-| `cache/backups/files/<备份 id>/` | 智能体写入/修复前的文件级备份（`wtfml-backup.json` + 文件） |
+| `cache/backups/worlds/` | 用户创建的世界备份 ZIP（清理缓存不碰） |
+| `cache/backups/instances/` | 用户创建的实例快照 ZIP（原地升级前完整快照与还原前的安全快照也在这里） |
+| `cache/backups/files/<备份 id>/` | 智能体写入/修复/安装前的文件级备份（`wtfml-backup.json` + 文件） |
 | `cache/config-backups/<实例 id>/<时间戳>/` | 配置文件保存前的原文件备份（每个文件保留最近 20 代） |
 | `cache/icons/` | 资源项目图标与 `*.meta` 凭据缓存 |
 | `cache/instance-icons/<实例 id sha1>.json` | 实例模组身份反查缓存 |
@@ -90,13 +92,20 @@
 | `cache/update-rollback/<实例 id>/` | 实例资源更新的回滚点与原件 |
 | `cache/world-backups/<格子名>/<时间戳>/level.dat` | 世界设置保存前自动保留的 `level.dat`（每个世界保留最近 20 代） |
 
-旧版本留在 `.minecraft` 根目录下的启动器文件（`logs/wtfml.log`、`cache/`、`java/`、`skins/`、`presets/`、`wtfml.folders` 等）和旧版按游戏目录保存的 `versions/.wtfml/wtfml.folders`、`wtfml.history`、`wtfml.updates` 不再读写，也不会自动搬走。
+首次读取任务账本和直链下载恢复记录时，如果启动器目录里还没有对应文件，程序会检查默认游戏目录中的 `wtfml.tasks` 和 `wtfml.download-recovery`。通过格式和路径检查的记录会另存到启动器目录，旧文件保留。恢复的下载需要用户点击继续。
+
+Java 扫描也检查默认和当前游戏目录中的旧 `java/` 目录。只读取随附的 `release` 文件识别版本，不移动运行时。自动选择优先使用已有的同版本运行时。
+
+旧版本留在 `.minecraft` 根目录下的 `logs/wtfml.log`、`cache/`、`skins/`、`presets/`、`wtfml.folders` 和旧版按游戏目录保存的 `versions/.wtfml/wtfml.folders`、`wtfml.history`、`wtfml.updates` 不再读写，也不会自动搬走。
+
+`cache/agent-workspaces`、`cache/instance-upgrades/<事务号>/original|replaced`、`core-staging` / `loader-work` / `operation-staging`、`cache/operation-reports`、`cache/backups/instances` 与 `cache/backups/files` 由 `src/operations/LauncherCacheJanitor` 盘点：设置「启动器数据 → 游戏目录缓存」手动清；启动时那趟保守回收只清事务已结束且超过 7 天的工作区副本、过期暂存，以及「自动清理旧备份」开着时程序自己创建且超过 7 天的实例快照与 Files 备份。
 
 ## 5. `%LOCALAPPDATA%\WTFML`
 
 | 路径 | 内容 |
 | --- | --- |
-| `agent/sessions/` | 智能体会话元数据与正文（`<id>.meta.json`、`<id>.json` 或 `<id>.enc`），恢复快照在 `.recovery/` |
+| `agent/sessions/` | `<id>.meta.json` 保存元数据，正文为 `<id>.json` 或 `<id>.enc`。`.recovery/<id>/<时间戳>/` 内含 `meta.json` 和对应正文，保留最近 3 份 |
+| `agent/attachments/<会话 id>/<附件 id>.img` | 图片及文本共用此扩展名。按写入时的开关存明文或 DPAPI 密文，读取时识别文件内容 |
 | `agent/artifacts/<会话 id>/` | 智能体工具产物（`<id>.meta.json`、`<id>.enc`） |
 | `agent/backups/maintenance/` | 旧版智能体维护备份（只读兼容） |
 | `agent/workspaces/<工作区 id>.json`、`<工作区 id>/logs/` | 智能体工作区登记与测试启动日志 |
@@ -104,9 +113,11 @@
 | `agent/repair-cases/` | 本地修复病例库（默认关闭；`<id>.json`） |
 | `agent/staging/` | 模组下载与二分的暂存区 |
 | `agent/mcp/` | MCP 服务器配置与信任记录（`servers.json`、`confirmations.json`） |
-| `agent/logs/<会话 id>.log`（及 `.log.1`） | 智能体会话过程日志，超过 8 MB 轮转一份旧档 |
-| `agent/cache/nested/` | 嵌套 JAR 扫描缓存 |
+| `agent/logs/<会话 id>.log` 和 `.log.1` | 会话过程日志，超过 8 MB 轮转一份旧档。加密会话的新消息正文只记摘要，日志本身是明文 |
+| `agent/cache/<会话 id>/nested/<sha1>.json` | 嵌套 JAR 扫描缓存，按会话隔离 |
 | `authlib-injector/authlib-injector-<版本>.jar` | 第三方认证启动器 Agent 固定版本 |
+| `bridge-mod/index.json` | WTFML Bridge 模组的清单，从 GitHub Release 取来、校验通过才写（`QSaveFile`） |
+| `bridge-mod/wtfml/<制品>/<哈希前 8 位>/<制品>-<哈希>.jar` | WTFML Bridge 模组的 jar，按清单从 GitHub Release 下载后摆成 Maven 目录（启动时自动带上） |
 | `cache/range-downloads/<哈希>/` | 断点续传分段缓存（`manifest.json`、`part-N.bin`、`lock`、`management.lock`） |
 | `mod-map.json`、`mod-map-project-urls.json` | 本地可选的模组名称/平台映射扩展表 |
 | `cache/wtfml-directory-<sha256>.lock` | 系统临时目录不可写时，目录会话锁的兜底位置 |
@@ -115,7 +126,7 @@
 
 | 位置 | 内容 |
 | --- | --- |
-| `HKCU\Software\WTFML` | 启动器设置、账号表与加密凭据（QSettings 实际键为 `HKCU\Software\WTFML\WTFML`）；令牌与下载恢复记录用 Windows DPAPI 加密 |
+| `HKCU\Software\WTFML` | 启动器设置、账号表与加密凭据（QSettings 实际键为 `HKCU\Software\WTFML\WTFML`）；令牌与下载恢复记录用 Windows DPAPI 加密。Java 版权益验证结果 `java_entitlement_verified` 随 Minecraft 凭据和对应 UUID 的账号记录加密保存，地区设置不另存 |
 | `%TEMP%\wtfml-directory-<sha256>.lock` | 数据目录会话锁（默认位置；同一游戏目录或启动器目录只允许一个窗口） |
 | `%TEMP%\wtfml-*.tmp` / `wtfml-entry-*` / `wtfml-entries-*` / `wtfml-ziptable-*` | 压缩包读取、NBT 读取等的一次性临时文件，正常结束即删除 |
 | 用户选择的导出路径 | 启动脚本、错误报告、日志导出、主题、旗帜设计、整合包导出等由文件对话框决定，不固定 |

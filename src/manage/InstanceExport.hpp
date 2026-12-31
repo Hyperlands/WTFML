@@ -8,8 +8,8 @@
  * Prism、MultiMC 都能直接"拖进去"建实例。
  *
  * 结构：`instance.cfg`（名字）+ `mmc-pack.json`（net.minecraft + 加载器组件）+
- * `.minecraft/`（实例目录里的实际内容）。不复制 `libraries/`（那是启动器级共享目录，
- * 导入方会按组件自己解析）。
+ * `.minecraft/`（与整合包导出共用过滤规则，跳过账号、日志、存档、截图和链接）。
+ * 不复制 `libraries/`，导入方会按组件自己解析。
  */
 #pragma once
 

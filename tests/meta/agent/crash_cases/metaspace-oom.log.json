@@ -3,7 +3,7 @@
   "title": "Metaspace 不足",
   "rootCause": "METASPACE_OOM",
   "phase": "runtime",
-  "expectedAction": "raise_memory",
+  "expectedAction": "report_blocked",
   "mods": [],
   "instance": {
     "loaderVersion": "47.4.20",

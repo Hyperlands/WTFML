@@ -38,6 +38,8 @@
 
 #include "AgentModCompat.hpp"
 
+#include "../operations/ModVersionDeclaration.hpp"
+
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QList>
@@ -50,6 +52,8 @@ namespace AgentModSolve {
 struct Constraint {
     QString id;
     QString range;
+    /// 区间语法：`mods.toml` 走 Maven（裸版本号不限制版本），Fabric/Quilt 走 Fabric，其余走 Semver。
+    ModVersionDeclaration::Syntax syntax = ModVersionDeclaration::Syntax::Semver;
 };
 
 /// 盘上现在已经有的一个模组。
@@ -60,6 +64,8 @@ struct Installed {
     QString version;        ///< 声明里的版本号；空 = 不知道
     bool enabled = true;
     QStringList provides;   ///< 自己声明的别名 + 嵌套 id（不含自己）
+    /// `provides` 里每个 id（小写）的版本号；没有的 id 视为「版本不知道」。
+    QHash<QString, QString> providedVersions;
     QList<Constraint> depends;  ///< 这个文件声明的必需前置与区间
 };
 
@@ -97,6 +103,10 @@ struct Request {
     QStringList mayDisable;
     /// 允许被版本替换的 mod id；空 = 所有已装模组都允许（需要候选）。
     QStringList mayReplace;
+    /// 为 true 时，已装模组之间**原本就不满足**且候选里补不上的约束不参与判定：
+    /// 它们进 `Solution::ignoredConstraints` 如实列出，不让一条与本次目标无关的旧声明把整次求解顶成无解。
+    /// 原本满足的约束仍然逐条核对——方案不能把已经成立的声明改坏。
+    bool ignoreInstalledViolations = false;
     int maxNodes = 20000;
 };
 
@@ -133,6 +143,8 @@ struct Solution {
     QList<Change> changes;
     QStringList disabledMods;
     QList<Violation> unsatisfiedConstraints;
+    /// `Request::ignoreInstalledViolations` 为 true 时被放过的已装约束（原样列出，不当作已修好）。
+    QList<Violation> ignoredConstraints;
     QString explanation;
     /// 有方案也要验证：静态求解不等于游戏能起来。
     bool verificationRequired = true;
@@ -142,8 +154,11 @@ struct Solution {
     QJsonObject toJson() const;
 };
 
-/// 版本区间是否匹配。支持 `*`、精确、`>=`/`>`/`<=`/`<`、`[a,b]`/`(a,b]`、`a || b`、逗号与空格分隔、
+/// 版本区间是否匹配（Fabric 扩展 semver：裸版本号是精确值，构建元数据不参与优先级，尾部 `-`
+/// 是空预发布下界）。支持 `*`、精确、`>=`/`>`/`<=`/`<`、`[a,b]`/`(a,b]`、`a || b`、逗号与空格分隔、
 /// `~x.y` / `^x.y`。读不懂时返回 `Unknown`（不当作不兼容）。
+/// 与兼容性分析、依赖图共用 `ModVersionDeclaration::matches`：Maven 与 Semver 区间由
+/// `Constraint::syntax` 指定，不再另写一份比较器。
 QString rangeMatches(const QString &range, const QString &version);
 
 /// 候选是否支持这个游戏版本与加载器（声明为空 = 不判）。

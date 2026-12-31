@@ -452,14 +452,62 @@ void BackupController::pickZip(BackupFiles::Kind kind, const QString &label, con
         items.append(entry.group.isEmpty() ? pickLine(entry.zip, sourceNames.value(entry.zip))
                                            : agentPickLine(entry.group));
     }
+    // 实例快照多一项「删除一份快照…」（#519）：这份列表原来只能挑一份还原，没有删的出口。
+    // 世界备份不加：那是用户存档数据。
+    const bool offerDelete = kind == BackupFiles::Kind::Instance && !zips.isEmpty();
+    if (offerDelete) items.append(tr("删除一份快照…"));
     int row = -1;
     const QPointer<BackupController> alive(this);
     if (!InlineMessage::pickFromList(m_overlay, tr("选择备份"),
                                      tr("选择要还原的备份。列表按时间从新到旧排列。"), items, 0, &row)
-        || row < 0 || row >= rows.size()) {
+        || row < 0 || row >= items.size()) {
         return;
     }
     if (!alive) return;
+    if (row == rows.size()) {
+        QStringList zipLines;
+        QList<int> zipRows;
+        for (int i = 0; i < rows.size(); ++i) {
+            if (rows.at(i).group.isEmpty()) {
+                zipRows.append(i);
+                zipLines.append(items.at(i));
+            }
+        }
+        int picked = -1;
+        if (!InlineMessage::pickFromList(m_overlay, tr("删除快照"),
+                                         tr("选择要删除的快照。删除后无法还原。"), zipLines, 0,
+                                         &picked)
+            || picked < 0 || picked >= zipRows.size()) {
+            return;
+        }
+        if (!alive) return;
+        const QString zip = rows.at(zipRows.at(picked)).zip;
+        if (!InlineMessage::question(
+                m_overlay, tr("删除快照"),
+                tr("将永久删除这份快照，删除后无法用它还原实例：\n%1")
+                    .arg(QDir::toNativeSeparators(zip)),
+                tr("删除快照"), tr("取消"), false, true)) {
+            return;
+        }
+        if (!alive) return;
+        if (!m_host.deleteInstanceSnapshot) {
+            InlineMessage::warning(m_overlay, tr("快照未删除"), tr("这份快照现在不能删除。"));
+            return;
+        }
+        m_host.deleteInstanceSnapshot(zip, [this, alive, zip](bool ok, const QString &problem) {
+            if (!alive) return;
+            if (!ok) {
+                InlineMessage::warning(m_overlay, tr("快照未删除"),
+                                       problem.isEmpty() ? tr("这份快照现在不能删除。") : problem);
+                return;
+            }
+            log(tr("已删除快照：%1").arg(QDir::toNativeSeparators(zip)));
+            InlineMessage::information(m_overlay, tr("快照已删除"),
+                                       tr("已删除：\n%1").arg(QDir::toNativeSeparators(zip)));
+        });
+        return;
+    }
+    if (row >= rows.size()) return;
     if (rows.at(row).group.isEmpty()) {
         selected(rows.at(row).zip);
     } else if (agentSelected) {
@@ -1163,7 +1211,7 @@ void BackupController::restoreFinished(const BackupFiles::RestoreResult &result,
         }
         if (!skippedSettings.isEmpty()) {
             const QString line = tr("以下设置在修复后被改过，未还原：%1")
-                                     .arg(skippedSettings.join(QStringLiteral("、")));  // i18n-ignore
+                                     .arg(skippedSettings.join(tr("、")));
             text += QString(2, QChar(0x0A)) + line;
             log(line);
         }

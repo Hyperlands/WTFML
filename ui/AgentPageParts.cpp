@@ -91,7 +91,15 @@ void SessionDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, con
         p->drawText(body, Qt::AlignRight | Qt::AlignVCenter, time);
     }
     const QFont titleFont = pxFont(option.font, 14);
-    const QRect titleBox = body.adjusted(0, 0, -(timeWidth > 0 ? timeWidth + 10 : 0), 0);
+    // 未收尾（还有事务开着）：标题前一颗警示点，标题往右让出它的位置。
+    const bool unfinished = index.data(kUnfinishedRole).toBool();
+    const int dotSpace = unfinished ? 14 : 0;
+    if (unfinished) {
+        p->setPen(Qt::NoPen);
+        p->setBrush(on ? ink : t.warn);
+        p->drawEllipse(QRectF(body.left() + 1, body.center().y() - 3.0, 6.0, 6.0));
+    }
+    const QRect titleBox = body.adjusted(dotSpace, 0, -(timeWidth > 0 ? timeWidth + 10 : 0), 0);
     p->setFont(titleFont);
     p->setPen(ink);
     p->drawText(titleBox, Qt::AlignLeft | Qt::AlignVCenter,
@@ -246,6 +254,12 @@ QPushButton *PopMenu::addOptionRow(const QString &name, const QString &title,
 
     textCol->addWidget(titleLbl);
     textCol->addWidget(descLbl);
+    // 只有标题的选项（思考档）：收起说明行，行高同普通菜单行。
+    const bool plain = description.isEmpty();
+    if (plain) {
+        descLbl->hide();
+        rowLayout->setContentsMargins(12, 0, 12, 0);
+    }
     rowLayout->addLayout(textCol, 1);
 
     auto *checkLbl = new QLabel(b);
@@ -260,7 +274,8 @@ QPushButton *PopMenu::addOptionRow(const QString &name, const QString &title,
     const QFontMetrics descFm(descLbl->font());
     const int descH =
         descFm.boundingRect(QRect(0, 0, contentW, 10000), Qt::TextWordWrap, description).height();
-    const int rowH = qMax(48, 16 + titleH + 3 + qMax(descFm.lineSpacing(), descH) + 3);
+    const int rowH = plain ? Theme::actionHeight()
+                           : qMax(48, 16 + titleH + 3 + qMax(descFm.lineSpacing(), descH) + 3);
     b->setFixedHeight(rowH);
 
     const auto style = [b, titleLbl, descLbl, checkLbl, on, rowH] {

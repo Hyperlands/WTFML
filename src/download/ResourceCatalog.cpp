@@ -297,6 +297,109 @@ bool looksLikeGameVersion(const QString &text) {
     return !text.isEmpty() && text.at(0).isDigit();
 }
 
+/// CurseForge 文件对象里的一个**正整数编号**（`id` / `modId` / `serverPackFileId` /
+/// `parentProjectFileId` / 前置的 `modId` / `fileId`）。认不出来（缺这一栏、不是数字、
+/// 不是正整数、超过 2^53）回**空串** —— 调用方按"没给"处理，别拿 0 当编号发出去。
+QString curseForgePositiveId(const QJsonValue &value) {
+    const double raw = value.toDouble(-1);
+    if (!(raw > 0) || raw > 9007199254740991.0 || std::floor(raw) != raw) {
+        return QString();
+    }
+    return QString::number(static_cast<qint64>(raw));
+}
+
+/// 一个 CurseForge 文件对象 → 那一个文件（客户端文件与服务端包**同一套规矩**）。
+///
+/// @param fileId 已经认过的文件号（认不出来传 0：这时地址只能靠接口给的那条，
+/// `ModpackImport::curseForgeDownloadUrl()` 自己会拒绝拼）。
+FileEntry fileFromCurseForgeObject(const QJsonObject &object, qint64 fileId) {
+    FileEntry file;
+    const QString fileName = object.value(QStringLiteral("fileName")).toString();
+    file.filename = fileName;
+    file.size = static_cast<qint64>(object.value(QStringLiteral("fileLength")).toDouble());
+    file.sha1 = curseForgeSha1(object);
+    file.primary = true;  // 一条就是一个文件，它就是这一版的那个主文件
+    const bool explicitlyUnavailable = object.value(QStringLiteral("isAvailable")).isBool() &&
+        !object.value(QStringLiteral("isAvailable")).toBool();
+    file.url = explicitlyUnavailable ? QString() : ModpackImport::curseForgeDownloadUrl(
+        fileId, fileName, object.value(QStringLiteral("downloadUrl")).toString());
+    if (file.url.isEmpty()) {
+        file.unavailableNote = explicitlyUnavailable
+            ? QCoreApplication::translate("ResourceCatalog", "文件不可用，请前往项目主页查看。")
+            : QCoreApplication::translate("ResourceCatalog", "下载地址未公开，请在项目主页确认或手动补齐。");
+    }
+    return file;
+}
+
+/// 一个 CurseForge 文件对象 → 一条客户端版本（**服务端包由调用方先滤掉**）。
+VersionEntry entryFromCurseForgeObject(const QJsonObject &object) {
+    VersionEntry entry;
+    // 那边**一条就是一个文件**（不是"一个版本里带几个文件"）：每条有自己的 id、文件名
+    // 和自己的 `gameVersions`。所以一条直接变成一个 VersionEntry、`files` 里只有它自己
+    // （Modrinth 那边是"一个版本带文件数组"，形状不同但到界面上的形状是同一个）。
+    const double rawFileId = object.value(QStringLiteral("id")).toDouble();
+    const qint64 fileId = rawFileId > 0 && rawFileId <= 9007199254740991.0 &&
+        rawFileId == static_cast<double>(static_cast<qint64>(rawFileId))
+            ? static_cast<qint64>(rawFileId) : 0;
+    entry.id = QString::number(fileId);
+    // 显示名是作者手填的，有的以换行开头（#187）：只留一行。
+    entry.versionNumber = object.value(QStringLiteral("displayName")).toString().simplified();
+    entry.name = entry.versionNumber;
+    entry.versionType =
+        curseForgeReleaseType(object.value(QStringLiteral("releaseType")).toInt());
+    entry.datePublished = object.value(QStringLiteral("fileDate")).toString();
+    // 这一条文件被下过多少次（Modrinth 那边这一栏叫 downloads，这边叫 downloadCount）。
+    entry.downloads =
+        static_cast<qint64>(object.value(QStringLiteral("downloadCount")).toDouble());
+
+    // `gameVersions` 那一串混着三样东西（游戏版本 / 哪一侧 / 哪个加载器），要挑开：
+    // 游戏版本进 `gameVersions`，加载器进 `loaders`（翻成小写，加载器那道闸和小字都认
+    // 小写），`Client` / `Server` 这一类**两边都不进**（界面上没有它们的位置）。
+    const QStringList raw = stringList(object.value(QStringLiteral("gameVersions")));
+    const QStringList &loaderWords = curseForgeLoaderWords();
+    for (const QString &word : raw) {
+        if (looksLikeGameVersion(word)) {
+            entry.gameVersions.append(word);
+            continue;
+        }
+        const QString lowered = word.toLower();
+        if (loaderWords.contains(lowered)) {
+            entry.loaders.append(lowered);
+        }
+    }
+
+    entry.files.append(fileFromCurseForgeObject(object, fileId));
+
+    // 这一版挂着的服务端包：**只有号**（`serverPackFileId`）。文件本身常常不在这张清单里
+    // （见 ServerPack 那段实测），所以下面那一圈只在"同一个答复里正好有它"时才把文件填上。
+    entry.serverPack.fileId = curseForgePositiveId(object.value(QStringLiteral("serverPackFileId")));
+
+    // 前置模组那一栏这一轮不用（`requiredDependenciesOf` 现在没有调用方），但**顺手读出来**
+    // 比留着不读强：那边的 `relationType` 是个数字（3 = required、2 = optional……），
+    // 和 Modrinth 的字符串不是一套，将来接的时候这里就是唯一需要翻译的地方。
+    entry.dependencyMetadataKnown = object.value(QStringLiteral("dependencies")).isArray();
+    const QJsonArray dependencies = object.value(QStringLiteral("dependencies")).toArray();
+    for (const QJsonValue &dependency : dependencies) {
+        const QJsonObject dependencyObject = dependency.toObject();
+        Dependency entryDependency;
+        entryDependency.projectId = curseForgePositiveId(dependencyObject.value(QStringLiteral("modId")));
+        // Some API/SDK dependency responses additionally pin a file. Zero
+        // means no exact pin; it must never be sent as a "latest" install.
+        entryDependency.versionId = curseForgePositiveId(dependencyObject.value(QStringLiteral("fileId")));
+        // CurseForge FileRelationType: docs.curseforge.com/rest-api/
+        switch (dependencyObject.value(QStringLiteral("relationType")).toInt()) {
+        case 1: entryDependency.type = QStringLiteral("embedded"); break;
+        case 2: entryDependency.type = QStringLiteral("optional"); break;
+        case 3: entryDependency.type = QStringLiteral("required"); break;
+        case 5: entryDependency.type = QStringLiteral("incompatible"); break;
+        default: break; // Tools/unknown relations are not invented as dependencies.
+        }
+        entry.dependencies.append(entryDependency);
+    }
+
+    return entry;
+}
+
 const QStringList &loaderFacetNames() {
     static const QStringList names = {
         QStringLiteral("fabric"),     QStringLiteral("forge"),
@@ -826,6 +929,8 @@ SearchResult parseSearch(const QByteArray &json) {
         // 最后一次更新（详情页头卡上那句「5 天前」）。两家名字不同，各自那一栏见
         // parseCurseForgeSearch。读不到就是空串（界面那一截不显示）。
         hit.updatedIso = object.value(QStringLiteral("date_modified")).toString();
+        hit.clientSide = object.value(QStringLiteral("client_side")).toString();
+        hit.serverSide = object.value(QStringLiteral("server_side")).toString();
         hit.categories = stringList(object.value(QStringLiteral("categories")));
         hit.gameVersions = stringList(object.value(QStringLiteral("versions")));
         // 图标地址：只认我们那个域名（见 isUsableIconUrl），别的当"没给"——那时界面走
@@ -1221,6 +1326,9 @@ QList<Hit> parseProjects(const QByteArray &json) {
         // 更新时间这一栏在这一份响应里叫 `updated`（搜索那份叫 `date_modified`，
         // CurseForge 那边叫 `dateModified`）—— 三个名字，读到**同一栏**里去。
         hit.updatedIso = object.value(QStringLiteral("updated")).toString();
+        hit.clientSide = object.value(QStringLiteral("client_side")).toString();
+        hit.serverSide = object.value(QStringLiteral("server_side")).toString();
+        hit.body = object.value(QStringLiteral("body")).toString();
         hit.categories = stringList(object.value(QStringLiteral("categories")));
         hit.gameVersions = stringList(object.value(QStringLiteral("game_versions")));
         // 加载器：这一份自己有一栏（`loaders`），不像搜索那边要按 categories 现推
@@ -1798,6 +1906,12 @@ QString versionsRequestKey(const QString &projectId, const QString &gameVersion,
            QLatin1Char('|') + gameVersion + QLatin1Char('|') + loader;
 }
 
+QString serverPackRequestKey(const QString &projectId, const QString &fileId) {
+    // 和上面那几把同一个拼法（`|` 在项目号 / 文件号里都不会出现）。前缀 `serverpack|` 是
+    // 为了和版本列表那几把一眼分得开 —— 它们会进同一张表。
+    return QStringLiteral("serverpack|") + projectId + QLatin1Char('|') + fileId;
+}
+
 QString projectsRequestKey(const QStringList &projectIds, Source source) {
     // id 先排一遍再拼：同一批号不管调用方是按什么顺序攒起来的，都是**同一把钥匙** ——
     // 不排的话，同一批号换一个顺序就成了"另一发"，前一趟回来的结果会被当成过期的丢掉，
@@ -1981,92 +2095,55 @@ QList<VersionEntry> parseCurseForgeVersions(const QByteArray &json) {
 static QList<VersionEntry> parseCurseForgeEntries(const QJsonArray &array) {
     QList<VersionEntry> out;
     out.reserve(array.size());
+    // 服务端包**不进客户端版本列表**（和原来一样），但它们要挂回各自的客户端文件上：
+    // 文件号 → 那份文件，以及它自己声明的父文件号。
+    QHash<QString, FileEntry> serverPacks;
+    QHash<QString, QString> parentOf;
     for (const QJsonValue &item : array) {
         const QJsonObject object = item.toObject();
         if (object.value(QStringLiteral("isServerPack")).toBool()) {
+            const QString packId = curseForgePositiveId(object.value(QStringLiteral("id")));
+            if (packId.isEmpty()) {
+                continue;  // 没有可认的文件号：挂不上去，也下不了
+            }
+            serverPacks.insert(packId, fileFromCurseForgeObject(object, packId.toLongLong()));
+            const QString parent = curseForgePositiveId(object.value(QStringLiteral("parentProjectFileId")));
+            if (!parent.isEmpty()) {
+                parentOf.insert(packId, parent);
+            }
             continue;
         }
-        VersionEntry entry;
-        // 那边**一条就是一个文件**（不是"一个版本里带几个文件"）：每条有自己的 id、文件名
-        // 和自己的 `gameVersions`。所以一条直接变成一个 VersionEntry、`files` 里只有它自己
-        // （Modrinth 那边是"一个版本带文件数组"，形状不同但到界面上的形状是同一个）。
-        const double rawFileId = object.value(QStringLiteral("id")).toDouble();
-        const qint64 fileId = rawFileId > 0 && rawFileId <= 9007199254740991.0 &&
-            rawFileId == static_cast<double>(static_cast<qint64>(rawFileId))
-                ? static_cast<qint64>(rawFileId) : 0;
-        entry.id = QString::number(fileId);
-        const QString fileName = object.value(QStringLiteral("fileName")).toString();
-        // 显示名是作者手填的，有的以换行开头（#187）：只留一行。
-        entry.versionNumber = object.value(QStringLiteral("displayName")).toString().simplified();
-        entry.name = entry.versionNumber;
-        entry.versionType =
-            curseForgeReleaseType(object.value(QStringLiteral("releaseType")).toInt());
-        entry.datePublished = object.value(QStringLiteral("fileDate")).toString();
-        // 这一条文件被下过多少次（Modrinth 那边这一栏叫 downloads，这边叫 downloadCount）。
-        entry.downloads =
-            static_cast<qint64>(object.value(QStringLiteral("downloadCount")).toDouble());
+        out.append(entryFromCurseForgeObject(object));
+    }
 
-        // `gameVersions` 那一串混着三样东西（游戏版本 / 哪一侧 / 哪个加载器），要挑开：
-        // 游戏版本进 `gameVersions`，加载器进 `loaders`（翻成小写，加载器那道闸和小字都认
-        // 小写），`Client` / `Server` 这一类**两边都不进**（界面上没有它们的位置）。
-        const QStringList raw = stringList(object.value(QStringLiteral("gameVersions")));
-        const QStringList &loaderWords = curseForgeLoaderWords();
-        for (const QString &word : raw) {
-            if (looksLikeGameVersion(word)) {
-                entry.gameVersions.append(word);
-                continue;
-            }
-            const QString lowered = word.toLower();
-            if (loaderWords.contains(lowered)) {
-                entry.loaders.append(lowered);
-            }
+    // ① 客户端自己声明了 `serverPackFileId`、而服务端包正好也在这份答复里 ⇒ 把文件填上。
+    for (VersionEntry &entry : out) {
+        if (entry.serverPack.fileId.isEmpty()) {
+            continue;
         }
-
-        FileEntry file;
-        file.filename = fileName;
-        file.size = static_cast<qint64>(object.value(QStringLiteral("fileLength")).toDouble());
-        file.sha1 = curseForgeSha1(object);
-        file.primary = true;  // 一条就是一个文件，它就是这一版的那个主文件
-        const bool explicitlyUnavailable = object.value(QStringLiteral("isAvailable")).isBool() &&
-            !object.value(QStringLiteral("isAvailable")).toBool();
-        file.url = explicitlyUnavailable ? QString() : ModpackImport::curseForgeDownloadUrl(
-            fileId, fileName, object.value(QStringLiteral("downloadUrl")).toString());
-        if (file.url.isEmpty()) {
-            file.unavailableNote = explicitlyUnavailable
-                ? QCoreApplication::translate("ResourceCatalog", "文件不可用，请前往项目主页查看。")
-                : QCoreApplication::translate("ResourceCatalog", "下载地址未公开，请在项目主页确认或手动补齐。");
+        const auto found = serverPacks.constFind(entry.serverPack.fileId);
+        if (found != serverPacks.constEnd()) {
+            entry.serverPack.file = *found;
         }
-        entry.files.append(file);
-
-        // 前置模组那一栏这一轮不用（`requiredDependenciesOf` 现在没有调用方），但**顺手读出来**
-        // 比留着不读强：那边的 `relationType` 是个数字（3 = required、2 = optional……），
-        // 和 Modrinth 的字符串不是一套，将来接的时候这里就是唯一需要翻译的地方。
-        entry.dependencyMetadataKnown = object.value(QStringLiteral("dependencies")).isArray();
-        const QJsonArray dependencies = object.value(QStringLiteral("dependencies")).toArray();
-        for (const QJsonValue &dependency : dependencies) {
-            const QJsonObject dependencyObject = dependency.toObject();
-            Dependency entryDependency;
-            const auto identity = [](const QJsonValue &value) {
-                const double raw = value.toDouble(-1);
-                return raw > 0 && raw <= 9007199254740991.0 && std::floor(raw) == raw
-                    ? QString::number(static_cast<qint64>(raw)) : QString();
-            };
-            entryDependency.projectId = identity(dependencyObject.value(QStringLiteral("modId")));
-            // Some API/SDK dependency responses additionally pin a file. Zero
-            // means no exact pin; it must never be sent as a "latest" install.
-            entryDependency.versionId = identity(dependencyObject.value(QStringLiteral("fileId")));
-            // CurseForge FileRelationType: docs.curseforge.com/rest-api/
-            switch (dependencyObject.value(QStringLiteral("relationType")).toInt()) {
-            case 1: entryDependency.type = QStringLiteral("embedded"); break;
-            case 2: entryDependency.type = QStringLiteral("optional"); break;
-            case 3: entryDependency.type = QStringLiteral("required"); break;
-            case 5: entryDependency.type = QStringLiteral("incompatible"); break;
-            default: break; // Tools/unknown relations are not invented as dependencies.
-            }
-            entry.dependencies.append(entryDependency);
+    }
+    // ② 客户端那边没带 `serverPackFileId`（有些接口 / 镜像只给服务端包自己的
+    // `parentProjectFileId`）⇒ 按父文件号挂回去。客户端自己声明过的那一格不动。
+    QHash<QString, int> indexById;
+    indexById.reserve(out.size());
+    for (int i = 0; i < out.size(); ++i) {
+        indexById.insert(out.at(i).id, i);
+    }
+    for (auto it = parentOf.cbegin(); it != parentOf.cend(); ++it) {
+        const auto index = indexById.constFind(it.value());
+        if (index == indexById.constEnd()) {
+            continue;  // 父文件不在这份答复里（翻页 / 被滤掉）：挂不上就照旧只有号
         }
-
-        out.append(entry);
+        VersionEntry &entry = out[index.value()];
+        if (!entry.serverPack.fileId.isEmpty()) {
+            continue;
+        }
+        entry.serverPack.fileId = it.key();
+        entry.serverPack.file = serverPacks.value(it.key());
     }
 
     return out;
@@ -2091,6 +2168,41 @@ QList<VersionEntry> parseCurseForgeFile(const QByteArray &json) {
         return QList<VersionEntry>();
     }
     return parseCurseForgeEntries(QJsonArray{data.toObject()});
+}
+
+CurseForgeFileInfo parseCurseForgeFileInfo(const QByteArray &json) {
+    CurseForgeFileInfo out;
+    QJsonParseError error{};
+    const QJsonDocument document = QJsonDocument::fromJson(json, &error);
+    if (error.error != QJsonParseError::NoError || !document.isObject()) {
+        out.problem = unreadableText(error);
+        return out;
+    }
+    const QJsonObject root = document.object();
+    const QJsonValue data = root.value(QStringLiteral("data"));
+    if (!data.isObject()) {
+        // 出错时接口回的是一句错误正文：把接口自己那句话带出去（和 parseSearch 那边同一个
+        // 做法），别只说一句"读不懂"。那一栏的名字**各家不一样**（Modrinth 用
+        // `description`、社区镜像用 `detail`、官方那份用 `message`），三个都看一眼。
+        QString description;
+        for (const char *key : {"description", "message", "detail"}) {
+            description = root.value(QLatin1String(key)).toString();
+            if (!description.isEmpty()) {
+                break;
+            }
+        }
+        out.problem = description.isEmpty()
+            ? QCoreApplication::translate("ResourceCatalog", "返回内容不是文件信息（缺少 data）")
+            : QCoreApplication::translate("ResourceCatalog", "接口返回：%1").arg(description);
+        return out;
+    }
+    const QJsonObject object = data.toObject();
+    out.fileId = curseForgePositiveId(object.value(QStringLiteral("id")));
+    out.projectId = curseForgePositiveId(object.value(QStringLiteral("modId")));
+    out.serverPack = object.value(QStringLiteral("isServerPack")).toBool();
+    out.file = fileFromCurseForgeObject(object, out.fileId.toLongLong());
+    out.ok = true;
+    return out;
 }
 
 // ---------- 前置模组（这一轮只留接口）----------

@@ -136,7 +136,9 @@ struct Report {
     /// 非空 = 这一趟**压根没跑起来**（现在只有一种：读不出这个实例的 version.json）。
     /// 和"跑了、发现一堆问题"是两回事，界面上那两句话也不一样。
     QString error;
-    int checked = 0;              ///< 清单上有几条（error 非空时是 0）
+    int checked = 0;              ///< 真正核对过的条数（error 非空时是 0；超时截断时小于清单总数）
+    /// 时间预算用完、后面还没核对（#498）。`checked` 只数真正比过的那些。
+    bool truncated = false;
     QList<Verdict> problems;      ///< 只收 status != Ok 的
     ProfileReport profile;        ///< 加载器 profile 检查（默认 ok）
 

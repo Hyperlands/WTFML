@@ -158,8 +158,10 @@ QString resultKey(Result result) {
         return QStringLiteral("crash");
     case Result::StartFailed:
         return QStringLiteral("startFailed");
+    case Result::Unknown:
+        return QStringLiteral("unknown");
     }
-    return QStringLiteral("running");
+    return QStringLiteral("unknown");
 }
 
 QString targetKey(Target target) {
@@ -175,6 +177,9 @@ QString targetKey(Target target) {
 }
 
 Result resultFromKey(const QString &key) {
+    if (key == QLatin1String("running")) {
+        return Result::Running;
+    }
     if (key == QLatin1String("normalExit")) {
         return Result::NormalExit;
     }
@@ -184,9 +189,10 @@ Result resultFromKey(const QString &key) {
     if (key == QLatin1String("startFailed")) {
         return Result::StartFailed;
     }
-    // 认不出来的词（以后加了一档、或者文件被人手改过）落到 `Running`：单条记录认不出来
-    // 不该让整本账作废，而 `Running` 是这里唯一一档"什么都没有断言"的值。
-    return Result::Running;
+    // 认不出来的词（以后加了一档、或者文件被人手改过）落到 `Unknown`：单条记录认不出来
+    // 不该让整本账作废，而 `Unknown` 是结局那一列里唯一一档"既不谎称还在跑、也不谎称
+    // 怎么退的"的值 —— 落到 `Running` 会把一条读不懂的记录显示成「游玩中」。
+    return Result::Unknown;
 }
 
 Target targetFromKey(const QString &key) {
@@ -375,6 +381,7 @@ QString resultNote(const Record &record) {
     case Result::StartFailed:
         return QCoreApplication::translate("LaunchHistory", "（上次启动失败）");
     case Result::NormalExit:
+    case Result::Unknown:
         break;
     }
     return QString();

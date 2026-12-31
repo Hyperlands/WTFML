@@ -82,6 +82,7 @@ void MainWindow::onAccountSkinButtonClicked() {
                                                  OfflineSkin::hasSkin(AccountStore::activeUuid()));
         // 这一版微软登录用不了（没配应用 ID）时，「添加账号」菜单里「微软账号」置灰并带上原因。
         m_accountSkinDialog->setOnlineLoginUnavailable(AuthManager::loginConfigurationError());
+        m_accountSkinDialog->setOfflineLoginUnavailable(AccountStore::offlineRestriction());
         if (!overlay->showPage(m_accountSkinDialog, AccountSkinDialog::windowTitle())) {
             appendLog(tr("无法打开账号与皮肤页：界面已被另一页占用。"));
             return;
@@ -186,6 +187,8 @@ void MainWindow::refreshAccountRows() {
         row.face = accountFacePixmap(account, 64).toImage();
         rows.append(row);
     }
+    m_accountSkinDialog->setOnlineLoginUnavailable(AuthManager::loginConfigurationError());
+    m_accountSkinDialog->setOfflineLoginUnavailable(AccountStore::offlineRestriction());
     m_accountSkinDialog->setAccounts(rows);
 }
 
@@ -243,9 +246,20 @@ void MainWindow::refreshAccountSkin(bool forceCapeRefresh) {
         if (AccountStore::activeUuid() != uuid || m_authManager->loginInFlight()) {
             return;
         }
+        // 续期可能完成首次权益校验，也可能撤销上次结果。
+        refreshAccountRows();
         if (token.isEmpty()) {
             m_accountSkinDialog->setCapeLoading({});
-            m_accountSkinDialog->setStatusError(error, uuid);
+            // 按失败分类给话：网络问题说「检查网络或代理后重试」，凭据失效说「重新登录」。
+            // 直接摆错误串的话，用户分不清这两件事。
+            const AuthManager::RefreshFailureKind kind = m_authManager->lastRefreshFailureKind();
+            QString text = error;
+            if (kind == AuthManager::RefreshFailureKind::ReloginRequired) {
+                text = tr("登录凭据已失效，请重新登录微软账号。");
+            } else if (kind == AuthManager::RefreshFailureKind::Network) {
+                text = tr("网络连接失败，无法刷新登录凭据：%1").arg(error);
+            }
+            m_accountSkinDialog->setStatusError(text, uuid);
             return;
         }
     }
@@ -309,7 +323,8 @@ void MainWindow::onAccountAuthlibLoginRequested() {
                         }
                         m_authlibResolved = server;
                         m_authlibResolvedInput = serverInput;
-                        m_authlibPrompt->setConfirmation(server.serverName, server.apiRoot);
+                        m_authlibPrompt->setConfirmation(server.serverName, server.apiRoot,
+                                                         server.antiFeaturesEnabled);
                         return;
                     }
                     m_authlibPrompt->setBusy(true, tr("正在登录…"));
@@ -438,9 +453,16 @@ void MainWindow::onBottomBarPanelAction(bool account, const QString &key, int ac
             openInstanceSettings(game.versionId);
             return;
         }
-        case kRunningPanelLogAction:
+        case kRunningPanelLogAction: {
+            const LauncherManager::GameSession game = m_launcherManager->session(key.toInt());
+            if (game.adopted) {
+                // 接回来的会话没有输出管道（随上一趟启动器一起没了）：看实例自己写的那一份。
+                m_gameSessionController->openInstanceLogFile(game.versionId);
+                return;
+            }
             openGameLogForSession(key.toInt());
             return;
+        }
         default:
             return;
     }
@@ -526,27 +548,41 @@ void MainWindow::onAccountRemoveRequested(const QString &uuid) {
     const QString name = AccountStore::nameOf(uuid);
     // 删掉的正好是**当前**账号时，活动槽也一起清空（等于退出登录）—— 这件事必须在确认框
     // 里说清楚，用户点下去才知道自己会退出登录（见 AccountStore.hpp 文件头）。
-    const bool wasCurrent = AccountStore::activeUuid() == uuid;
+    const QString previousAccount = AccountStore::activeUuid();
+    const bool wasCurrent = previousAccount == uuid;
     const QString question =
         wasCurrent ? tr("确定删除当前账号「%1」？本地登录凭证将一并清除。")
                          .arg(name)
                    : tr("确定删除账号「%1」？本地登录凭证将一并清除。").arg(name);
-    if (!InlineMessage::question(m_ui->overlay(), tr("删除账号"), question, tr("删除"), tr("取消"), true,
-                                            /*destructive=*/true)) {
+    const bool hasLocalSkin = AccountStore::isOffline(uuid) &&
+                              (OfflineSkin::hasSkin(uuid) || QFile::exists(OfflineSkin::modelPathFor(uuid)));
+    bool removeSkin = false;
+    if (hasLocalSkin) {
+        const int choice = InlineMessage::ask(
+            m_ui->overlay(), MessageKind::Question, tr("删除账号"), question,
+            {tr("删除"), tr("取消")}, 1, 0, false,
+            tr("默认保留手动皮肤和模型设置。同名离线账号会继续使用它们。"),
+            tr("同时删除本地皮肤副本和模型设置，保留原图"), &removeSkin);
+        if (choice != 0) return;
+    } else if (!InlineMessage::question(m_ui->overlay(), tr("删除账号"), question, tr("删除"), tr("取消"),
+                                        true, /*destructive=*/true)) {
         return;
     }
     QString removeError;
     if (!AccountStore::remove(uuid, &removeError)) {
-        // 两种失败：列表里本来就没有它；或者列表项删了、但活动槽那几个键没清干净
-        // （R13，removeError 里写着原因）。
+        // 账号不存在时没有底层错误，读写失败则展示具体原因。
         InlineMessage::warning(m_ui->overlay(), tr("删除账号失败"),
                              removeError.isEmpty() ? tr("此账号不在已保存的列表中。")
                                                    : removeError);
         return;
     }
-    if (wasCurrent) {
+    if (wasCurrent || previousAccount != AccountStore::activeUuid()) {
         m_authManager->reloadStoredAccount();
         updateBottomBar();
+    }
+    if (hasLocalSkin && removeSkin && !OfflineSkin::clear(uuid)) {
+        InlineMessage::warning(m_ui->overlay(), tr("账号已删除"),
+                               tr("未能完全删除本地皮肤副本和模型设置，请检查文件是否被占用。"));
     }
     m_skinApi->discardCapes(uuid);
     appendLog(tr("已删除账号「%1」。").arg(name));
@@ -801,6 +837,8 @@ void MainWindow::onDeviceCodeReady(const QString &userCode, const QUrl &verifica
 }
 
 void MainWindow::onLoginSucceeded(const QString &playerName) {
+    // 刷新账号时可能进入嵌套事件循环，先收起旧卡片，避免成功后仍能点「取消」。
+    if (m_loginPrompt != nullptr) m_loginPrompt->close();
     // 底栏左下的用户名和头像都换成真名 —— 这是"启动器有反应"里最该看见的那一下
     updateBottomBar();
     // 外观也要跟着换成**这个账号**的：底下那行名字已经变了，右栏还画着上一个人的
@@ -821,7 +859,6 @@ void MainWindow::onLoginSucceeded(const QString &playerName) {
         m_accountSkinDialog->clearCapes();
         refreshAccountSkin();
     }
-    if (m_loginPrompt != nullptr) m_loginPrompt->close();
     // 装好了、就等着登录的那一个（HUD 修复 #2）：HUD 那一行收掉，接着自动启动，只这一次。
     const bool installWaiting =
         m_playAfterInstall != nullptr && !m_playAfterInstall->waitingForLogin().isEmpty();

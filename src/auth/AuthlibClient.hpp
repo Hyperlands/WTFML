@@ -3,10 +3,9 @@
  * @brief 第三方认证（Yggdrasil / authlib-injector）的客户端：服务器校验、登录、续期、
  * 以及启动游戏时那个 `-javaagent:` 参数。
  * @note 这一层的边界：
- * - **只认**声明了 `feature.enable_mojang_anti_features: true` 的认证服务器。Mojang 的
- *   服务器黑名单、多人游戏与 Realms 权限检查在那种服务器上仍由 Mojang 自己的接口答复，
- *   我们不替它回答（authlib-injector 在服务器**没**声明这个字段时会默认在本地代答，
- *   那正是"绕过封禁"的实现 —— 所以这里把它当硬门槛，不提供实验性开关）。
+ * - 认证服务器必须提供签名公钥。声明 `feature.enable_mojang_anti_features: true` 时，
+ *   Mojang 的服务器黑名单、多人游戏与 Realms 权限检查仍由 Mojang 自己的接口答复；
+ *   没有声明的服务器会在登录确认页提示 authlib-injector 可能接管这部分查询。
  * - 第三方令牌只对这台认证服务器有效，**不能**拿去调 api.minecraftservices.com
  *   （皮肤、披风那几条路按账号类型分流，见 AuthManager::accountKind()）。
  * - 请求全是同步的（`net/HttpClient`），调用方是界面上的登录按钮或一次启动，本来就等结果。
@@ -30,6 +29,9 @@ struct AuthlibServer {
     QUrl apiRoot;
     QString serverName;
     QStringList skinDomains;
+    /// 认证服务器是否声明由 Mojang 自己处理反特性检查。老一些的皮肤站（例如 MUA）
+    /// 没有这项声明，登录时必须明确提示用户。
+    bool antiFeaturesEnabled = false;
 
     bool isValid() const { return apiRoot.isValid() && !serverName.isEmpty(); }
 };
@@ -42,6 +44,8 @@ struct AuthlibSession {
     QString name;
     /// 角色 UUID，32 位十六进制、不带横线（游戏命令行那边再补横线）。
     QString uuid;
+    /// 登录时确认的地址，随会话保存，续期和撤销时都得匹配。
+    QUrl apiRoot;
 };
 
 class AuthlibClient {
@@ -60,6 +64,7 @@ public:
 
     /// 元数据正文的读取上限（一台认证服务器的 `/api/yggdrasil` 不过几 KB）。
     static constexpr int kMaxMetadataBytes = 512 * 1024;
+    enum class Resolution { Discover, Confirmed };
 
     // ---------- 地址与服务器 ----------
 
@@ -77,15 +82,16 @@ public:
      * 先 GET 用户给的地址，按 `X-Authlib-Injector-API-Location` 逐跳跟（最多 3 跳，每一跳都
      * 重新按上面那套规则校验）；然后读最终地址的元数据，交给 parseServerMetadata() 判。
      * @param input 用户填的地址（`littleskin.cn` 这种也收）。
+     * @param mode 仅首次发现允许变更地址，确认后必须沿用原地址。
      */
     static bool resolveServer(QNetworkAccessManager *manager, const QString &input,
                               AuthlibServer *out, QString *error = nullptr,
-                              Failure *failure = nullptr);
+                              Failure *failure = nullptr, Resolution mode = Resolution::Discover);
 
     /**
      * @brief 校验一份 `/api/yggdrasil` 元数据（纯函数，验证工程直接喂字节）。
      *
-     * 必须有 PEM 签名公钥；必须声明 `feature.enable_mojang_anti_features: true`。
+     * 必须有 PEM 签名公钥。标准字段在 `meta` 对象中，兼容早期根级字段。
      */
     static bool parseServerMetadata(const QUrl &apiRoot, const QByteArray &raw,
                                     AuthlibServer *out, QString *error = nullptr);
@@ -133,10 +139,22 @@ public:
     static QString agentJarPath();
 
     /**
+     * @brief 盘上那份 agent JAR 哈希对不对得上（**不联网**）。
+     * @return JAR 的绝对路径；没有 / 改过 / 下了一半都返回空串。
+     *
+     * NOTE: 刷新失败时用它把 agent 参数装回来（见 AuthManager::refreshAuthlibSession()）——
+     * 那条路不许再发请求。
+     */
+    static QString localAgentJar();
+
+    /**
      * @brief 拿到可用的 agent JAR：盘上那份哈希对就直接用，否则从上游固定版本下载。
      * @return JAR 的绝对路径；失败返回空串并写原因。
+     * @param failure 失败分类：下载不下来（连不上、超时、HTTP 非 200）算 Network，
+     * 校验和 / 写盘这类算 Other。
      */
-    static QString ensureAgentJar(QNetworkAccessManager *manager, QString *error = nullptr);
+    static QString ensureAgentJar(QNetworkAccessManager *manager, QString *error = nullptr,
+                                  Failure *failure = nullptr);
 
     /// 拼 `-javaagent:<jar>=<apiRoot>`。`-Dauthlibinjector.yggdrasil.prefetched` 不用：
     /// 那需要把整份元数据塞进命令行，而 agent 自己会按这个地址取，少一处会过期的副本。
@@ -144,4 +162,8 @@ public:
 
     /// HTTP 失败 → 一句能直接给用户看的中文（Yggdrasil 的 `errorMessage` 会带出来）。
     static QString errorText(int status, const QByteArray &raw, Failure *failure = nullptr);
+
+private:
+    static bool matchesSession(const AuthlibServer &server, const AuthlibSession &session,
+                               QString *error, Failure *failure);
 };

@@ -323,6 +323,18 @@ void InstanceSettingsDialog::buildFilePage(const QString &key) {
                 files->setFileLister([this] {
                     return InstanceFilesPage::listDataPacks(
                         m_fileDirs.value(QStringLiteral("datapack")), m_fileDirs.value(QStringLiteral("save")));
+                }, [this] {
+                    const QString saves = m_fileDirs.value(QStringLiteral("save"));
+                    if (saves.isEmpty()) return QStringList{};
+                    QStringList paths{saves};
+                    const QDir savesDir(saves);
+                    for (const QFileInfo &world : savesDir.entryInfoList(
+                             QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks)) {
+                        if (!world.isJunction()) {
+                            paths.append(QDir(world.absoluteFilePath()).filePath(QStringLiteral("datapacks")));
+                        }
+                    }
+                    return paths;
                 });
             }
             connect(files, &InstanceFilesPage::downloadRequested, this, [this, key] {

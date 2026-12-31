@@ -106,6 +106,9 @@
 | **附件** | Attachment | 用户显式附加给模型的图片与文本。输入框上方的附件条、预检弹窗与导出里都用它。 | 严禁叫「上传文件」「夹带」 |
 | **图片输入** | Image input | 设置页里「这个模型收不收图片」那一格。 | 严禁叫「视觉能力」「多模态」 |
 | **用户协议** | User Agreement | 「设置 → 关于」里那一份，发送前不弹。 | 严禁叫「使用条款」「EULA」 |
+| **前置** | Dependency | 需要一起安装的模组。 | 指这类模组时不写「依赖」 |
+| **依赖** | Dependency | 只用于平台或文件里声明的关系（含「不兼容」「已内嵌」）、程序库、依赖图。 | — |
+| **回滚数据、恢复数据** | Rollback data / Recovery data | 升级和更新时留下、用来回滚或恢复的内容。 | 不写「回滚材料」「恢复材料」；「材料」只指工具箱里的原料 |
 
 ### 英文对照词表
 
@@ -258,7 +261,13 @@
 | 诊断命令 / 允许诊断命令 | Diagnostic command / Allow diagnostic commands | 智能体固定诊断命令工具与设置项 |
 | MCP 服务器 / 外部 MCP 工具 | MCP server / External MCP tool | MCP 页面与审批提示（列表/标题复数 MCP servers） |
 | 工作目录（MCP） | Working folder | MCP 服务器配置项 |
-| 联网与诊断 | Web and diagnostics | 智能体设置分区名 |
+| 联网 | Web access | 智能体设置分区名；审批按钮写 Allow web access for this chat |
+| 诊断 | Diagnostics | 智能体设置分区名 |
+| 搜索服务 | Search service | 智能体设置「联网」组的下拉框与密钥 |
+| 游戏内提问 | In-game questions | 智能体设置「游戏中」组的开关名、启动日志（#204） |
+| 小方 | cube | HUD 与游戏画面上那只小方块：Back to cube、Click the cube；不另起专名 |
+| WTFML Bridge 模组 | WTFML Bridge mod | 启动游戏时按需下载并附带、承接 `/wtf` 的模组（步 148） |
+| 按键绑定 | Key Binds | 指游戏内「按键绑定」菜单时按官方大小写并加引号；启动器设置里的标题写 Key binds |
 | 测试启动 | Test launch | 智能体隔离测试启动工具名 |
 | artifact | artifact | 智能体脱敏附件，保持英文不译 |
 | 临时文件 | Temp file | 与 Temp folder 统一用 temp，不写 temporary file |
@@ -277,6 +286,16 @@
 | 严格外发模式 / 严格外发已开 | Strict egress mode / Strict egress on | 智能体页胶囊与审批提示；设置页开关名沿用「严格模式」Strict mode |
 | 扁平目录 / 扁平版本目录 / 扁平实例 / 继承型实例 | flat folder / flat version folder / flat instance / inherited instance | 智能体加载器安装与切换 |
 | 嵌套模组声明 | nested mod metadata | ZipUtil 嵌套 JAR 声明批量读取（短称「嵌套声明」写 nested metadata） |
+| 联机 / 陶瓦联机 | Multiplayer / Terracotta | 陶瓦是项目名（burningtnt/Terracotta），不写拼音 |
+| 房间 / 房主 / 房客 | Room / Host / Guest | 联机 |
+| 邀请码 / 加入申请 | Invite code / Join request | 联机；申请的两个按钮写 Allow / Deny |
+| 拉黑 / 踢出 | Block / Kick | 房主对房客；拉黑与服务端的封禁 Banned players 分开 |
+| 直连 / 中继 | Direct / Relay | 联机连接方式 |
+| 发现节点 / 虚拟 IP | Discovery node / Virtual IP | 联机设置与网络详情 |
+| 联机组件（联机运行时、联机引擎） | Multiplayer component | 界面可见处统一这一种，不写 runtime / engine |
+| 局域网世界 / 本地服务端 / 指定端口 | LAN world / Local server / Specific port | 联机来源三选一；「联机来源」「共享来源」写 Shared source |
+| 凭邀请码 / 需房主批准 | Invite code / Host approval | 联机房间访问方式 |
+| 本机 | This device；作定语写 Local（Local address） | 联机界面；句中写 on this PC |
 
 ### 英文写法
 

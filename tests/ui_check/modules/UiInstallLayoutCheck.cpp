@@ -741,6 +741,54 @@ int UiInstallLayoutCheck(QApplication &app) {
             server.close();
         }
         {
+            // 八档端类别各挂各家的标志：Paper / Purpur / Quilt / Spigot 以前认不出键、只能退回占位拼图。
+            const QStringList tokens{"vanilla", "paper",  "purpur",   "fabric",
+                                     "forge",   "neoforge", "quilt",   "spigot"};
+            QList<NewServerPage::FlavorOption> options;
+            for (const QString &token : tokens) {
+                NewServerPage::FlavorOption option;
+                option.token = token;
+                option.name = token;
+                options.append(option);
+            }
+            NewServerPage server;
+            server.setFlavors(options, QStringLiteral("vanilla"));
+            auto *flavors = server.findChild<QListWidget *>(MainWindowUI::newServerFlavorListName());
+            const QSize iconSize = flavors != nullptr ? flavors->iconSize() : QSize();
+            // 行首那张图左边补了一段透明留白（`NewServerPage.cpp` 里的 `kFlavorRowPad`）：期望值按
+            // 同一个办法拼，逐行比整张图 —— 退回占位拼图的那些行这里就红。
+            int rowsWithOwnMark = 0;
+            QList<QImage> marks;
+            for (int i = 0; flavors != nullptr && i < flavors->count() && i < tokens.size(); ++i) {
+                const QPixmap mark = VersionIcons::serverFlavorMark(tokens.at(i), iconSize.height());
+                marks.append(mark.toImage());
+                if (mark.isNull()) continue;
+                const qreal dpr = mark.devicePixelRatio();
+                QPixmap padded(iconSize * dpr);
+                padded.setDevicePixelRatio(dpr);
+                padded.fill(Qt::transparent);
+                QPainter painter(&padded);
+                painter.drawPixmap(iconSize.width() - iconSize.height(), 0, mark);
+                if (flavors->item(i)->icon().pixmap(iconSize).toImage() ==
+                    QIcon(padded).pixmap(iconSize).toImage()) {
+                    ++rowsWithOwnMark;
+                }
+            }
+            expect(flavors != nullptr && iconSize.height() > 0 && rowsWithOwnMark == tokens.size(),
+                   "every server flavor row shows its own logo (paper / purpur / quilt / spigot included)");
+            bool allDistinct = marks.size() == tokens.size();
+            for (int i = 0; allDistinct && i < marks.size(); ++i) {
+                for (int j = i + 1; allDistinct && j < marks.size(); ++j) {
+                    allDistinct = marks.at(i) != marks.at(j);
+                }
+            }
+            expect(allDistinct, "the eight server flavor logos are pairwise distinct");
+            expect(VersionIcons::serverFlavorMark(QStringLiteral("bukkit"), 26).isNull() &&
+                       VersionIcons::serverFlavorMark(QStringLiteral("paper"), 0).isNull(),
+                   "an unknown flavor token or a zero size gives an empty pixmap");
+            server.close();
+        }
+        {
             ServerSettingsPage page;
             page.setLaunchMemoryCapMb(8192);
             page.setLaunchSettings({{}, 1789, {}});

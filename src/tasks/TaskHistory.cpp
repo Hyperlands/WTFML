@@ -248,6 +248,26 @@ void markInterrupted(QList<TaskSnapshot> &tasks) {
 }
 
 QList<TaskSnapshot> load(const QString &path) {
+    if (path == defaultHistoryPath() && !QFileInfo::exists(path)) {
+        const QString legacy = AppPaths::legacyTaskHistoryPath();
+        constexpr qint64 limit = 4 * 1024 * 1024;
+        QFile source(legacy);
+        if (legacy != path && QFileInfo(legacy).isFile() && AppPaths::ordinaryMigrationPath(legacy) &&
+            AppPaths::ordinaryMigrationPath(path) && source.open(QIODevice::ReadOnly) &&
+            source.size() <= limit) {
+            const auto bytes = source.read(limit + 1);
+            bool valid = false;
+            auto tasks = fromJson(bytes, &valid);
+            // 只迁移任务模型能读回的字段。持有写锁后复查，避免覆盖其他进程刚保存的新账本。
+            if (valid && !tasks.isEmpty() && bytes.size() <= limit && source.error() == QFile::NoError &&
+                WriteDirectoryGuard::acquire(path) && !QFileInfo::exists(path)) {
+                if (save(path, tasks)) {
+                    markInterrupted(tasks);
+                    return tasks;
+                }
+            }
+        }
+    }
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {
         return QList<TaskSnapshot>();

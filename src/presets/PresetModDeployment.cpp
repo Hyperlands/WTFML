@@ -32,15 +32,20 @@ void PresetModInstaller::deployOne(int index) {
     const auto verified = !path.isEmpty() && DownloadCheckpoint::safePath(path)
         ? verifyDownloadedFile(path, row.file.size, row.file.sha1) : DownloadVerification{};
     if (!verified.ok || verified.unverified) {
-        if (row.required) { finish(tr("必要模组暂存内容已变化，已停止部署。")); return; }
+        if (row.required) {
+            addStageFailure(row, tr("暂存内容已变化，未通过校验，已停止部署。"));
+            finish(tr("必要模组暂存内容已变化，已停止部署。")); return;
+        }
         ++m_result.optionalFailures; m_fileStates[row.key] = QStringLiteral("skipped"); next(); return;
     }
     const QString target = QDir(mods).filePath(row.file.filename);
     if (QFileInfo(target).isSymLink() || QFileInfo(target).isJunction()) {
+        addStageFailure(row, tr("目标模组路径已变为链接，未继续写入。"));
         finish(tr("目标模组路径已变为链接，未继续写入。")); return;
     }
     if (QFileInfo::exists(target)) {
         if (!verifyDownloadedFile(target, row.file.size, row.file.sha1).ok) {
+            addStageFailure(row, tr("目标里已有同名模组且内容不同，未覆盖。"));
             finish(tr("同名模组已存在且内容不同，未覆盖：%1").arg(row.file.filename)); return;
         }
         m_fileStates[row.key] = QStringLiteral("enabled");
@@ -50,16 +55,20 @@ void PresetModInstaller::deployOne(int index) {
     QFile input(path); QTemporaryFile output(QDir(mods).filePath(QStringLiteral(".wtfml-preset-XXXXXX")));
     if (!input.open(QIODevice::ReadOnly) || !output.open()) {
         output.close(); input.close();
+        addStageFailure(row, tr("无法写入模组文件。"));
         finish(tr("无法写入模组：%1").arg(row.file.filename)); return;
     }
     while (!input.atEnd()) {
         const auto bytes = input.read(65536);
         if (bytes.isEmpty() || output.write(bytes) != bytes.size()) {
-            output.close(); input.close(); finish(tr("模组写入失败：%1").arg(row.file.filename)); return;
+            output.close(); input.close();
+            addStageFailure(row, tr("写入模组文件失败。"));
+            finish(tr("模组写入失败：%1").arg(row.file.filename)); return;
         }
     }
     if (input.error() != QFile::NoError || !output.flush()) {
         output.close(); input.close();
+        addStageFailure(row, tr("无法提交完整模组文件。"));
         finish(tr("无法提交完整模组文件：%1").arg(row.file.filename)); return;
     }
     output.close(); input.close();
@@ -71,6 +80,7 @@ void PresetModInstaller::deployOne(int index) {
     // QTemporaryFile retains its native handle after close(); rename through the
     // same object so Qt releases that handle before the Windows rename operation.
     if (!output.rename(target)) {
+        addStageFailure(row, tr("发布失败或目标已被其他程序创建，未覆盖。"));
         finish(tr("发布模组失败或目标已被其他程序创建，未覆盖：%1").arg(row.file.filename)); return;
     }
     output.setAutoRemove(false);

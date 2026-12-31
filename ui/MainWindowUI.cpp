@@ -9,6 +9,7 @@
 
 #include "TaskCenterPanel.hpp"
 #include "AgentPage.hpp"
+#include "MultiplayerPage.hpp"
 #include "Animations.hpp"  // 换页 / 展开折叠 / 上拉面板那几段动效
 #include "BrandMark.hpp"
 #include "DesignDefaults.hpp"
@@ -251,20 +252,26 @@ QFont handPx(QFont font, Theme::HandFont which, int px, qreal spacing) {
 /// 问候和名字之间那一格，按标题字号的比例算（文楷那 3~4 px 字距另算在问候末字后面）。
 constexpr qreal kHeroGapEm = 0.4;
 
-/// 名字（或「WTFML」）那一段的字体，按整段判：全是正版名那套字符（ASCII 字母、数字、下划线）
-/// 用英文手写体 Dancing Script，放大 1.2 倍（它的 x 高只有文楷七成，同号显小）、字距 0（连笔字）；
-/// 含中文就整段文楷。Dancing Script 注册不上也退回文楷。
-QFont heroWordFont(const QFont &han, const QString &word) {
+/// 名字（或「WTFML」）那一段的英文手写体：Dancing Script 放大 1.2 倍（x 高只有文楷七成，同号显小）、
+/// 字距 0（连笔字）；注册不上或字号未定时退回 @p han。
+QFont heroScriptFont(const QFont &han) {
     const QString script = Theme::handFamily(Theme::HandFont::Script);
-    const bool latin = !word.isEmpty() && std::all_of(word.cbegin(), word.cend(), [](QChar c) {
-        return c == QLatin1Char('_') || (c.unicode() < 0x80 && c.isLetterOrNumber());
-    });
-    if (!latin || script.isEmpty()) return han;
+    if (script.isEmpty() || han.pixelSize() <= 0) return han;
     QFont font = han;
     font.setFamilies(QStringList{script} + han.families());
     font.setPixelSize(qRound(han.pixelSize() * 1.2));
     font.setLetterSpacing(QFont::AbsoluteSpacing, 0);
     return font;
+}
+
+/// 名字（或「WTFML」）那一段的字体，按整段判：全是正版名那套字符（ASCII 字母、数字、下划线）
+/// 用英文手写体 Dancing Script，放大 1.2 倍（它的 x 高只有文楷七成，同号显小）、字距 0（连笔字）；
+/// 含中文就整段文楷。Dancing Script 注册不上也退回文楷。
+QFont heroWordFont(const QFont &han, const QString &word) {
+    const bool latin = !word.isEmpty() && std::all_of(word.cbegin(), word.cend(), [](QChar c) {
+        return c == QLatin1Char('_') || (c.unicode() < 0x80 && c.isLetterOrNumber());
+    });
+    return latin ? heroScriptFont(han) : han;
 }
 
 /// 主页大标题：单行问候，不带标点。拆成「问候 + 一格空隙 + 名字」两段画，共用文楷的基线；
@@ -282,6 +289,8 @@ public:
     QString lead() const { return text().left(split()).trimmed(); }
     QString word() const { return text().mid(split()); }
     QFont wordFont() const { return heroWordFont(font(), word()); }
+    QSize sizeHint() const override { return withScriptRoom(ElidedLabel::sizeHint()); }
+    QSize minimumSizeHint() const override { return withScriptRoom(ElidedLabel::minimumSizeHint()); }
     QString shownWord() const {
         const int room = contentsRect().width() - QFontMetrics(font()).horizontalAdvance(lead()) - gap();
         const QString shown = QFontMetrics(wordFont()).elidedText(word(), Qt::ElideRight, room);
@@ -308,6 +317,18 @@ protected:
     }
 
 private:
+    QSize withScriptRoom(QSize size) const {
+        const QFont script = heroScriptFont(font());
+        if (script == font()) return size;
+        const QMargins m = contentsMargins();
+        const QFontMetrics hanFm(font());
+        const QFontMetrics scriptFm(script);
+        // 基线留在文楷 ascent（实测 Dancing Script 高字母顶部不超）；底部按两者较大的 descent 留足，
+        // 含最后一行像素（QRect::bottom() == height - 1）。不管当前名字是不是西文都留，换名不跳。
+        const int need = m.top() + hanFm.ascent() + qMax(hanFm.descent(), scriptFm.descent()) + 1 + m.bottom();
+        if (size.height() < need) size.setHeight(need);
+        return size;
+    }
     /// 名字从哪儿起：带名字时就是句尾那个名字；没名字时取最后一个空格之后（「欢迎来到 WTFML」
     /// 的 WTFML）；一个空格都没有就整句当一段（「夜深了」）。
     qsizetype split() const {
@@ -1074,7 +1095,7 @@ void MainWindowUI::setupUi(QMainWindow *parent) {
     QObject::connect(bar, &TitleBar::minimizeRequested, parent, &QMainWindow::showMinimized);
     QObject::connect(bar, &TitleBar::closeRequested, parent, &QMainWindow::close);
 
-    // ================= 选项卡：主页 / 管理 / 下载 / 设置 / 智能体 =================
+    // ================= 选项卡：主页 / 管理 / 下载 / 联机 / 设置 / 智能体 =================
     // 四页各自只放自己那摊控件，都排成左右两栏：左栏是要操作的那点东西
     // （选版本、按钮），右栏是列表或一整摊设置项。份数按页不同，见 leftColumnIsWider()。
     // 注意"选版本"这件事现在分在两个地方：「已安装版本」那个**下拉框**在主页、只管启动；
@@ -1099,19 +1120,21 @@ void MainWindowUI::setupUi(QMainWindow *parent) {
     QWidget *instanceTab = setupInstancePage();
     QWidget *downloadTab = setupDownloadPage();
     QWidget *settingsTab = setupSettingsTab();
+    multiplayerPage = new MultiplayerPage(tabWidget);
     agentPage = new AgentPage(tabWidget);
 
     // NOTE: 顺序就是契约：homeTabIndex() == 0 靠的就是"主页第一个 addTab"。
-    // NOTE: 这五个是 **要翻的**（`QCoreApplication::translate` 的上下文是 "MainWindowUI"，
-    // 译文在 `assets/i18n/wtfml_en.ts`）。标签文字同时是顶上导航条那五个按钮的字
+    // NOTE: 这几个是 **要翻的**（`QCoreApplication::translate` 的上下文是 "MainWindowUI"，
+    // 译文在 `assets/i18n/wtfml_en.ts`）。标签文字同时是导航轨那六个按钮的字
     // （下面 `bar->setNavItems(tabText…)` 抄的就是这一份），所以一处翻译两处生效。
     tabWidget->addTab(homeTab, QCoreApplication::translate("MainWindowUI", "主页"));
     tabWidget->addTab(instanceTab, QCoreApplication::translate("MainWindowUI", "管理"));
     tabWidget->addTab(downloadTab, QCoreApplication::translate("MainWindowUI", "下载"));
+    tabWidget->addTab(multiplayerPage, QCoreApplication::translate("MainWindowUI", "联机"));
     tabWidget->addTab(settingsTab, QCoreApplication::translate("MainWindowUI", "设置"));
     // D1：智能体**放最后**；启动默认仍停在主页（下面 setCurrentIndex(homeTabIndex())）。
     tabWidget->addTab(agentPage, QCoreApplication::translate("MainWindowUI", "智能体"));
-    // 工具箱：第六个选项卡，**不上顶上那条导航**（入口是导航轨底部那颗「工具箱」，见 setupBottomBar）。
+    // 工具箱：第七个选项卡，**不上顶上那条导航**（入口是导航轨底部那颗「工具箱」，见 setupBottomBar）。
     // 页本身由 ToolboxController 首次打开时挂进来（避免没用过工具箱的人白搭九片控件）。
     {
         auto *toolboxHost = new ThemeBackground(Theme::Part::PageBackground, tabWidget);
@@ -1326,11 +1349,9 @@ bool MainWindowUI::ensureWindowOnScreen(QWidget *window, QSize fallbackSize) {
     if (target == nullptr) return false;
     if (fallbackSize.isEmpty()) fallbackSize = QSize(kMainWindowDefaultWidth, kMainWindowDefaultHeight);
     const QSize size = fittedWindowSize(fallbackSize, target->availableGeometry().size());
-    const QSize extra = window->frameGeometry().size() - window->geometry().size();
-    QRect frame(QPoint(), size + extra);
-    frame.moveCenter(target->availableGeometry().center());
-    window->resize(size);
-    window->move(frame.topLeft());
+    QRect rect(QPoint(), size);  // 客户区就是看得见的整个窗口（WindowChrome 收掉了边框）
+    rect.moveCenter(target->availableGeometry().center());
+    window->setGeometry(rect);
     return true;
 }
 
@@ -1342,13 +1363,9 @@ void MainWindowUI::restoreWindowSize(QWidget *window, QSize saved) {
 void MainWindowUI::resetWindowSize(QWidget *window) {
     if (window->isFullScreen()) window->showNormal();
     const QSize size = fittedWindowSize(window, QSize(kMainWindowDefaultWidth, kMainWindowDefaultHeight));
-    window->resize(size);
-    if (const QScreen *screen = window->screen()) {
-        // move() 摆的是带窗框的外沿：按外沿大小居中（无边框窗两者一样）。
-        QRect frame(QPoint(), size + window->frameGeometry().size() - window->geometry().size());
-        frame.moveCenter(screen->availableGeometry().center());
-        window->move(frame.topLeft());
-    }
+    QRect rect(window->geometry().topLeft(), size);
+    if (const QScreen *screen = window->screen()) rect.moveCenter(screen->availableGeometry().center());
+    window->setGeometry(rect);
 }
 
 bool MainWindowUI::isDefaultWindowSize(const QWidget *window) {

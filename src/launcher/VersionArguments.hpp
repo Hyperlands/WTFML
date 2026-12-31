@@ -35,7 +35,7 @@ inline QString substitutePlaceholders(const QString &raw,
 }
 
 /**
- * @brief 这个长选项是不是"原版那套游戏参数"里的一条（原版 arguments.game 的名字表）。
+ * @brief 启动器统一管理的原版游戏选项，版本清单和实例参数共用。
  *
  * 用来避免同一件事发两遍：加载器版本的 arguments.game 是**整份继承下来的**，里面绝大多数
  * 条目原版就有，而启动器那边已经按自己的规则发过一遍（--username / --gameDir / ...）。
@@ -46,7 +46,7 @@ inline QString substitutePlaceholders(const QString &raw,
  * 开关就会发两次，joptsimple 遇到重复选项直接报错退出。启动器那一侧发这一对参数的
  * 地方见 LauncherManager::generateJvmArguments 里「游戏窗口大小」那一段。
  */
-inline bool isVanillaGameArgument(const QString &flag) {
+inline const QSet<QString> &vanillaGameArgumentNames() {
     static const QSet<QString> names = {
         QStringLiteral("--username"),       QStringLiteral("--version"),
         QStringLiteral("--gameDir"),        QStringLiteral("--assetsDir"),
@@ -59,7 +59,11 @@ inline bool isVanillaGameArgument(const QString &flag) {
         QStringLiteral("--quickPlayPath"),  QStringLiteral("--quickPlaySingleplayer"),
         QStringLiteral("--quickPlayMultiplayer"), QStringLiteral("--quickPlayRealms"),
     };
-    return names.contains(flag);
+    return names;
+}
+
+inline bool isVanillaGameArgument(const QString &flag) {
+    return vanillaGameArgumentNames().contains(flag);
 }
 
 /**

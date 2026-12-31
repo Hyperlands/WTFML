@@ -18,6 +18,11 @@
 
 namespace {
 
+/// 单个外层 JAR 最多读多少个嵌套包（Fabric API 那类包有 50+ 个子模块）。
+constexpr int kMaxNestedJars = 64;
+/// 单个嵌套包的大小上限；超过就不读进内存。
+constexpr qint64 kMaxNestedEntryBytes = 16LL * 1024 * 1024;
+
 QString tr(const char *text) {
     return QCoreApplication::translate("AgentMixinOwnership", text);
 }
@@ -48,23 +53,28 @@ void collectJsonMixins(const QJsonValue &value, QStringList *configs) {
     }
 }
 
-/// `mods.toml` 里 `[[mixins]]` 段下的 `config = "..."`；`modId = "..."` 取第一处。
+/// `mods.toml` 里 `[[mixins]]` 段下的 `config = "..."`；`modId = "..."` 只取 `[[mods]]` 段里的第一处
+/// —— `[[dependencies.<id>]]` 段里也有 `modId`（被依赖的那个），排在前面时不能当成本模组的 id。
 void collectTomlMixins(const QString &text, QString *modId, QStringList *configs) {
     static const QRegularExpression modIdPattern(
-        QStringLiteral(R"((?m)^\s*modId\s*=\s*["']([^"']+)["'])"));
-    const auto modIdMatch = modIdPattern.match(text);
-    if (modIdMatch.hasMatch()) *modId = modIdMatch.captured(1);
-
+        QStringLiteral(R"(^\s*modId\s*=\s*["']([^"']+)["'])"));
     static const QRegularExpression sectionPattern(QStringLiteral(R"(^\s*\[\[?\s*([^\]]+?)\s*\]?\])"));
     static const QRegularExpression configPattern(
-        QStringLiteral(R"((?m)^\s*config\s*=\s*["']([^"']+)["'])"));
+        QStringLiteral(R"(^\s*config\s*=\s*["']([^"']+)["'])"));
     bool inMixins = false;
+    bool inMods = false;
     const QStringList lines = text.split(QLatin1Char('\n'));
     for (const QString &line : lines) {
         const auto section = sectionPattern.match(line);
         if (section.hasMatch()) {
-            inMixins = section.captured(1).trimmed().startsWith(QStringLiteral("mixins"));
+            const QString name = section.captured(1).trimmed();
+            inMixins = name.startsWith(QStringLiteral("mixins"));
+            inMods = name == QStringLiteral("mods") || name.startsWith(QStringLiteral("mods."));
             continue;
+        }
+        if (inMods && modId->isEmpty()) {
+            const auto id = modIdPattern.match(line);
+            if (id.hasMatch()) *modId = id.captured(1);
         }
         if (!inMixins) continue;
         const auto config = configPattern.match(line);
@@ -135,11 +145,14 @@ QList<Entry> fromDeclarations(const QHash<QString, QByteArray> &declarations,
         if (text.isEmpty()) continue;
         const QJsonObject object = QJsonDocument::fromJson(text.toUtf8()).object();
         if (name == QStringLiteral("fabric.mod.json")) {
-            modId = object.value(QStringLiteral("id")).toString();
+            const QString id = object.value(QStringLiteral("id")).toString();
+            if (!id.isEmpty()) modId = id;
             collectJsonMixins(object.value(QStringLiteral("mixins")), &configs);
         } else {
             const QJsonObject loader = object.value(QStringLiteral("quilt_loader")).toObject();
-            modId = loader.value(QStringLiteral("id")).toString();
+            // Fabric + Quilt 双声明包里 quilt.mod.json 缺 `quilt_loader.id` 时，不能把已读到的 id 抹成空串。
+            const QString id = loader.value(QStringLiteral("id")).toString();
+            if (!id.isEmpty()) modId = id;
             collectJsonMixins(object.value(QStringLiteral("mixin")), &configs);
             collectJsonMixins(loader.value(QStringLiteral("mixin")), &configs);
         }
@@ -186,14 +199,24 @@ QList<Entry> scan(const QString &modsDir, int maxJars, int *skipped, QString *pr
     QString batchProblem;
     const QHash<QString, ZipUtil::ArchiveMetadata> metadata =
         ZipUtil::readMetadataBatch(archives, entries, &batchProblem);
+    // 嵌套 JAR（`META-INF/jars/` 下的 `.jar`、声明的 `jars[].file`、jarjar）里的子模组同样声明 mixin 配置：
+    // Fabric API 的各个模块、Flywheel、Ponder、Architectury 都是这种包，只读顶层会永远给 unknown。
+    QString nestedProblem;
+    const QHash<QString, QList<ZipUtil::NestedArchiveMetadata>> nested =
+        ZipUtil::readNestedMetadataBatch(archives, entries, kMaxNestedJars, kMaxNestedEntryBytes,
+                                         &nestedProblem);
     for (const QString &archive : archives) {
         const auto it = metadata.constFind(archive);
         if (it == metadata.constEnd()) {
             if (skipped != nullptr) *skipped += 1;
             continue;
         }
-        const QList<Entry> found =
-            fromDeclarations(it->entries, QFileInfo(archive).fileName());
+        const QString fileName = QFileInfo(archive).fileName();
+        QList<Entry> found = fromDeclarations(it->entries, fileName);
+        // 嵌套包的归属记外层文件名：报告要指回用户能在 mods/ 里看到的那个文件。
+        for (const ZipUtil::NestedArchiveMetadata &item : nested.value(archive)) {
+            found.append(fromDeclarations(item.entries, fileName));
+        }
         if (found.isEmpty() && skipped != nullptr) *skipped += 1;
         result.append(found);
     }

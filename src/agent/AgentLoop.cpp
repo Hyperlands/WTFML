@@ -5,10 +5,12 @@
 
 #include "AgentLoop.hpp"
 
+#include "AgentApprovalPolicy.hpp"
 #include "AgentProviderAdapters.hpp"
 
 #include <QCryptographicHash>
 #include <QDateTime>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSet>
@@ -27,6 +29,188 @@ bool canSendHistory(const QList<Agent::Message> &history, bool resumingToolRound
         return it->role == Agent::Role::User || (resumingToolRound && it->role == Agent::Role::Tool);
     }
     return false;
+}
+
+/// 超限结果指针里的关键字段：每个工具 3–5 个，值从结果 `data` 里按路径取。模型拿到指针就能
+/// 判断下一步（验证要不要继续修、列表要不要翻页），不必先 `artifact_search` 往返一趟。
+/// 路径写法：`a.b` 走嵌套对象；`a[].b` 取数组前 `kKeyFieldArrayLimit` 项的 `b`。
+constexpr int kKeyFieldArrayLimit = 3;
+/// 读过的网页要全列：联网卡重开会话后照它数网页，「网址出现过没有」也照它判。等于 `web.fetch` 一次的上限。
+constexpr int kKeyFieldPageLimit = 5;
+/// 单格上限（字符）：关键字段只要一眼结论，超长的截断，细节仍在 artifact 里。
+constexpr int kKeyFieldMaxChars = 240;
+/// 指针里最多带几个证据编号：与状态块的 `kMaxEvidenceIds` 同一口径。
+constexpr int kPointerEvidenceLimit = 20;
+
+/// 标量原样收（字符串截到 `kKeyFieldMaxChars`）；对象与数组只在紧凑 JSON 不超上限时收，
+/// 超了整格丢掉 —— 指针不能自己长成第二份结果。
+QJsonValue fitKeyField(const QJsonValue &value) {
+    if (value.isString()) {
+        const QString text = value.toString();
+        if (text.size() <= kKeyFieldMaxChars) return value;
+        return QJsonValue(text.left(kKeyFieldMaxChars) + QStringLiteral("…"));
+    }
+    if (value.isObject() || value.isArray()) {
+        const QJsonDocument document = value.isObject() ? QJsonDocument(value.toObject())
+                                                        : QJsonDocument(value.toArray());
+        if (document.toJson(QJsonDocument::Compact).size() > kKeyFieldMaxChars) {
+            return QJsonValue(QJsonValue::Undefined);
+        }
+    }
+    return value;
+}
+
+QJsonValue resolveKeyFieldFrom(const QJsonValue &value, const QStringList &segments, int index, int limit) {
+    if (index >= segments.size()) return fitKeyField(value);
+    if (!value.isObject()) return QJsonValue(QJsonValue::Undefined);
+    const QString segment = segments.at(index);
+    const bool fromArray = segment.endsWith(QStringLiteral("[]"));
+    const QString key = fromArray ? segment.left(segment.size() - 2) : segment;
+    const QJsonValue next = value.toObject().value(key);
+    if (next.isUndefined()) return QJsonValue(QJsonValue::Undefined);
+    if (!fromArray) return resolveKeyFieldFrom(next, segments, index + 1, limit);
+    if (!next.isArray()) return QJsonValue(QJsonValue::Undefined);
+    // 数组只带前几项：整份列表留在 artifact 里。
+    QJsonArray picked;
+    const QJsonArray items = next.toArray();
+    for (int i = 0; i < items.size() && picked.size() < limit; ++i) {
+        const QJsonValue item = resolveKeyFieldFrom(items.at(i), segments, index + 1, limit);
+        if (!item.isUndefined()) picked.append(item);
+    }
+    return QJsonValue(picked);
+}
+
+QJsonValue resolveKeyField(const QJsonObject &data, const QString &path, int limit) {
+    return resolveKeyFieldFrom(QJsonValue(data),
+                               path.split(QLatin1Char('.'), Qt::SkipEmptyParts), 0, limit);
+}
+
+/// 这个工具声明了哪些关键字段（内部工具名 → 字段路径）。没登记的工具指针里不带 `keyFields`。
+QStringList keyFieldPaths(const QString &internalToolName) {
+    if (internalToolName == QStringLiteral("repair.verify")) {
+        return {QStringLiteral("verification.milestoneReached"), QStringLiteral("exitCode"),
+                QStringLiteral("failureSummary"), QStringLiteral("targetSymptomResolved"),
+                QStringLiteral("verificationOverridable"), QStringLiteral("logArtifactId")};
+    }
+    if (internalToolName == QStringLiteral("instance.testLaunch")) {
+        return {QStringLiteral("milestoneReached"), QStringLiteral("exitCode"),
+                QStringLiteral("failureSummary"), QStringLiteral("targetSymptomResolved"),
+                QStringLiteral("logArtifactId"), QStringLiteral("crashDetected"),
+                QStringLiteral("milestone")};
+    }
+    if (internalToolName == QStringLiteral("mods.listVersions")) {
+        return {QStringLiteral("total"), QStringLiteral("count"), QStringLiteral("nextCursor"),
+                QStringLiteral("versions[].versionId")};
+    }
+    if (internalToolName == QStringLiteral("mods.analyzeCompatibility")) {
+        return {QStringLiteral("issueTotal"), QStringLiteral("counts"), QStringLiteral("graphRef"),
+                QStringLiteral("nextOffset"), QStringLiteral("truncated"),
+                QStringLiteral("filesArtifactId")};
+    }
+    if (internalToolName == QStringLiteral("logs.readRange")) {
+        return {QStringLiteral("resolvedSource"), QStringLiteral("firstLine"),
+                QStringLiteral("lastLine"), QStringLiteral("truncatedBy"),
+                QStringLiteral("suggestedNext"), QStringLiteral("nextStartLine"),
+                QStringLiteral("totalLines")};
+    }
+    if (internalToolName == QStringLiteral("logs.search")) {
+        return {QStringLiteral("resolvedSource"), QStringLiteral("totalMatches"),
+                QStringLiteral("returned"), QStringLiteral("truncated"),
+                QStringLiteral("budgetExceeded")};
+    }
+    // #502-5：下面这几个高频工具原先没登记，超限落盘后模型拿不到「文件对不对得上、崩溃在哪个
+    // 阶段、图和日志指向哪一份」这些一眼结论，只能再 artifact_search 往返一趟。
+    if (internalToolName == QStringLiteral("fs.read")) {
+        return {QStringLiteral("sha256"), QStringLiteral("fileIdentityToken"),
+                QStringLiteral("modelArtifact"), QStringLiteral("nextOffset"),
+                QStringLiteral("truncated"), QStringLiteral("size"),
+                QStringLiteral("bytesRead"), QStringLiteral("workspaceId")};
+    }
+    if (internalToolName == QStringLiteral("diagnostics.crashSnapshot")) {
+        return {QStringLiteral("crashDetected"), QStringLiteral("signature"),
+                QStringLiteral("crash.phase"), QStringLiteral("crash.exception"),
+                QStringLiteral("matchedRules"), QStringLiteral("suspects[].modId"),
+                QStringLiteral("matchesLockedInstance"), QStringLiteral("staleCrashReport"),
+                QStringLiteral("source.reportId"), QStringLiteral("suggestedAction"),
+                QStringLiteral("truncated")};
+    }
+    if (internalToolName == QStringLiteral("logs.tail")) {
+        return {QStringLiteral("resolvedSource"), QStringLiteral("lines"),
+                QStringLiteral("failureSummary"), QStringLiteral("failureSignals")};
+    }
+    if (internalToolName == QStringLiteral("mods.dependencyGraph")) {
+        return {QStringLiteral("graphRef"), QStringLiteral("nodeCount"), QStringLiteral("edgeCount"),
+                QStringLiteral("constraintsTruncated"), QStringLiteral("missingTruncated"),
+                QStringLiteral("artifactId"), QStringLiteral("truncated")};
+    }
+    if (internalToolName == QStringLiteral("mods.listIssues")) {
+        return {QStringLiteral("issueTotal"), QStringLiteral("nextOffset"), QStringLiteral("graphRef")};
+    }
+    if (internalToolName == QStringLiteral("mods.verifyFiles")) {
+        return {QStringLiteral("scanned"), QStringLiteral("hashed"), QStringLiteral("corrupt"),
+                QStringLiteral("unknown"), QStringLiteral("platformUnknown"),
+                QStringLiteral("truncated"), QStringLiteral("platform.complete")};
+    }
+    if (internalToolName == QStringLiteral("web.search")) {
+        return {QStringLiteral("items[].title"), QStringLiteral("items[].url"),
+                QStringLiteral("independentSites")};
+    }
+    if (internalToolName == QStringLiteral("web.fetch")) {
+        return {QStringLiteral("pages[].title"), QStringLiteral("pages[].url"),
+                QStringLiteral("failed[].url"), QStringLiteral("failed[].reason")};
+    }
+    if (internalToolName == QStringLiteral("mods.resolveCompatibleSet")) {
+        return {QStringLiteral("solved"), QStringLiteral("exhausted"), QStringLiteral("explanation"),
+                QStringLiteral("verificationRequired"), QStringLiteral("candidateCount"),
+                QStringLiteral("errorCode")};
+    }
+    return {};
+}
+
+/// 指针里统一保留的三样（#502-5）：预算、证据编号、错误码。超限结果整块换成指针时丢了这三样，
+/// 模型就不知道自己还能调几次、该引用哪个证据、这次到底错在哪一类。
+/// 证据编号取 `data.evidenceIds` 与 `data.evidence[].id` 的并集，最多带 @p limit 个。
+QJsonObject preservedPointerFields(const QJsonObject &data, int limit) {
+    QJsonObject preserved;
+    const QJsonValue budget = data.value(QStringLiteral("budget"));
+    if (!budget.isUndefined()) preserved.insert(QStringLiteral("budget"), fitKeyField(budget));
+    const QJsonValue errorCode = data.value(QStringLiteral("errorCode"));
+    if (!errorCode.isUndefined()) preserved.insert(QStringLiteral("errorCode"), fitKeyField(errorCode));
+    QStringList evidenceIds;
+    for (const QJsonValue &item : data.value(QStringLiteral("evidenceIds")).toArray()) {
+        const QString id = item.toString();
+        if (!id.isEmpty() && !evidenceIds.contains(id)) evidenceIds.append(id);
+    }
+    for (const QJsonValue &item : data.value(QStringLiteral("evidence")).toArray()) {
+        const QString id = item.toObject().value(QStringLiteral("id")).toString();
+        if (!id.isEmpty() && !evidenceIds.contains(id)) evidenceIds.append(id);
+    }
+    if (!evidenceIds.isEmpty()) {
+        preserved.insert(QStringLiteral("evidenceIds"),
+                         QJsonArray::fromStringList(evidenceIds.mid(0, limit)));
+    }
+    return preserved;
+}
+
+/// 结果 `data` 里这个工具声明的关键字段；取不到（字段不存在）的格子直接不写。
+QJsonObject keyFieldsFor(const QString &internalToolName, const QJsonObject &data) {
+    QJsonObject fields;
+    const int limit = internalToolName == QStringLiteral("web.fetch") ? kKeyFieldPageLimit : kKeyFieldArrayLimit;
+    for (const QString &path : keyFieldPaths(internalToolName)) {
+        const QJsonValue value = resolveKeyField(data, path, limit);
+        if (!value.isUndefined()) fields.insert(path, value);
+    }
+    return fields;
+}
+
+/// 一条 assistant 的体量（估算 token）：截断重发拿到两份回复时比谁更完整（#502-6）。
+int replyWeight(const Agent::Message &message) {
+    int weight = AgentContextBuilder::estimateTokens(message.content) +
+                 AgentContextBuilder::estimateTokens(message.reasoning);
+    for (const Agent::ToolCall &call : message.toolCalls) {
+        weight += AgentContextBuilder::estimateTokens(call.name) + 16;
+    }
+    return weight;
 }
 
 }  // namespace
@@ -74,6 +258,7 @@ void AgentLoop::setConfig(const Config &config) {
         m_compaction = {};
         m_compactionStart = 0;
         m_pendingStateBlock.clear();
+        m_pendingPrefixBudget = 0;
     }
     if (sessionChanged || config.profile.id != m_config.profile.id ||
         config.profile.baseUrl != m_config.profile.baseUrl ||
@@ -124,6 +309,12 @@ int AgentLoop::toolResultTokenCap(int contextWindow, int maxOutput, double calib
     const int budget = AgentContextBuilder::budgetFor(contextWindow, maxOutput);
     const int cap = qMin(budget, qBound(2000, budget / 8, 12000));
     return qMax(1, int(double(cap) / qMax(1.0, calibration)));
+}
+
+int AgentLoop::toolResultCharCap(int contextWindow, int maxOutput, double calibration) {
+    // `AgentArtifactStore::readModel()` 单次最多读 1 MB 字符。
+    constexpr int kStoreReadLimit = 1024 * 1024;
+    return qBound(1, toolResultTokenCap(contextWindow, maxOutput, calibration) * 3, kStoreReadLimit);
 }
 
 void AgentLoop::setResultArtifactSink(ResultArtifactSink sink) {
@@ -244,13 +435,28 @@ void AgentLoop::start() {
     m_retryAttempt = 0;
     m_toolSteps = 0;
     m_nextToolCall = 0;
+    m_commitIndex = 0;
     m_toolQueue.clear();
+    m_inFlight.clear();
+    m_slotResults.clear();
+    m_queuedApprovals.clear();
+    m_pendingSlot = -1;
     m_recentResults.clear();
     m_reusedToolRounds = 0;
     m_invokedToolThisRound = false;
+    m_consecutiveFailedRounds = 0;
+    m_noProgressRounds = 0;
+    m_hadOkThisRound = false;
+    m_hadFreshOkThisRound = false;
+    m_toolFailureStreak.clear();
+    m_trippedFailureTool.clear();
     m_approvalId.clear();
     m_cancelled = false;
     m_lastError = {};
+    m_batchApproved = false;
+    m_batchCardCovers = false;
+    m_closingRound = false;
+    m_closingError = {};
     m_overflowCompactions = 0;
     m_compactionStart = 0;
     m_assistant = {};
@@ -278,13 +484,28 @@ void AgentLoop::retry() {
     m_retryAttempt = 0;
     m_toolSteps = 0;
     m_nextToolCall = 0;
+    m_commitIndex = 0;
     m_toolQueue.clear();
+    m_inFlight.clear();
+    m_slotResults.clear();
+    m_queuedApprovals.clear();
+    m_pendingSlot = -1;
     m_recentResults.clear();
     m_reusedToolRounds = 0;
     m_invokedToolThisRound = false;
+    m_consecutiveFailedRounds = 0;
+    m_noProgressRounds = 0;
+    m_hadOkThisRound = false;
+    m_hadFreshOkThisRound = false;
+    m_toolFailureStreak.clear();
+    m_trippedFailureTool.clear();
     m_approvalId.clear();
     m_cancelled = false;
     m_lastError = {};
+    m_batchApproved = false;
+    m_batchCardCovers = false;
+    m_closingRound = false;
+    m_closingError = {};
     m_overflowCompactions = 0;
     m_compactionStart = 0;
     m_assistant = {};
@@ -348,7 +569,11 @@ void AgentLoop::startCompaction() {
     const int budget = AgentContextBuilder::budgetFor(window, maxOutput);
     const double calibration = estimateCalibration();
     const int transcriptBudget = int(double(budget) / calibration);
-    const QString stateBlock = m_stateBlockProvider ? m_stateBlockProvider() : QString();
+    // 状态块最多占前缀预算的一半：剩下的一半留给交接摘要与最近原话（#502-2）。
+    const int prefixBudget =
+        qMax(1, transcriptBudget * AgentContextCompactor::recentUserPercent() / 100);
+    const QString stateBlock =
+        m_stateBlockProvider ? m_stateBlockProvider(qMax(64, prefixBudget / 2)) : QString();
     qsizetype start = 0;
     QList<Agent::Message> ask;
     if (problem.isEmpty()) {
@@ -398,9 +623,12 @@ void AgentLoop::startCompaction() {
     request.sendTemperature = m_config.profile.sendTemperature;
     request.sendToolChoice = false;
     request.streamUsageUnsupported = m_config.profile.streamUsageUnsupported;
+    // 压缩请求不带思考强度：摘要只是机械转写，按用户档位再推理一遍只是白花 token。
+    request.reasoningEffort.clear();
     request.purpose = QStringLiteral("compaction");
     m_compactionStart = start;
     m_pendingStateBlock = stateBlock;
+    m_pendingPrefixBudget = prefixBudget;
     m_compactRequestId = request.requestId;
     setState(State::Compacting);
     if (m_client == nullptr) {
@@ -418,7 +646,9 @@ void AgentLoop::finishCompaction(const QString &replyText) {
     }
     m_compaction.summary = text;
     m_compaction.stateBlock = m_pendingStateBlock;
+    m_compaction.prefixBudget = m_pendingPrefixBudget;
     m_pendingStateBlock.clear();
+    m_pendingPrefixBudget = 0;
     m_compaction.coveredThroughId =
         m_compactionStart > 0 ? m_history.at(m_compactionStart - 1).id : QString();
     m_compaction.compactCount += 1;
@@ -435,6 +665,23 @@ void AgentLoop::failContextSize() {
     error.kind = Agent::ErrorKind::ContextOverflow;
     error.message = tr("上下文已超出模型上限，请新建会话。");
     deliverFailure(error);
+}
+
+void AgentLoop::resolveAttachments(QList<Agent::Message> *context) const {
+    if (context == nullptr || !m_config.resolveAttachment) return;
+    // #389：把附件解析成请求里那一份。`context` 已经是副本，不改 `m_history`；
+    // 读不到的留空，请求构造时降级成占位文本。压缩请求走 `requestMessages()` 的文本转录，不经过这里。
+    for (Agent::Message &message : *context) {
+        if (message.attachments.isEmpty()) continue;
+        message.inlinePayloads.clear();
+        message.inlinePayloads.reserve(message.attachments.size());
+        for (const Agent::Attachment &attachment : message.attachments) {
+            QString payload;
+            QString problem;
+            const bool ok = m_config.resolveAttachment(attachment, &payload, &problem);
+            message.inlinePayloads.append(ok ? payload : QString());
+        }
+    }
 }
 
 void AgentLoop::beginRequest(bool isRetry) {
@@ -478,21 +725,7 @@ void AgentLoop::beginRequest(bool isRetry) {
     QList<Agent::Message> context = AgentContextBuilder::build(
         outgoing, systemPrompt, m_config.profile.contextWindow, maxOutput,
         &report, tools, echoReasoning, estimateCalibration());
-    // #389：把附件解析成请求里那一份。`context` 已经是副本，不改 `m_history`；
-    // 读不到的留空，请求构造时降级成占位文本。压缩请求走 `requestMessages()` 的文本转录，不经过这里。
-    if (m_config.resolveAttachment) {
-        for (Agent::Message &message : context) {
-            if (message.attachments.isEmpty()) continue;
-            message.inlinePayloads.clear();
-            message.inlinePayloads.reserve(message.attachments.size());
-            for (const Agent::Attachment &attachment : message.attachments) {
-                QString payload;
-                QString problem;
-                const bool ok = m_config.resolveAttachment(attachment, &payload, &problem);
-                message.inlinePayloads.append(ok ? payload : QString());
-            }
-        }
-    }
+    resolveAttachments(&context);
 
     // 发送前估算达到输入预算的 85%：先压缩再发。还要有更早的消息可压，否则说明当前这一轮
     // 自己就放不下，交给下面的 overBudget 判断。
@@ -548,6 +781,7 @@ void AgentLoop::beginRequest(bool isRetry) {
     request.maxTokensField = m_config.profile.maxTokensField;
     request.systemRole = m_config.profile.systemRole;
     request.reasoningEcho = m_config.profile.reasoningEcho;
+    request.reasoningEffort = m_config.profile.reasoningEffort;
     request.sendTemperature = m_config.profile.sendTemperature;
     request.sendToolChoice = m_config.profile.sendToolChoice;
     request.tools = tools;
@@ -573,11 +807,27 @@ void AgentLoop::handleFinished(const QString &requestId, const Agent::ModelReply
     if (!m_compactRequestId.isEmpty() && requestId == m_compactRequestId) {
         m_compactRequestId.clear();
         if (m_state != State::Compacting) return;
+        if (reply.finishReason == QLatin1String("length")) {
+            // 摘要被单次输出上限截断：半份交接摘要会把没写完的部分当成结论，照样不能用（#502-6）。
+            m_compactionStart = 0;
+            m_pendingStateBlock.clear();
+            m_pendingPrefixBudget = 0;
+            Agent::Error error;
+            error.kind = Agent::ErrorKind::ContextOverflow;
+            error.message = tr("压缩摘要被单次输出上限截断，无法安全交接，请新建会话。");
+            deliverFailure(error);
+            return;
+        }
         finishCompaction(reply.message.content);
         return;
     }
     if (requestId != m_requestId || m_state != State::Requesting) return;
     m_requestId.clear();
+    // 收尾轮：没有工具表，答复就是结论。
+    if (m_closingRound) {
+        finishClosingRound(reply);
+        return;
+    }
     // 在线校准：服务端回报的真实输入 token 与本机估算的比值，记最近几次里最坏的那一个。
     // 压缩请求不走这里（它有自己的 id），不参与校准。短样本受固定开销支配、比值虚高，跳过。
     const int sentRawEstimate = std::exchange(m_lastRawEstimate, 0);
@@ -588,12 +838,16 @@ void AgentLoop::handleFinished(const QString &requestId, const Agent::ModelReply
         if (m_estimateRatios.size() > kEstimateRatioWindow) m_estimateRatios.removeFirst();
     }
     const bool truncated = reply.finishReason == QLatin1String("length");
+    // 先把这一发的内容收进 m_assistant（流式分片已经拼过一遍，这里兜底非流式与漏掉的字段）。
+    if (!reply.message.content.isEmpty()) m_assistant.content = reply.message.content;
+    if (!reply.message.reasoning.isEmpty()) m_assistant.reasoning = reply.message.reasoning;
+    if (!reply.message.toolCalls.isEmpty()) m_assistant.toolCalls = reply.message.toolCalls;
+    // 二次截断：重发（上限翻倍）拿到的更长就留重发这份，别用较短的第一次覆盖它（#502-6）。
     if (truncated && !m_firstTruncatedReply.id.isEmpty()) {
-        m_assistant = std::exchange(m_firstTruncatedReply, {});
-    } else {
-        if (!reply.message.content.isEmpty()) m_assistant.content = reply.message.content;
-        if (!reply.message.reasoning.isEmpty()) m_assistant.reasoning = reply.message.reasoning;
-        if (!reply.message.toolCalls.isEmpty()) m_assistant.toolCalls = reply.message.toolCalls;
+        if (replyWeight(m_firstTruncatedReply) > replyWeight(m_assistant)) {
+            m_assistant = std::exchange(m_firstTruncatedReply, {});
+        }
+        m_firstTruncatedReply = {};
     }
     if (truncated) {
         if (!tryLengthResend(std::move(sentRequest), sentRawEstimate, promptTokens)) finishTruncatedReply();
@@ -615,7 +869,19 @@ void AgentLoop::handleFinished(const QString &requestId, const Agent::ModelReply
     if (!m_assistant.toolCalls.isEmpty()) {
         m_toolQueue = m_assistant.toolCalls;
         m_nextToolCall = 0;
+        m_commitIndex = 0;
+        m_inFlight.clear();
+        m_slotResults.clear();
+        m_queuedApprovals.clear();
+        m_pendingSlot = -1;
         m_batchResults.clear();  // 新的一批：同参重复只在这一批里复用
+        m_invokedToolThisRound = false;
+        m_hadOkThisRound = false;
+        m_hadFreshOkThisRound = false;
+        m_trippedFailureTool.clear();
+        // 上一批的合并卡不跨批生效：模型下一轮再问同一个，必须重新确认。
+        m_batchApproved = false;
+        m_batchCardCovers = false;
         // 引擎那边也有自己的同批复用表（执行控制器按 epoch 记），一并让它换代。
         if (m_toolEngine != nullptr) m_toolEngine->beginToolBatch();
         processToolCalls();
@@ -667,6 +933,7 @@ void AgentLoop::handleFailed(const QString &requestId, const Agent::Error &error
         m_compactRequestId.clear();
         m_compactionStart = 0;
         m_pendingStateBlock.clear();
+        m_pendingPrefixBudget = 0;
         if (m_state != State::Compacting) return;
         if (error.kind == Agent::ErrorKind::Cancelled) {
             setState(State::Cancelled);
@@ -685,6 +952,14 @@ void AgentLoop::handleFailed(const QString &requestId, const Agent::Error &error
     m_requestId.clear();
     m_sentRequest = {};
     m_lastRawEstimate = 0;
+    if (m_closingRound) {
+        // 收尾请求自己没成：按原来的终止原因收尾，不再重试。
+        const Agent::Error closing = m_closingError;
+        m_closingRound = false;
+        m_closingError = {};
+        deliverFailure(closing.isEmpty() ? error : closing);
+        return;
+    }
     if (!m_firstTruncatedReply.id.isEmpty()) {
         m_assistant = std::exchange(m_firstTruncatedReply, {});
         if (error.kind != Agent::ErrorKind::Cancelled) {
@@ -766,6 +1041,229 @@ void AgentLoop::deliverFailure(const Agent::Error &error) {
     emit turnFailed(error);
 }
 
+void AgentLoop::startClosingRound(const Agent::Error &error) {
+    m_toolQueue.clear();
+    m_nextToolCall = 0;
+    m_commitIndex = 0;
+    m_inFlight.clear();
+    m_slotResults.clear();
+    m_queuedApprovals.clear();
+    m_pendingSlot = -1;
+    // 收尾轮只发一次：拿不到答复（或已经收过一次尾）就按原终止原因收尾。
+    const Agent::Error configuration = configurationError();
+    if (m_closingRound || m_cancelled || m_client == nullptr || !configuration.isEmpty()) {
+        deliverFailure(error);
+        return;
+    }
+    m_closingRound = true;
+    m_closingError = error;
+    // 收尾轮是新的一发：上一轮的「截断后翻倍重发」不带过来（#502-6）。
+    m_lengthResent = false;
+    m_firstTruncatedReply = {};
+    // 这一批里已经发出去、还没拿到结果的调用先补齐，否则收尾请求带出去的是一段对不上
+    // `tool_call_id` 的历史（服务端会整轮拒绕）。
+    closePendingToolCalls(error.message);
+
+    const int generation = m_generation;
+    setState(State::Preparing);
+    if (m_generation != generation || m_state != State::Preparing) return;
+
+    const int maxOutput = qMin(m_config.profile.maxOutput, outputHardCap());
+    const bool echoReasoning = m_config.profile.reasoningEcho == QLatin1String("send-back");
+    QList<Agent::Message> outgoing = m_history;
+    if (m_compaction.valid()) {
+        if (!AgentContextCompactor::coverageFound(m_history, m_compaction)) {
+            m_compaction = {};
+        } else {
+            const int inputBudget = qMax(
+                1, int(double(AgentContextBuilder::budgetFor(m_config.profile.contextWindow,
+                                                             maxOutput)) /
+                       estimateCalibration()));
+            const auto projection =
+                AgentContextCompactor::project(m_history, m_compaction, inputBudget);
+            if (!projection.problem.isEmpty()) {
+                m_closingRound = false;
+                m_closingError = {};
+                deliverFailure(error);
+                return;
+            }
+            outgoing = projection.messages;
+        }
+    }
+    // 收尾请求的正文只给模型看，不进会话正文（控制器只收 `messageAdded` 上的助手与工具消息）。
+    Agent::Message instruction;
+    instruction.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    instruction.role = Agent::Role::User;
+    instruction.status = Agent::MessageStatus::Complete;
+    instruction.createdAt = QDateTime::currentDateTimeUtc();
+    instruction.content = QStringLiteral("本轮不能再调用工具，请给出结论。");  // i18n-ignore
+    instruction.modelContext = QStringLiteral(
+        "Launcher note, not a user message: tools are disabled for this closing turn (%1). "
+        "Reply with the conclusion the collected evidence supports and list what is still "
+        "missing. Do not call any tool.")  // i18n-ignore
+                                   .arg(error.message);
+    outgoing.append(instruction);
+
+    AgentContextReport report;
+    QList<Agent::Message> context = AgentContextBuilder::build(
+        outgoing, m_config.systemPrompt, m_config.profile.contextWindow, maxOutput,
+        &report, {}, echoReasoning, estimateCalibration());
+    // 收尾轮同样要把附件解析成请求里那一份，否则这一轮的截图与文本附件全丢（#502-6）。
+    resolveAttachments(&context);
+    if (report.overBudget) {
+        m_closingRound = false;
+        m_closingError = {};
+        deliverFailure(error);
+        return;
+    }
+    if (m_generation != generation || m_state != State::Preparing) return;
+
+    m_assistant = {};
+    m_assistant.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    m_assistant.role = Agent::Role::Assistant;
+    m_assistant.status = Agent::MessageStatus::Streaming;
+    m_assistant.createdAt = QDateTime::currentDateTimeUtc();
+    m_assistantAppended = false;
+
+    Agent::ModelRequest request;
+    request.requestId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    request.baseUrl = m_config.profile.baseUrl;
+    request.model = m_config.profile.model;
+    request.profileId = m_config.profile.id;
+    request.streamUsageUnsupported = m_config.profile.streamUsageUnsupported;
+    request.sessionId = m_config.sessionId;
+    request.apiKey = m_config.apiKey;
+    request.messages = context;
+    request.systemPrompt = m_config.systemPrompt;
+    request.commonPromptLength = m_config.commonPromptLength;
+    request.contextWindow = m_config.profile.contextWindow;
+    request.maxOutput = qMin(maxOutput, m_config.profile.contextWindow - report.estimatedTokens -
+                                          AgentContextBuilder::safetyMargin(
+                                              m_config.profile.contextWindow, report.estimatedTokens));
+    request.temperature = m_config.profile.temperature;
+    request.timeoutSec = m_config.profile.timeoutSec;
+    request.authMode = m_config.profile.authMode;
+    request.stream = m_config.profile.stream;
+    request.maxTokensField = m_config.profile.maxTokensField;
+    request.systemRole = m_config.profile.systemRole;
+    request.reasoningEcho = m_config.profile.reasoningEcho;
+    request.reasoningEffort = m_config.profile.reasoningEffort;
+    request.sendTemperature = m_config.profile.sendTemperature;
+    // 空工具表：收尾轮不给工具，模型只能写字。
+    request.tools = {};
+    request.sendToolChoice = false;
+    request.purpose = QStringLiteral("closing");
+    sendChatRequest(request, report.rawEstimatedTokens);
+}
+
+void AgentLoop::finishClosingRound(const Agent::ModelReply &reply) {
+    const Agent::Error error = m_closingError;
+    m_closingRound = false;
+    m_closingError = {};
+    m_sentRequest = {};
+    m_lastRawEstimate = 0;
+    // 收尾轮没给出正文（只回了工具调用、或空响应）：拿不到结论，按原终止原因收尾。
+    if (reply.message.content.trimmed().isEmpty()) {
+        Agent::Error fallback = error;
+        if (fallback.isEmpty()) {
+            fallback.kind = Agent::ErrorKind::ToolError;
+            fallback.message = tr("最后一轮未给出结论。");
+        }
+        deliverFailure(fallback);
+        return;
+    }
+    if (!reply.message.content.isEmpty()) m_assistant.content = reply.message.content;
+    if (!reply.message.reasoning.isEmpty()) m_assistant.reasoning = reply.message.reasoning;
+    m_assistant.toolCalls.clear();
+    m_assistant.status = Agent::MessageStatus::Complete;
+    m_assistant.errorText.clear();
+    m_assistant.errorKind = Agent::ErrorKind::None;
+    appendAssistantToHistory();
+    emit assistantUpdated(m_assistant);
+    emit messageAdded(m_assistant);
+    setState(State::Completed);
+    emit turnFinished(m_assistant);
+    // 结论已经给出；工具为什么停了照样告诉用户（提示条与轮次日志）。
+    if (!error.isEmpty()) emit turnFailed(error);
+}
+
+bool AgentLoop::batchMergeableCall(const Agent::ToolCall &call) {
+    const QString name = AgentToolRegistry::internalName(call.name);
+    const AgentToolSpec spec = AgentToolRegistry::find(name);
+    if (spec.name.isEmpty()) return false;
+    if (spec.risk != AgentRisk::ReadOnly && spec.risk != AgentRisk::NetworkRead) return false;
+    if (AgentApprovalPolicy::alwaysConfirm(call)) return false;
+    const AgentApprovalPolicy::TierInfo tier = AgentApprovalPolicy::infoFor(
+        AgentApprovalPolicy::tierOf(
+            name, spec.risk, call.arguments.value(QStringLiteral("workspaceId")).toString()));
+    return !tier.batchForbidden && tier.tier != AgentApprovalPolicy::Tier::ExternalMcp;
+}
+
+QJsonArray AgentLoop::batchMergeablePeers(int currentSlot) const {
+    QSet<int> slotsSeen;
+    const auto collect = [&](int slot) {
+        if (slot < 0 || slot >= m_toolQueue.size() || slot == currentSlot) return;
+        if (slotsSeen.contains(slot)) return;
+        if (!batchMergeableCall(m_toolQueue.at(slot))) return;
+        slotsSeen.insert(slot);
+    };
+    for (int index = m_nextToolCall; index < m_toolQueue.size(); ++index) collect(index);
+    for (const QueuedApproval &entry : m_queuedApprovals) collect(entry.slot);
+    for (auto it = m_inFlight.constBegin(); it != m_inFlight.constEnd(); ++it) collect(it.value());
+
+    QList<int> ordered = slotsSeen.values();
+    std::sort(ordered.begin(), ordered.end());
+    QJsonArray peers;
+    for (int slot : ordered) {
+        const Agent::ToolCall &peer = m_toolQueue.at(slot);
+        const QString name = AgentToolRegistry::internalName(peer.name);
+        peers.append(QJsonObject{{QStringLiteral("callId"), peer.id},
+                                {QStringLiteral("tool"), name},
+                                {QStringLiteral("displayName"),
+                                 AgentToolRegistry::find(name).displayName}});
+    }
+    return peers;
+}
+
+bool AgentLoop::handleApprovalRequired(int slot, const Agent::ToolCall &call,
+                                       const AgentToolResult &result) {
+    const QString approvalId = result.approval.value(QStringLiteral("approvalId")).toString();
+    const bool mergeable =
+        result.approval.value(QStringLiteral("batchMergeable")).toBool() &&
+        !result.approval.value(QStringLiteral("requiresUserConfirm")).toBool() &&
+        !result.approval.value(QStringLiteral("budgetRequiresConfirm")).toBool() &&
+        batchMergeableCall(call);
+    if (mergeable && m_batchApproved && m_toolEngine != nullptr) {
+        // 本批的只读调用已经被上一张卡批准盖住：直接放行，不再弹第二张卡。
+        const AgentToolResult resolved = m_toolEngine->resolveApproval(approvalId, true);
+        emit batchApprovalApplied(call, approvalId);
+        if (resolved.status == AgentToolResult::Status::Pending) {
+            // 批准之后才开始真正的异步调用：记入在飞表，等 sink 回来再推进。
+            m_inFlight.insert(call.id, slot);
+            return true;
+        }
+        deliverSlotResult(slot, resolved);
+        return true;
+    }
+    m_pendingCall = call;
+    m_pendingSlot = slot;
+    m_approvalId = approvalId;
+    QJsonObject request = result.approval;
+    m_batchCardCovers = false;
+    if (mergeable) {
+        const QJsonArray peers = batchMergeablePeers(slot);
+        if (!peers.isEmpty()) {
+            m_batchCardCovers = true;
+            request.insert(QStringLiteral("batch"),
+                           QJsonObject{{QStringLiteral("count"), peers.size() + 1},
+                                       {QStringLiteral("peers"), peers}});
+        }
+    }
+    setState(State::AwaitingApproval);
+    emit approvalRequested(m_approvalId, call, request);
+    return false;
+}
+
 void AgentLoop::closePendingToolCalls(const QString &reason, const QString &interruptedId) {
     if (m_assistant.toolCalls.isEmpty() || !m_assistantAppended) return;
     QSet<QString> answered;
@@ -816,24 +1314,49 @@ void AgentLoop::appendAssistantToHistory() {
 void AgentLoop::setSessionToolCalls(int used) { m_sessionToolCalls = qMax(0, used); }
 
 void AgentLoop::processToolCalls() {
+    flushSlots();
+    // 等用户点头期间不派发新调用；已回来的结果照样按槽位写回。
+    if (m_state == State::AwaitingApproval) return;
     while (m_nextToolCall < m_toolQueue.size()) {
         if (m_config.maxSessionToolCalls > 0 &&
             m_sessionToolCalls >= m_config.maxSessionToolCalls) {
+            if (!m_inFlight.isEmpty() && m_toolEngine != nullptr) m_toolEngine->cancelPending();
             Agent::Error error;
             error.kind = Agent::ErrorKind::ToolError;
             error.message = tr("本会话的工具调用已达上限（%1 次）。需要继续排查时开一个新会话。")
                                 .arg(m_config.maxSessionToolCalls);
-            m_toolQueue.clear();
-            m_nextToolCall = 0;
-            deliverFailure(error);
+            startClosingRound(error);
             return;
         }
-        const Agent::ToolCall call = m_toolQueue.at(m_nextToolCall);
-        const bool reusable = canReuseResult(call);
-        if (reusable && m_toolEngine != nullptr && m_toolEngine->allowsResultReuse(call) &&
-            (reuseRepeatedResult(call) || reuseBatchResult(call))) {
+        const int slot = m_nextToolCall;
+        const Agent::ToolCall call = m_toolQueue.at(slot);
+        // 写操作前的串行屏障：还有在飞的调用时，下一发必须能并发才接着派发，否则等它们回来。
+        if (!m_inFlight.isEmpty() && !canDispatchConcurrently(call)) break;
+        if (!call.argumentsError.isEmpty()) {
+            AgentToolResult parseFailed;
+            parseFailed.status = AgentToolResult::Status::Error;
+            parseFailed.summary =
+                tr("工具参数 JSON 无法解析（%1）。请输出合法的 JSON 对象后重试。")
+                    .arg(call.argumentsError);
+            parseFailed.error.kind = Agent::ErrorKind::ToolError;
+            parseFailed.error.message = parseFailed.summary;
+            parseFailed.data = QJsonObject{
+                {QStringLiteral("errorCode"), QStringLiteral("invalid_arguments")},
+                {QStringLiteral("parseError"), call.argumentsError},
+                {QStringLiteral("rawArguments"), call.rawArguments}};
+            emit toolCallStarted(call);
             ++m_nextToolCall;
+            deliverSlotResult(slot, parseFailed, /*recordForReuse=*/false);
             continue;
+        }
+        const bool reusable = canReuseResult(call);
+        if (reusable && m_toolEngine != nullptr && m_toolEngine->allowsResultReuse(call)) {
+            AgentToolResult reused;
+            if (reuseRepeatedResult(call, &reused) || reuseBatchResult(call, &reused)) {
+                ++m_nextToolCall;
+                deliverSlotResult(slot, reused, /*recordForReuse=*/false);
+                continue;
+            }
         }
         if (!reusable) {
             // 写一类工具：最近调用窗口与同一批的复用表都作废 —— 「读→写→读」里的第二次读
@@ -853,16 +1376,16 @@ void AgentLoop::processToolCalls() {
             result.summary = tr("工具未注册。");
             result.error.kind = Agent::ErrorKind::ToolError;
             result.error.message = result.summary;
-            handleToolOutcome(call, result);
             ++m_nextToolCall;
+            deliverSlotResult(slot, result);
             continue;
         }
         setState(State::ExecutingTool);
         Agent::ToolCall routed = call;
         if (AgentToolRegistry::internalName(call.name) == QStringLiteral("artifact.read")) {
-            const int cap = toolResultTokenCap(m_config.profile.contextWindow,
-                                               qMin(m_config.profile.maxOutput, outputHardCap()),
-                                               estimateCalibration());
+            const int cap = toolResultCharCap(m_config.profile.contextWindow,
+                                              qMin(m_config.profile.maxOutput, outputHardCap()),
+                                              estimateCalibration());
             const QString lengthKey = QStringLiteral("length");
             if (!call.arguments.contains(lengthKey) ||
                 (call.arguments.value(lengthKey).toInt() > cap &&
@@ -873,30 +1396,117 @@ void AgentLoop::processToolCalls() {
         }
         const AgentToolResult result = m_toolEngine->invoke(routed);
         if (result.status == AgentToolResult::Status::Pending) {
-            // 异步工具（MCP）：等它自己回来，不推进 m_nextToolCall。
-            m_asyncPending = true;
-            m_asyncGeneration = m_generation;
-            return;
+            // 异步工具（MCP / 联网查询）：记下槽位，结果从 sink 回来；接着看下一发能不能并发。
+            m_inFlight.insert(call.id, slot);
+            ++m_nextToolCall;
+            continue;
         }
         if (result.status == AgentToolResult::Status::ApprovalRequired) {
-            m_pendingCall = call;
-            m_approvalId = result.approval.value(QStringLiteral("approvalId")).toString();
-            setState(State::AwaitingApproval);
-            emit approvalRequested(m_approvalId, call, result.approval);
+            // 这一发已经派发过了：审批回来或已放行入在飞表时不再推进 m_nextToolCall。
+            ++m_nextToolCall;
+            if (handleApprovalRequired(slot, call, result)) continue;
             return;
         }
-        handleToolOutcome(call, result);
         ++m_nextToolCall;
+        deliverSlotResult(slot, result);
     }
+    // 派发结束、或被写屏障挡住：还有在飞的就等 sink 回来再接着派发。
+    if (m_state == State::AwaitingApproval) return;
+    if (!m_inFlight.isEmpty()) return;
+    if (m_commitIndex < m_toolQueue.size()) {
+        // 派发过的槽位要么已交付、要么在飞、要么在等审批，走不到这里；真发生时把没结果的
+        // 调用补齐，否则下一次请求会被端点整轮拒掉。
+        closePendingToolCalls({});
+    }
+    finishToolRound();
+}
+
+bool AgentLoop::canDispatchConcurrently(const Agent::ToolCall &call) const {
+    if (m_inFlight.size() >= kMaxConcurrentReads) return false;
+    const QString name = AgentToolRegistry::internalName(call.name);
+    const AgentToolSpec spec = AgentToolRegistry::find(name);
+    if (spec.name.isEmpty()) return false;
+    if (spec.risk != AgentRisk::ReadOnly && spec.risk != AgentRisk::NetworkRead) return false;
+    if (m_toolEngine == nullptr || !m_toolEngine->allowsConcurrentRead(call)) return false;
+    // 同参的不并发：结果回来之前没法去重，执行控制器那边也按签名记账。
+    const QString signature = callSignature(call);
+    for (auto it = m_inFlight.constBegin(); it != m_inFlight.constEnd(); ++it) {
+        if (it.value() < 0 || it.value() >= m_toolQueue.size()) continue;
+        if (callSignature(m_toolQueue.at(it.value())) == signature) return false;
+    }
+    for (auto it = m_slotResults.constBegin(); it != m_slotResults.constEnd(); ++it) {
+        if (it.key() < 0 || it.key() >= m_toolQueue.size()) continue;
+        if (callSignature(m_toolQueue.at(it.key())) == signature) return false;
+    }
+    return true;
+}
+
+void AgentLoop::deliverSlotResult(int slot, const AgentToolResult &result, bool recordForReuse) {
+    if (slot < 0 || slot >= m_toolQueue.size()) return;
+    SlotResult entry;
+    entry.result = result;
+    entry.recordForReuse = recordForReuse;
+    m_slotResults.insert(slot, entry);
+    flushSlots();
+}
+
+void AgentLoop::flushSlots() {
+    while (m_commitIndex < m_nextToolCall && m_slotResults.contains(m_commitIndex)) {
+        if (m_commitIndex >= m_toolQueue.size()) break;
+        const Agent::ToolCall call = m_toolQueue.at(m_commitIndex);
+        const SlotResult entry = m_slotResults.take(m_commitIndex);
+        ++m_commitIndex;
+        handleToolOutcome(call, entry.result, entry.recordForReuse);
+    }
+}
+
+void AgentLoop::finishToolRound() {
     m_toolQueue.clear();
     m_nextToolCall = 0;
-    m_reusedToolRounds = m_invokedToolThisRound ? 0 : m_reusedToolRounds + 1;
-    m_invokedToolThisRound = false;
+    m_commitIndex = 0;
+    m_slotResults.clear();
+    m_inFlight.clear();
+    m_queuedApprovals.clear();
+    m_pendingSlot = -1;
+    const bool invokedFresh = std::exchange(m_invokedToolThisRound, false);
+    const bool hadOk = std::exchange(m_hadOkThisRound, false);
+    const bool hadFreshOk = std::exchange(m_hadFreshOkThisRound, false);
+    const QString trippedTool = std::exchange(m_trippedFailureTool, {});
+
+    m_reusedToolRounds = invokedFresh ? 0 : m_reusedToolRounds + 1;
+    m_consecutiveFailedRounds = hadOk ? 0 : m_consecutiveFailedRounds + 1;
+    m_noProgressRounds = hadFreshOk ? 0 : m_noProgressRounds + 1;
+
     if (m_reusedToolRounds >= kRepeatReuseWindow) {
         Agent::Error error;
         error.kind = Agent::ErrorKind::ToolError;
         error.message = tr("智能体因重复调用已停止。可基于现有结果继续提问。");
-        deliverFailure(error);
+        startClosingRound(error);
+        return;
+    }
+    if (m_consecutiveFailedRounds >= kMaxConsecutiveFailedRounds) {
+        Agent::Error error;
+        error.kind = Agent::ErrorKind::ToolError;
+        error.message = tr("工具连续 %1 轮全部调用失败，已停止重试。可基于现有结果继续提问。")
+                            .arg(m_consecutiveFailedRounds);
+        startClosingRound(error);
+        return;
+    }
+    if (!trippedTool.isEmpty()) {
+        Agent::Error error;
+        error.kind = Agent::ErrorKind::ToolError;
+        error.message = tr("工具 %1 连续失败 %2 次，已停止重试。可基于现有结果继续提问。")
+                            .arg(trippedTool)
+                            .arg(m_toolFailureStreak.value(trippedTool));
+        startClosingRound(error);
+        return;
+    }
+    if (m_noProgressRounds >= kMaxNoProgressRounds) {
+        Agent::Error error;
+        error.kind = Agent::ErrorKind::ToolError;
+        error.message = tr("智能体连续 %1 轮未获得新的有效工具结果，已停止重试。可基于现有结果继续提问。")
+                            .arg(m_noProgressRounds);
+        startClosingRound(error);
         return;
     }
     m_toolSteps += 1;
@@ -904,16 +1514,41 @@ void AgentLoop::processToolCalls() {
         Agent::Error error;
         error.kind = Agent::ErrorKind::ToolError;
         error.message = tr("超过最大工具步数，已停止。");
-        deliverFailure(error);
+        startClosingRound(error);
         return;
     }
+    // 新的一轮模型请求：上一轮的「截断后翻倍重发」不跨工具步生效（#502-6）。
+    m_lengthResent = false;
+    m_firstTruncatedReply = {};
     setState(State::Preparing);
     beginRequest(false);
 }
 
 void AgentLoop::handleToolOutcome(const Agent::ToolCall &call, const AgentToolResult &result,
                                   bool recordForReuse) {
-    if (!result.data.value(QStringLiteral("reusedRepeat")).toBool()) m_invokedToolThisRound = true;
+    const QString internalToolName = AgentToolRegistry::internalName(call.name);
+    const bool reusedResult =
+        result.data.value(QStringLiteral("reusedRepeat")).toBool() ||
+        result.data.value(QStringLiteral("reusedEvidence")).toBool();
+    if (!reusedResult) m_invokedToolThisRound = true;
+    const bool okResult = result.status == AgentToolResult::Status::Ok;
+    if (okResult) {
+        m_hadOkThisRound = true;
+        if (!reusedResult) m_hadFreshOkThisRound = true;
+    }
+    if (okResult) {
+        if (!reusedResult) {
+            m_toolFailureStreak.remove(internalToolName);
+            if (!canReuseResult(call)) m_toolFailureStreak.clear();
+        }
+    } else if (!reusedResult && result.error.kind != Agent::ErrorKind::Cancelled) {
+        // 同批去重复用的失败不重复累计，只有真实失败才推进连续失败计数（保留 #290 语义）。
+        const int streak = m_toolFailureStreak.value(internalToolName, 0) + 1;
+        m_toolFailureStreak.insert(internalToolName, streak);
+        if (streak >= kMaxSameToolFailures && m_trippedFailureTool.isEmpty()) {
+            m_trippedFailureTool = internalToolName;
+        }
+    }
     Agent::Message toolMessage;
     toolMessage.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
     toolMessage.role = Agent::Role::Tool;
@@ -934,11 +1569,19 @@ void AgentLoop::handleToolOutcome(const Agent::ToolCall &call, const AgentToolRe
     // 只有本批实际下发的 tools 里有 artifact_read 才落盘（play 技能白名单没有它，模型读不回来）；
     // artifact.read 自己的返回不再二次落盘，避免一层套一层永远拿不到原文。
     // 落不成（没接 sink、没会话、配额满）就照原样发：宁可大一点，也不把结果弄丢。
-    const int cap = toolResultTokenCap(m_config.profile.contextWindow,
-                                       qMin(m_config.profile.maxOutput, outputHardCap()),
-                                       estimateCalibration());
+    int cap = toolResultTokenCap(m_config.profile.contextWindow,
+                                 qMin(m_config.profile.maxOutput, outputHardCap()),
+                                 estimateCalibration());
+    // 联网结果已经由工具自己裁过长度：中文网页按通用上限几乎每次都会落盘，模型得多跑一轮才读得到。
+    // 放宽到历史预算的三分之一，小上下文模型照旧落盘。
+    if (internalToolName.startsWith(QLatin1String("web."))) {
+        cap = qMax(cap, AgentContextBuilder::budgetFor(
+                            m_config.profile.contextWindow,
+                            qMin(m_config.profile.maxOutput, outputHardCap())) / 3);
+    }
     const bool isArtifactRead =
-        AgentToolRegistry::internalName(call.name) == QStringLiteral("artifact.read");
+        internalToolName == QStringLiteral("artifact.read") ||
+        internalToolName == QStringLiteral("artifact.search");
     const int estimate = AgentContextBuilder::estimateTokens(content);
     if (m_resultArtifactSink && m_hasArtifactRead && !isArtifactRead && estimate > cap) {
         // 复用只认「同一调用 + 同一份稳定 payload」：reusedRepeat 等外围标记和当次 summary
@@ -956,7 +1599,13 @@ void AgentLoop::handleToolOutcome(const Agent::ToolCall &call, const AgentToolRe
             result.status == AgentToolResult::Status::Ok && result.error.isEmpty();
         QJsonObject pointer = reusableArtifact ? m_artifactPointers.value(fingerprint) : QJsonObject{};
         if (pointer.isEmpty()) {
-            const QString artifactId = m_resultArtifactSink(call.name, content);
+            // 结果里的正文已经存成模型可读 artifact（`fs.read` 的大文件）：不再把整份 JSON 再裹
+            // 一层，指针直接指向那一份（#502-5）。
+            const QString innerArtifact =
+                result.data.value(QStringLiteral("modelArtifact")).toString();
+            const QString artifactId = innerArtifact.isEmpty()
+                                           ? m_resultArtifactSink(call.name, content)
+                                           : innerArtifact;
             if (!artifactId.isEmpty()) {
                 pointer = {{QStringLiteral("artifactId"), artifactId},
                            {QStringLiteral("chars"), content.size()},
@@ -966,9 +1615,24 @@ void AgentLoop::handleToolOutcome(const Agent::ToolCall &call, const AgentToolRe
         }
         if (!pointer.isEmpty()) {
             pointer.insert(QStringLiteral("tool"), QStringLiteral("artifact_read"));
-            pointer.insert(QStringLiteral("suggestedLength"), cap);
-            pointer.insert(QStringLiteral("hint"),  // i18n-ignore
-                           QStringLiteral("结果超过单次上限，整份存成模型可读 artifact：用 artifact_read 按 offset / length 分页读，每页 length 建议不超过 %1。").arg(cap));  // i18n-ignore
+            // `length` 的单位是字符：给模型的上限按字符算（#502-5）。
+            const int charCap = toolResultCharCap(m_config.profile.contextWindow,
+                                                  qMin(m_config.profile.maxOutput, outputHardCap()),
+                                                  estimateCalibration());
+            pointer.insert(QStringLiteral("suggestedLength"), charCap);
+            QString hint = QStringLiteral("结果超过单次上限，整份存成模型可读 artifact：可用 artifact_search 按关键词定位，或用 artifact_read 按 offset / length 分页读，每页 length 建议不超过 %1。").arg(charCap);  // i18n-ignore
+            // 关键字段摆进指针：验证失败这类结果不用再 artifact_search 一趟就能判断下一步。
+            const QJsonObject keyFields = keyFieldsFor(internalToolName, result.data);
+            if (!keyFields.isEmpty()) {
+                pointer.insert(QStringLiteral("keyFields"), keyFields);
+                hint += QStringLiteral("keyFields 是这份结果的关键字段，先按它判断下一步，需要细节再回读。");  // i18n-ignore
+            }
+            // 预算、证据编号、错误码统一保留：丢了它们模型不知道自己还能调几次、该引用哪个证据。
+            const QJsonObject preserved = preservedPointerFields(result.data, kPointerEvidenceLimit);
+            for (auto it = preserved.constBegin(); it != preserved.constEnd(); ++it) {
+                if (!pointer.contains(it.key())) pointer.insert(it.key(), it.value());
+            }
+            pointer.insert(QStringLiteral("hint"), hint);
             body = QJsonObject{{QStringLiteral("ok"), result.status == AgentToolResult::Status::Ok},
                                {QStringLiteral("summary"), result.summary},
                                {QStringLiteral("data"), pointer},
@@ -987,7 +1651,10 @@ void AgentLoop::handleToolOutcome(const Agent::ToolCall &call, const AgentToolRe
     m_history.append(toolMessage);
     m_sessionToolCalls += 1;
     // 复用来的那一份不再写回两张表：否则下次复用会拿带着「已复用」前缀的摘要再叠一层（#294-1）。
-    if (recordForReuse && canReuseResult(call)) {
+    // 接了执行控制器（allowsResultReuse() == false）时不再在 Loop 侧重复维护第二份缓存。
+    const bool loopCachesReuse =
+        m_toolEngine != nullptr && m_toolEngine->allowsResultReuse(call);
+    if (recordForReuse && canReuseResult(call) && loopCachesReuse) {
         m_batchResults.insert(callSignature(call), result);
         m_recentResults.append({callSignature(call), result});
         while (m_recentResults.size() > kRepeatReuseWindow) m_recentResults.removeFirst();
@@ -1006,6 +1673,7 @@ bool AgentLoop::canReuseResult(const Agent::ToolCall &call) {
     return !spec.name.isEmpty() &&
            (spec.risk == AgentRisk::ReadOnly || spec.risk == AgentRisk::NetworkRead) &&
            name != QStringLiteral("artifact.read") &&
+           name != QStringLiteral("artifact.search") &&
            !name.startsWith(QStringLiteral("workflow.")) &&
            name != QStringLiteral("launcher.openPage") && name != QStringLiteral("upgrade.openWizard");
 }
@@ -1021,69 +1689,89 @@ QString AgentLoop::callSignature(const Agent::ToolCall &call) {
            QString::fromUtf8(QJsonDocument(sorted).toJson(QJsonDocument::Compact));
 }
 
-bool AgentLoop::reuseRepeatedResult(const Agent::ToolCall &call) {
+bool AgentLoop::reuseRepeatedResult(const Agent::ToolCall &call, AgentToolResult *reused) {
+    if (reused == nullptr) return false;
     const QString signature = callSignature(call);
     for (auto entry = m_recentResults.crbegin(); entry != m_recentResults.crend(); ++entry) {
         if (entry->first != signature) continue;
         if (entry->second.status != AgentToolResult::Status::Ok) return false;
-        AgentToolResult reused = entry->second;
+        AgentToolResult copy = entry->second;
         // 两张表里存的一律是**原样**结果（只有 `recordForReuse` 那一发会写进去），所以这句
         // 说明不会随「复用再被复用」一层层往上叠（#294-1）。
-        reused.summary = tr("与上一次调用参数相同，已复用上次结果（没有重新执行）。") +
-                         (reused.summary.isEmpty() ? QString() : QLatin1Char('\n') + reused.summary);
-        reused.data.insert(QStringLiteral("reusedRepeat"), true);
-        handleToolOutcome(call, reused, false);  // 复用的不再入窗口，否则会无限续期
+        copy.summary = tr("与上一次调用参数相同，已复用上次结果（未重新执行）。") +
+                       (copy.summary.isEmpty() ? QString() : QLatin1Char('\n') + copy.summary);
+        copy.data.insert(QStringLiteral("reusedRepeat"), true);
+        *reused = copy;
         return true;
     }
     return false;
 }
 
-bool AgentLoop::reuseBatchResult(const Agent::ToolCall &call) {
+bool AgentLoop::reuseBatchResult(const Agent::ToolCall &call, AgentToolResult *reused) {
+    if (reused == nullptr) return false;
     const auto found = m_batchResults.constFind(callSignature(call));
     if (found == m_batchResults.constEnd()) return false;
-    AgentToolResult reused = found.value();
-    reused.summary = tr("与本轮上一次调用参数相同，已复用上次结果（没有重新执行）。") +
-                     (reused.summary.isEmpty() ? QString() : QLatin1Char('\n') + reused.summary);
-    reused.data.insert(QStringLiteral("reusedRepeat"), true);
-    handleToolOutcome(call, reused, false);
+    AgentToolResult copy = found.value();
+    copy.summary = tr("与本轮上一次调用参数相同，已复用上次结果（未重新执行）。") +
+                   (copy.summary.isEmpty() ? QString() : QLatin1Char('\n') + copy.summary);
+    copy.data.insert(QStringLiteral("reusedRepeat"), true);
+    *reused = copy;
     return true;
 }
 
 void AgentLoop::resolveSessionApproval() {
     if (m_state != State::AwaitingApproval || m_toolEngine == nullptr) return;
     const QString approvalId = m_approvalId;
+    const bool coversBatch = m_batchCardCovers;
     m_approvalId.clear();
+    m_batchCardCovers = false;
+    if (coversBatch) m_batchApproved = true;
     setState(State::ExecutingTool);
     const AgentToolResult result = m_toolEngine->resolveSessionApproval(approvalId);
-    if (result.status == AgentToolResult::Status::Pending) {
-        m_asyncPending = true;
-        m_asyncGeneration = m_generation;
-        m_pendingCall = {};
-        return;
-    }
-    handleToolOutcome(m_pendingCall, result);
+    const Agent::ToolCall call = m_pendingCall;
+    const int slot = m_pendingSlot;
     m_pendingCall = {};
-    ++m_nextToolCall;
+    m_pendingSlot = -1;
+    if (result.status == AgentToolResult::Status::Pending) {
+        m_inFlight.insert(call.id, slot);
+    } else {
+        deliverSlotResult(slot, result);
+    }
+    if (showNextQueuedApproval()) return;
     processToolCalls();
 }
 
 void AgentLoop::resolveApproval(bool approved) {
     if (m_state != State::AwaitingApproval || m_toolEngine == nullptr) return;
     const QString approvalId = m_approvalId;
+    const bool coversBatch = approved && m_batchCardCovers;
     m_approvalId.clear();
+    m_batchCardCovers = false;
+    if (coversBatch) m_batchApproved = true;
     setState(State::ExecutingTool);
     const AgentToolResult result = m_toolEngine->resolveApproval(approvalId, approved);
+    const Agent::ToolCall call = m_pendingCall;
+    const int slot = m_pendingSlot;
+    m_pendingCall = {};
+    m_pendingSlot = -1;
     if (result.status == AgentToolResult::Status::Pending) {
         // 批准之后才开始真正的异步调用：等 sink 回来再推进。
-        m_asyncPending = true;
-        m_asyncGeneration = m_generation;
-        m_pendingCall = {};
-        return;
+        m_inFlight.insert(call.id, slot);
+    } else {
+        deliverSlotResult(slot, result);
     }
-    handleToolOutcome(m_pendingCall, result);
-    m_pendingCall = {};
-    ++m_nextToolCall;
+    if (showNextQueuedApproval()) return;
     processToolCalls();
+}
+
+bool AgentLoop::showNextQueuedApproval() {
+    if (m_toolEngine == nullptr) return false;
+    while (!m_queuedApprovals.isEmpty()) {
+        const QueuedApproval next = m_queuedApprovals.takeFirst();
+        if (next.slot < 0 || next.slot >= m_toolQueue.size()) continue;
+        if (!handleApprovalRequired(next.slot, next.call, next.result)) return true;
+    }
+    return false;
 }
 
 void AgentLoop::invalidateRequest() {
@@ -1102,33 +1790,54 @@ void AgentLoop::invalidateRequest() {
 }
 
 void AgentLoop::onAsyncToolDone(const Agent::ToolCall &call, const AgentToolResult &result) {
-    if (!m_asyncPending) return;
-    if (m_generation != m_asyncGeneration) return;  // 换会话/取消后的旧回调
-    if (m_state != State::ExecutingTool || m_nextToolCall >= m_toolQueue.size()) return;
-    const Agent::ToolCall original = m_toolQueue.at(m_nextToolCall);
-    if (call.id != original.id) return;
-    m_asyncPending = false;
+    // 取消 / 换代 / 收尾之后在飞的表已经清空：迟到的结果直接丢。
+    const auto found = m_inFlight.constFind(call.id);
+    if (found == m_inFlight.constEnd()) return;
+    const int slot = found.value();
+    m_inFlight.remove(call.id);
+    if (slot < 0 || slot >= m_toolQueue.size()) return;
     if (result.status == AgentToolResult::Status::ApprovalRequired) {
         // 异步工具也能在结果里要一次审批：先查一次在线列表、查回来再弹确认卡那一类
-        // （`play.install` 装 Fabric 时要先查 Fabric API 的默认版）。与同步那一趟同样处理。
-        m_pendingCall = original;
-        m_approvalId = result.approval.value(QStringLiteral("approvalId")).toString();
-        setState(State::AwaitingApproval);
-        emit approvalRequested(m_approvalId, original, result.approval);
+        // （`play.install` 装 Fabric 时要先查 Fabric API 的默认版）。与同步那一趟走同一个出口：
+        // 本批已被上一张合并卡盖住就直接放行，否则挂起并把本批还能并进同一张卡的那几条列上去。
+        if (m_state == State::AwaitingApproval) {
+            // 卡上已经有一张：这一发先排队，批完前一张再按同一出口处理（已并卡批准时自动放行）。
+            QueuedApproval queued;
+            queued.slot = slot;
+            queued.call = m_toolQueue.at(slot);
+            queued.result = result;
+            m_queuedApprovals.append(queued);
+            return;
+        }
+        if (!handleApprovalRequired(slot, m_toolQueue.at(slot), result)) return;
+        processToolCalls();
         return;
     }
-    handleToolOutcome(original, result);
-    ++m_nextToolCall;
+    deliverSlotResult(slot, result);
     processToolCalls();
 }
 
 void AgentLoop::cancel() {
     if (!busy() || m_cancelled) return;
     m_cancelled = true;
-    const QString interruptedId = m_asyncPending && m_nextToolCall < m_toolQueue.size()
-                                      ? m_toolQueue.at(m_nextToolCall).id
-                                      : QString();
-    m_asyncPending = false;
+    m_batchApproved = false;
+    m_batchCardCovers = false;
+    m_closingRound = false;
+    m_closingError = {};
+    // 并发时挑槽位最靠前的那一发标「已中断」：其余的按「本轮已结束」补齐。
+    int interruptedSlot = -1;
+    for (auto it = m_inFlight.constBegin(); it != m_inFlight.constEnd(); ++it) {
+        if (interruptedSlot < 0 || it.value() < interruptedSlot) interruptedSlot = it.value();
+    }
+    const QString interruptedId =
+        interruptedSlot >= 0 && interruptedSlot < m_toolQueue.size()
+            ? m_toolQueue.at(interruptedSlot).id
+            : QString();
+    m_inFlight.clear();
+    m_slotResults.clear();
+    m_queuedApprovals.clear();
+    m_commitIndex = 0;
+    m_pendingSlot = -1;
     if (m_toolEngine != nullptr) m_toolEngine->cancelPending();
     m_approvalId.clear();
     m_pendingCall = {};
@@ -1136,10 +1845,15 @@ void AgentLoop::cancel() {
     m_nextToolCall = 0;
     invalidateRequest();
     if (!m_firstTruncatedReply.id.isEmpty()) m_assistant = std::exchange(m_firstTruncatedReply, {});
-    m_assistant.status = Agent::MessageStatus::Interrupted;
-    appendAssistantToHistory();
+    // 只有请求在途（这一条 assistant 还在流）时才标中断：压缩、工具执行、待审批阶段取消时，
+    // 上一步已经完成的 assistant 不能被改标成中断、把历史与界面覆盖掉（#502-6）。
+    const bool streaming = m_assistant.status == Agent::MessageStatus::Streaming;
+    if (streaming) {
+        m_assistant.status = Agent::MessageStatus::Interrupted;
+        appendAssistantToHistory();
+    }
     closePendingToolCalls({}, interruptedId);
     setState(State::Cancelled);
-    emit assistantUpdated(m_assistant);
+    if (streaming) emit assistantUpdated(m_assistant);
     emit turnFinished(m_assistant);
 }

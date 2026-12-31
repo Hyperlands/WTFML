@@ -105,13 +105,24 @@ inline void dismissRefusal(const Context &context) {
         // 提示是一张提示卡，挂在一扇以这句话为标题的小窗上（见 main.cpp 的 showStartupRefusal）。
         QWidget *dialog = nullptr;
         for (QWidget *top : QApplication::topLevelWidgets())
-            if (top->isVisible() && top->windowTitle() == QStringLiteral("启动器已在运行或目录不可用")) dialog = top;
+            if (top->isVisible() &&
+                top->windowTitle() ==
+                    QCoreApplication::translate("main", "启动器已在运行或目录不可用"))
+                dialog = top;
         const bool shown = dialog != nullptr;
         const bool shot = shown && dialog->grab().save(context.root + "/refusal-" + QString::number(QCoreApplication::applicationPid()) + ".png");
         record(context, {{"refused", true}, {"dialogShown", shown}, {"screenshot", shot}});
-        // 退出提示窗，保留占用该目录的测试进程及其锁文件。
-        if (auto *exitButton = dialog ? dialog->findChild<QAbstractButton *>(QStringLiteral("inlineMessageButton1")) : nullptr) {
-            exitButton->click();
+        // 退出提示窗，保留占用该目录的测试进程及其锁文件。按下标找**最后一颗**（「退出」）：
+        // 活进程占着锁时那一档只有一颗按钮（见 main.cpp 里那两条分支）。
+        if (dialog != nullptr) {
+            QAbstractButton *lastButton = nullptr;
+            for (int index = 0; index < 8; ++index) {
+                auto *button = dialog->findChild<QAbstractButton *>(
+                    QStringLiteral("inlineMessageButton") + QString::number(index));
+                if (button == nullptr) break;
+                lastButton = button;
+            }
+            if (lastButton != nullptr) lastButton->click();
         }
     });
 }

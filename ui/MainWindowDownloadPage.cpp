@@ -1,5 +1,6 @@
 // Download page construction, filtering and header visibility.
 #include "MainWindowUI.hpp"
+#include "util/RegionPolicy.hpp"
 #include "InputSizing.hpp"
 
 #include "Animations.hpp"  // 换页 / 展开折叠 / 上拉面板那几段动效
@@ -102,17 +103,21 @@ QWidget *MainWindowUI::setupDownloadPage() {
             // 选项不另存一份：点开时现读设置页那只下拉框，选中就改它（持久化、生效都走它原来那条路）。
             auto *source = new QPushButton(download.right.header);
             source->setObjectName(downloadSourceButtonName());
-            source->setProperty("wtfmlComboTrigger", true);
+            source->setProperty("wtfmlComboTrigger", !RegionPolicy::restricted());
+            source->setEnabled(!RegionPolicy::restricted());
             Theme::markButton(source, Theme::ButtonKind::Ghost);
             const auto sync = [this, source] {
                 const QString name = downloadSourceCombo != nullptr ? downloadSourceCombo->currentText() : QString();
                 source->setText(name.isEmpty() ? QCoreApplication::translate("MainWindowUI", "下载源")
                                                : QCoreApplication::translate("MainWindowUI", "下载源 · %1").arg(name));
-                source->setToolTip(QCoreApplication::translate("MainWindowUI", "优先源速度缓慢时，自动改用另一个源。"));
+                source->setToolTip(RegionPolicy::restricted()
+                    ? QCoreApplication::translate("MainWindowSettingsPage", "游戏版本使用官方源，模组等资源仍可使用 MCIM 镜像。")
+                    : QCoreApplication::translate("MainWindowUI", "优先源速度缓慢时，自动改用另一个源。"));
             };
             sync();
             QObject::connect(source, &QPushButton::clicked, source, [this, source, sync] {
-                if (downloadSourceCombo == nullptr || downloadSourceCombo->count() == 0) return;
+                if (RegionPolicy::restricted() || downloadSourceCombo == nullptr ||
+                    downloadSourceCombo->count() == 0) return;
                 QMenu menu(source);
                 Popups::suppressAnchorReplay(&menu, source);
                 for (int i = 0; i < downloadSourceCombo->count(); ++i) {
@@ -1126,6 +1131,7 @@ void MainWindowUI::setupDownloadResourcePages() {
         // 都接在 MainWindow 那一侧（同一个槽）。
         auto *searchButton = new QPushButton(downloadFilterSearchText(), filterRow);
         searchButton->setObjectName(downloadFilterSearchButtonName(categoryKey));
+        Theme::markButton(searchButton, Theme::ButtonKind::Accent);
         // NOTE: 这里**不设** setAutoDefault —— 那个开关只在 QDialog 里有意义（它管的是
         // "对话框里按回车走哪颗键"），而这一页住在 QMainWindow 里，设了也是张白纸。
         // "名字/版本框里按回车 = 按搜索键"是 MainWindow 显式接的
@@ -1142,6 +1148,7 @@ void MainWindowUI::setupDownloadResourcePages() {
         if (i == downloadCategoryModpackIndex()) {
             downloadImportModpackButton = new QPushButton(importModpackText(), filterRow);
             downloadImportModpackButton->setObjectName(downloadFilterImportModpackButtonName());
+            Theme::markButton(downloadImportModpackButton, Theme::ButtonKind::Accent);
             filterTop->addWidget(downloadImportModpackButton);
         }
 
@@ -1178,8 +1185,39 @@ void MainWindowUI::setupDownloadResourcePages() {
         Anim::animateExpansion(tree);
         pageLayout->addWidget(tree, 1);
 
+        // 翻页条：上一页 / 第 N 页 / 下一页。**第一次搜出结果就露**（不是滚到底才出现），
+        // 到头那一颗置灰而不是藏起来 —— 用户要能一眼看出"这一页有没有下文"。
+        auto *pager = new QWidget(page);
+        pager->setObjectName(categoryKey + QStringLiteral("Pager"));
+        auto *pagerLayout = new QHBoxLayout(pager);
+        pagerLayout->setContentsMargins(0, 0, 0, 0);
+        pagerLayout->setSpacing(8);
+        auto *prevPage = new QPushButton(QCoreApplication::translate("MainWindowDownloadPage", "上一页"), pager);
+        prevPage->setObjectName(categoryKey + QStringLiteral("PrevPage"));
+        prevPage->setAutoDefault(false);
+        Theme::markButton(prevPage, Theme::ButtonKind::Neutral);
+        auto *pageLabel = new QLabel(QCoreApplication::translate("MainWindowDownloadPage", "第 1 页"), pager);
+        pageLabel->setObjectName(categoryKey + QStringLiteral("PageLabel"));
+        pageLabel->setAlignment(Qt::AlignCenter);
+        pageLabel->setMinimumWidth(72);
+        auto *nextPage = new QPushButton(QCoreApplication::translate("MainWindowDownloadPage", "下一页"), pager);
+        nextPage->setObjectName(categoryKey + QStringLiteral("NextPage"));
+        nextPage->setAutoDefault(false);
+        Theme::markButton(nextPage, Theme::ButtonKind::Neutral);
+        pagerLayout->addStretch(1);
+        pagerLayout->addWidget(prevPage);
+        pagerLayout->addWidget(pageLabel);
+        pagerLayout->addWidget(nextPage);
+        pagerLayout->addStretch(1);
+        pager->hide();
+        pageLayout->addWidget(pager);
+
         downloadResourceSearches.insert(categoryKey, search);
         downloadResourceTrees.insert(categoryKey, tree);
+        downloadResourceNextPages.insert(categoryKey, nextPage);
+        downloadResourcePrevPages.insert(categoryKey, prevPage);
+        downloadResourcePageLabels.insert(categoryKey, pageLabel);
+        downloadResourcePagers.insert(categoryKey, pager);
         downloadFilterVersionCombos.insert(categoryKey, versionCombo);
         downloadFilterSourceCombos.insert(categoryKey, sourceCombo);
         downloadFilterTypeCombos.insert(categoryKey, typeCombo);

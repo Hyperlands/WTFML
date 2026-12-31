@@ -8,6 +8,7 @@
  */
 
 #include "DownloadManager.hpp"
+#include "../util/RegionPolicy.hpp"
 
 #include "AssetNames.hpp"
 #include "../launcher/LibraryRules.hpp"
@@ -17,6 +18,28 @@
 #include <QDebug>
 #include <QDir>
 #include <QFileInfo>
+#include <QSaveFile>
+
+namespace {
+
+bool usableVersionManifest(const QJsonDocument &json) {
+    if (!json.isObject()) return false;
+    const QJsonArray versions = json.object().value(QStringLiteral("versions")).toArray();
+    if (versions.isEmpty()) return false;
+    for (const QJsonValue &value : versions) {
+        const QJsonObject entry = value.toObject();
+        const QUrl url(entry.value(QStringLiteral("url")).toString());
+        if (entry.value(QStringLiteral("id")).toString().isEmpty() ||
+            entry.value(QStringLiteral("type")).toString().isEmpty() || !url.isValid() ||
+            url.host().isEmpty() || (url.scheme() != QStringLiteral("http") &&
+                                     url.scheme() != QStringLiteral("https"))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+}
 
 void DownloadManager::parseVersionManifest(const QJsonDocument &json) {
     availableVersions.clear();
@@ -28,9 +51,33 @@ void DownloadManager::parseVersionManifest(const QJsonDocument &json) {
         version.id = vObj["id"].toString();
         version.type = vObj["type"].toString();
         version.url = vObj["url"].toString();
+        if (RegionPolicy::blocksMirror(version.url)) continue;
         version.time = vObj["time"].toString();
         version.releaseTime = vObj["releaseTime"].toString();
         availableVersions.append(version);
+    }
+}
+
+bool DownloadManager::loadVersionManifestCache() {
+    QFile file(AppPaths::versionManifestCachePath());
+    if (!file.open(QIODevice::ReadOnly) || file.size() > 8 * 1024 * 1024) return false;
+    QJsonParseError error;
+    const QJsonDocument json = QJsonDocument::fromJson(file.readAll(), &error);
+    if (error.error != QJsonParseError::NoError || !usableVersionManifest(json)) return false;
+    parseVersionManifest(json);
+    return !availableVersions.isEmpty();
+}
+
+void DownloadManager::saveVersionManifestCache(const QJsonDocument &json) const {
+    if (!m_versionManifestUrlOverride.isEmpty()) return;
+    if (!usableVersionManifest(json)) return;
+    const QString path = AppPaths::versionManifestCachePath();
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly)) return;
+    const QByteArray bytes = json.toJson(QJsonDocument::Compact);
+    if (file.write(bytes) != bytes.size() || !file.commit()) {
+        qWarning() << "Failed to save version manifest cache:" << path;
     }
 }
 
@@ -153,7 +200,7 @@ void DownloadManager::scheduleAssetObjects(const QJsonObject &objects) {
             QStringLiteral("/") + hash;
         const QString assetUrl = endpoint(officialAssetUrl);
         QDir().mkpath(QFileInfo(assetPath).absolutePath());
-        // 文件名就是 SHA1，所以只按存在性判断：assets 目录已经 3 GB 出头，
+        // 文件名就是 SHA1，所以只看存在性和已知大小：assets 目录已经 3 GB 出头，
         // 每次点下载都把 5000 多个对象重新哈希一遍会让界面卡死好几秒。
         const qint64 expectedSize = asset.toObject().value(QStringLiteral("size")).toInteger(-1);
         scheduleFile(assetUrl, assetPath, hash, expectedSize, VerifyMode::ExistsOnly, officialAssetUrl);
@@ -166,7 +213,8 @@ void DownloadManager::downloadClientJar(const QString &versionId, const QString 
     const QString effectiveUrl = mirrorPreferred() ? mirrorClientJarUrl(versionId) : url;
     // 第三个参数是官方那条地址（镜像那条是**按版本号拼**出来的，形状完全不一样，
     // 没法由它反推回去）。几十 MB 的 jar 要是取到一半超时，退一步比整批重来划算。
-    const QString alternate = !m_useMirror && !expectedSha1.isEmpty() ? mirrorClientJarUrl(versionId) : url;
+    const QString alternate = !RegionPolicy::restricted() && !m_useMirror && !expectedSha1.isEmpty()
+                                  ? mirrorClientJarUrl(versionId) : url;
     downloadFile(effectiveUrl, destinationPath, expectedSha1, expectedSize,
                  VerifyMode::SizeAndSha1, alternate);
 }

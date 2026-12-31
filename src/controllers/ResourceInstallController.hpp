@@ -100,6 +100,21 @@ public:
                                           const QString &confirmedName, const QString &iconId,
                                           QString *problem);
 
+    /// 下载页「整合包」详情页上某一版的**服务端包**（CurseForge 的 "Server Packs"）。
+    ///
+    /// 形状和整合包那一单一样（问名字 → 入队 → 下完接着干），只是下完不是导入成实例、
+    /// 而是解压成 `<数据目录>/servers` 底下的一台服务端（`MainWindow::installServerPackArchive()`）。
+    ///
+    /// @param file 服务端包那个文件。地址为空时（平台明确标记不可用）**当场弹那句话**、什么都不排。
+    void installServerPack(const QString &displayTitle, const ResourceCatalog::VersionEntry &version,
+                           const ResourceCatalog::FileEntry &file);
+
+    /// 上面那一条问完名字之后的那一半（不弹任何框）。失败时 @p problem 写一句给用户看的原因。
+    Tasks::TaskId installServerPackConfirmed(const QString &displayTitle,
+                                             const ResourceCatalog::VersionEntry &version,
+                                             const ResourceCatalog::FileEntry &file,
+                                             const QString &confirmedServerName, QString *problem);
+
     struct SourceModUpdates {
         ResourceCatalog::Source source = ResourceCatalog::Source::Modrinth;
         QList<ModDependencies::UpdatedVersionPair> pairs;
@@ -234,6 +249,15 @@ public:
     bool continueHeadlessInstall(const QJsonObject &intent, QString *problem = nullptr);
 
     /// 检查批量更新后的模组新增了哪些缺失的必装前置，缺的话复用既有前置查询与下载流程补装。
+    /// 「前置与冲突」弹窗里的「补全前置」：把这一批缺失的必装前置装进实例。
+    ///
+    /// 复用更新中心那条实例级前置流程（`reviewInstalled`）：问名字、问版本、让用户勾选、
+    /// 只装前置，不碰主模组。@p missing 由 `ModDependencies::missingRequiredDependenciesForSelected()`
+    /// 离线算出来，@p source 是那一批所属的平台。
+    void completeInstanceDependencies(const QString &instanceId,
+                                      const QList<ModDependencies::Lookup> &missing,
+                                      ResourceCatalog::Source source);
+
     void checkMissingDependenciesForUpdates(const QString &instanceId,
                                             const QList<SourceModUpdates> &updatesBySource,
                                             const QSet<QString> &extraInstalledKeys = {});

@@ -33,7 +33,8 @@ void runResourceCatalogTests() {
             {"mcmod_id":45,"name_en":"Unlinked"},
             {"mcmod_id":46,"name_zh":"机械动力","name_en":"Create"},
             {"mcmod_id":47,"name_zh":"机械动力扩展","name_en":"Create Add-on"},
-            {"mcmod_id":48,"name_zh":"进阶机械动力","name_en":"Advanced Create"}
+            {"mcmod_id":48,"name_zh":"进阶机械动力","name_en":"Advanced Create"},
+            {"mcmod_id":49,"name_zh":"JEI物品管理器","name_en":"Just Enough Items"}
         ]})"));
         index.reindex();
         using Source = ResourceCatalog::Source;
@@ -64,6 +65,9 @@ void runResourceCatalogTests() {
                   && !index.match(Source::Modrinth, {}, {}, QStringLiteral("Same")).entry
                   && !index.match(Source::Modrinth, QStringLiteral("aaa11111"), {}, QStringLiteral("Unlinked")).entry,
               "Name matches help navigation while ambiguous names and project IDs stay unresolved");
+        const auto jei = index.match(Source::Modrinth, {}, {}, QStringLiteral("Just Enough Items (JEI)"));
+        check(jei.entry && jei.entry->id == 49 && jei.entry->wikiUrl().endsWith(QStringLiteral("/49.html")),
+              "MC encyclopedia name matching accepts platform aliases in parentheses");
         check(ModNameIndex::projectUrl(Source::Modrinth,
                   QStringLiteral("https://modrinth.com@unrelated.invalid/mod/sodium")).isEmpty(),
               "Local mod table accepts only HTTPS project pages from the named platform");
@@ -1135,7 +1139,7 @@ void runResourceCatalogTests() {
             ModDependencies::dependencyPromptUnknownText(ResourceCatalog::Kind::Mod, names(1));
         check(ModDependencies::dependencyPromptUnknownText(ResourceCatalog::Kind::Mod, {}).isEmpty() &&
                   unknown.contains(QStringLiteral("- Dep0")) &&
-                  unknown.contains(QStringLiteral("尚未核对实例中已安装的依赖")) &&
+                  unknown.contains(QStringLiteral("尚未核对实例中已安装的前置")) &&
                   unknown.startsWith(
                       ModDependencies::dependencyPromptHead(ResourceCatalog::Kind::Mod)),
               "★ Z6d 不知道装没装的那一版补一句「不知道你有没有」，名单照旧（不替用户认下来）",
@@ -2050,6 +2054,116 @@ void runResourceCatalogTests() {
         check(locked.size() == 1 && locked.first().primaryFile() != nullptr &&
                   locked.first().primaryFile()->sha1.isEmpty(),
               "Z7h 只有 md5 时 sha1 留空（`algo == 1` 那条才是 sha1）");
+    }
+
+    {
+        // ---------- Z7i. 服务端包（CurseForge 的 "Server Packs"）----------
+        //
+        // 形状照实测（DeceasedCraft）：客户端文件带 `serverPackFileId`，服务端包自己是**另一个
+        // 文件**（`isServerPack: true` + `parentProjectFileId`），而且**常常不在这张清单里**。
+        const QByteArray list = QByteArrayLiteral(R"({"data":[
+            {"id":10565797,"displayName":"5.11.23","fileName":"Pack-5.11.23.zip","fileLength":179546980,
+             "releaseType":1,"fileDate":"2026-11-20T10:00:00Z","gameVersions":["1.20.1","Forge"],
+             "serverPackFileId":10565893,"isServerPack":false,
+             "downloadUrl":"https://edge.forgecdn.net/files/10565/797/Pack-5.11.23.zip",
+             "hashes":[{"value":"aa11","algo":1}]},
+            {"id":10565893,"displayName":"Server 5.11.23","fileName":"Pack-Server-5.11.23.zip",
+             "fileLength":711593766,"isServerPack":true,"parentProjectFileId":10565797,
+             "downloadUrl":"https://edge.forgecdn.net/files/10565/893/Pack-Server-5.11.23.zip",
+             "hashes":[{"value":"4d3bd60957b8f2c0959fe7073cd807c8f2472ad3","algo":1}]},
+            {"id":10565770,"displayName":"5.11.22","fileName":"Pack-5.11.22.zip","fileLength":100,
+             "releaseType":1,"fileDate":"2026-10-20T10:00:00Z","gameVersions":["1.20.1","Forge"],
+             "serverPackFileId":10565854,"isServerPack":false,
+             "downloadUrl":"https://edge.forgecdn.net/files/10565/770/Pack-5.11.22.zip"}
+        ]})");
+        const QList<ResourceCatalog::VersionEntry> versions =
+            ResourceCatalog::parseCurseForgeVersions(list);
+        check(versions.size() == 2,
+              "Z7i 服务端包**不进**客户端版本列表（还是那两条客户端版本）",
+              QString::number(versions.size()));
+        const auto entryOf = [&versions](const QString &id) -> const ResourceCatalog::VersionEntry * {
+            for (const ResourceCatalog::VersionEntry &entry : versions) {
+                if (entry.id == id) {
+                    return &entry;
+                }
+            }
+            return nullptr;
+        };
+        const ResourceCatalog::VersionEntry *withFile = entryOf(QStringLiteral("10565797"));
+        check(withFile != nullptr && withFile->serverPack.has() &&
+                  withFile->serverPack.fileId == QStringLiteral("10565893") &&
+                  withFile->serverPack.file.filename == QStringLiteral("Pack-Server-5.11.23.zip") &&
+                  withFile->serverPack.file.size == 711593766 &&
+                  withFile->serverPack.file.sha1 ==
+                      QStringLiteral("4d3bd60957b8f2c0959fe7073cd807c8f2472ad3") &&
+                  withFile->serverPack.file.url.startsWith(QStringLiteral("https://edge.forgecdn.net/")),
+              "Z7i 同一个答复里带着服务端包时，文件直接挂到客户端那一版上（地址 / 名字 / 大小 / sha1）",
+              withFile == nullptr ? QStringLiteral("没有这一版")
+                                  : withFile->serverPack.file.filename);
+        const ResourceCatalog::VersionEntry *onlyId = entryOf(QStringLiteral("10565770"));
+        check(onlyId != nullptr && onlyId->serverPack.has() &&
+                  onlyId->serverPack.fileId == QStringLiteral("10565854") &&
+                  onlyId->serverPack.file.filename.isEmpty() &&
+                  onlyId->serverPack.file.url.isEmpty(),
+              "Z7i 清单里没有那个文件时**只有文件号**（点一下才去单文件接口问）",
+              onlyId == nullptr ? QStringLiteral("没有这一版") : onlyId->serverPack.fileId);
+
+        // 客户端那边没带 `serverPackFileId`、只有服务端包自己声明父文件号的那一种。
+        const QByteArray parentOnly = QByteArrayLiteral(R"({"data":[
+            {"id":8448820,"displayName":"5.10.17","fileName":"Pack-5.10.17.zip","fileLength":119821527,
+             "releaseType":1,"fileDate":"2026-07-01T10:00:00Z","gameVersions":["1.20.1","Forge"],
+             "downloadUrl":"https://edge.forgecdn.net/files/8448/820/Pack-5.10.17.zip"},
+            {"id":8448826,"displayName":"Server 5.10.17","fileName":"Pack-Server-5.10.17.zip",
+             "fileLength":711593766,"isServerPack":true,"parentProjectFileId":8448820,
+             "downloadUrl":"https://edge.forgecdn.net/files/8448/826/Pack-Server-5.10.17.zip"}
+        ]})");
+        const QList<ResourceCatalog::VersionEntry> byParent =
+            ResourceCatalog::parseCurseForgeVersions(parentOnly);
+        check(byParent.size() == 1 && byParent.first().serverPack.fileId == QStringLiteral("8448826") &&
+                  byParent.first().serverPack.file.filename ==
+                      QStringLiteral("Pack-Server-5.10.17.zip"),
+              "Z7i 客户端没带号时按服务端包自己的 `parentProjectFileId` 挂回去",
+              byParent.isEmpty() ? QString() : byParent.first().serverPack.fileId);
+
+        // 单文件接口（`GET /mods/{id}/files/{fileId}`）：**服务端包也照收**。
+        const ResourceCatalog::CurseForgeFileInfo info = ResourceCatalog::parseCurseForgeFileInfo(
+            QByteArrayLiteral(R"({"data":{"id":10565893,"modId":490660,"isServerPack":true,
+                "fileName":"Pack-Server-5.11.23.zip","fileLength":711593766,"isAvailable":true,
+                "downloadUrl":"https://edge.forgecdn.net/files/10565/893/Pack-Server-5.11.23.zip",
+                "hashes":[{"value":"4d3bd60957b8f2c0959fe7073cd807c8f2472ad3","algo":1}]}})"));
+        check(info.ok && info.problem.isEmpty() && info.serverPack &&
+                  info.fileId == QStringLiteral("10565893") &&
+                  info.projectId == QStringLiteral("490660") &&
+                  info.file.filename == QStringLiteral("Pack-Server-5.11.23.zip") &&
+                  info.file.size == 711593766 &&
+                  info.file.url.startsWith(QStringLiteral("https://edge.forgecdn.net/")),
+              "Z7i 单文件接口的答复读得出文件本身（`parseCurseForgeFile()` 会把服务端包滤掉）",
+              info.problem);
+        const ResourceCatalog::CurseForgeFileInfo unavailable =
+            ResourceCatalog::parseCurseForgeFileInfo(QByteArrayLiteral(
+                R"({"data":{"id":1,"modId":2,"isServerPack":true,"fileName":"x.zip",
+                    "isAvailable":false,"downloadUrl":"https://edge.forgecdn.net/x.zip"}})"));
+        check(unavailable.ok && unavailable.file.url.isEmpty() &&
+                  !unavailable.file.unavailableNote.isEmpty(),
+              "Z7i 平台明确标记不可用时不构造下载地址（那句话给用户看）",
+              unavailable.file.unavailableNote);
+        const ResourceCatalog::CurseForgeFileInfo noData =
+            ResourceCatalog::parseCurseForgeFileInfo(QByteArrayLiteral(
+                R"({"error":"Not Found","code":404,"detail":"File not found"})"));
+        check(!noData.ok && !noData.problem.isEmpty() &&
+                  noData.problem.contains(QStringLiteral("File not found")),
+              "Z7i 没有 `data` 时如实报错（把接口自己那句话带出去）", noData.problem);
+        const ResourceCatalog::CurseForgeFileInfo garbage =
+            ResourceCatalog::parseCurseForgeFileInfo(QByteArrayLiteral("这不是 json"));
+        check(!garbage.ok && !garbage.problem.isEmpty() && garbage.file.filename.isEmpty(),
+              "Z7i 读不懂的正文回失败，不编一个空文件出来", garbage.problem);
+        // 钥匙：和版本列表那几把进同一张表，前缀不能撞。
+        check(ResourceCatalog::serverPackRequestKey(QStringLiteral("490660"),
+                                                   QStringLiteral("10565893")) !=
+                  ResourceCatalog::versionsRequestKey(QStringLiteral("490660"), QString(),
+                                                      QString(),
+                                                      ResourceCatalog::Source::CurseForge),
+              "Z7i 服务端包那把钥匙和版本列表那把不是同一把（撞上就是「回来的是别的东西」）");
     }
 }
 

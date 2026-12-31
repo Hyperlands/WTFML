@@ -564,6 +564,12 @@ QString textRolePropertyName();
 QString pageTitleTextRoleValue();
 QString sectionTitleTextRoleValue();
 QString secondaryTextRoleValue();
+/**
+ * 给 @p label 换「文字角色」；空串 = 摘掉，字色改由调用方写调色板。换角色一律走这里：样式表按属性
+ * 选规则，控件上过样式之后只改属性不会重算，旧角色的字色会一直盖着后写的颜色。
+ * NOTE: 重算会还原调色板，自己的颜色要在这之后再写。
+ */
+void setTextRole(QWidget *label, const QString &role);
 
 // ---------------------------------------------------------------------------
 // 尺寸令牌
@@ -1043,6 +1049,9 @@ PartImage partImage(Part part);
 ///
 /// 读不出来（删了、挪走了、根本不是图片）返回空图，不报错 —— 调用方按"只有底色"处理。
 QImage cachedImage(const QString &path);
+
+/// 主窗口收起或最小化时释放主题图片的全局运行期副本。下次绘制会按需重建。
+void releaseCachedImages();
 
 /// 提示框四周那一层。**就是 `partBackground(Part::Scrim)`** —— 单独留一个名字是因为
 /// `OverlayHost::scrimColor()` 用这个名字。

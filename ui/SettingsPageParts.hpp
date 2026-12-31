@@ -15,6 +15,7 @@
 #include <functional>
 
 class QLabel;
+class QSlider;
 class QVBoxLayout;
 class QGridLayout;
 class QHBoxLayout;
@@ -88,10 +89,14 @@ public:
     SettingsRow *addRow(const RowSpec &spec, QWidget *control);
     /// 标题行右侧的文字按钮（「恢复默认」「Java 管理…」）。
     void setHeaderAction(QWidget *action);
+    /// 紧跟在标题后面的小字（如数量）。
+    void setHeaderNote(QWidget *note);
     QString title() const { return m_title; }
     QWidget *rowsHost() const { return m_rows; }
     /// 在 `host` 里，@p row 是第几个可见行 / 一共几个可见行；给行定圆角用。
     static void position(const QWidget *row, int *index, int *count);
+    /// 挂在组内折叠体上：值为 true 表示折叠体是组里最后一块，false 表示后面还有行。
+    static constexpr const char *nestedRowsProperty() { return "settingsNestedRows"; }
 
 private:
     QString m_title;
@@ -147,6 +152,8 @@ public:
     /// @p header 折叠标题行（展开后需要把折叠块滚进视口时作为顶部锚点，可空）。
     explicit FoldMotion(QWidget *body, bool fillsSpace = false, QWidget *header = nullptr);
     bool open() const { return m_open; }
+    /// 关闭后仍播放高度动画，滚动位置由用户控制。
+    void setAutoScrollEnabled(bool enabled) { m_autoScroll = enabled; }
     /// 开合 body。已经在目标状态时什么也不做。
     void setOpen(bool open, bool animate = true);
 
@@ -160,6 +167,7 @@ private:
     QPropertyAnimation *m_anim = nullptr;
     bool m_open = false;
     bool m_fillsSpace = false;
+    bool m_autoScroll = true;
 };
 
 /// 「高级」展开行：整行是按钮（Theme::makeFoldRow），右侧写「展开 / 收起」，不画箭头；内容高度 200ms 展开。
@@ -211,6 +219,9 @@ private:
     QTimer *m_hold = nullptr;
     QVariantAnimation *m_anim = nullptr;
 };
+
+/// 「滑块 + 数值」：滑块吃剩余宽度，数值 44px 右对齐。
+QWidget *sliderWithValue(QSlider *slider, QLabel *value, QWidget *parent);
 
 /// 多行文本失焦（或 Ctrl+Enter）时发 committed()：JVM 参数那一格「失焦即存」。
 class CommitOnFocusOut : public QObject {

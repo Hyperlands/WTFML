@@ -103,7 +103,7 @@ bool AgentLauncherHostImpl::searchResources(const QString &sessionId,
     if (m_owner == nullptr || m_owner->m_resourceStore == nullptr ||
         m_owner->m_versionManager == nullptr) {
         if (problem != nullptr) {
-            *problem = QCoreApplication::translate("AgentLauncherHostImpl", "资源搜索还没接好。");
+            *problem = QCoreApplication::translate("AgentLauncherHostImpl", "资源搜索尚未就绪。");
         }
         if (errorCode != nullptr) *errorCode = QStringLiteral("unsupported_operation");
         return false;
@@ -115,7 +115,7 @@ bool AgentLauncherHostImpl::searchResources(const QString &sessionId,
     ResourceCatalog::Source source = ResourceCatalog::Source::Modrinth;
     if (!kindOf(request.kind, &kind)) {
         if (problem != nullptr) {
-            *problem = QCoreApplication::translate("AgentLauncherHostImpl", "认不出资源类别「%1」。")
+            *problem = QCoreApplication::translate("AgentLauncherHostImpl", "无法识别资源类别「%1」。")
                            .arg(request.kind);
         }
         if (errorCode != nullptr) *errorCode = QStringLiteral("invalid_arguments");
@@ -123,7 +123,7 @@ bool AgentLauncherHostImpl::searchResources(const QString &sessionId,
     }
     if (!sourceOf(request.source, &source)) {
         if (problem != nullptr) {
-            *problem = QCoreApplication::translate("AgentLauncherHostImpl", "认不出来源「%1」。")
+            *problem = QCoreApplication::translate("AgentLauncherHostImpl", "无法识别来源「%1」。")
                            .arg(request.source);
         }
         if (errorCode != nullptr) *errorCode = QStringLiteral("invalid_arguments");
@@ -166,6 +166,8 @@ bool AgentLauncherHostImpl::searchResources(const QString &sessionId,
                 row.title = hit.title;
                 row.summary = hit.description;
                 row.downloads = hit.downloads;
+                row.clientSide = hit.clientSide;
+                row.serverSide = hit.serverSide;
                 if (kind == ResourceCatalog::Kind::Mod && installedKnown) {
                     row.installedKnown = true;
                     // 键是 `<来源>-<项目号>`（`ResourceCatalog::Hit::iconCacheId()`）：
@@ -186,7 +188,7 @@ bool AgentLauncherHostImpl::previewResourceInstall(
     const ResourcePreviewCompletion &done, QString *problem, QString *errorCode) {
     if (m_owner == nullptr || m_owner->m_resourceInstall == nullptr) {
         if (problem != nullptr) {
-            *problem = QCoreApplication::translate("AgentLauncherHostImpl", "资源安装还没接好。");
+            *problem = QCoreApplication::translate("AgentLauncherHostImpl", "资源安装尚未就绪。");
         }
         if (errorCode != nullptr) *errorCode = QStringLiteral("unsupported_operation");
         return false;
@@ -262,7 +264,7 @@ bool AgentLauncherHostImpl::installResource(const QString &sessionId, const QStr
         found == m_resourcePreviews.end()) {
         if (problem != nullptr) {
             *problem = QCoreApplication::translate("AgentLauncherHostImpl",
-                                                   "这次安装的内容已经失效，请重新发起安装。");
+                                                   "本次安装的内容已失效，请重新发起安装。");
         }
         if (errorCode != nullptr) *errorCode = QStringLiteral("not_found");
         return false;
@@ -275,7 +277,7 @@ bool AgentLauncherHostImpl::installResource(const QString &sessionId, const QStr
     if (lock.id != preview.plan.request.instanceId) {
         if (problem != nullptr) {
             *problem = QCoreApplication::translate("AgentLauncherHostImpl",
-                                                   "会话锁定的实例已经变了，请重新发起安装。");
+                                                   "会话锁定的实例已变更，请重新发起安装。");
         }
         if (errorCode != nullptr) *errorCode = QStringLiteral("no_instance");
         return false;

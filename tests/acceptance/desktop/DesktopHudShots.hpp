@@ -112,8 +112,8 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                 facts.recommendedMb = 8192;
                 facts.effectiveMb = 4096;
                 facts.autoMemory = false;
-                // 本机放得下 8 GB：装完那一刻会把这个实例设成要求值，HUD 里那句是
-                // 「已按整合包要求为此实例分配 8 GB 内存…」（单 A 的 #2，拍的就是这一屏）。
+                // 本机放得下 8 GB：装完那一刻在对话里提醒设置页当前分配多少
+                // （单 A 的 #2，拍的就是这一屏）。
                 facts.availableMb = 16384;
                 return facts;
             });
@@ -282,7 +282,7 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                      {QStringLiteral("source"), QStringLiteral("CurseForge")},
                      {QStringLiteral("downloadSize"), 205884168.0},
                      {QStringLiteral("java"), QStringLiteral("将自动下载 Java 21")},
-                     {QStringLiteral("account"), QStringLiteral("未登录，装好后需登录才能启动")}}}};
+                     {QStringLiteral("account"), QStringLiteral("未登录，安装完成后需登录才能启动")}}}};
     // 旧引擎（单 A 之前）今天的真实输出：不带 play，只有拼成一团的 preview 和一个对象形的 rows，卡片落到无标签的灰框。
     const QJsonObject oldEngineCard{
         {QStringLiteral("approvalId"), QStringLiteral("demo-old")},

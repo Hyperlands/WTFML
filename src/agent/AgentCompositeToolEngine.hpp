@@ -42,6 +42,12 @@ public:
     void setPermissionMode(AgentPermissionMode mode) { m_permissionMode = mode; }
     AgentPermissionMode permissionMode() const { return m_permissionMode; }
     void setStrictEgress(bool strict) { m_strictEgress = strict; }
+    /// 本会话的工具可用性（服务端会话没有客户端实例锁）。每次下发工具表与派发时现算，
+    /// 提供者必须无副作用：不能触发自动锁定实例。
+    using AvailabilityProvider = std::function<AgentToolAvailability()>;
+    void setAvailabilityProvider(AvailabilityProvider provider) {
+        m_availability = std::move(provider);
+    }
     /// 完全访问档自动执行完成后的回调：产出工具名、摘要与还原句柄，供控制器发信号给界面。
     using AutoExecutedSink = std::function<void(const AgentApprovalPolicy::AutoExecutedRecord &)>;
     void setAutoExecutedSink(AutoExecutedSink sink) { m_autoExecutedSink = std::move(sink); }
@@ -54,6 +60,8 @@ public:
 
     QJsonArray schemas() const override;
     bool allowsResultReuse(const Agent::ToolCall &call) const override;
+    /// 这一发能不能和同批里还在跑的只读调用并发：看它落在哪个子引擎上（#499 第 2 项）。
+    bool allowsConcurrentRead(const Agent::ToolCall &call) const override;
     AgentToolResult invoke(const Agent::ToolCall &call) override;
     AgentToolResult resolveApproval(const QString &approvalId, bool approved) override;
     AgentToolResult resolveSessionApproval(const QString &approvalId) override;
@@ -74,6 +82,8 @@ public:
     /// 当前错误/拒绝对话用的一句人话（给 UI 的提示用）。
 private:
     AgentToolEngine *findEngine(const QString &internalName) const;
+    /// 当前会话的可用性事实；没接提供者时按「什么都能用」。
+    AgentToolAvailability currentAvailability() const;
     /// 全部子引擎的工具声明，不过白名单（`schemas()` 在这一层之上按技能过滤）。
     QJsonArray engineSchemas() const;
     /// 技能白名单 + 只读 + 失败阶段三道闸。`reason` 为空表示放行。
@@ -95,7 +105,8 @@ private:
                                    AgentToolEngine *engine);
     AgentToolResult resolveApprovalInternal(const QString &approvalId, bool approved,
                                             bool sessionScope);
-    /// 记审计需要的节点：repair.begin 绑事务、repair.verify 记验证、repair.finish 收尾写审计。
+    /// 记审计需要的节点：repair.begin 绑事务、repair.verify 记验证、repair.finish 收尾写审计，
+    /// 以及事务内写操作/启动操作终态记账。
     void observeResult(const Agent::ToolCall &call, AgentToolResult *result);
     void notifyAutoExecuted(const Agent::ToolCall &call, const AgentToolResult &result) const;
 
@@ -106,6 +117,7 @@ private:
     QString m_autoSafeInstanceId;
     AgentPermissionMode m_permissionMode = AgentPermissionMode::Ask;
     bool m_strictEgress = false;
+    AvailabilityProvider m_availability;
     TransactionSource m_transactionSource;
     AutoExecutedSink m_autoExecutedSink;
     QHash<QString, AgentToolEngine *> m_approvalOwner;

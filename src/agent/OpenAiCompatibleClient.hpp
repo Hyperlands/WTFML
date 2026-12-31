@@ -61,10 +61,14 @@ private:
         QString text;
         QString reasoning;
         QHash<int, Agent::ToolCall> toolCalls;
+        int lastToolCallIndex = -1;
         QString finishReason;
         std::unique_ptr<AgentSseParser> parser;
         bool isConnectionTest = false;
         bool streamDone = false;
+        /// 流式尝试已看过首个非空分片（#502-3）：只在开头嗅探一次是不是 JSON 体，
+        /// 避免 SSE 被拆在 `data: ` 与 `{...}` 之间时在流中途误切到非流式路径。
+        bool streamSniffed = false;
         /// 这次请求去掉 `stream_options` 重试过一次（重试成功才把「不支持」记住）。
         bool retriedWithoutStreamUsage = false;
         /// 重试时待确认的拒绝范围：空 = 端点级，非空 = 仅这个模型。
@@ -87,6 +91,8 @@ private:
     void failRequest(QString requestId, const Agent::Error &error);
     Agent::Error classifyNetworkError(QNetworkReply *reply) const;
     Agent::Error classifyHttpStatus(int status, const QByteArray &body) const;
+    /// HTTP 200 里那个错误体的分类（流式分片里的 `error` 对象、JSON 错误响应）。
+    Agent::Error classifyErrorBody(const QByteArray &body) const;
     void retireAttempt(ActiveRequest &request);
     bool cleanup(const QString &requestId);
     Agent::ModelReply replyFromActive(const ActiveRequest &active) const;

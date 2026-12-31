@@ -453,6 +453,7 @@ void runResourceStoreBudgetTests() {
         check(wroteTable, "Write isolated partial mod search fixture");
         if (wroteTable) {
             AppPaths::setLocalDataRootOverride(names.path());
+            api.searchBody.replace("\"totalCount\":1", "\"totalCount\":2");
             int answers = 0;
             ResourceCatalog::SearchResult result;
             const auto connection = QObject::connect(&store, &ResourceStore::searchFinished, &store,
@@ -466,6 +467,26 @@ void runResourceStoreBudgetTests() {
                   requests.size() == 3 && std::all_of(requests.cbegin(), requests.cend(), [](const auto &line) {
                       return line.contains("gameVersion=1.21.1") && line.contains("modLoaderType=4") && line.contains("categoryId=6");
                   }), "Partial search limits platform requests, retains filters and deduplicates repeated project hits");
+            const auto pages = result.nextPages;
+            check(pages.size() == 3 && std::all_of(pages.cbegin(), pages.cend(), [](const auto &cursor) {
+                      return cursor.offset == 1;
+                  }), "Each search term advances by the raw result count before deduplication");
+            if (pages.size() == 3) {
+                api.clear();
+                api.searchBody.replace("\"index\":0", "\"index\":1");
+                store.search(QStringLiteral("mod-partial"), ResourceCatalog::Kind::Mod, ResourceCatalog::Source::CurseForge,
+                             QStringLiteral("1.21.1 候选测试"), {}, QStringLiteral("4"), QStringLiteral("6"), true, pages);
+                const bool nextCompleted = pumpUntil([&] { return answers == 2; }, 2500);
+                const auto nextRequests = api.matching("/v1/mods/search");
+                const auto requestedTerm = [&nextRequests](const QByteArray &term) {
+                    return std::any_of(nextRequests.cbegin(), nextRequests.cend(), [&term](const auto &line) {
+                        return line.contains("searchFilter=" + term) && line.contains("index=1");
+                    });
+                };
+                check(nextCompleted && result.ok && result.nextPages.isEmpty() && nextRequests.size() == 3 &&
+                          requestedTerm("Alpha") && requestedTerm("Beta") && requestedTerm("Gamma"),
+                      "Next page uses each saved term and ends when all terms are exhausted");
+            }
             QObject::disconnect(connection);
             AppPaths::setLocalDataRootOverride(savedRoot);
         }

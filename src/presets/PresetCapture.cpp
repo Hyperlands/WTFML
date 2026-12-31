@@ -32,8 +32,6 @@ namespace Presets {
 
 namespace {
 
-[[maybe_unused]] QString captureText(const char *source) { return QCoreApplication::translate("Presets", source); }
-
 /// `options.txt` 的这个上限只是"别整块读进内存"的闸：真机上它是几十 KB。超过这个数
 /// 我们不去猜它是不是坏文件，直接报给用户（宁可不收，也不收一半）。
 constexpr qint64 kOptionsMaxBytes = 32LL * 1024 * 1024;
@@ -167,14 +165,17 @@ CaptureReport captureFromInstance(const CaptureRequest &request) {
         const QString path = request.instanceRoot + QStringLiteral("/options.txt");
         const QFileInfo info(path);
         if (!info.exists()) {
-            report.notes.append(captureText("实例里还没有 options.txt（游戏还没跑过），"
-                                            "游戏设置和按键这一趟没有可收的。"));
+            report.notes.append(QCoreApplication::translate(
+                "Presets",
+                "实例中没有 options.txt（尚未启动过游戏），未收集游戏设置和按键。"));
         } else if (!info.isFile()) {
             report.problems.append(QCoreApplication::translate("Presets", "「%1」不是普通文件，未提取游戏设置。")
                                        .arg(path));
         } else if (info.size() > kOptionsMaxBytes) {
-            report.problems.append(captureText("「%1」大到不像是 options.txt（%2 字节），"
-                                               "这一趟没收游戏设置。")
+            report.problems.append(QCoreApplication::translate(
+                                       "Presets",
+                                       "「%1」大小异常（%2 字节），可能不是有效的 options.txt，"
+                                       "未收集游戏设置。")
                                        .arg(path)
                                        .arg(info.size()));
         } else {
@@ -253,8 +254,9 @@ CaptureReport captureFromInstance(const CaptureRequest &request) {
             if (!state.problem.isEmpty()) {
                 report.problems.append(QCoreApplication::translate("Presets", "资源包启用顺序读取失败：%1").arg(state.problem));
             } else if (!state.hasList) {
-                report.notes.append(captureText("实例的 options.txt 里还没有资源包列表，"
-                                                "这一份只收文件、不带启用状态。"));
+                report.notes.append(QCoreApplication::translate(
+                    "Presets",
+                    "实例的 options.txt 中没有资源包列表，仅收集文件，不包含启用状态。"));
             } else if (annotateResourcePackSection(section, state)) {
                 report.notes.append(QCoreApplication::translate("Presets", "已保存资源包启用顺序，共 %1 个已启用。")
                                         .arg(state.enabledOrder.size()));

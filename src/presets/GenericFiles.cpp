@@ -33,9 +33,6 @@ namespace Presets {
 
 namespace {
 
-/// 这一层的提示语都在同一个上下文里（和 `VanillaOptions` / `ServerListPreset` 同一个名字）。
-[[maybe_unused]] QString presetText(const char *source) { return QCoreApplication::translate("Presets", source); }
-
 /// 一根链接（symbolic link / junction）。★ **两个都要判**：junction 的 `isSymLink()` 是
 /// false（见 `InstanceFiles.hpp` 那段）。全仓四处都是这么写的，判法必须一致。
 bool isLink(const QFileInfo &info) { return info.isJunction() || info.isSymLink(); }
@@ -615,9 +612,10 @@ GenericPlan planFileGroup(const QString &sourceRoot, const QList<GenericItem> &i
                                        genericJoined(sourceRoot, item.relativePath)));
             row.reason = copyOnly
                              ? QCoreApplication::translate("Presets", "无法解析此项结构，仅支持复制或覆盖。")
-                             : presetText("这一份是 MaLiLib 那一族的配置（结构我们认得）—— "
-                                          "要搬的是它里面的热键，那是「模组热键」那一段的活；"
-                                          "通用文件组这一层只做整份的复制和覆盖。");
+                             : QCoreApplication::translate(
+                                   "Presets",
+                                   "此文件为 MaLiLib 配置，其中的热键由「MaLiLib 热键」部分处理；"
+                                   "此处仅支持整份复制或覆盖。");
             break;
         }
         }
@@ -806,8 +804,8 @@ bool fileGroupFromSection(const PresetSection &section, QList<GenericItem> *out,
         }
         const QJsonValue path = value.toObject().value(QStringLiteral("path"));
         if (!path.isString() || path.toString().isEmpty()) {
-            failWith(problemOut, presetText("通用文件组那一段里第 %1 项缺了 path（或者它不是"
-                                            "一个字符串）。")
+            failWith(problemOut, QCoreApplication::translate(
+                                     "Presets", "通用文件组的第 %1 项缺少 path，或其类型不是字符串。")
                                      .arg(i + 1));
             return false;
         }
@@ -822,16 +820,17 @@ bool fileGroupFromSection(const PresetSection &section, QList<GenericItem> *out,
         }
         FileGroup belongsTo = FileGroup::Config;
         if (!fileGroupOfPath(relative, &belongsTo)) {
-            failWith(problemOut, presetText("通用文件组那一段里第 %1 项（%2）不属于这一组"
-                                            "管的任何一个目录。")
+            failWith(problemOut, QCoreApplication::translate(
+                                     "Presets", "通用文件组的第 %1 项（%2）不在支持的目录范围内。")
                                      .arg(i + 1)
                                      .arg(relative));
             return false;
         }
         if (haveSeen && belongsTo != seen) {
             failWith(problemOut,
-                     presetText("通用文件组那一段里第 %1 项落在%2底下，而前面那些落在%3底下 —— "
-                                "一段只能是一组。")
+                     QCoreApplication::translate(
+                         "Presets",
+                         "通用文件组的第 %1 项位于 %2，与前面各项所在的 %3 不一致；每段只能包含一个目录。")
                          .arg(i + 1)
                          .arg(fileGroupDirName(belongsTo))
                          .arg(fileGroupDirName(seen)));

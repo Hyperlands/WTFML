@@ -65,6 +65,10 @@ struct Mod {
     QList<NestedCheck> nestedChecks;
     bool replacementAvailable = false;
     ResourceCatalog::VersionEntry replacement;
+    // 查询失败后可能通过文件哈希切到 Modrinth。替换清单必须记录实际返回版本的平台，
+    // 不能继续沿用原始身份的平台，否则会把 Modrinth 版本 ID 拼进 CurseForge 引用。
+    ResourceCatalog::Source replacementSource = ResourceCatalog::Source::Modrinth;
+    QString replacementProjectId;
 };
 struct Scan {
     QList<Mod> mods; QString note;
@@ -80,6 +84,18 @@ bool safeDownloadFile(const ResourceCatalog::FileEntry &file) {
         && !file.filename.contains(QLatin1Char('\\')) && !file.filename.contains(QLatin1Char(':'))
         && file.filename.endsWith(QStringLiteral(".jar"), Qt::CaseInsensitive) && file.size >= 0
         && QRegularExpression(QStringLiteral("^[0-9a-fA-F]{40}$")).match(file.sha1).hasMatch();
+}
+
+/// 这一版是不是**只**发给目标加载器的（专用版）。
+///
+/// universal 发行版把两套加载器的前置合进一份清单（Zoomify ≥ 2.17.0 的 26.2 / 26.4 就是
+/// 这样）：目标加载器自己有专用版时优先用专用版，前置清单才是这一侧真正要装的那一份。
+bool dedicatedToLoader(const ResourceCatalog::VersionEntry &entry, const QString &loader) {
+    if (loader.isEmpty() || entry.loaders.isEmpty()) return false;
+    for (const QString &name : entry.loaders) {
+        if (name.trimmed().compare(loader, Qt::CaseInsensitive) != 0) return false;
+    }
+    return true;
 }
 
 /// 把一份 JAR 的声明搬进升级评估用的 `Mod`（解析在 `ModDeclarations`）。
@@ -498,6 +514,7 @@ struct State {
     QHash<QString, int> active; QHash<int, int> attempts;
     QHash<int, QString> fallbackProjects; QSet<int> fallbackTried;
     QString batchKey;
+    QMultiHash<QString, int> batchMods;
     int index = 0; quint64 generation = 0;
     // 「Fabric API」那一行（#167）：目标是 Fabric、来源实例里没有时才问列表、才摆。
     enum class Api { None, Fetching, Failed, Empty, Ready } api = Api::None;
@@ -521,6 +538,21 @@ struct State {
         return FabricApi::defaultVersionIndex(apiVersions);
     }
     void resetApi() { api = Api::None; apiKey.clear(); apiProblem.clear(); apiNote.clear(); apiVersions.clear(); }
+
+    void stopPlatformQueries(const QString &note) {
+        for (int i : active) platform[scan.mods.at(i).path] = note;
+        for (int i : batchMods) platform[scan.mods.at(i).path] = note;
+        for (; index < pending.size(); ++index) platform[scan.mods.at(pending.at(index)).path] = note;
+        active.clear();
+        batchKey.clear();
+        batchMods.clear();
+        pending.clear();
+        index = 0;
+        if (apiFetching()) {
+            api = Api::Failed;
+            apiNote = note;
+        }
+    }
 };
 bool apiDeclined(const QObject *dialog) {
     return dialog->property("upgradeModOverrides").toMap().value(UpgradeAssessment::fabricApiRowKey()).toString()
@@ -857,10 +889,17 @@ UpgradeAssessment::ServerModSelection UpgradeAssessment::reviewServerMods(
                     entry.gameVersions.contains(game) && entry.loaders.contains(loader, Qt::CaseInsensitive))
                     usable.append(entry);
             }
-            const int index = FabricApi::defaultVersionIndex(usable);
+            QList<ResourceCatalog::VersionEntry> dedicated;
+            for (const auto &entry : usable) {
+                if (dedicatedToLoader(entry, loader)) dedicated.append(entry);
+            }
+            // 目标加载器有专用版时优先用专用版；一条都没有才用全部可用的（含 universal）。
+            const QList<ResourceCatalog::VersionEntry> &candidates =
+                dedicated.isEmpty() ? usable : dedicated;
+            const int index = FabricApi::defaultVersionIndex(candidates);
             if (index >= 0) {
                 mod.replacementAvailable = true;
-                mod.replacement = usable.at(index);
+                mod.replacement = candidates.at(index);
                 notes.insert(row, QObject::tr("平台有目标发行版 %1").arg(
                     mod.replacement.versionNumber.isEmpty() ? mod.replacement.id : mod.replacement.versionNumber));
             } else {
@@ -1011,6 +1050,8 @@ void UpgradeAssessment::attach(InstanceSettingsDialog *dialog, VersionManager *v
     const auto stop = std::make_shared<std::atomic_bool>(false);
     QObject::connect(dialog, &QObject::destroyed, [stop] { stop->store(true); });
     const auto render = [dialog, state] {
+        dialog->setProperty("upgradeAssessmentQuerying", !state->active.isEmpty()
+            || state->index < state->pending.size() || !state->batchKey.isEmpty() || state->apiFetching());
         QList<QStringList> rows;
         QVariantMap replacements;
         QStringList changes;
@@ -1080,14 +1121,17 @@ void UpgradeAssessment::attach(InstanceSettingsDialog *dialog, VersionManager *v
                 replacementLabel = version;
                 replacementDefault = QStringLiteral("replace");
                 if (file != nullptr) {
-                    const QString platformName = mod.identity.source == ResourceCatalog::Source::CurseForge
+                    const QString platformName = mod.replacementSource == ResourceCatalog::Source::CurseForge
                         ? QStringLiteral("curseforge") : QStringLiteral("modrinth");
                     replacements.insert(filename, QVariantMap{
                         {QStringLiteral("title"), mod.name},
                         {QStringLiteral("oldFile"), filename},
                         {QStringLiteral("platform"), platformName},
-                        {QStringLiteral("projectId"), mod.identity.projectId},
-                        {QStringLiteral("projectKey"), platformName + QLatin1Char(':') + mod.identity.projectId},
+                        {QStringLiteral("projectId"), mod.replacementProjectId.isEmpty()
+                            ? mod.identity.projectId : mod.replacementProjectId},
+                        {QStringLiteral("projectKey"), platformName + QLatin1Char(':')
+                            + (mod.replacementProjectId.isEmpty() ? mod.identity.projectId
+                                                                   : mod.replacementProjectId)},
                         {QStringLiteral("versionId"), mod.replacement.id},
                         {QStringLiteral("versionNumber"), version},
                         {QStringLiteral("fileName"), file->filename},
@@ -1124,13 +1168,13 @@ void UpgradeAssessment::attach(InstanceSettingsDialog *dialog, VersionManager *v
                 || local.startsWith(QObject::tr("需要 Java"))
                 || local == QObject::tr("嵌套 JAR 声明不支持");
             const bool knownCompatible = local == QObject::tr("本地 Minecraft 声明符合");
-            // 未知/解析失败（含嵌套、旧 Forge 注解、加载器/Java 范围读不动）一律**强制选择**：
-            // 即便平台有适配版，也不能替用户默认成 replace。
-            const QString defaultChoice = (!knownCompatible && !knownUnsupported)
-                ? QStringLiteral("review")
-                : (!replacementDefault.isEmpty() ? replacementDefault
-                                                 : (knownCompatible ? QStringLiteral("keep")
-                                                                    : QStringLiteral("disable")));
+            // 平台已经给出经过目标版本、加载器和文件校验的适配版时，直接使用适配版。
+            // 本地声明未知只影响没有适配版时的保守处理，不能把已确认可更新的模组误填成禁用。
+            const QString defaultChoice = !replacementDefault.isEmpty()
+                ? replacementDefault
+                : ((!knownCompatible && !knownUnsupported)
+                       ? QStringLiteral("review")
+                       : (knownCompatible ? QStringLiteral("keep") : QStringLiteral("disable")));
             // 「版本升级」的语义：本地声明只覆盖旧版本、但平台上有目标发行版的，
             // 属于"可替换"，不是不兼容；只有明确排除且没有替换时才算不兼容。
             const QString bucketKey = !replacementLabel.isEmpty()
@@ -1188,46 +1232,57 @@ void UpgradeAssessment::attach(InstanceSettingsDialog *dialog, VersionManager *v
             state->active.insert(key, index);
             state->platform[mod.path] = attempt > 1 ? QObject::tr("正在重试平台查询") : QObject::tr("正在查询平台");
             const QString fallback = state->fallbackProjects.value(index);
+            state->scan.mods[index].replacementSource = fallback.isEmpty()
+                ? mod.identity.source : ResourceCatalog::Source::Modrinth;
+            state->scan.mods[index].replacementProjectId = fallback.isEmpty()
+                ? mod.identity.projectId : fallback;
             store->fetchVersions(key, fallback.isEmpty() ? mod.identity.projectId : fallback,
                 fallback.isEmpty() ? mod.identity.source : ResourceCatalog::Source::Modrinth, state->game, state->loader);
         }
-        dialog->setProperty("upgradeAssessmentQuerying", !state->active.isEmpty() || state->index < state->pending.size()
-                                                           || state->apiFetching());
         render();
     };
     QObject::connect(store, &ResourceStore::versionsFinished, dialog,
-        [store, state, render, advance](const QString &key, const QList<ResourceCatalog::VersionEntry> &entries, const QString &problem) {
+        [store, state, advance](const QString &key, const QList<ResourceCatalog::VersionEntry> &entries, const QString &problem) {
             if (!state->active.contains(key)) return;
             const int index = state->active.take(key);
             const auto &mod = state->scan.mods.at(index);
             bool incomplete = false;
             ResourceCatalog::VersionEntry selected;
-            for (const auto &entry : entries) {
-                if (entry.gameVersions.isEmpty() || entry.loaders.isEmpty()) { incomplete = true; continue; }
-                if (!entry.gameVersions.contains(state->game)
-                    || !entry.loaders.contains(state->loader, Qt::CaseInsensitive)) continue;
-                // 只接受**能安全下载并校验**的那一条：地址、文件名、大小、SHA-1 齐了才算
-                // “有目标发行版”。否则界面只能说“元数据不完整”，不能假装可以替换。
-                const ResourceCatalog::FileEntry *file = entry.primaryFile();
-                if (file == nullptr) continue;
-                if (!safeDownloadFile(*file)) {
-                    incomplete = true;
-                    continue;
+            // 第一遍只认目标加载器的**专用版**；一条都没有才退回第一条可用的（含 universal）。
+            for (int pass = 0; pass < 2 && selected.id.isEmpty(); ++pass) {
+                for (const auto &entry : entries) {
+                    if (entry.gameVersions.isEmpty() || entry.loaders.isEmpty()) { incomplete = true; continue; }
+                    if (!entry.gameVersions.contains(state->game)
+                        || !entry.loaders.contains(state->loader, Qt::CaseInsensitive)) continue;
+                    if (pass == 0 && !dedicatedToLoader(entry, state->loader)) continue;
+                    // 只接受**能安全下载并校验**的那一条：地址、文件名、大小、SHA-1 齐了才算
+                    // “有目标发行版”。否则界面只能说“元数据不完整”，不能假装可以替换。
+                    const ResourceCatalog::FileEntry *file = entry.primaryFile();
+                    if (file == nullptr) continue;
+                    if (!safeDownloadFile(*file)) {
+                        incomplete = true;
+                        continue;
+                    }
+                    selected = entry;
+                    break;
                 }
-                selected = entry;
-                break;
             }
             auto &mutableMod = state->scan.mods[index];
-            mutableMod.replacementAvailable = !selected.id.isEmpty();
-            if (mutableMod.replacementAvailable) {
-                mutableMod.replacement = selected;
+            const bool found = !selected.id.isEmpty();
+            // 批量那一发已经给过一条可用发行版时，逐项这一趟问不到也不把它抹掉（目标没变，
+            // 那一条仍然成立）；问到了就以这一趟为准 —— 它优先挑目标加载器的专用版。
+            const bool keepExisting = !found && mutableMod.replacementAvailable;
+            if (!keepExisting) {
+                mutableMod.replacementAvailable = found;
+                if (found) mutableMod.replacement = selected;
             }
-            state->platform[mod.path] = !problem.isEmpty() ? QObject::tr("平台查询失败：%1").arg(problem)
-                : selected.id.isEmpty() ? (incomplete ? QObject::tr("平台发行元数据不完整，无法确定")
-                                                      : QObject::tr("平台未找到目标发行版"))
-                                        : QObject::tr("平台有目标发行版 %1")
-                                              .arg(selected.versionNumber.isEmpty() ? selected.id
-                                                                                    : selected.versionNumber);
+            state->platform[mod.path] = found ? QObject::tr("平台有目标发行版 %1")
+                                                    .arg(selected.versionNumber.isEmpty() ? selected.id
+                                                                                          : selected.versionNumber)
+                : keepExisting ? QObject::tr("沿用批量查询到的目标发行版")
+                : !problem.isEmpty() ? QObject::tr("平台查询失败：%1").arg(problem)
+                : (incomplete ? QObject::tr("平台发行元数据不完整，无法确定")
+                              : QObject::tr("平台未找到目标发行版"));
             if (problem.isEmpty() && state->fallbackProjects.contains(index)) state->platform[mod.path] += QObject::tr("（Modrinth 后备）");
             // Retry one transient failure; permanent authentication/permission errors are not retried.
             if (!problem.isEmpty()) {
@@ -1237,17 +1292,19 @@ void UpgradeAssessment::attach(InstanceSettingsDialog *dialog, VersionManager *v
                     const QString lookupKey = key + QStringLiteral(":hash-fallback");
                     state->active.insert(lookupKey, index);
                     state->platform[mod.path] = QObject::tr("原平台查询失败，正在通过文件哈希核验 Modrinth 后备项目");
-                    render(); store->fetchModrinthFiles(lookupKey, {mod.sha1}); (*advance)(); return;
+                    store->fetchModrinthFiles(lookupKey, {mod.sha1});
+                    (*advance)();
+                    return;
                 }
                 const bool permanent = problem.contains(QStringLiteral("403")) || problem.contains(QStringLiteral("401"))
                     || problem.contains(QStringLiteral("404")) || problem.contains(QStringLiteral("429"));
                 if (!permanent && state->attempts.value(index) < 2) state->pending.append(index);
             }
-            render(); (*advance)();
+            (*advance)();
         });
     // 「Fabric API」那一行的列表（#167）：只认这一趟的钥匙；默认最新正式版（同安装页）。
     QObject::connect(store, &ResourceStore::versionsFinished, dialog,
-        [dialog, state, render](const QString &key, const QList<ResourceCatalog::VersionEntry> &entries, const QString &problem) {
+        [state, render](const QString &key, const QList<ResourceCatalog::VersionEntry> &entries, const QString &problem) {
             if (!state->apiFetching() || key != state->apiKey) return;
             QList<ResourceCatalog::VersionEntry> usable;
             for (const auto &entry : entries) {
@@ -1261,12 +1318,10 @@ void UpgradeAssessment::attach(InstanceSettingsDialog *dialog, VersionManager *v
             state->api = !problem.isEmpty() ? State::Api::Failed
                 : state->apiVersions.isEmpty() ? State::Api::Empty : State::Api::Ready;
             state->apiProblem = problem;
-            dialog->setProperty("upgradeAssessmentQuerying",
-                                !state->active.isEmpty() || state->index < state->pending.size());
             render();
         });
     QObject::connect(store, &ResourceStore::modrinthFilesFinished, dialog,
-        [state, render, advance](const QString &key, const QHash<QString, QString> &projects,
+        [state, advance](const QString &key, const QHash<QString, QString> &projects,
             const QHash<QString, ResourceCatalog::VersionEntry> &, const QString &problem) {
             if (!key.endsWith(QStringLiteral(":hash-fallback")) || !state->active.contains(key)) return;
             const int index = state->active.take(key);
@@ -1279,15 +1334,14 @@ void UpgradeAssessment::attach(InstanceSettingsDialog *dialog, VersionManager *v
                     .arg(problem.isEmpty() ? QObject::tr("未匹配") : QObject::tr("查询失败：%1").arg(problem));
                 if (!problem.isEmpty()) qWarning().noquote() << "[InstanceUpdate] hash fallback:" << problem;
             }
-            render(); (*advance)();
+            (*advance)();
         });
-    auto byShaBatch = std::make_shared<QHash<QString, int>>();
     QObject::connect(store, &ResourceStore::latestVersionsFinished, dialog,
-        [state, render, advance, byShaBatch, dialog](const QString &key,
+        [state, advance](const QString &key,
             const QHash<QString, ResourceCatalog::VersionEntry> &latest, const QString &problem) {
             if (key != state->batchKey) return;
             state->batchKey.clear();
-            for (auto it = byShaBatch->cbegin(); it != byShaBatch->cend(); ++it) {
+            for (auto it = state->batchMods.cbegin(); it != state->batchMods.cend(); ++it) {
                 const int index = it.value();
                 const ResourceCatalog::VersionEntry entry = latest.value(it.key());
                 auto &mod = state->scan.mods[index];
@@ -1306,24 +1360,42 @@ void UpgradeAssessment::attach(InstanceSettingsDialog *dialog, VersionManager *v
                 }
                 mod.replacementAvailable = true;
                 mod.replacement = entry;
+                mod.replacementSource = ResourceCatalog::Source::Modrinth;
+                mod.replacementProjectId = mod.identity.projectId;
+                if (!dedicatedToLoader(entry, state->loader)) {
+                    // 批量接口只回“最新那一版”，universal 版把另一侧加载器的前置也合了进来：
+                    // 逐项再问一次，目标加载器有专用版时优先用专用版；问不到就沿用这一条
+                    // （逐项那一趟的处理器不会把已有的发行版抹掉）。
+                    state->pending.append(index);
+                    state->platform[mod.path] = QObject::tr("正在核对目标加载器的专用发行版");
+                    continue;
+                }
                 state->platform[mod.path] = QObject::tr("平台有目标发行版 %1")
                     .arg(entry.versionNumber.isEmpty() ? entry.id : entry.versionNumber);
             }
-            dialog->setProperty("upgradeAssessmentQuerying", !state->pending.isEmpty() || state->apiFetching());
-            render(); (*advance)();
+            state->batchMods.clear();
+            (*advance)();
         });
 
-    const auto select = [dialog, store, state, versions, sourceId, render, advance, byShaBatch](const QString &key, const QString &target) {
+    const auto select = [dialog, store, state, versions, sourceId, render, advance](const QString &key, const QString &target) {
         const QString selectedLoader = dialog->property("upgradeTargetLoader").toString();
-        if (key != QStringLiteral("upgrade") || (target == state->target && state->ready
-            && (!dialog->property("modernUpgradeFlow").toBool() || selectedLoader == state->loader))) return;
+        const QString selectedLoaderVersion = dialog->property("upgradeTargetLoaderVersion").toString();
+        if (key != QStringLiteral("upgrade")) return;
+        if (target == state->target && state->ready
+            && (!dialog->property("modernUpgradeFlow").toBool() || selectedLoader == state->loader)) {
+            if (target.startsWith(QStringLiteral("@download:")) && selectedLoaderVersion != state->loaderVersion) {
+                state->loaderVersion = selectedLoaderVersion;
+                render();
+            }
+            return;
+        }
         state->target = target; state->platform.clear(); state->pending.clear(); state->attempts.clear(); state->index = 0; state->active.clear(); state->batchKey.clear(); ++state->generation;
+        state->batchMods.clear();
         state->fallbackProjects.clear(); state->fallbackTried.clear(); state->resetApi();
-        dialog->setProperty("upgradeAssessmentQuerying", false);
         store->abortAll();
         const QString previousGame = state->game, previousLoader = state->loader;
         state->game.clear(); state->loader.clear();
-        state->loaderVersion = dialog->property("upgradeTargetLoaderVersion").toString();
+        state->loaderVersion = selectedLoaderVersion;
         state->javaMajor = dialog->property("upgradeRuntimeJavaMajor").toInt();
         if (target.startsWith(QStringLiteral("@download:"))) {
             state->game = target.mid(10);
@@ -1347,6 +1419,11 @@ void UpgradeAssessment::attach(InstanceSettingsDialog *dialog, VersionManager *v
         }
         // 升级页挑过的那一版只在同一个目标里有效（重新检查不清）。
         if (state->game != previousGame || state->loader != previousLoader) state->apiPickedId.clear();
+        for (auto &mod : state->scan.mods) mod.replacementAvailable = false;
+        if (!state->ready || state->game.isEmpty()) {
+            render();
+            return;
+        }
         // 「Fabric API」那一行：目标是 Fabric、来源实例里没有（扫描时已认过）才去问列表。
         if (state->ready && state->loader == QStringLiteral("fabric") && !state->game.isEmpty()
             && !state->scan.fabricApiPresent) {
@@ -1355,51 +1432,44 @@ void UpgradeAssessment::attach(InstanceSettingsDialog *dialog, VersionManager *v
             store->fetchVersions(state->apiKey, FabricApi::modrinthProjectId(), ResourceCatalog::Source::Modrinth,
                                  state->game, QStringLiteral("fabric"));
         }
-        render();
         // 先用**一发批量接口**把 Modrinth 身份、哈希可用的模组问一遍（100 个哈希一发），
         // 只有它没返回的那些才退回逐个查询。50 个模组从 50 发请求降到 1 发。
         // 少于 8 个时不值得多这一发往返，直接走原来的逐项查询。
         QStringList sha1s;
-        byShaBatch->clear();
         for (int i = 0; i < state->scan.mods.size(); ++i) {
             const Mod &mod = state->scan.mods.at(i);
             if (!mod.identified) continue;
             if (!mod.sha1.isEmpty() && mod.identity.source == ResourceCatalog::Source::Modrinth) {
-                sha1s.append(mod.sha1.toLower());
-                byShaBatch->insert(mod.sha1.toLower(), i);
+                const QString sha1 = mod.sha1.toLower();
+                if (!state->batchMods.contains(sha1)) sha1s.append(sha1);
+                state->batchMods.insert(sha1, i);
             } else state->pending.append(i);
         }
         if (sha1s.size() >= 8) {
+            for (int i : std::as_const(state->batchMods))
+                state->platform[state->scan.mods.at(i).path] = QObject::tr("正在查询平台");
             state->batchKey = QStringLiteral("upgrade-assess-batch:%1:%2")
                                   .arg(quintptr(dialog)).arg(state->generation);
             store->fetchLatestVersions(state->batchKey, sha1s, state->game, state->loader);
-            dialog->setProperty("upgradeAssessmentQuerying", true);
         } else {
-            for (int i = 0; i < state->scan.mods.size(); ++i) {
-                if (byShaBatch->contains(state->scan.mods.at(i).sha1.toLower()))
-                    state->pending.append(i);
-            }
+            state->pending.append(state->batchMods.values());
+            state->batchMods.clear();
         }
-        dialog->setProperty("upgradeAssessmentQuerying", !state->pending.isEmpty() || state->apiFetching());
+        render();
         const auto generation = state->generation;
         QTimer::singleShot(300, dialog, [state, advance, generation] { if (generation == state->generation) (*advance)(); });
         QTimer::singleShot(180000, dialog, [dialog, store, state, render, generation] {
             if (generation != state->generation || !dialog->property("upgradeAssessmentQuerying").toBool()) return;
-            for (const int i : state->active) state->platform[state->scan.mods.at(i).path] = QObject::tr("平台查询超时，不能视为无适配版");
-            state->active.clear(); state->batchKey.clear();
-            for (int i = state->index; i < state->pending.size(); ++i) state->platform[state->scan.mods.at(state->pending.at(i)).path] = QObject::tr("平台查询超时，不能视为无适配版");
-            if (state->apiFetching()) { state->api = State::Api::Failed; state->apiNote = QObject::tr("平台查询超时，不能视为无适配版"); }
-            state->pending.clear(); store->abortAll(); render();
-            dialog->setProperty("upgradeAssessmentQuerying", false);
+            state->stopPlatformQueries(QObject::tr("平台查询超时，不能视为无适配版"));
+            store->abortAll();
+            render();
         });
     };
-    QObject::connect(dialog, &InstanceSettingsDialog::stopUpgradeQueryRequested, dialog, [dialog, store, state, render] {
-        for (const int i : state->active) state->platform[state->scan.mods.at(i).path] = QObject::tr("平台查询已停止，结果未确认");
-        state->active.clear(); state->batchKey.clear(); ++state->generation;
-        for (int i = state->index; i < state->pending.size(); ++i)
-            state->platform[state->scan.mods.at(state->pending.at(i)).path] = QObject::tr("平台查询已停止，结果未确认");
-        if (state->apiFetching()) { state->api = State::Api::Failed; state->apiNote = QObject::tr("平台查询已停止，结果未确认"); }
-        state->pending.clear(); store->abortAll(); dialog->setProperty("upgradeAssessmentQuerying", false); render();
+    QObject::connect(dialog, &InstanceSettingsDialog::stopUpgradeQueryRequested, dialog, [store, state, render] {
+        ++state->generation;
+        state->stopPlatformQueries(QObject::tr("平台查询已停止，结果未确认"));
+        store->abortAll();
+        render();
     });
     QObject::connect(dialog, &InstanceSettingsDialog::transferTargetChosen, dialog, select);
     // 「重新检查」那一颗**不在这儿 findChild**：产品的顺序是开页那一刻就 attach，而「升级」
@@ -1414,10 +1484,13 @@ void UpgradeAssessment::attach(InstanceSettingsDialog *dialog, VersionManager *v
     const auto startScan = [dialog, store, state, root, sourceId, identityCache, stop, select, render,
                             setRefreshEnabled] {
         if (state->started && !state->ready) return;
-        state->started = true; state->ready = false; state->active.clear(); ++state->generation; store->abortAll();
+        state->started = true; state->ready = false;
+        state->active.clear(); state->pending.clear(); state->batchKey.clear();
+        state->index = 0;
+        state->batchMods.clear();
+        ++state->generation; store->abortAll();
         state->resetApi();
         dialog->setProperty("upgradeAssessmentReading", true); render();
-        dialog->setProperty("upgradeAssessmentQuerying", false);
         setRefreshEnabled(false);
         auto *watcher = new QFutureWatcher<QPair<Scan, int>>(dialog);
         QObject::connect(watcher, &QFutureWatcher<QPair<Scan, int>>::finished, dialog,

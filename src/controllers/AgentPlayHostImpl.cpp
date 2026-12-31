@@ -142,7 +142,7 @@ bool AgentPlayHostImpl::instances(QList<AgentPlayInstanceRow> *items, QString *p
     if (items != nullptr) items->clear();
     if (m_owner == nullptr || m_owner->m_agentLauncherHost == nullptr) {
         if (problem != nullptr) {
-            *problem = QCoreApplication::translate("AgentPlayHostImpl", "启动器还没接好，读不到实例清单。");
+            *problem = QCoreApplication::translate("AgentPlayHostImpl", "启动器尚未就绪，无法读取实例清单。");
         }
         return false;
     }
@@ -151,7 +151,7 @@ bool AgentPlayHostImpl::instances(QList<AgentPlayInstanceRow> *items, QString *p
     if (!m_owner->m_agentLauncherHost->instanceList(&facts, &why)) {
         if (problem != nullptr) {
             *problem = why.isEmpty()
-                           ? QCoreApplication::translate("AgentPlayHostImpl", "读不到实例清单。")
+                           ? QCoreApplication::translate("AgentPlayHostImpl", "无法读取实例清单。")
                            : why;
         }
         return false;
@@ -191,7 +191,7 @@ bool AgentPlayHostImpl::instanceAvailable(const QString &instanceId, QString *pr
     };
     if (m_owner == nullptr || m_owner->m_versionManager == nullptr) {
         return unavailable(
-            QCoreApplication::translate("AgentPlayHostImpl", "启动器还没接好，不能启动实例。"));
+            QCoreApplication::translate("AgentPlayHostImpl", "启动器尚未就绪，无法启动实例。"));
     }
     const QString id = instanceId.trimmed();
     if (id.isEmpty() || id != instanceId) {
@@ -205,12 +205,12 @@ bool AgentPlayHostImpl::instanceAvailable(const QString &instanceId, QString *pr
     }
     if (m_owner->installingVersionIds().contains(id)) {
         return unavailable(QCoreApplication::translate(
-                               "AgentPlayHostImpl", "「%1」正在安装、导入或搬运文件，现在不能操作。")
+                               "AgentPlayHostImpl", "「%1」正在安装、导入或移动文件，暂时无法操作。")
                                .arg(id));
     }
     if (InstanceFiles::isUnfinishedImport(id)) {
         return unavailable(QCoreApplication::translate(
-                               "AgentPlayHostImpl", "「%1」的整合包还没导入完成。")
+                               "AgentPlayHostImpl", "「%1」的整合包尚未导入完成。")
                                .arg(id));
     }
     return true;
@@ -221,7 +221,7 @@ bool AgentPlayHostImpl::launch(const QString &instanceId, const LaunchCompletion
     if (!instanceAvailable(instanceId, problem)) return false;
     if (m_owner->m_launcherManager == nullptr || m_owner->m_authManager == nullptr) {
         if (problem != nullptr) {
-            *problem = QCoreApplication::translate("AgentPlayHostImpl", "启动器还没接好，不能启动实例。");
+            *problem = QCoreApplication::translate("AgentPlayHostImpl", "启动器尚未就绪，无法启动实例。");
         }
         return false;
     }
@@ -232,7 +232,7 @@ bool AgentPlayHostImpl::launch(const QString &instanceId, const LaunchCompletion
             if (done) {
                 done(false, QCoreApplication::translate(
                                 "AgentPlayHostImpl",
-                                "还没有可用的登录账号，已在 HUD 里打开登录；登录成功后会自动启动。"));
+                                "尚无可用的登录账号，已在 HUD 中打开登录；登录成功后将自动启动。"));
             }
         });
         return true;
@@ -309,7 +309,7 @@ bool AgentPlayHostImpl::gameVersions(const QString &query, const QString &type,
                                      const GameVersionsCompletion &done, QString *problem) {
     if (m_owner == nullptr || m_owner->m_versionManager == nullptr) {
         if (problem != nullptr) {
-            *problem = QCoreApplication::translate("AgentPlayHostImpl", "版本管理还没接好。");
+            *problem = QCoreApplication::translate("AgentPlayHostImpl", "版本管理尚未就绪。");
         }
         return false;
     }
@@ -340,7 +340,7 @@ bool AgentPlayHostImpl::loaderVersions(const QString &minecraftVersion, const QS
                                        const LoaderVersionsCompletion &done, QString *problem) {
     if (m_owner == nullptr || m_owner->m_versionManager == nullptr) {
         if (problem != nullptr) {
-            *problem = QCoreApplication::translate("AgentPlayHostImpl", "版本管理还没接好。");
+            *problem = QCoreApplication::translate("AgentPlayHostImpl", "版本管理尚未就绪。");
         }
         return false;
     }
@@ -349,7 +349,7 @@ bool AgentPlayHostImpl::loaderVersions(const QString &minecraftVersion, const QS
     if (game.isEmpty() || !loaderKindOf(loader, &kind)) {
         if (problem != nullptr) {
             *problem = QCoreApplication::translate("AgentPlayHostImpl",
-                                                    "缺 minecraftVersion 或认不出加载器。");
+                                                    "缺少 minecraftVersion，或无法识别加载器。");
         }
         return false;
     }
@@ -394,14 +394,14 @@ bool AgentPlayHostImpl::searchModpacks(const QString &query, const QString &mine
     ResourceCatalog::Source src = ResourceCatalog::Source::Modrinth;
     if (!ResourceCatalog::sourceFromKey(source, &src)) {
         if (problem != nullptr) {
-            *problem = QCoreApplication::translate("AgentPlayHostImpl", "认不出来源「%1」。")
+            *problem = QCoreApplication::translate("AgentPlayHostImpl", "无法识别来源「%1」。")
                            .arg(source);
         }
         return false;
     }
     if (m_owner == nullptr || m_owner->m_resourceStore == nullptr) {
         if (problem != nullptr) {
-            *problem = QCoreApplication::translate("AgentPlayHostImpl", "资源搜索还没接好。");
+            *problem = QCoreApplication::translate("AgentPlayHostImpl", "资源搜索尚未就绪。");
         }
         return false;
     }
@@ -461,7 +461,7 @@ bool AgentPlayHostImpl::modpackVersions(const QString &source, const QString &pr
     }
     if (m_owner == nullptr || m_owner->m_resourceStore == nullptr) {
         if (problem != nullptr) {
-            *problem = QCoreApplication::translate("AgentPlayHostImpl", "资源搜索还没接好。");
+            *problem = QCoreApplication::translate("AgentPlayHostImpl", "资源搜索尚未就绪。");
         }
         return false;
     }
@@ -504,7 +504,7 @@ bool AgentPlayHostImpl::planInstall(const QJsonObject &args, InstallPlan *plan,
         return false;
     };
     if (m_owner == nullptr || m_owner->m_versionManager == nullptr) {
-        return fail(QCoreApplication::translate("AgentPlayHostImpl", "启动器还没接好。"));
+        return fail(QCoreApplication::translate("AgentPlayHostImpl", "启动器尚未就绪。"));
     }
     plan->kind = args.value(QStringLiteral("kind")).toString();
     plan->name = args.value(QStringLiteral("instanceName")).toString().trimmed();
@@ -556,7 +556,7 @@ bool AgentPlayHostImpl::planInstall(const QJsonObject &args, InstallPlan *plan,
             // 下载地址不经过模型：不在缓存里就不装（方案 §5.3）。
             return fail(QCoreApplication::translate(
                 "AgentPlayHostImpl",
-                "这个整合包版本不在本次会话的缓存里：先查一次版本列表，再从里面挑。"));
+                "该整合包版本不在本次会话的缓存中：请先查询版本列表，再从中选择。"));
         }
         plan->modpack = cached.value();
         const QString projectTitleKey =
@@ -722,12 +722,12 @@ QString AgentPlayHostImpl::accountNotice() const {
     if (m_owner->offlineIdentity()) return QString();
     AuthManager *auth = m_owner->m_authManager;
     if (auth == nullptr) {
-        return QCoreApplication::translate("AgentPlayHostImpl", "未登录，装好后需登录才能启动");
+        return QCoreApplication::translate("AgentPlayHostImpl", "未登录，安装完成后需登录才能启动");
     }
     if (auth->loggedIn() && !auth->needsRelogin()) return QString();
     return auth->needsRelogin()
-               ? QCoreApplication::translate("AgentPlayHostImpl", "登录已过期，装好后需重新登录才能启动")
-               : QCoreApplication::translate("AgentPlayHostImpl", "未登录，装好后需登录才能启动");
+               ? QCoreApplication::translate("AgentPlayHostImpl", "登录已过期，安装完成后需重新登录才能启动")
+               : QCoreApplication::translate("AgentPlayHostImpl", "未登录，安装完成后需登录才能启动");
 }
 
 void AgentPlayHostImpl::requestJavaRow(const QString &gameVersion, const QJsonObject &rows,
@@ -859,7 +859,7 @@ bool AgentPlayHostImpl::install(const QJsonObject &args, const QString &iconId,
     if (plan.kind == QLatin1String("modpack")) {
         if (m_owner->m_resourceInstall == nullptr) {
             if (problem != nullptr) {
-                *problem = QCoreApplication::translate("AgentPlayHostImpl", "整合包安装还没接好。");
+                *problem = QCoreApplication::translate("AgentPlayHostImpl", "整合包安装尚未就绪。");
             }
             return false;
         }
@@ -884,7 +884,7 @@ bool AgentPlayHostImpl::install(const QJsonObject &args, const QString &iconId,
 
     if (m_owner->m_installPage == nullptr) {
         if (problem != nullptr) {
-            *problem = QCoreApplication::translate("AgentPlayHostImpl", "安装页还没接好。");
+            *problem = QCoreApplication::translate("AgentPlayHostImpl", "安装页尚未就绪。");
         }
         return false;
     }
@@ -895,7 +895,7 @@ bool AgentPlayHostImpl::install(const QJsonObject &args, const QString &iconId,
         request.loaderIndex = VersionManager::loaderIndexForKind(plan.loaderKind);
         if (request.loaderIndex < 0) {
             if (problem != nullptr) {
-                *problem = QCoreApplication::translate("AgentPlayHostImpl", "认不出加载器「%1」。")
+                *problem = QCoreApplication::translate("AgentPlayHostImpl", "无法识别加载器「%1」。")
                                .arg(plan.loaderType);
             }
             return false;

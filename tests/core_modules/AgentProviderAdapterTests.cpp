@@ -10,6 +10,20 @@
 #include "agent/AgentProviderAdapters.hpp"
 
 void runAgentProviderAdapterTests() {
+    AgentProviderProfile first;
+    first.baseUrl = QStringLiteral("https://API.example.com:443/V1/");
+    auto second = first;
+    second.baseUrl = QStringLiteral("https://api.example.com/V1");
+    using AgentProviderAdapters::modelSecretId;
+    check(!modelSecretId(first).isEmpty() && modelSecretId(first) == modelSecretId(second),
+          "模型密钥：标准端口、主机大小写与末尾斜杠等价");
+    for (const QString &changed : {QStringLiteral("https://api.example.com/v1"),
+                                   QStringLiteral("https://api.example.com:444/V1"),
+                                   QStringLiteral("https://other.example.com/V1")}) {
+        second.baseUrl = changed;
+        check(!AgentProviderAdapters::sameEndpoint(first.baseUrl, changed) &&
+                  modelSecretId(first) != modelSecretId(second), "模型密钥：地址变化后不复用");
+    }
     QString problem;
     bool localOrLan = false;
     check(!AgentProviderAdapters::validateBaseUrl("http://api.example.com/v1", &localOrLan, &problem) &&
@@ -242,6 +256,9 @@ void runAgentProviderAdapterTests() {
           "#207 「不支持流式用量」随配置落盘并读回");
     check(roundTrip.modelLimitsManual, "模型上限：手动配置标记随 profile 保存");
     QJsonObject legacy = profile.toJson();
+    legacy.remove(QStringLiteral("endpointBoundSecret"));
+    check(roundTrip.endpointBoundSecret && !AgentProviderProfile::fromJson(legacy).endpointBoundSecret,
+          "模型密钥：已绑定接口的新配置不再迁移旧凭据");
     legacy.remove(QStringLiteral("modelLimitsManual"));
     legacy.insert(QStringLiteral("contextWindow"), 65536);
     legacy.insert(QStringLiteral("maxOutput"), 4098);
@@ -310,8 +327,9 @@ void runAgentProviderAdapterTests() {
             AgentProviderAdapters::buildMessages(plain, {unresolved}, QStringLiteral("sys"));
         const QJsonValue fallbackContent = fallback.at(1).toObject().value(QStringLiteral("content"));
         check(fallbackContent.isString() &&
-                  fallbackContent.toString().contains(QStringLiteral("[Image attachment not sent:")),
-              "#389 附件：inlinePayloads 尺寸不齐时降级成占位文本");
+                  fallbackContent.toString().contains(QStringLiteral("[Image attachment #1 not sent]")) &&
+                  !fallbackContent.toString().contains(image.fileName),
+              "#389 附件：读取失败时只给出类型和序号，隐藏本地文件名");
 
         // 前缀诊断：data URL 换成摘要后哈希稳定，换一张图哈希跟着变（摘要对内容敏感）。
         const QJsonObject payload = AgentProviderAdapters::buildRequest(
@@ -326,5 +344,43 @@ void runAgentProviderAdapterTests() {
         check(snapshot.hashes == again.hashes && !snapshot.messageHashes.isEmpty() &&
                   snapshot.messageHashes != other.messageHashes,
               "#389 附件：带图的快照哈希稳定且对图片内容敏感");
+    }
+
+    // ---------- P2：回传历史中的工具名强制归一化为 wireName ----------
+    {
+        Agent::Message assistantCalls;
+        assistantCalls.role = Agent::Role::Assistant;
+        assistantCalls.toolCalls = {
+            {QStringLiteral("c-1"), QStringLiteral("fs.read"),
+             QJsonObject{{QStringLiteral("path"), QStringLiteral("a.toml")}}},
+            {QStringLiteral("c-2"), QStringLiteral("mcp__srv__op"), QJsonObject{}}};
+        Agent::Message toolMsg1;
+        toolMsg1.role = Agent::Role::Tool;
+        toolMsg1.toolCallId = QStringLiteral("c-1");
+        toolMsg1.toolName = QStringLiteral("mods.setEnabled");
+        toolMsg1.content = QStringLiteral("{\"ok\":true}");
+        Agent::Message toolMsg2;
+        toolMsg2.role = Agent::Role::Tool;
+        toolMsg2.toolCallId = QStringLiteral("c-2");
+        toolMsg2.toolName = QStringLiteral("mcp__srv__op");
+        toolMsg2.content = QStringLiteral("{\"ok\":true}");
+        const QJsonArray built = AgentProviderAdapters::buildMessages(
+            profile, {assistantCalls, toolMsg1, toolMsg2}, QStringLiteral("sys"));
+        const QJsonArray wireCalls =
+            built.at(1).toObject().value(QStringLiteral("tool_calls")).toArray();
+        const QString callName1 = wireCalls.at(0).toObject()
+                                      .value(QStringLiteral("function")).toObject()
+                                      .value(QStringLiteral("name")).toString();
+        const QString callName2 = wireCalls.at(1).toObject()
+                                      .value(QStringLiteral("function")).toObject()
+                                      .value(QStringLiteral("name")).toString();
+        const QString toolName1 = built.at(2).toObject().value(QStringLiteral("name")).toString();
+        const QString toolName2 = built.at(3).toObject().value(QStringLiteral("name")).toString();
+        check(callName1 == QStringLiteral("fs_read") &&
+                  callName2 == QStringLiteral("mcp__srv__op") &&
+                  toolName1 == QStringLiteral("mods_setEnabled") &&
+                  toolName2 == QStringLiteral("mcp__srv__op"),
+              "P2：buildMessages 回传历史工具名归一化为下划线 wireName",
+              QStringLiteral("%1,%2,%3,%4").arg(callName1, callName2, toolName1, toolName2));
     }
 }

@@ -7,6 +7,7 @@
 
 #include "AgentPaths.hpp"
 
+#include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
 #include <QDirIterator>
@@ -30,12 +31,12 @@ QString relativePath(const QString &root, const QString &path) {
 QString sha256OfFile(const QString &path, QString *problem) {
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {
-        if (problem != nullptr) *problem = QStringLiteral("读不动文件：%1").arg(QFileInfo(path).fileName());  // i18n-ignore
+        if (problem != nullptr) *problem = QCoreApplication::translate("AgentRepairTransactionStore", "无法读取文件：%1").arg(QFileInfo(path).fileName());
         return {};
     }
     QCryptographicHash hash(QCryptographicHash::Sha256);
     if (!hash.addData(&file)) {
-        if (problem != nullptr) *problem = QStringLiteral("读文件哈希失败：%1").arg(QFileInfo(path).fileName());  // i18n-ignore
+        if (problem != nullptr) *problem = QCoreApplication::translate("AgentRepairTransactionStore", "计算文件哈希失败：%1").arg(QFileInfo(path).fileName());
         return {};
     }
     return QString::fromLatin1(hash.result().toHex());
@@ -65,7 +66,7 @@ bool scanFiles(const QString &root, const QStringList &scopes,
             files->append({relativePath(root, it.fileInfo().absoluteFilePath()),
                            it.fileInfo().absoluteFilePath()});
             if (files->size() > 20000) {
-                if (problem != nullptr) *problem = QStringLiteral("事务范围文件超过 20000 个。");  // i18n-ignore
+                if (problem != nullptr) *problem = QCoreApplication::translate("AgentRepairTransactionStore", "事务范围文件超过 20000 个。");
                 return false;
             }
         }
@@ -84,7 +85,7 @@ Decision decide(qint64 scopeBytes, qint64 requestedMb) {
     const qint64 required = qMax(kDefaultBytes, scope + scope / 4);
     decision.requiredBytes = required;
     if (required > kHardCeilingBytes) {
-        decision.problem = QStringLiteral("事务范围 %1 MB 超过硬上限 %2 MB，不予批准。")  // i18n-ignore
+        decision.problem = QCoreApplication::translate("AgentRepairBudget", "事务范围 %1 MB 超过硬上限 %2 MB，不予批准。")
                                .arg(scope / (1024 * 1024))
                                .arg(kHardCeilingBytes / (1024 * 1024));
         decision.errorCode = QStringLiteral("budget_exceeded");
@@ -193,6 +194,52 @@ bool AgentRepairTransactionRecord::blocksInstance() const {
     return !(state == QStringLiteral("failed") && baseline.isEmpty());
 }
 
+bool AgentRepairTransactionRecord::isUncommitted(bool hasLegacyBackup) const {
+    if (!active()) return false;
+    if (!backupPath.isEmpty() || hasLegacyBackup) return false;
+    return state != QStringLiteral("committing") && state != QStringLiteral("committed");
+}
+
+bool applyStagedJavaSettings(const QJsonObject &settings, EffectiveJavaSettings *io,
+                             bool *autoSelect) {
+    if (io == nullptr) return false;
+    bool applied = false;
+    const auto staged = [&settings](const QString &key) {
+        return settings.value(key).toObject().value(QStringLiteral("new"));
+    };
+    const QJsonValue autoMemory = staged(QStringLiteral("memory.auto"));
+    if (autoMemory.isBool()) {
+        io->autoMemory = autoMemory.toBool();
+        applied = true;
+    }
+    const QJsonValue xmx = staged(QStringLiteral("memory.xmx"));
+    if (xmx.isDouble()) {
+        io->xmx = xmx.toInt();
+        applied = true;
+    }
+    const QJsonValue xms = staged(QStringLiteral("memory.xms"));
+    if (xms.isDouble()) {
+        io->xms = xms.toInt();
+        applied = true;
+    }
+    const QJsonValue javaPath = staged(QStringLiteral("java.path"));
+    if (javaPath.isString()) {
+        io->javaPath = javaPath.toString();
+        applied = true;
+    }
+    const QJsonValue extraJvm = staged(QStringLiteral("args.extraJvm"));
+    if (extraJvm.isString()) {
+        io->extraJvmArgs = extraJvm.toString();
+        applied = true;
+    }
+    const QJsonValue javaAutoSelect = staged(QStringLiteral("java.autoSelect"));
+    if (javaAutoSelect.isBool() && autoSelect != nullptr) {
+        *autoSelect = javaAutoSelect.toBool();
+        applied = true;
+    }
+    return applied;
+}
+
 AgentRepairTransactionStore::AgentRepairTransactionStore(const QString &root)
     : m_root(root.isEmpty() ? AgentPaths::transactionsDir() : QDir::cleanPath(root)) {}
 
@@ -227,17 +274,17 @@ QString AgentRepairTransactionStore::recordPath(const QString &id) const {
 bool AgentRepairTransactionStore::writeRecord(const AgentRepairTransactionRecord &record,
                                               QString *problem) const {
     if (!QDir().mkpath(m_root)) {
-        if (problem != nullptr) *problem = QStringLiteral("无法创建事务目录。");  // i18n-ignore
+        if (problem != nullptr) *problem = QCoreApplication::translate("AgentRepairTransactionStore", "无法创建事务目录。");
         return false;
     }
     QSaveFile file(recordPath(record.id));
     if (!file.open(QIODevice::WriteOnly)) {
-        if (problem != nullptr) *problem = QStringLiteral("无法写入事务日志。");  // i18n-ignore
+        if (problem != nullptr) *problem = QCoreApplication::translate("AgentRepairTransactionStore", "无法写入事务日志。");
         return false;
     }
     file.write(QJsonDocument(record.toJson()).toJson(QJsonDocument::Indented));
     if (!file.commit()) {
-        if (problem != nullptr) *problem = QStringLiteral("事务日志保存失败。");  // i18n-ignore
+        if (problem != nullptr) *problem = QCoreApplication::translate("AgentRepairTransactionStore", "事务日志保存失败。");
         return false;
     }
     return true;
@@ -246,11 +293,11 @@ bool AgentRepairTransactionStore::writeRecord(const AgentRepairTransactionRecord
 bool AgentRepairTransactionStore::create(const AgentRepairTransactionRecord &record,
                                          QString *problem) {
     if (!validId(record.id) || record.instanceId.isEmpty() || record.workspaceId.isEmpty()) {
-        if (problem != nullptr) *problem = QStringLiteral("事务登记信息不完整。");  // i18n-ignore
+        if (problem != nullptr) *problem = QCoreApplication::translate("AgentRepairTransactionStore", "事务登记信息不完整。");
         return false;
     }
     if (QFileInfo::exists(recordPath(record.id))) {
-        if (problem != nullptr) *problem = QStringLiteral("事务 id 已存在。");  // i18n-ignore
+        if (problem != nullptr) *problem = QCoreApplication::translate("AgentRepairTransactionStore", "事务 id 已存在。");
         return false;
     }
     AgentRepairTransactionRecord stored = record;
@@ -263,22 +310,22 @@ bool AgentRepairTransactionStore::create(const AgentRepairTransactionRecord &rec
 bool AgentRepairTransactionStore::load(const QString &id, AgentRepairTransactionRecord *record,
                                        QString *problem) const {
     if (!validId(id)) {
-        if (problem != nullptr) *problem = QStringLiteral("事务 id 不合法。");  // i18n-ignore
+        if (problem != nullptr) *problem = QCoreApplication::translate("AgentRepairTransactionStore", "事务 id 不合法。");
         return false;
     }
     QFile file(recordPath(id));
     if (!file.open(QIODevice::ReadOnly)) {
-        if (problem != nullptr) *problem = QStringLiteral("找不到事务日志。");  // i18n-ignore
+        if (problem != nullptr) *problem = QCoreApplication::translate("AgentRepairTransactionStore", "找不到事务日志。");
         return false;
     }
     const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
     if (!doc.isObject()) {
-        if (problem != nullptr) *problem = QStringLiteral("事务日志不是有效 JSON。");  // i18n-ignore
+        if (problem != nullptr) *problem = QCoreApplication::translate("AgentRepairTransactionStore", "事务日志不是有效 JSON。");
         return false;
     }
     AgentRepairTransactionRecord loaded = AgentRepairTransactionRecord::fromJson(doc.object());
     if (loaded.id != id || loaded.instanceId.isEmpty()) {
-        if (problem != nullptr) *problem = QStringLiteral("事务日志与 id 不匹配。");  // i18n-ignore
+        if (problem != nullptr) *problem = QCoreApplication::translate("AgentRepairTransactionStore", "事务日志与 id 不匹配。");
         return false;
     }
     if (record != nullptr) *record = loaded;
@@ -326,7 +373,7 @@ bool AgentRepairTransactionStore::recordSetting(const QString &id, const QString
         // 原值读不到就没有可回放的旧值：这样的条目提交时只能跳过，等于没写。
         if (oldValue.isUndefined()) {
             if (problem != nullptr) {
-                *problem = QStringLiteral("该设置的原值读不到，不能记进事务：%1").arg(key);  // i18n-ignore
+                *problem = QCoreApplication::translate("AgentRepairTransactionStore", "无法读取该设置的原值，不能记入事务：%1").arg(key);
             }
             return false;
         }
@@ -359,7 +406,7 @@ bool AgentRepairTransactionStore::loadByWorkspace(const QString &workspaceId,
             return true;
         }
     }
-    if (problem != nullptr) *problem = QStringLiteral("找不到这个工作区对应的事务。");  // i18n-ignore
+    if (problem != nullptr) *problem = QCoreApplication::translate("AgentRepairTransactionStore", "找不到该工作区对应的事务。");
     return false;
 }
 
@@ -400,7 +447,7 @@ QJsonObject AgentRepairTransactionStore::captureBaseline(const QString &instance
         if (scopeBytes != nullptr) *scopeBytes = totalBytes;
         if (totalBytes > budget) {
             if (problem != nullptr) {
-                *problem = QStringLiteral("事务范围 %1 MB 超过本次预算 %2 MB。")  // i18n-ignore
+                *problem = QCoreApplication::translate("AgentRepairTransactionStore", "事务范围 %1 MB 超过本次预算 %2 MB。")
                                .arg(totalBytes / (1024 * 1024))
                                .arg(budget / (1024 * 1024));
             }

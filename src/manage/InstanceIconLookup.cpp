@@ -4,6 +4,7 @@
  */
 
 #include "InstanceIconLookup.hpp"
+#include "net/CurseForgeAuth.hpp"
 
 #include <QCryptographicHash>
 #include <QDir>
@@ -406,7 +407,7 @@ Result lookupNetwork(const QStringList &paths, const Options &options) {
     if (!pathsByFingerprint.isEmpty()) {
         const QString base = ModpackImport::curseForgeApiBase(options.curseForgeApiKey,
                                                               options.curseForgeApiBaseOverride);
-        const bool hasKey = !options.curseForgeApiKey.isEmpty();
+        const bool hasKey = !options.curseForgeApiKey.isEmpty() && CurseForgeAuth::allowsKey(QUrl(base));
         QList<QPair<QByteArray, QByteArray>> headers;
         if (hasKey) {
             headers.append({QByteArrayLiteral("x-api-key"), options.curseForgeApiKey.toUtf8()});

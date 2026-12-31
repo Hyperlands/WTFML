@@ -1,6 +1,10 @@
 #include "Support.hpp"
 #include "LoadingState.hpp"
+#include <QCheckBox>
 #include <QElapsedTimer>
+#include <QFocusEvent>
+#include <QKeyEvent>
+#include <QPlainTextEdit>
 #include <QProcess>
 #include <QScrollBar>
 #include <QTableWidget>
@@ -11,6 +15,8 @@
 #include "controllers/InstanceFileController.hpp"
 #include "controllers/InstancePagesController.hpp"
 #include "GameLogWindow.hpp"
+#include "InstanceUpgradePage.hpp"
+#include "UpgradeReportDialog.hpp"
 void runInstanceFilesPagesTests() {
     const QString originalDir = AppPaths::minecraftDir();
     QTemporaryDir root;
@@ -2010,6 +2016,61 @@ void runInstanceFilesPagesTests() {
                         wizard->setFont(QFont(QStringLiteral("Microsoft YaHei"), 10));
                         QApplication::processEvents(); wizard->grab().save(preview);
                     }
+
+                    auto *previewButton = page->findChild<QPushButton *>(InstanceUpgradePage::previewButtonName());
+                    auto *reportButton = page->findChild<QPushButton *>(InstanceUpgradePage::reportButtonName());
+                    check(previewButton && reportButton, "T20.14 升级页有预览和报告入口");
+                    if (upgradeFilled && previewButton && reportButton) {
+                        if (game->count() == 1) {
+                            const QString target = QStringLiteral("1.98.9");
+                            game->addItem(target, target);
+                        }
+                        game->setCurrentIndex(1);
+                        check(pumpUntil([&] { return reportButton->isEnabled(); }, 10000)
+                                  && page->upgradePendingModCount() > 0,
+                              "T20.14 检查结束后，待确认模组与可用的报告入口同时存在");
+                        bool openedReport = false;
+                        QTimer closeReport;
+                        closeReport.setSingleShot(true);
+                        QObject::connect(&closeReport, &QTimer::timeout, page, [&] {
+                            if (auto *report = page->findChild<UpgradeReportDialog *>()) {
+                                openedReport = report->isVisible();
+                                report->accept();
+                            }
+                        });
+                        PromptAnswerer answerer({0});
+                        answerer.start();
+                        closeReport.start(0);
+                        reportButton->click();
+                        closeReport.stop();
+                        check(openedReport && answerer.answered.isEmpty(),
+                              "T20.14 兼容性报告直接打开结果页");
+
+                        page->setProperty("upgradeAssessmentReading", true);
+                        const bool previewWhileChecking = pumpUntil([&] { return !reportButton->isEnabled(); }, 3000)
+                            && previewButton->isEnabled();
+                        previewButton->click();
+                        auto *next = wizard->button(QWizard::NextButton);
+                        auto *keep = wizard->findChild<QPushButton *>(QStringLiteral("instanceUpdateKeepUnresolved"));
+                        const bool blockedInReview = pumpUntil([&] {
+                            return wizard->isVisible() && !next->isEnabled() && keep && !keep->isEnabled();
+                        }, 3000);
+                        check(previewWhileChecking && blockedInReview && answerer.answered.isEmpty(),
+                              "T20.14 检查中可进向导，检查结束前不能继续",
+                              QStringLiteral("preview=%1 wizard=%2 step=%3 next=%4 bulk=%5 prompts=%6")
+                                  .arg(previewWhileChecking).arg(wizard->isVisible()).arg(wizard->currentId())
+                                  .arg(next->isEnabled()).arg(keep && keep->isEnabled()).arg(answerer.answered.size()));
+                        page->setProperty("upgradeAssessmentReading", false);
+                        check(keep && pumpUntil([&] { return keep->isEnabled(); }, 3000)
+                                  && !next->isEnabled() && !start->isEnabled(),
+                              "T20.14 查询结束后批量操作可用，待确认项仍拦住下一步");
+                        if (keep) keep->click();
+                        check(pumpUntil([&] { return next->isEnabled(); }, 3000)
+                                  && page->upgradePendingModCount() == 0,
+                              "T20.14 批量保留后可以进入方案确认");
+                        wizard->reject();
+                        answerer.stop();
+                    }
                 }
 
                 if (auto *back =
@@ -2553,11 +2614,20 @@ void runInstanceFilesPagesTests() {
             // 收页用 `closeOverlay()`：产品那颗返回箭头会多问一句「改过没保存」，那一趟
             // 在 T20.7 / T20.10 里。
             const auto withPage = [&w](const QString &id, auto &&act) {
+                QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+                PromptAnswerer unexpectedPrompt({0});
+                unexpectedPrompt.start();
                 QTimer::singleShot(0, [&] {
                     OverlayHost *host = currentPageOverlay();
-                    auto *page = host != nullptr
-                                     ? host->findChild<InstanceSettingsDialog *>()
-                                     : nullptr;
+                    InstanceSettingsDialog *page = nullptr;
+                    if (host != nullptr) {
+                        for (auto *candidate : host->findChildren<InstanceSettingsDialog *>()) {
+                            if (!candidate->isHidden()) {
+                                page = candidate;
+                                break;
+                            }
+                        }
+                    }
                     if (page != nullptr) {
                         act(page);
                     }
@@ -2579,6 +2649,11 @@ void runInstanceFilesPagesTests() {
                 QMetaObject::invokeMethod(&w, "openInstanceSettings", Qt::DirectConnection,
                                           Q_ARG(QString, id));
                 QApplication::processEvents();
+                unexpectedPrompt.stop();
+                for (const auto &prompt : unexpectedPrompt.answered) {
+                    qWarning() << "T20.11 unexpected prompt:" << prompt.title << prompt.text;
+                }
+                QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
             };
 
             const QJsonObject metaBefore = readMeta();
@@ -2809,11 +2884,20 @@ void runInstanceFilesPagesTests() {
             // 动作排在 0 毫秒定时器里，收页走顶上那颗返回箭头 —— `closeOverlay()` 不经过
             // 页面自己的 reject，收页钩子那一套也不跑）。
             const auto withPage = [&w](const QString &id, auto &&act) {
+                QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+                PromptAnswerer unexpectedPrompt({0});
+                unexpectedPrompt.start();
                 QTimer::singleShot(0, [&] {
                     OverlayHost *host = currentPageOverlay();
-                    auto *page = host != nullptr
-                                     ? host->findChild<InstanceSettingsDialog *>()
-                                     : nullptr;
+                    InstanceSettingsDialog *page = nullptr;
+                    if (host != nullptr) {
+                        for (auto *candidate : host->findChildren<InstanceSettingsDialog *>()) {
+                            if (!candidate->isHidden()) {
+                                page = candidate;
+                                break;
+                            }
+                        }
+                    }
                     if (page != nullptr) {
                         act(page);
                     }
@@ -2831,6 +2915,11 @@ void runInstanceFilesPagesTests() {
                 QMetaObject::invokeMethod(&w, "openInstanceSettings", Qt::DirectConnection,
                                           Q_ARG(QString, id));
                 QApplication::processEvents();
+                unexpectedPrompt.stop();
+                for (const auto &prompt : unexpectedPrompt.answered) {
+                    qWarning() << "T20.11b unexpected prompt:" << prompt.title << prompt.text;
+                }
+                QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
             };
             // 那一格上的**一对单选钮换成了一个下拉框**（要求「所有单选框
             // 换成下拉的」），`customRadioName()` / `followRadioName()` 两个名字一起没了，
@@ -2853,6 +2942,55 @@ void runInstanceFilesPagesTests() {
                 }
                 return combo != nullptr;
             };
+
+            {
+                const QString gameField = QStringLiteral("gameArgs");
+                const QString rows = QStringLiteral("--disableChat\n--example.name A B");
+                const QJsonArray expected{QStringLiteral("--disableChat"), QStringLiteral("--example.name A B")};
+                const auto beforeGame = readMeta();
+                const QJsonArray unrecognized{QStringLiteral("--disableChat"), false};
+                auto manualMeta = beforeGame;
+                manualMeta.insert(gameField, unrecognized);
+                writeFileAt(metaPath, QJsonDocument(manualMeta).toJson(QJsonDocument::Compact));
+                withPage(idV, [&](InstanceSettingsDialog *page) {
+                    page->showPage(InstanceSettingsDialog::launchCategoryKey());
+                    auto *edit = page->findChild<QPlainTextEdit *>(InstanceSettingsDialog::gameArgsEditName());
+                    check(edit != nullptr, "T20 游戏参数有独立输入框");
+                    if (!edit) return;
+                    auto *warning = page->findChild<QCheckBox *>(InstanceSettingsDialog::warnJavaMismatchCheckName());
+                    check(warning && edit->toPlainText().isEmpty(), "T20 异常数组不部分生效");
+                    if (warning) {
+                        warning->click();
+                        check(readMeta().value(gameField).toArray() == unrecognized,
+                              "T20 修改版本提醒不会抹掉无法解析的游戏参数");
+                        warning->click();
+                    }
+                    edit->setPlainText(rows);
+                    check(readMeta().value(gameField).toArray() == unrecognized, "T20 游戏参数输入途中不写盘");
+                    QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::ControlModifier);
+                    QApplication::sendEvent(edit, &enter);
+                    check(readMeta().value(gameField).toArray() == expected, "T20 Ctrl+Enter 按行保存游戏参数");
+                    edit->setPlainText(QStringLiteral("--disableChat\n--width 1200"));
+                    QFocusEvent focusOut(QEvent::FocusOut);
+                    QApplication::sendEvent(edit, &focusOut);
+                    const auto *hint = page->findChild<QLabel *>(QStringLiteral("instanceGameArgsHint"));
+                    check(hint && hint->text().contains(QLatin1Char('2')) && readMeta().value(gameField).toArray() == expected,
+                          "T20 无效行有行号提示，保留上次有效参数");
+                });
+                withPage(idV, [&](InstanceSettingsDialog *page) {
+                    check(page->override().gameArgs.join(QLatin1Char('\n')) == rows, "T20 未打开启动页时也保留游戏参数");
+                    page->showPage(InstanceSettingsDialog::launchCategoryKey());
+                    auto *edit = page->findChild<QPlainTextEdit *>(InstanceSettingsDialog::gameArgsEditName());
+                    check(edit && edit->toPlainText() == rows, "T20 重开实例设置可见保存的游戏参数");
+                    if (!edit) return;
+                    edit->clear();
+                    QFocusEvent focusOut(QEvent::FocusOut);
+                    QApplication::sendEvent(edit, &focusOut);
+                });
+                const auto cleared = readMeta();
+                check(!cleared.contains(gameField) && cleared.value(QStringLiteral("jvmArgs")) == beforeGame.value(QStringLiteral("jvmArgs")),
+                      "T20 清空失焦后删掉游戏参数，不改变 JVM 参数");
+            }
 
             const QJsonObject winBefore = readMeta();
             check(!winBefore.contains(gameWindowModeMetaField()),

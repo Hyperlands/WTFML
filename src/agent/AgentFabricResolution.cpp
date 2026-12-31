@@ -5,6 +5,8 @@
 
 #include "AgentFabricResolution.hpp"
 
+#include "AgentDiagnosticProjection.hpp"
+
 #include <QRegularExpression>
 #include <QSet>
 
@@ -25,19 +27,32 @@ QString stripBrackets(const QString &text) {
 }
 
 /// 把 `Fix:` 那一行拆成动作列表。
+///
+/// 与 `AgentDiagnosticProjection::modResolutionFindings()` 共用同一个顶层分组解析器：真实 loader
+/// 的行是 `Fix: add [], remove [moreculling 0.24.0], replace [[voxy 0.2.19-beta] -> add:voxy 0.2.20]`
+/// —— 动词后面没有冒号，版本区间里带 `,` 与 `]`。自己再写一份正则会把 `remove` 整段丢掉、
+/// 把 `replace` 认成 `add`（待替换的模组被列成缺失前置）。
 QList<AgentFabricResolution::Fix> parseFixes(const QString &line) {
     QList<AgentFabricResolution::Fix> fixes;
-    static const QRegularExpression pattern(
-        QStringLiteral(R"(\b(add|remove|replace)\s*:\s*(\[[^\]]*\]|[^,\]]+))"));
-    auto it = pattern.globalMatch(line);
-    while (it.hasNext()) {
-        const QRegularExpressionMatch match = it.next();
-        AgentFabricResolution::Fix fix;
-        fix.action = match.captured(1).trimmed();
-        fix.target = stripBrackets(match.captured(2)).trimmed();
-        if (fix.target.isEmpty()) continue;
-        fixes.append(fix);
-    }
+    const AgentDiagnosticProjection::FixLineGroups groups =
+        AgentDiagnosticProjection::fixLineGroups(line);
+    const auto append = [&fixes](const QString &action, const QStringList &items) {
+        for (const QString &raw : items) {
+            QString target = raw.trimmed();
+            // `add:mod_b 2.3` → `mod_b 2.3`；`replace` 的 `-> add:` 在中间，整条原样留。
+            if (target.startsWith(action + QLatin1Char(':'), Qt::CaseInsensitive)) {
+                target = target.mid(action.size() + 1).trimmed();
+            }
+            if (target.isEmpty()) continue;
+            AgentFabricResolution::Fix fix;
+            fix.action = action;
+            fix.target = target;
+            fixes.append(fix);
+        }
+    };
+    append(QStringLiteral("add"), groups.add);
+    append(QStringLiteral("remove"), groups.remove);
+    append(QStringLiteral("replace"), groups.replace);
     return fixes;
 }
 

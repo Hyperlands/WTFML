@@ -39,6 +39,7 @@ constexpr int kColumnMax = 760;              // 对话流与输入岛最宽（�
 constexpr int kGroupHeaderRole = Qt::UserRole + 2;  // 「固定 / 今天 / 更早」小标题行
 constexpr int kTimeRole = Qt::UserRole + 3;         // 会话行右侧的相对时间
 constexpr int kEditingRole = Qt::UserRole + 4;      // 这一行正在就地改名：字不画，让给输入框
+constexpr int kUnfinishedRole = Qt::UserRole + 5;   // 还有没提交也没回滚的事务：标题前画一颗警示点
 // 长会话窗口：一次只画最后 200 条，更早的点「显示更早的消息」再补一页。
 // 2000 条一次全摆的实测约 3.8 s（perf-notes AGENT_STAGE4），窗口化后是它的一页。
 constexpr int kMessageWindow = 200;

@@ -10,8 +10,8 @@
  *
  * 【"搜什么"就写在这儿】
  *
- * 要求「搜索实例名、版本号、加载器」。那三样在界面上落在**七个**串里（显示名是
- * 按用户那几个开关拼出来的，可能只显示其中一段），所以这一层不挑，`textsFor()` 把七个
+ * 要求「搜索实例名、版本号、加载器」。那三样在界面上落在**八个**串里（显示名是
+ * 按用户那几个开关拼出来的，可能只显示其中一段），所以这一层不挑，`textsFor()` 把八个
  * 全交上去、命中任意一个即算匹配。少交一个的症状是"明明屏幕上写着那几个字，搜不出来"。
  *
  * 【三档筛子是"与"关系】
@@ -122,27 +122,29 @@ inline bool matches(const Query &query, const Facts &facts) {
  * 够不着 `controllers`，所以判据由调用方用 `InstancePagesController::loaderName()` 算好
  * 再传进来；这一层不写第二份判据。
  *
- * 七个串，按"用户最可能打的那一个"排在前面（顺序不影响结果，只影响人读它的时候）：
- * ① 显示名 —— 屏幕上那一行**逐字**在里头，用户是照着它打的；
+ * 八个串，按"用户最可能打的那一个"排在前面（顺序不影响结果，只影响人读它的时候）：
+ * ① 显示名 —— `formatVersionName()` 拼出来的那一串（带版本号与加载器名）；
+ * ①' 实例名 —— `instanceTitle()`，屏幕上写着的那个名字（主页、列表、下拉框都是它）；
  * ② 目录名 —— 真机上它还带着用户自己起的名字（`1.18.2-Forge_40.3.12` 这种），
  * 而且加载器版本号只在这儿有全的；
- * ③ 自定义名 —— 显示名里**可能没有**（用户把"自定义名"那个开关关掉了，那一行写的就是
- * 版本号），而它仍是这个实例的名字，搜它得搜得到；
- * ④ 实际版本 —— 同上（开关关掉时显示名里没有这一段）；
+ * ③ 自定义名 —— 实例名里**可能没有**（目录名是默认名时实例名写的是版本号），而它仍是
+ * 这个实例的名字，搜它得搜得到；
+ * ④ 实际版本 —— 同上；
  * ⑤ 实际游戏版本（调用方判好的那一格，见 @param gameVersion）；
  * ⑥ 加载器名 / ⑦ 加载器版本 —— 要求的"加载器"。
  *
  * NOTE: 空串不往里放（`contains("")` 恒真 ⇒ 一个空串会让**任何**关键词都命中，
  * 那就等于"搜什么都搜得到"）。字段全空时回一个空表：那样只剩筛子生效。
- * NOTE: 重复的串只留第一份。显示名/自定义名/实际版本经常是同一串（没有自定义名时
+ * NOTE: 重复的串只留第一份。显示名/实例名/自定义名/实际版本经常是同一串（没有自定义名时
  * `formatVersionName()` 就是版本号），重复摆进去不会改变匹配结果，只会让人数串的时候
  * 多数几遍 —— 验证工程也按"没有重复"钉着。
  */
 inline QStringList textsFor(const VersionDisplayParts &parts,
                             const QString &loaderName, const QString &loaderVersion,
                             const QString &gameVersion) {
-    const QStringList candidates{formatVersionName(parts), parts.id, parts.customName,
-                                 parts.realVersion, gameVersion, loaderName, loaderVersion};
+    const QStringList candidates{formatVersionName(parts), instanceTitle(parts), parts.id,
+                                 parts.customName, parts.realVersion, gameVersion, loaderName,
+                                 loaderVersion};
     QStringList texts;
     texts.reserve(candidates.size());
     for (const QString &candidate : candidates) {

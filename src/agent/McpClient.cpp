@@ -6,6 +6,7 @@
 #include "McpClient.hpp"
 
 #include "AgentRedaction.hpp"
+#include "AgentPaths.hpp"
 #include "McpProtocol.hpp"
 
 #include <QDir>
@@ -134,17 +135,25 @@ void McpClient::start(const McpServerConfig &server, const McpExecutableIdentity
     m_process->setProgram(server.command);
     m_process->setArguments(server.arguments);
     QString workDir = server.workingDirectory;
-    if (workDir.isEmpty()) workDir = QDir::currentPath();
+    if (workDir.isEmpty()) {
+        workDir = AgentPaths::dataDir();
+        if (!QDir().mkpath(workDir)) {
+            setState(State::Failed, tr("无法创建智能体工作目录。"));
+            return;
+        }
+    }
     m_process->setWorkingDirectory(workDir);
     m_process->setProcessChannelMode(QProcess::SeparateChannels);
-    QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
-    // 只额外透传白名单里的变量名；不把整份环境再"加"一遍，也不传 WTFML 的凭据。
-    if (!server.environmentNames.isEmpty()) {
-        QProcessEnvironment filtered = QProcessEnvironment();
-        for (const QString &name : server.environmentNames) {
-            if (environment.contains(name)) filtered.insert(name, environment.value(name));
-        }
-        environment = filtered;
+    // 空名单只保留 Windows 启动程序和加载 DLL 所需的两项，不能退回整个父进程环境。
+    const auto parentEnvironment = QProcessEnvironment::systemEnvironment();
+    QProcessEnvironment environment;
+#ifdef Q_OS_WIN
+    for (const auto &name : {QStringLiteral("SystemRoot"), QStringLiteral("PATH")}) {
+        environment.insert(name, parentEnvironment.value(name));
+    }
+#endif
+    for (const QString &name : server.environmentNames) {
+        if (parentEnvironment.contains(name)) environment.insert(name, parentEnvironment.value(name));
     }
     m_process->setProcessEnvironment(environment);
 

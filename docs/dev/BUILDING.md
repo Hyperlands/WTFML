@@ -104,7 +104,7 @@ Windows 系统 DLL。
 
 | 什么 | 在哪 |
 | --- | --- |
-| 日志 | `<exe 目录>/WTFML/logs/wtfml.log`，**每次启动重写**；上一份轮转为 `wtfml-*.log`，下载明细 `wtfml-download.log` |
+| 日志 | `<exe 目录>/WTFML/logs/wtfml.log`，每次启动时轮转，保留最近 10 份旧档（`wtfml-*.log`）；下载明细 `wtfml-download.log` |
 | 启动器状态、账户表 | `HKCU\Software\WTFML`（令牌是 DPAPI 加密后落盘的） |
 | 下载的 Java / 皮肤缓存 | `<exe 目录>/WTFML/java/<主版本>/`、`<exe 目录>/WTFML/skins/` |
 | 任务账本 / 下载恢复 / 批次回执 | `<exe 目录>/WTFML/wtfml.tasks`、`wtfml.download-recovery`、`download-batches/` |
@@ -116,7 +116,7 @@ Windows 系统 DLL。
 | 智能体其它数据（artifacts / 备份 / MCP 配置） | `%LOCALAPPDATA%\WTFML\agent\{artifacts,backups,mcp}` |
 | 断点续传缓存（启动器级，不跟游戏文件夹） | `%LOCALAPPDATA%\WTFML\cache\range-downloads` |
 
-同一个游戏目录或同一个启动器目录同时只允许一个启动器窗口。第二个进程在写日志、开主窗口之前就会被拒绝并退出；
+同一个游戏目录或同一个启动器目录同时只允许一个启动器窗口。第二个进程在写日志、开主窗口之前，会请已打开的那个窗口显示出来，然后退出；对方没有应答时才提示启动器已在运行。
 边界细节见 [DIRECTORY_SESSION_LOCK.md](../features/DIRECTORY_SESSION_LOCK.md)。
 
 GUI 子系统下面**没人看得见 stdout / stderr**，那份日志文件就是“当时到底发生了什么”的

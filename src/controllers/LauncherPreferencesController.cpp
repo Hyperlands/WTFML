@@ -6,7 +6,9 @@
 #include "launcher/LaunchWrapper.hpp"
 #include "net/ControlGet.hpp"
 #include "net/HttpClient.hpp"
+#include "net/LauncherProxyFactory.hpp"
 #include "settings/GlobalJavaSettings.hpp"
+#include "util/DownloadDiagnostics.hpp"
 #include "util/UserAgreement.hpp"
 #include "InlineMessage.hpp"
 
@@ -16,7 +18,7 @@
 #include <QLineEdit>
 #include <QJsonDocument>
 #include <QNetworkReply>
-#include <QNetworkProxy>
+#include <QNetworkProxyFactory>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSignalBlocker>
@@ -201,7 +203,7 @@ void LauncherPreferencesController::warnMissingDependenciesChanged() {
     const bool on = m_ui->getWarnMissingDependenciesCheck()->isChecked();
     m_settings->setWarnMissingDependencies(on);
     log(on ? tr("下载：下载模组 / 光影包前，先检查目标实例是否缺少前置。")
-           : tr("仅下载所选版本，跳过依赖检查。"));
+           : tr("仅下载所选版本，跳过前置检查。"));
 }
 
 void LauncherPreferencesController::gameLogWindowModeChanged() {
@@ -285,30 +287,12 @@ void LauncherPreferencesController::syncDownloadSpeedLimit() {
 }
 
 void LauncherPreferencesController::syncDownloadProxy() {
-    // 这一项和上面几条不一样：它是**进程级**的（QNetworkProxy::setApplicationProxy），
-    // 管的不只是下载器 —— 版本清单、皮肤、资源搜索、工具箱全都走它。所以「改完立刻生效」
-    // 在这一项上的意思是"下一次请求就走新的"，已经在飞的请求不会被掐断。
-    QNetworkProxy proxy;
-    const DownloadProxy::Mode mode = m_settings->proxyMode();
-    if (mode == DownloadProxy::Mode::Direct) {
-        proxy.setType(QNetworkProxy::NoProxy);
-    } else if (mode == DownloadProxy::Mode::Manual) {
-        DownloadProxy::Endpoint endpoint;
-        if (DownloadProxy::parseManual(m_settings->proxyManualText(), &endpoint)) {
-            proxy.setType(endpoint.socks5 ? QNetworkProxy::Socks5Proxy
-                                          : QNetworkProxy::HttpProxy);
-            proxy.setHostName(endpoint.host);
-            proxy.setPort(quint16(endpoint.port));
-        } else {
-            // 地址认不出来（多半还没填）：退回系统代理 —— 宁可走系统那条能通的路，
-            // 也不要把网络掐死。界面上那句警告已经把原因说清楚了。
-            proxy.setType(QNetworkProxy::DefaultProxy);
-        }
-    } else {
-        // 跟随系统：DefaultProxy 就是 Qt 的默认值。
-        proxy.setType(QNetworkProxy::DefaultProxy);
-    }
-    QNetworkProxy::setApplicationProxy(proxy);
+    // 这一项和上面几条不一样：它是**进程级**的，管的不只是下载器 —— 版本清单、皮肤、资源搜索、
+    // 工具箱的网页请求全都走它。所以「改完立刻生效」在这一项上的意思是"下一次请求就走新的"，
+    // 已经在飞的请求不会被掐断。哪些请求跟随代理见 `LauncherProxyFactory`。
+    QNetworkProxyFactory::setApplicationProxyFactory(
+        new LauncherProxyFactory(m_settings->proxyMode(), m_settings->proxyManualText()));
+    DownloadDiag::logEffectiveProxy();
 }
 
 void LauncherPreferencesController::syncCatalogCredentials() {
@@ -321,7 +305,14 @@ void LauncherPreferencesController::syncCatalogCredentials() {
 }
 
 void LauncherPreferencesController::curseForgeApiKeyEdited() {
-    m_settings->setCurseForgeApiKey(m_ui->getCurseForgeApiKeyEdit()->text());
+    auto *edit = m_ui->getCurseForgeApiKeyEdit();
+    if (!m_settings->setCurseForgeApiKey(edit->text())) {
+        const QSignalBlocker blocker(edit);
+        edit->setText(m_settings->curseForgeApiKey());
+        InlineMessage::warning(m_ui->overlay(), tr("无法保存密钥"),
+                               tr("无法安全保存 CurseForge 密钥，已保留原设置。"));
+        return;
+    }
     syncCatalogCredentials();
 }
 

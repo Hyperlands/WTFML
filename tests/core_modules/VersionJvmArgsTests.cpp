@@ -1,4 +1,5 @@
 #include "Support.hpp"
+#include "launcher/InstanceGameArguments.hpp"
 
 int runVersionJvmArgsTests(const QString &sandbox) {
     section("K. 按版本的自定义 JVM 参数（wtfml.meta 的 jvmArgs）");
@@ -73,6 +74,41 @@ int runVersionJvmArgsTests(const QString &sandbox) {
     check(vm.versionJvmArgs(versionId) ==
               QStringList({QStringLiteral("-XX:+PerfDisableSharedMem")}),
           "K6 同一份元数据里 jvmArgs 也照常读到");
+
+    // 游戏选项的值和 JVM 参数分开，脚本导出也使用这里拆出的参数边界。
+    namespace Game = InstanceGameArguments;
+    const QStringList gameRows{
+        QStringLiteral("--disableChat"), QStringLiteral("--example.name A B"),
+        QStringLiteral("--example-key=two words"), QStringLiteral("--example_path \"D:/Game Files/A\"")};
+    const auto game = Game::parse(gameRows);
+    check(game.invalidLine == 0 && game.lines == gameRows &&
+              game.arguments == QStringList{QStringLiteral("--disableChat"), QStringLiteral("--example.name"),
+                                            QStringLiteral("A B"), QStringLiteral("--example-key=two words"),
+                                            QStringLiteral("--example_path"), QStringLiteral("D:/Game Files/A")},
+          "K8 游戏选项按行解析，空格不会把一个值拆成多个参数");
+    const QJsonObject combined{{Game::field(), Game::toMeta(game.lines)},
+                               {VersionManager::jvmArgsField(), QJsonArray{QStringLiteral("-Xss1M")}}};
+    writeMeta(QJsonDocument(combined).toJson(QJsonDocument::Compact));
+    check(Game::fromMeta(vm.versionMeta(versionId)).arguments == game.arguments &&
+              vm.versionJvmArgs(versionId) == QStringList{QStringLiteral("-Xss1M")},
+          "K8 实例的游戏选项可读回，JVM 参数独立");
+    check(Game::toMeta({}).isNull() && Game::fromMeta({}).arguments.isEmpty() &&
+              Game::fromMeta({{Game::field(), QJsonArray{QStringLiteral("--disableChat"), 3}}}).arguments.isEmpty(),
+          "K8 空列表通过删键恢复默认，格式错误的数组不部分生效");
+    for (const auto &name : VersionArguments::vanillaGameArgumentNames()) {
+        const auto invalid = Game::parse({QStringLiteral("--disableChat"), QString(), name.toUpper() + QStringLiteral("=value")});
+        check(invalid.reserved && invalid.invalidLine == 3 && invalid.arguments.isEmpty(),
+              QStringLiteral("K9 由启动器管理的选项不能覆盖：%1").arg(name));
+    }
+    const QStringList malformed{QStringLiteral("-Xmx2G"), QStringLiteral("--"), QStringLiteral("--test \"x"),
+                                QStringLiteral("--example --second"), QStringLiteral("--foo x\ny"),
+                                QStringLiteral("--fullscreen"), QStringLiteral("--port 1"),
+                                QStringLiteral("--launchTarget x"), QStringLiteral("--test ${placeholder}")};
+    for (const QString &line : malformed) {
+        const auto invalid = Game::parse({line});
+        check(invalid.invalidLine == 1 && invalid.lines.isEmpty() && invalid.arguments.isEmpty(),
+              QStringLiteral("K9 无效游戏选项不会传给游戏：%1").arg(line));
+    }
 
     // 清理：留着会让下一次运行读到脏数据（这个目录没有 <id>.jar，本来也不会被认成版本）
     QDir(versionsRoot + "/" + versionId).removeRecursively();

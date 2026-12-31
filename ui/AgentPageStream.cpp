@@ -161,6 +161,7 @@ int AgentPage::streamStartIndex() const {
 void AgentPage::renderMessage(const AgentView::Message &message, int layoutIndex) {
     AgentMessageView *view = new AgentMessageView(message, m_messageHost);
     connect(view, &AgentMessageView::retryRequested, this, &AgentPage::retryRequested);
+    connect(view, &AgentMessageView::continueRequested, this, &AgentPage::continueRequested);
     m_views.insert(message.id, view);
     if (layoutIndex < 0) {
         insertStreamWidget(view);
@@ -211,7 +212,10 @@ void AgentPage::loadEarlier() {
         m_messageHost->layout()->activate();
         const int grown = bar->maximum() - beforeMax;
         m_stickyBottom = false;
+        m_programmaticScroll = true;
         bar->setValue(qBound(0, beforeValue + qMax(0, grown), bar->maximum()));
+        m_programmaticScroll = false;
+        m_lastScrollValue = bar->value();
     }
 }
 
@@ -314,6 +318,7 @@ void AgentPage::showApproval(const QJsonObject &request) {
 void AgentPage::hideApproval() {
     if (m_approvalCard == nullptr) return;
     m_messageLayout->removeWidget(m_approvalCard);
+    m_approvalCard->hide();
     m_approvalCard->deleteLater();
     m_approvalCard = nullptr;
 }
@@ -324,22 +329,38 @@ bool AgentPage::atBottom() const {
     return bar->maximum() <= 0 || bar->value() >= bar->maximum() - 8;
 }
 
+void AgentPage::jumpScrollToBottom() {
+    if (m_scroll == nullptr) return;
+    QScrollBar *bar = m_scroll->verticalScrollBar();
+    if (bar == nullptr || bar->isSliderDown()) return;
+    if (bar->value() == bar->maximum()) {
+        m_lastScrollValue = bar->value();
+        return;
+    }
+    m_programmaticScroll = true;
+    bar->setValue(bar->maximum());
+    m_programmaticScroll = false;
+    m_lastScrollValue = bar->value();
+}
+
+void AgentPage::scheduleScrollToBottom() {
+    if (m_scrollToLatestQueued) return;
+    m_scrollToLatestQueued = true;
+    QTimer::singleShot(0, this, [this] {
+        m_scrollToLatestQueued = false;
+        if (m_scroll == nullptr || !m_stickyBottom) return;
+        jumpScrollToBottom();
+    });
+}
+
 void AgentPage::scrollToLatest() {
     m_stickyBottom = true;
-    QTimer::singleShot(0, this, [this] {
-        if (m_scroll == nullptr || !m_stickyBottom) return;
-        QScrollBar *bar = m_scroll->verticalScrollBar();
-        bar->setValue(bar->maximum());
-    });
+    scheduleScrollToBottom();
 }
 
 void AgentPage::scrollToLatestIfSticky() {
     if (!m_stickyBottom) return;
-    QTimer::singleShot(0, this, [this] {
-        if (m_scroll == nullptr || !m_stickyBottom) return;
-        QScrollBar *bar = m_scroll->verticalScrollBar();
-        bar->setValue(bar->maximum());
-    });
+    scheduleScrollToBottom();
 }
 
 AgentMessageView *AgentPage::viewFor(const QString &messageId) {

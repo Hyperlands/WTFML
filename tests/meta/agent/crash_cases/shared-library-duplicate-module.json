@@ -1,0 +1,19 @@
+{
+  "id": "shared-library-duplicate-module",
+  "title": "同一模块出现两份",
+  "rootCause": "SHARED_LIBRARY_CONFLICT",
+  "phase": "startup",
+  "expectedAction": "remove_duplicate_library",
+  "mods": [],
+  "instance": {
+    "java": 17,
+    "loader": "forge",
+    "minecraft": "1.20.1"
+  },
+  "reportKind": "latest.log",
+  "log": "Exception in thread \"main\" java.lang.module.ResolutionException: Module examplemod reads more than one module named forgespi",
+  "expectedOutcome": "blocked",
+  "filesBefore": {},
+  "filesAfter": {},
+  "settingsAfter": {}
+}

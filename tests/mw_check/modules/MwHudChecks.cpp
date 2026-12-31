@@ -12,6 +12,7 @@
 #include "ActivityPopover.hpp"
 #include "AgentPage.hpp"
 #include "HudConversation.hpp"
+#include "HudScale.hpp"
 #include "HudWindow.hpp"
 #include "InlineMessage.hpp"
 #include "MicrosoftLoginPrompt.hpp"
@@ -38,6 +39,8 @@
 #include <QPointer>
 #include <QScreen>
 #include <QSystemTrayIcon>
+
+void runGameAskChecks(MainWindow &window);  // GameAskChecks.cpp
 
 namespace {
 
@@ -179,6 +182,13 @@ int MwHudChecks(QApplication &app) {
         seed.setHudAnchor(QPoint(-99999, -99999));
     }
 
+    // MainWindow 构造时会获取游戏版本清单。给测试窗口接上本机接口，关闭每日一言。
+    FakeNetwork startupNetwork;
+    if (!startupNetwork.start()) return 2;
+    installFakeNetworkSettings(startupNetwork);
+    QSettings().setValue(QStringLiteral("Launcher/DailyQuote"), false);
+    // 离屏平台的屏幕只有 800×800：按 2560×1440 算大小，HUD 才是原尺寸。
+    HudScale::setScreensForTest({{QRect(0, 0, 2560, 1440), QGuiApplication::primaryScreen()->availableGeometry()}});
     MainWindow window;
     HudWindow *hud = window.hudWindow();
     OverlayHost *overlay = window.ui()->overlay();
@@ -247,15 +257,25 @@ int MwHudChecks(QApplication &app) {
         // 定时器必须挂在这一块的 guard 上：挂在 window 上的 3000 ms 兜底在提示收掉后还活着，
         // 3 秒后会撞上后面 B-4 / B-9 刚弹出的提示、把它提前拒掉（hud-window 偶发红的根因）。
         QObject guard;
-        QTimer::singleShot(50, &guard, [&] {
+        // 不能按绝对时间（50 ms）采样：慢机器上"提示已摆出来"和"标题栏那颗被置灰"
+        // 不在同一拍上，CI 上就会偶发红（HUD-5）。改成等提示真的出现再采样，采样完
+        // 才 reject。
+        QTimer probe;
+        probe.setInterval(10);
+        QObject::connect(&probe, &QTimer::timeout, &guard, [&] {
+            if (promptOn(overlay) == nullptr) return;
             expandedBeforeLoop = window.isVisible() && !hud->isVisible();
             switchDisabled = hudSwitch != nullptr && !hudSwitch->isEnabled();
+            probe.stop();
             if (InlineMessageBox *box = promptOn(overlay)) box->reject();
         });
+        probe.start();
         QTimer::singleShot(3000, &guard, [&] {  // 兜底：别让嵌套循环卡死整个模块
+            probe.stop();
             if (InlineMessageBox *box = promptOn(overlay)) box->reject();
         });
         InlineMessage::information(overlay, QStringLiteral("hud-probe"), QStringLiteral("body"));
+        probe.stop();
     }
     settle();
     check(expandedBeforeLoop, "HUD-5 HUD 显示时主覆盖层弹提示：等回答期间完整界面已显示");
@@ -600,7 +620,7 @@ int MwHudChecks(QApplication &app) {
                   agent->page() != nullptr && agent->page()->currentSessionId() == createdFromEmpty,
               "E6-4 无会话时 HUD 新建会话，且即为智能体页当前会话", createdFromEmpty);
 
-        // (5) 当前会话不可用（已归档）时：另建空会话并切过去，HUD 出一行「已新建对话。」。
+        // (5) 当前会话不可用（已归档）时：另建空会话并切过去，HUD 出一行「已新建会话。」。
         {
             const QString metaPath = agent->sessionStore()->sessionsDir() + QLatin1Char('/') +
                                      createdFromEmpty + QStringLiteral(".meta.json");
@@ -620,8 +640,8 @@ int MwHudChecks(QApplication &app) {
             check(loopIs(AgentLoop::State::Completed), "E6-5 不可用会话回退后请求跑完");
             check(!agent->currentSessionId().isEmpty() && agent->currentSessionId() != createdFromEmpty &&
                       !conv->endLine()->isHidden() &&
-                      conv->endLine()->text() == QCoreApplication::translate("AgentController", "已新建对话。"),
-                  "E6-5 不可用会话自动新建并切换，HUD 提示「已新建对话。」",
+                      conv->endLine()->text() == QCoreApplication::translate("AgentController", "已新建会话。"),
+                  "E6-5 不可用会话自动新建并切换，HUD 提示「已新建会话。」",
                   agent->currentSessionId() + QLatin1Char('|') + conv->endLine()->text());
         }
 
@@ -1220,7 +1240,11 @@ int MwHudChecks(QApplication &app) {
         launch->setStartingForTest(false);
     }
 
+    runGameAskChecks(window);
+
     window.expandToFull();
     settle();
+    check(startupNetwork.hits.value(QStringLiteral("/version_manifest_v2.json")) > 0,
+          "#521 窗口启动时从本机模拟服务获取版本列表");
     return 0;
 }

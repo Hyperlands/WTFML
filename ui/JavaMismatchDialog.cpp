@@ -33,7 +33,12 @@ QString describeActual(int actualMajor, const QString &actualVersionText) {
 
 QString JavaMismatchDialog::messageText(const QString &instanceName, int expectedMajor,
                                         int actualMajor, const QString &actualVersionText,
-                                        const QString &javaPath) {
+                                        const QString &javaPath, bool global) {
+    if (global) {
+        return tr("启动「%1」时，全局设置的 Java 是 %2，此版本需要 Java %3。\n\n版本不兼容可能导致启动失败。建议切换到支持的 Java 版本。\n\n%4")
+            .arg(instanceName, describeActual(actualMajor, actualVersionText),
+                 QString::number(expectedMajor), javaPath);
+    }
     return tr("实例「%1」配置的 Java 为 %2，此版本需要 Java %3。\n\n版本不兼容可能导致启动失败。建议切换到支持的 Java 版本。\n\n%4")
         .arg(instanceName, describeActual(actualMajor, actualVersionText),
              QString::number(expectedMajor), javaPath);
@@ -41,7 +46,7 @@ QString JavaMismatchDialog::messageText(const QString &instanceName, int expecte
 
 JavaMismatchDialog::JavaMismatchDialog(const QString &instanceName, int expectedMajor,
                                        int actualMajor, const QString &actualVersionText,
-                                       const QString &javaPath, QWidget *parent)
+                                       const QString &javaPath, QWidget *parent, bool global)
     : QDialog(parent) {
     setWindowTitle(tr("Java 版本不兼容"));
 
@@ -55,7 +60,7 @@ JavaMismatchDialog::JavaMismatchDialog(const QString &instanceName, int expected
                                                    MessageKind::Warning, QStringLiteral("java")));
 
     m_textLabel = new QLabel(
-        messageText(instanceName, expectedMajor, actualMajor, actualVersionText, javaPath), this);
+        messageText(instanceName, expectedMajor, actualMajor, actualVersionText, javaPath, global), this);
     m_textLabel->setObjectName(textLabelName());
     m_textLabel->setWordWrap(true);
     // 那条路径会很长（`C:/.../.minecraft/runtime/.../bin/java.exe`），允许选中复制：
@@ -100,7 +105,7 @@ JavaMismatchDialog::JavaMismatchDialog(const QString &instanceName, int expected
     Theme::markButton(m_cancelButton, Theme::ButtonKind::Ghost);
     Theme::markButton(m_continueButton, Theme::ButtonKind::Neutral);
     Theme::markButton(m_useMatchingButton, Theme::ButtonKind::Primary);
-    m_cancelButton->setToolTip(tr("暂不启动，可先安装该 Java 或修改实例设置。"));
+    m_cancelButton->setToolTip(tr("暂不启动，可先安装该 Java 或修改 Java 设置。"));
     buttons->setSpacing(10);
     buttons->addWidget(m_cancelButton);
     buttons->addStretch(1);

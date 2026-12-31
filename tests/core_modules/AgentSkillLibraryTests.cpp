@@ -56,7 +56,7 @@ void runOfficialSkillChecks() {
                              .entryList(QStringList{QStringLiteral("*.md")}, QDir::Files, QDir::Name);
     for (QString &name : onDisk) name.chop(3);
     const QStringList registered = AgentSkillLibrary::registeredIds();
-    check(registered.size() == 7 && registered == onDisk, "正式 skill：注册表与 assets/agent/skills 一一对应",
+    check(registered.size() == 8 && registered == onDisk, "正式 skill：注册表与 assets/agent/skills 一一对应",
           registered.join(QLatin1Char(',')) + QStringLiteral(" vs ") + onDisk.join(QLatin1Char(',')));
 
     // 反引号里 `ns.name` 形态的词：命名空间是工具命名空间的，必须是注册表里的工具；
@@ -106,14 +106,14 @@ void runOfficialSkillChecks() {
               leaked.join(QStringLiteral("; ")));
     }
 
-    // 常驻段预算：core.md + 一个空行 + 索引 ≤ 6 KB。
+    // 常驻段预算：core.md + 一个空行 + 索引 ≤ 7 KB。
     QString problem;
     const AgentPrompt core = AgentPromptLibrary::load(QStringLiteral("core"), &problem);
     const QString index = AgentSkillLibrary::indexText();
     check(core.ok(), "常驻段：core.md 能加载", problem);
     check(index.count(QStringLiteral("\n- ")) == registered.size(), "常驻段：索引每个 skill 一行", index);
     const qsizetype resident = core.text.trimmed().toUtf8().size() + 2 + index.toUtf8().size();
-    check(core.ok() && resident <= 6144, "常驻段：core.md + 索引 ≤ 6 KB", QString::number(resident));
+    check(core.ok() && resident <= 7168, "常驻段：core.md + 索引 ≤ 7 KB", QString::number(resident));
 }
 
 }  // namespace
@@ -137,8 +137,8 @@ void runAgentSkillLibraryTests() {
     check(writeFile(dir, QStringLiteral("broken.md"),
                     QByteArray("id: other\nwhen: Wrong id.\nversion: 1\n\nBody.\n")),
           "skill：坏文件头测试文件写入");
-    // 超过 8 KB 预算。
-    QByteArray hugeBody(9000, 'x');
+    // 超过预算：按当前上限造，不写死字节数。
+    QByteArray hugeBody(AgentSkillLibrary::maxSkillBytes() + 1024, 'x');
     check(writeFile(dir, QStringLiteral("huge.md"),
                     skillFile(QStringLiteral("huge"), QStringLiteral("Huge tasks."), 1, hugeBody)),
           "skill：超大测试文件写入");
@@ -174,14 +174,14 @@ void runAgentSkillLibraryTests() {
         QString problem;
         const AgentSkillDoc doc = AgentSkillLibrary::load(QStringLiteral("huge"), &problem);
         check(!doc.ok() && problem.contains(QStringLiteral("预算")),
-              "skill：超过 8 KB 被拒", problem);
+              "skill：超过预算被拒", problem);
     }
     {
         QString problem;
         const AgentSkillDoc doc = AgentSkillLibrary::load(QStringLiteral("missing"), &problem);
         check(!doc.ok() && !problem.isEmpty(), "skill：未注册的 id 明确报错", problem);
     }
-    check(AgentSkillLibrary::maxSkillBytes() == 8 * 1024, "skill：单个 skill 上限是 8 KB");
+    check(AgentSkillLibrary::maxSkillBytes() == 10 * 1024, "skill：单个 skill 上限是 10 KB");
 
     // ---------------------------------------------------------------- 索引
     {
@@ -313,7 +313,7 @@ void runAgentSkillLibraryTests() {
                   repeated.data.value(QStringLiteral("id")).toString() == QStringLiteral("alpha") &&
                   repeated.data.value(QStringLiteral("version")).toInt() == 3 &&
                   !repeated.data.contains(QStringLiteral("text")) &&
-                  repeated.summary.contains(QStringLiteral("已经附上或加载过")),
+                  repeated.summary.contains(QStringLiteral("已在本对话中附加或加载")),
               "skill.load 去重：附上过的只回 {id, version, alreadyLoaded}，不回正文",
               repeated.summary);
 
@@ -361,7 +361,7 @@ void runAgentSkillLibraryTests() {
         const AgentToolResult betaAgain = skillEngine.invoke(skillCall(QStringLiteral("beta")));
         check(betaAgain.data.value(QStringLiteral("alreadyLoaded")).toBool() &&
                   !betaAgain.data.contains(QStringLiteral("text")) &&
-                  betaAgain.summary.contains(QStringLiteral("已经附上或加载过")),
+                  betaAgain.summary.contains(QStringLiteral("已在本对话中附加或加载")),
               "skill.load 去重：引擎按加载记账回摘要", betaAgain.summary);
     }
 
@@ -421,8 +421,8 @@ void runAgentSkillLibraryTests() {
         input.loadedSkills = {QStringLiteral("alpha"), QStringLiteral("beta")};
         const QString block = AgentSessionStateBlock::render(input);
         check(block.contains(QStringLiteral(
-                  "Loaded skills: alpha, beta (details were compacted; reload with skill.load if "
-                  "needed)")),
+                  "Loaded skills: alpha, beta (their text is carried into this hand-off; load "
+                  "another one with skill.load)")),
               "状态块：带上已加载的 skill");
         AgentSessionStateBlock::Input empty;
         check(!AgentSessionStateBlock::render(empty).contains(QStringLiteral("Loaded skills:")),

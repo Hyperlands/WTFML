@@ -27,6 +27,7 @@
  */
 
 #include "net/ControlGet.hpp"
+#include "util/RegionPolicy.hpp"
 #include <QCoreApplication>
 #include "launcher/ProcessPathLimit.hpp"
 #include "VersionManager.hpp"
@@ -215,16 +216,20 @@ void VersionManager::requestLoaderVersions(const QString &gameVersion, LoaderKin
                          : LoaderMeta::optifineDownloadsPageUrl();
         break;
     }
-    const QString alternateUrl = kind == LoaderKind::OptiFine
-        ? (fromMirror ? LoaderMeta::optifineDownloadsPageUrl()
-                      : LoaderMeta::optifineMirrorListUrl(wanted))
-        : loaderVersionsMirrorFallback(kind, url);
+    QString alternateUrl;
+    if (!RegionPolicy::restricted()) {
+        alternateUrl = kind == LoaderKind::OptiFine
+            ? (fromMirror ? LoaderMeta::optifineDownloadsPageUrl()
+                          : LoaderMeta::optifineMirrorListUrl(wanted))
+            : loaderVersionsMirrorFallback(kind, url);
+    }
     slot.pending = alternateUrl.isEmpty() ? 1 : 2;
     fetchLoaderVersions(kind, url, fromMirror);
     if (!alternateUrl.isEmpty()) fetchLoaderVersions(kind, alternateUrl, !fromMirror);
 }
 
 bool VersionManager::loaderVersionListWantsMirror(LoaderKind kind, bool mirrorPreferred) {
+    if (RegionPolicy::restricted()) return false;
     // NeoForge 无条件：官方 host 在国内直连不上，镜像那份与官方同一份。
     if (kind == LoaderKind::NeoForge) return true;
     // Forge：官方 maven 直连时好时坏（实测某一个 IPv6 边缘会卡死在 128 KiB / 192 KiB 处），
@@ -472,10 +477,7 @@ void VersionManager::startLoaderInstall(const QString &gameVersion, LoaderKind k
             emit loaderInstallMessage(tr("正在安装预先指定的 %1 %2…")
                                           .arg(m_loaderInstall.loaderName,
                                                m_loaderInstall.pinnedVersion));
-            adoptOptifineEdition(m_loaderInstall.pinnedVersion,
-                                 LoaderMeta::optifineMirrorPathFromEdition(
-                                     m_loaderInstall.pinnedVersion),
-                                 downloadManager->mirrorPreferred());
+            adoptOptifineEdition(m_loaderInstall.pinnedVersion);
             return;
         }
         fetchOptifineVersionList();
@@ -846,11 +848,9 @@ void VersionManager::onInstallerListReply(QNetworkReply *reply, const QString &j
 }
 
 void VersionManager::startInstallerDownload() {
-    // 文件名是拉版本表那一步定下来的（installerFileName），这里不再从地址里现切：两条路
-    // 的来源本来就不一样——Forge/NeoForge 取地址最后一段（和上游同名），OptiFine 那边地址
-    // 最后两段是 type/patch、只能用它在版本表里挑中的那个文件名。版本目录名那边不这么干
-    // 是另一回事：那个名字是别的启动器认的，不能改。
-    if (m_loaderInstall.installerFileName.isEmpty()) {
+    const QUrl official(m_loaderInstall.installerUrl);
+    if (!LoaderMeta::isSafeJarFileName(m_loaderInstall.installerFileName) ||
+        LoaderMeta::officialInstallerFileName(official) != m_loaderInstall.installerFileName) {
         failLoaderInstall(tr("未获取到 %1 安装器的文件名，安装中止。")
                               .arg(m_loaderInstall.loaderName));
         return;
@@ -861,34 +861,55 @@ void VersionManager::startInstallerDownload() {
     emit loaderInstallMessage(tr("正在下载 %1 %2 安装器…")
                                   .arg(m_loaderInstall.loaderName, m_loaderInstall.loaderVersion));
 
+    if (m_loaderInstall.kind == LoaderKind::OptiFine) {
+        downloadInstallerJar({});
+        return;
+    }
+
+    // 摘要只问发布方，且必须与当前 Maven 坐标对应。旧版 Forge 切换坐标时也重新查询。
+    m_loaderInstall.phase = LoaderInstall::Phase::FetchingInstallerToken;
+    const QUrl checksumUrl(m_loaderInstall.installerUrl + QStringLiteral(".sha1"));
+    QNetworkRequest request(checksumUrl);
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::SameOriginRedirectPolicy);
+    const auto index = m_loaderInstall.listJobs.size();
+    m_loaderInstall.listJobs.append(RequestBudget::ControlGet::start(
+        this, loaderNetworkManager(), request, 8000,
+        [this, index, checksumUrl](QNetworkReply *reply, const QString &) {
+            m_loaderInstall.listJobs[index] = nullptr;
+            if (reply) reply->deleteLater();
+            if (m_loaderInstall.phase != LoaderInstall::Phase::FetchingInstallerToken) return;
+            QString sha1;
+            if (reply && reply->error() == QNetworkReply::NoError && reply->url() == checksumUrl &&
+                reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 200 &&
+                reply->bytesAvailable() <= 1024) {
+                sha1 = LoaderMeta::installerSha1(reply->readAll(), m_loaderInstall.installerFileName);
+            }
+            downloadInstallerJar(sha1);
+        }, 1024));
+}
+
+void VersionManager::downloadInstallerJar(const QString &expectedSha1) {
     beginOwnBatch();
     // phase 放在 beginBatch() **之后**设：那个函数在"上一批还没收尾就又开一批"那条异常
     // 支路里会替上一批收尾、并发一次 allDownloadsFinished（见它的实现），那一次不该被
     // 当成「安装器下好了」。正常路径上调用方前面已经用 isBusy() 挡过，走不到那条支路；
     // 顺序仍然按这个摆（先清场、再进相位）。
     m_loaderInstall.phase = LoaderInstall::Phase::WaitingInstallerJar;
-    // 安装器 jar 没有公布 sha1（Forge 只在下载页给别的东西，NeoForge 的 maven-metadata
-    // 里也没有），所以这里只能"文件在就算好" —— 第二次装同一个加载器版本时省掉这 6 MB。
-    //
-    // NOTE: 这一条路上没有 sha1，也没有字节数 —— 一份 200 + HTML 错误页会被当成"下好了"
-    // 落盘，而且因为"已存在"**再也不会重下**，症状是那个加载器版本永远装不上、
-    // 每次都在同一处失败。所以这一条路上还剩的判据是 **jar 必须是 zip**（`PK` 那四个
-    // 字节），判在 DownloadManager 里那两处"别的判据都没有"的支路上（落盘那一步 +
-    // fileAlreadyValid）。**不是**真的完整性校验 —— 拿不到 sha1 就是拿不到，这一句
-    // 别读成"已经校验过了"。
-    // 安装器 jar 也走镜像（6 MB 上下，是这条路上最大的一笔）。镜像上那份和官方是同一个
-    // 文件。installerUrl 本身**不改**：盘上那个文件名是从它切的，
-    // 两条路上游的文件名一模一样。
+    // 无可信摘要时只从官方重新下载。取得摘要后，镜像响应和旧缓存都须逐字节校验。
     const QString officialUrl = m_loaderInstall.installerUrl;
-    const QString installerUrl = downloadManager->endpoint(officialUrl);
-    QString fallbackUrl = officialUrl;
-    // NeoForge release 在镜像上沿用同一 Maven 坐标。首选官方也保留镜像这条退路。
-    if (m_loaderInstall.kind == LoaderKind::NeoForge && installerUrl == officialUrl &&
-        !downloadManager->isMirrorDemoted()) {
-        fallbackUrl = DownloadManager::mirrorUrl(officialUrl);
+    if (expectedSha1.isEmpty()) {
+        downloadManager->downloadFile(officialUrl, m_loaderInstall.installerPath,
+                                      {}, -1, VerifyMode::AlwaysDownload);
+    } else {
+        const QString installerUrl = downloadManager->endpoint(officialUrl);
+        QString fallbackUrl = officialUrl;
+        if (!RegionPolicy::restricted() && m_loaderInstall.kind == LoaderKind::NeoForge && installerUrl == officialUrl &&
+            !downloadManager->isMirrorDemoted()) {
+            fallbackUrl = DownloadManager::mirrorUrl(officialUrl);
+        }
+        downloadManager->downloadFile(installerUrl, m_loaderInstall.installerPath,
+                                      expectedSha1, -1, VerifyMode::SizeAndSha1, fallbackUrl);
     }
-    downloadManager->downloadFile(installerUrl, m_loaderInstall.installerPath,
-                                  QString(), -1, VerifyMode::ExistsOnly, fallbackUrl);
     endOwnBatch();
 }
 
@@ -1010,7 +1031,7 @@ QStringList VersionManager::installerArgumentsWithClasspath(
 
 bool VersionManager::switchInstallerSource() {
     // 老安装器没有 --mirror，换根没有意义；已经切过一次也不再绕圈。
-    if (m_installerSourceSwitched || !m_installerOptions.supportsMirror ||
+    if (RegionPolicy::restricted() || m_installerSourceSwitched || !m_installerOptions.supportsMirror ||
         m_loaderInstall.kind == LoaderKind::OptiFine) {
         return false;
     }
@@ -1237,7 +1258,7 @@ bool VersionManager::prefetchNeoForgeInstallerLibraries() {
         // 再退回原官方地址；两条都带 SHA-1 和大小，谁成功都要过校验。
         QString preferred = library.url;
         const QUrl officialUrl(library.url);
-        if (officialUrl.host() == QLatin1String("maven.neoforged.net") &&
+        if (!RegionPolicy::restricted() && officialUrl.host() == QLatin1String("maven.neoforged.net") &&
             officialUrl.path().startsWith(QLatin1String("/releases/"))) {
             preferred = QStringLiteral("https://maven.creeperhost.net/") +
                         officialUrl.path().mid(10);
@@ -1793,7 +1814,7 @@ void VersionManager::onInstallerFinished(int exitCode, bool crashed) {
 // * 它的版本目录名**我们算不出来**（安装器按自己那份 jar 里的版本号拼的）→ 装完去盘上认。
 
 void VersionManager::fetchOptifineVersionList() {
-    requestOptifineVersionList(downloadManager->mirrorPreferred(), true);
+    requestOptifineVersionList(downloadManager->mirrorPreferred(), !RegionPolicy::restricted());
 }
 
 void VersionManager::requestOptifineVersionList(bool fromMirror, bool canRetry) {
@@ -1885,55 +1906,19 @@ void VersionManager::onOptifineVersionListReply(QNetworkReply *reply, bool fromM
                      : pickChannelDetail(m_loaderInstall.channel,
                                          !LoaderMeta::isOptifinePreviewFile(pick.fileName))));
 
-    // 镜像那份数据里带着权威的 type/patch，直接读到的就用它（**不从版本号切**：那两段的切法
-    // 和文件名不一样，多一处自己算的就多一处能算错的地方）。用户钉死的版本没有这两个字段，
-    // 那时才由版本号切 —— 见下面那个函数的参数说明。
-    adoptOptifineEdition(edition, LoaderMeta::OptiFineMirrorPath{pick.type, pick.patch},
-                         fromMirror);
+    adoptOptifineEdition(edition);
 }
 
-/**
- * @brief OptiFine：版本定了之后的收尾（填版本号/文件名，然后按下载源决定下一步）。
- * @param edition 版本号（`HD_U_H9`，就是写进 wtfml.meta 的 loaderVersion）。
- * @param mirrorPath 镜像那条路的两个路径段。**镜像列表里直接读到的**就传进来（那是权威的）；
- * 用户钉死的版本没有这两个字段，由 optifineMirrorPathFromEdition() 从版本号切出来 ——
- * 那个切法对着那 11 条真实镜像数据逐条核过，和直接读到的完全一致。
- * @param fromMirror 这一次走的是镜像那条路吗。**由调用方决定好传进来，这里不重新读**
- * `downloadManager->mirrorPreferred()` —— 版本表已经按某一条源取回来了，
- * "接着按哪条源走"必须和取表时是同一个答案（重现读的话，用户在两次之间换一下
- * 「下载源」，就会出现"表是按官方页取的、文件却按镜像地址拼"这种半截组合）。
- *
- * 两条路（版本表挑出来的 / 用户钉死的）共用这一段的理由：**挑法和钉死的差别只在"版本号从
- * 哪来"**，后面填文件名、拼地址、走镜像还是广告页，一个字都不该不一样。两条路都从这里
- * 进，才不会出现"钉死"那条路没有入口、选了 H7 却装成 H9 的情况。
- *
- * NOTE: 版本目录名（= loaderId，最终 finished 信号里的 id）这里**故意不填** —— 它是安装器
- * 自己拼的，我们算不出来。装完认出来再填（见 adoptOptifineProducts），在那之前要报
- * id 的地方走 reportId() 的退化值（原版号）。
- */
-void VersionManager::adoptOptifineEdition(const QString &edition,
-                                         const LoaderMeta::OptiFineMirrorPath &mirrorPath,
-                                         bool fromMirror) {
+// OptiFine 未提供独立摘要。版本表仍按下载源选择，安装器只从官网获取。
+void VersionManager::adoptOptifineEdition(const QString &edition) {
     m_loaderInstall.loaderVersion = edition;
     m_loaderInstall.installerFileName =
         LoaderMeta::optifineInstallerFileName(m_loaderInstall.gameVersion, edition);
-
-    if (fromMirror) {
-        if (!mirrorPath.ok()) {
-            failLoaderInstall(tr("未找到 %1 版本 %2 的下载地址。请选择其他版本。")
-                                  .arg(m_loaderInstall.loaderName, edition));
-            return;
-        }
-        // 镜像那条路的地址最后两段是 type/patch（`/optifine/1.18.2/HD_U/H9`），302 到
-        // maven 上那个真文件。所以 installerFileName 不能用它来切，上面先填好了。
-        m_loaderInstall.installerUrl = LoaderMeta::optifineMirrorFileUrl(
-            m_loaderInstall.gameVersion, mirrorPath.type, mirrorPath.patch);
-        deferLoaderStep(LoaderInstall::Phase::FetchingInstallerList,
-                        [this] { prepareInstallerParent(); });
+    if (!LoaderMeta::isSafeJarFileName(m_loaderInstall.installerFileName)) {
+        failLoaderInstall(tr("未找到 %1 版本 %2 的下载地址。请选择其他版本。")
+                              .arg(m_loaderInstall.loaderName, edition));
         return;
     }
-
-    // 官方那条路还差一步：真文件在广告页后面，先把那条带 token 的地址抠出来。
     m_loaderInstall.phase = LoaderInstall::Phase::FetchingInstallerToken;
     emit loaderInstallMessage(tr("正在获取 %1 %2 下载地址…")
                                   .arg(m_loaderInstall.loaderName, edition));
@@ -1943,6 +1928,7 @@ void VersionManager::adoptOptifineEdition(const QString &edition,
 void VersionManager::fetchOptifineDownloadToken() {
     const QUrl url(LoaderMeta::optifineAdPageUrl(m_loaderInstall.installerFileName));
     QNetworkRequest request(url);
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::SameOriginRedirectPolicy);
     const auto index = m_loaderInstall.listJobs.size();
     m_loaderInstall.listJobs.append(RequestBudget::ControlGet::start(this, loaderNetworkManager(), request, 30000,
         [this, index](QNetworkReply *reply, const QString &jobError) {
@@ -1961,13 +1947,6 @@ void VersionManager::onOptifineDownloadTokenReply(QNetworkReply *reply, const QS
 
     const QByteArray body = reply != nullptr && reply->isOpen() ? reply->readAll() : QByteArray();
     if (reply == nullptr || reply->error() != QNetworkReply::NoError) {
-        const QString edition = m_loaderInstall.loaderVersion;
-        const auto mirrorPath = LoaderMeta::optifineMirrorPathFromEdition(edition);
-        if (mirrorPath.ok()) {
-            m_loaderInstall.phase = LoaderInstall::Phase::FetchingInstallerList;
-            adoptOptifineEdition(edition, mirrorPath, true);
-            return;
-        }
         failLoaderInstall(tr("无法获取 %1 %2 的下载地址（%3）。请检查网络后重试。")
                               .arg(m_loaderInstall.loaderName, m_loaderInstall.loaderVersion,
                                    replyReason(reply, jobError)));
@@ -1978,8 +1957,7 @@ void VersionManager::onOptifineDownloadTokenReply(QNetworkReply *reply, const QS
                                                              m_loaderInstall.installerFileName);
     if (url.isEmpty()) {
         // 抠不出来就**不猜**：宁可报"拿不到下载地址"，也不给用户下一个不知道是什么的文件。
-        failLoaderInstall(tr("未能在 %1 的广告页中识别出 %2 的下载地址，未安装。请稍后重试；若持续失败，"
-                             "请尝试在设置中切换下载源。")
+        failLoaderInstall(tr("未能在 %1 官网找到 %2 的下载地址，请稍后重试。")
                               .arg(m_loaderInstall.loaderName, m_loaderInstall.installerFileName));
         return;
     }

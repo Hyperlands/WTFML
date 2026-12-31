@@ -146,6 +146,7 @@ void InstanceFilesPage::setDirectory(const QString &dir) {
     // 账照样记着，下一趟 refresh() 摆出来的那一行自然是对的。
     if (!isCurrentPage()) {
         m_refreshPending = true;
+        updateDirectoryWatch();
         return;
     }
     refresh();

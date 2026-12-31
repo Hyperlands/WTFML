@@ -5,9 +5,18 @@
 
 #include "AgentWebPolicy.hpp"
 
+#include "net/LocalHost.hpp"
+
 #include <QCoreApplication>
 #include <QRegularExpression>
 #include <QStringList>
+
+#ifdef Q_OS_WIN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 namespace {
 
@@ -45,7 +54,9 @@ AgentWebPolicy::IpClass classifyV4(quint32 v) {
 
 AgentWebPolicy::IpClass classifyV6(const QHostAddress &address) {
     if (address.isLoopback()) return AgentWebPolicy::IpClass::Loopback;
-    if (address.isNull()) return AgentWebPolicy::IpClass::Unspecified;
+    if (address.isNull() || address == QHostAddress(QHostAddress::AnyIPv6)) {
+        return AgentWebPolicy::IpClass::Unspecified;
+    }
     if (address.isMulticast()) return AgentWebPolicy::IpClass::Multicast;
     // IPv4 映射地址：按内嵌的 v4 判。
     bool v4 = false;
@@ -121,13 +132,24 @@ UrlCheck validateUrl(const QUrl &url) {
     return check;
 }
 
+UrlCheck validatePublicUrl(const QUrl &url) {
+    UrlCheck check = validateUrl(url);
+    if (!check.ok) return check;
+    const QHostAddress literal(LocalHost::trimmed(check.host));
+    if (LocalHost::isLocalName(check.host) || (!literal.isNull() && !addressAllowed(literal))) {
+        check.ok = false;
+        check.problem = QCoreApplication::translate("AgentWebPolicy", "%1 不是公网地址，拒绝连接。").arg(check.host);
+    }
+    return check;
+}
+
 bool allAddressesAllowed(const QList<QHostAddress> &addresses, QString *problem) {
     if (addresses.isEmpty()) {
         if (problem != nullptr) *problem = QCoreApplication::translate("AgentWebPolicy", "域名无法解析为任何地址。");
         return false;
     }
     for (const QHostAddress &address : addresses) {
-        if (!addressAllowed(address)) {
+        if (!addressAllowed(address) && !inV4Range(v4Value(address), 0xC6120000u, 15)) {
             if (problem != nullptr) {
                 *problem = QCoreApplication::translate("AgentWebPolicy", "目标地址 %1 属于 %2，拒绝连接。")
                                .arg(address.toString(), ipClassName(classify(address)));
@@ -166,6 +188,29 @@ bool contentTypeAllowed(const QString &contentType) {
     return false;
 }
 
+QString decodeText(const QByteArray &body, const QString &contentType) {
+#ifdef Q_OS_WIN
+    static const QRegularExpression charset(QStringLiteral("charset\\s*=\\s*[\"']?\\s*([\\w-]+)"),
+                                            QRegularExpression::CaseInsensitiveOption);
+    // 响应头写了就以它为准；没写再看网页开头的 meta。
+    QRegularExpressionMatch match = charset.match(contentType);
+    if (!match.hasMatch()) match = charset.match(QString::fromLatin1(body.left(4096)));
+    if (match.captured(1).startsWith(QLatin1String("gb"), Qt::CaseInsensitive)) {
+        constexpr UINT kGb18030 = 54936;  // 包含 gbk 与 gb2312
+        const int length = MultiByteToWideChar(kGb18030, 0, body.constData(), int(body.size()), nullptr, 0);
+        if (length > 0) {
+            QString text(length, Qt::Uninitialized);
+            MultiByteToWideChar(kGb18030, 0, body.constData(), int(body.size()),
+                                reinterpret_cast<wchar_t *>(text.data()), length);
+            return text;
+        }
+    }
+#else
+    Q_UNUSED(contentType);
+#endif
+    return QString::fromUtf8(body);
+}
+
 QString htmlToText(const QString &html) {
     QString text = html;
     // script/style 整段丢掉，包括内容。
@@ -192,13 +237,6 @@ QString htmlToText(const QString &html) {
     static const QRegularExpression blankLines(QStringLiteral("\\n{3,}"));
     text.replace(blankLines, QStringLiteral("\n\n"));
     return text.trimmed();
-}
-
-bool truncateText(QString *text, int maxChars) {
-    if (text == nullptr) return false;
-    if (text->size() <= maxChars) return false;
-    *text = text->left(maxChars) + QStringLiteral("\n...(truncated)");  // i18n-ignore
-    return true;
 }
 
 }  // namespace AgentWebPolicy

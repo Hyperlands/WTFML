@@ -4,6 +4,7 @@
  */
 
 #include "ServerSettingsPage.hpp"
+#include "InstanceFilesPage.hpp"
 #include "JavaRuntimeCombo.hpp"
 
 #include <QComboBox>
@@ -373,6 +374,32 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         Theme::applyViewportScrollGutter(m_contentTree);
         layout->addWidget(m_contentTree, 1);
 
+        // 模组那一类换成**和客户端文件管理同一套框架**的页（FilesOnly：一个 jar 就是一条）。
+        // 数据包仍然是上面那张表（它们按世界目录分，和这一套的行语义不同）。这一页不碰盘：
+        // 列目录 / 改名 / 删除都由 MainWindow 那一层做，页面只发路径。
+        m_contentFiles = new InstanceFilesPage();
+        m_contentFiles->setObjectName(QStringLiteral("serverContentFiles"));
+        m_contentFiles->setMode(InstanceFilesPage::Mode::FilesOnly);
+        m_contentFiles->setBatchMode(false);
+        m_contentFiles->setCanToggle(true);
+        m_contentFiles->setCanDelete(true);
+        m_contentFiles->setCanEdit(false);
+        m_contentFiles->setDetailAction(false);
+        m_contentFiles->setModMenu(false);
+        m_contentFiles->setCanFilterUpdates(false);
+        m_contentFiles->setRowIconsVisible(true);
+        m_contentFiles->setEmptyText(tr("这个文件夹里还没有文件。"));
+        m_contentFiles->hide();
+        layout->addWidget(m_contentFiles, 1);
+        connect(m_contentFiles, &InstanceFilesPage::toggleRequested, this,
+                &ServerSettingsPage::contentFileToggleRequested);
+        connect(m_contentFiles, &InstanceFilesPage::deleteRequested, this,
+                &ServerSettingsPage::contentFileDeleteRequested);
+        connect(m_contentFiles, &InstanceFilesPage::openFolderRequested, this,
+                [this](const QString &) { emit contentOpenFolderRequested(); });
+        connect(m_contentFiles, &InstanceFilesPage::activateRequested, this,
+                [this](const QString &path, bool) { emit contentFileActivateRequested(path); });
+
         {
             auto *row = new QWidget();
             auto *rowLayout = new QHBoxLayout(row);
@@ -432,9 +459,11 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         tools->addWidget(m_worldSelector);
         m_activateWorld = new QPushButton(tr("设为启动世界"));
         m_activateWorld->setObjectName(QStringLiteral("serverSettingsActivateWorld"));
+        Theme::markButton(m_activateWorld, Theme::ButtonKind::Accent);
         tools->addWidget(m_activateWorld);
         m_addWorld = new QPushButton(tr("添加世界"));
         m_addWorld->setObjectName(QStringLiteral("serverSettingsAddWorld"));
+        Theme::markButton(m_addWorld, Theme::ButtonKind::Accent);
         tools->addWidget(m_addWorld);
         connect(m_addWorld, &QPushButton::clicked, this, &ServerSettingsPage::addWorldRequested);
         connect(m_worldSelector, &QComboBox::currentIndexChanged, this, [this] {
@@ -587,7 +616,8 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         m_playerTree->setSelectionMode(QAbstractItemView::SingleSelection);
         m_playerTree->setEditTriggers(QAbstractItemView::NoEditTriggers);
         m_playerTree->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
-        m_playerTree->header()->setSectionResizeMode(1, QHeaderView::Stretch);
+        // 身份那一列要装下整条 UUID：不给它拉伸份额，免得英文界面里被截成「…」。
+        m_playerTree->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
         m_playerTree->header()->setSectionResizeMode(2, QHeaderView::Stretch);
         connect(m_playerTree, &QTreeWidget::currentItemChanged, this,
                 [this](QTreeWidgetItem *, QTreeWidgetItem *) { refreshPlayerActions(); });
@@ -728,6 +758,7 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         m_launchJava->setAccessibleName(tr("Java 路径"));
         m_launchJava->setPlaceholderText(tr("跟随全局 Java 设置"));
         m_launchBrowse = new QPushButton(tr("浏览…"));
+        Theme::markButton(m_launchBrowse, Theme::ButtonKind::Accent);
         java->addWidget(new QLabel(tr("Java 路径")));
         java->addWidget(m_launchJavaCombo, 1);
         java->addWidget(m_launchBrowse);
@@ -767,6 +798,7 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         connect(m_launchNativeConsole, &QCheckBox::toggled, this, &ServerSettingsPage::refreshSectionActions);
         m_launchSave = new QPushButton(tr("保存启动设置"));
         m_launchSave->setObjectName(QStringLiteral("serverSettingsSaveLaunch"));
+        Theme::markButton(m_launchSave, Theme::ButtonKind::Accent);
         layout->addWidget(m_launchSave, 0, Qt::AlignRight);
         layout->addStretch();
         connect(m_launchSave, &QPushButton::clicked, this, &ServerSettingsPage::launchSaveRequested);
@@ -786,6 +818,7 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
     {
         auto *layout = addViewportSectionPage(m_stack, QStringLiteral("serverSettingsLogs"));
         auto *refresh = new QPushButton(tr("刷新日志"));
+        Theme::markButton(refresh, Theme::ButtonKind::Accent);
         Theme::addScrollGutterAligned(layout, refresh, Qt::AlignRight);
         connect(refresh, &QPushButton::clicked, this, &ServerSettingsPage::refreshLogRequested);
         m_log = new QPlainTextEdit;
@@ -799,6 +832,8 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         layout->addWidget(makeNoteLabel(nullptr, tr("将服务端目录打包，包括世界、名单和配置。请先停止服务端。")));
         m_migration = new QPushButton(tr("导出迁移包…"));
         m_migrationImport = new QPushButton(tr("导入迁移包…"));
+        Theme::markButton(m_migration, Theme::ButtonKind::Accent);
+        Theme::markButton(m_migrationImport, Theme::ButtonKind::Accent);
         auto *actions = new QHBoxLayout;
         actions->addWidget(m_migration);
         actions->addWidget(m_migrationImport);
@@ -845,10 +880,12 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         statusRow->addWidget(m_upgradeChoiceStatus, 1);
         auto *retry = new QPushButton(tr("刷新版本列表"));
         retry->setAutoDefault(false);
+        Theme::markButton(retry, Theme::ButtonKind::Accent);
         statusRow->addWidget(retry);
         layout->addLayout(statusRow);
         connect(retry, &QPushButton::clicked, this, &ServerSettingsPage::upgradeChoicesRetryRequested);
         m_upgrade = new QPushButton(tr("创建升级副本"));
+        Theme::markButton(m_upgrade, Theme::ButtonKind::Accent);
         layout->addWidget(m_upgrade, 0, Qt::AlignLeft);
         connect(m_upgrade, &QPushButton::clicked, this, &ServerSettingsPage::upgradeRequested);
         connect(m_upgradeVersion, &QComboBox::currentTextChanged, this, [this] {
@@ -1323,6 +1360,12 @@ void ServerSettingsPage::setContentKind(int kindIndex) {
         item->parent()->setExpanded(true);
         m_sectionList->setCurrentItem(item);
     }
+    // 模组：客户端同款文件页；数据包：原来那张按世界分组的表。
+    const bool filesKind = kindIndex == 0;
+    if (m_contentFiles != nullptr) m_contentFiles->setVisible(filesKind);
+    if (m_contentTree != nullptr) m_contentTree->setVisible(!filesKind);
+    // 模组页的行自己带开关，底下那颗「启用 / 禁用」只对数据包那张表还有用。
+    if (m_contentToggleButton != nullptr) m_contentToggleButton->setVisible(!filesKind);
     refreshContentActions();
 }
 
@@ -1677,6 +1720,7 @@ void ServerSettingsPage::addFieldRow(const FieldView &field) {
     if (field.zipPick) {
         auto *pick = new QPushButton(MainWindowUI::serverSettingsPickZipText(), row);
         pick->setObjectName(MainWindowUI::serverSettingsPickZipButtonName());
+        Theme::markButton(pick, Theme::ButtonKind::Accent);
         pick->setEnabled(m_editable);
         connect(pick, &QPushButton::clicked, this,
                 [this] { emit resourcePackPickRequested(); });

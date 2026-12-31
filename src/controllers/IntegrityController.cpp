@@ -6,6 +6,7 @@
 #include "OverlayHost.hpp"
 #include "manage/MissingFilesContext.hpp"
 #include "manage/VersionManager.hpp"
+#include "util/DiagnosticRedaction.hpp"
 
 #include <QClipboard>
 #include <QGuiApplication>
@@ -244,7 +245,8 @@ void IntegrityController::reportAction(int action) {
 
 void IntegrityController::copyReport() {
     if (m_reportVersionId.isEmpty()) return;
-    QGuiApplication::clipboard()->setText(
-        VersionIntegrity::plainReport(m_report, displayName(m_reportVersionId)));
+    const QString name = displayName(m_reportVersionId);
+    QGuiApplication::clipboard()->setText(DiagnosticRedaction::text(
+        VersionIntegrity::plainReport(m_report, name), {name, m_reportVersionId}));
     log(tr("完整性检查报告已复制到剪贴板。"));
 }

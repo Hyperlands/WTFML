@@ -121,7 +121,8 @@ ServerConsolePage::ServerConsolePage(QWidget *parent) : ChromeDialog(parent, tru
         m_searchEdit = MainWindowPageLayout::makeSearchEdit(this, searchEditName(), searchPlaceholderText());
         InputSizing::longValue(m_searchEdit, QStringLiteral("搜索框：筛选日志行，关键词长度不定"));  // i18n-ignore
         m_searchEdit->setToolTip(
-            QCoreApplication::translate("ServerConsolePage", "只筛选当前显示的行；「导出日志…」仍导出完整日志。"));
+            QCoreApplication::translate("ServerConsolePage",
+                                        "只筛选当前显示的行；「导出日志…」仍导出完整日志。不区分大小写。"));
         m_searchEdit->setMinimumWidth(220);
         m_searchEdit->setMaximumWidth(300);
         connect(m_searchEdit, &QLineEdit::textChanged, this, [this](const QString &text) {
@@ -479,7 +480,8 @@ void ServerConsolePage::setDisplayLineLimit(int limit) {
 }
 
 QString ServerConsolePage::searchPlaceholderText() {
-    return QCoreApplication::translate("ServerConsolePage", "在此控制台中搜索…（不区分大小写）");
+    // 搜索框最宽 300，提示文字只留短句，说明放进悬停提示（与 GameLogWindow 一致）。
+    return QCoreApplication::translate("ServerConsolePage", "搜索日志");
 }
 
 QString ServerConsolePage::hintText() {

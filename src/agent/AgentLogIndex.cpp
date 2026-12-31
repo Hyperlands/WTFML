@@ -70,7 +70,9 @@ QString lineText(const QByteArray &raw) {
 bool buildIndex(const QString &path, const QFileInfo &info, CacheEntry *entry, QString *problem) {
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {
-        if (problem != nullptr) *problem = tr("日志读不动。");
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate("AgentLogIndex", "无法读取日志。");
+        }
         return false;
     }
     entry->offsets.clear();
@@ -92,7 +94,9 @@ bool buildIndex(const QString &path, const QFileInfo &info, CacheEntry *entry, Q
     // 丢掉文件末尾的偏移，空文件也计为零行。
     if (entry->offsets.constLast() >= info.size()) entry->offsets.removeLast();
     if (file.error() != QFileDevice::NoError) {
-        if (problem != nullptr) *problem = tr("日志读不动。");
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate("AgentLogIndex", "无法读取日志。");
+        }
         return false;
     }
     entry->complete = position >= info.size() && entry->offsets.size() <= kMaxIndexLines;
@@ -106,7 +110,9 @@ bool buildIndex(const QString &path, const QFileInfo &info, CacheEntry *entry, Q
 bool ensureIndex(const QString &path, CacheEntry *out, QString *problem) {
     const QFileInfo info(path);
     if (!info.exists() || !info.isFile()) {
-        if (problem != nullptr) *problem = tr("日志文件不存在。");
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate("AgentLogIndex", "日志文件不存在。");
+        }
         return false;
     }
     const qint64 size = info.size();
@@ -168,7 +174,7 @@ bool search(const QString &path, const SearchOptions &options, SearchResult *res
     }
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {
-        if (problem != nullptr) *problem = tr("日志读不动。");
+        if (problem != nullptr) *problem = tr("无法读取日志。");
         return false;
     }
     const int before = qBound(0, options.before, 10);
@@ -194,13 +200,20 @@ bool search(const QString &path, const SearchOptions &options, SearchResult *res
     QList<QPair<int, QByteArray>> previousRaw;
     int lineNumber = 0;
     int chars = 0;
-    bool countOnly = false;   ///< 命中条数或字符预算已满：只数总数，不再收内容
+    bool stopCollecting = false;   ///< 命中条数或字符预算已满：只数总数，不再收内容
     bool budgetExceeded = false;
     QElapsedTimer timer;
     timer.start();
 
     auto store = [&](const QByteArray &raw) {
         ++lineNumber;
+        if (options.countOnly) {
+            // 只计数：不解码上下文、不收正文（`logs.search countOnly`）。
+            const bool hit = asciiQuery ? raw.toLower().contains(lowerQueryBytes)
+                                        : lineText(raw).contains(query, Qt::CaseInsensitive);
+            if (hit) ++result->totalMatches;
+            return;
+        }
         QString decoded;
         bool decodedReady = false;
         const auto decode = [&]() -> QString {
@@ -229,7 +242,7 @@ bool search(const QString &path, const SearchOptions &options, SearchResult *res
                              : decode().contains(query, Qt::CaseInsensitive);
         if (hit) {
             ++result->totalMatches;
-            if (!countOnly && result->matches.size() < maxMatches) {
+            if (!stopCollecting && result->matches.size() < maxMatches) {
                 Match match;
                 match.line = lineNumber;
                 match.text = decode();
@@ -242,16 +255,16 @@ bool search(const QString &path, const SearchOptions &options, SearchResult *res
                 result->matches.append(match);
                 if (after > 0) pending.append(Pending{int(result->matches.size()) - 1, after});
                 if (result->matches.size() >= maxMatches) {
-                    countOnly = true;
+                    stopCollecting = true;
                     result->truncated = true;
                 }
             } else {
-                countOnly = true;
+                stopCollecting = true;
                 result->truncated = true;
             }
         }
         if (chars > maxChars) {
-            countOnly = true;
+            stopCollecting = true;
             result->truncated = true;
         }
         if (before > 0) {
@@ -321,17 +334,20 @@ bool readRange(const QString &path, int startLine, int lineCount, int maxChars, 
     range->indexComplete = entry.complete;
     if (startLine > total) {
         range->truncated = true;
+        range->stop = LineRange::Stop::EndOfFile;
         return true;
     }
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {
-        if (problem != nullptr) *problem = tr("日志读不动。");
+        if (problem != nullptr) *problem = tr("无法读取日志。");
         return false;
     }
     const int lastRequestedLine = startLine + count - 1;
     const int lastLine = qMin(lastRequestedLine, total);
     range->truncated = lastLine < lastRequestedLine;
     int chars = 0;
+    bool charBudgetHit = false;   ///< 字符预算放不下而提前结束
+    bool hitEndOfFile = false;    ///< 文件比索引预期的短，读到空行就停
     for (int line = startLine; line <= lastLine; ++line) {
         const qint64 offset = entry.offsets.at(line - 1);
         // 读到长行前缀后，用索引跳过该行剩余字节。
@@ -345,10 +361,11 @@ bool readRange(const QString &path, int startLine, int lineCount, int maxChars, 
         QByteArray raw = file.readLine(maxBytes);
         if (raw.isEmpty()) {
             if (file.error() != QFileDevice::NoError) {
-                if (problem != nullptr) *problem = tr("日志读不动。");
+                if (problem != nullptr) *problem = tr("无法读取日志。");
                 return false;
             }
             range->truncated = true;
+            hitEndOfFile = true;
             break;
         }
         const bool hadNewline = raw.endsWith('\n');
@@ -363,6 +380,7 @@ bool readRange(const QString &path, int startLine, int lineCount, int maxChars, 
         bool budgetTruncated = false;
         if (text.size() > remaining) {
             range->truncated = true;
+            charBudgetHit = true;
             // 后续行留给下一页；当前这一行只返回预算内的前缀。
             if (!range->lines.isEmpty()) break;
             // 预算连一个字符都放不下（或首字符是代理对的一半）：不返回空行，
@@ -394,6 +412,14 @@ bool readRange(const QString &path, int startLine, int lineCount, int maxChars, 
     // 仅当预算放不下任何字符（如 maxChars=1 遇代理对）时才停在本行。
     const int resume = range->lines.isEmpty() ? startLine : range->lastLine + 1;
     range->nextStartLine = resume <= total ? resume : 0;
+    // 停在哪：字符预算先说（它才是提前结束的原因），其次是文件末尾，最后才是读满请求行数。
+    if (charBudgetHit) {
+        range->stop = LineRange::Stop::CharBudget;
+    } else if (hitEndOfFile || range->lastLine >= total) {
+        range->stop = LineRange::Stop::EndOfFile;
+    } else {
+        range->stop = LineRange::Stop::LineCount;
+    }
     return true;
 }
 

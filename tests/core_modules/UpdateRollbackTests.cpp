@@ -123,7 +123,7 @@ void runUpdateRollbackTests() {
               "ZU3 rejected retry after interrupted copy preserves last good rollback");
     }
 
-    // ---------- ZU4. 读 / 撤干净 / 清单读不动 ----------
+    // ---------- ZU4. 读 / 撤干净 / 无法读取清单 ----------
     {
         bool ok = false;
         const UpdateRollback::Snapshot read = UpdateRollback::read(instanceId, &ok);
@@ -140,7 +140,7 @@ void runUpdateRollbackTests() {
         check(UpdateRollback::discard(instanceId),
               "ZU4 本来就没有再撤一次也不算错（幂等）");
 
-        // 清单读不动 = 这一份回滚点用不了：**数据不全的东西不能拿去还原**。
+        // 无法读取清单 = 这一份回滚点用不了：**数据不全的东西不能拿去还原**。
         const QString dir = UpdateRollback::snapshotDir(instanceId);
         QDir().mkpath(dir + QStringLiteral("/files/mods"));
         writeAt(dir + QStringLiteral("/files/mods/jei.jar"), QByteArrayLiteral("JEI-1.0-OLD"));
@@ -153,7 +153,7 @@ void runUpdateRollbackTests() {
         const UpdateRollback::Snapshot broken =
             UpdateRollback::read(instanceId, &brokenOk, &brokenProblem);
         check(!brokenOk && !broken.isValid() && !brokenProblem.isEmpty(),
-              "★★ ZU4 清单读不动 ⇒ **不算「有一份」**（残缺的回滚点不能拿去还原）", brokenProblem);
+              "★★ ZU4 无法读取清单 ⇒ **不算「有一份」**（残缺的回滚点不能拿去还原）", brokenProblem);
         // 而且这时候**一个文件都不许动**：调用方拿到的 invalid 快照去做 restore 是没人拦的，
         // 所以这一条说的是"读侧不撒谎"。
         check(readAt(jei) == QByteArrayLiteral("JEI-2.0-NEW"),

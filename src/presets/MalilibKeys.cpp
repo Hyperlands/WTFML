@@ -56,10 +56,6 @@ namespace Presets {
 
 namespace {
 
-/// 这一层的提示语都在同一个上下文里（和 `VanillaOptions` / `ServerListPreset` / `GenericFiles`
-/// 同一个名字：`Presets`）。
-[[maybe_unused]] QString presetText(const char *source) { return QCoreApplication::translate("Presets", source); }
-
 void failWith(QString *problemOut, const QString &why) {
     if (problemOut != nullptr) {
         *problemOut = why;
@@ -316,8 +312,8 @@ CellApply applyCell(QJsonObject &root, const MalilibEntry &entry, ApplyMode mode
     // ---- ①-b 热键那两档：目标上这一格**得是个对象**（`{"keys": …}` 或者 `{"enabled": …,
     // "hotkey": …}`）----
     if (cellPresent && !cellValue.isObject()) {
-        details->append(presetText("「%1」：目标上那一格是个%2（不是一格对象），换成我们的样子"
-                                   "就是改类型，没动它。")
+        details->append(QCoreApplication::translate(
+                            "Presets", "「%1」：目标配置项的类型为%2，应为对象，已保留原值。")
                             .arg(entry.label(), jsonTypeName(cellValue)));
         result.typeMismatch = true;
         return result;
@@ -330,8 +326,9 @@ CellApply applyCell(QJsonObject &root, const MalilibEntry &entry, ApplyMode mode
     if (hotkeyed) {
         const QJsonValue hotkeyValue = cell.value(QStringLiteral("hotkey"));
         if (cellPresent && !hotkeyValue.isUndefined() && !hotkeyValue.isObject()) {
-            details->append(presetText("「%1」：目标上这一格的 hotkey 是个%2，不是一格热键，"
-                                       "没动它。")
+            details->append(QCoreApplication::translate(
+                                "Presets",
+                                "「%1」：目标配置项的 hotkey 类型为%2，应为对象，已保留原值。")
                                 .arg(entry.label(), jsonTypeName(hotkeyValue)));
             result.typeMismatch = true;
             return result;
@@ -357,8 +354,9 @@ CellApply applyCell(QJsonObject &root, const MalilibEntry &entry, ApplyMode mode
     if (entry.hasEnabled) {
         const QJsonValue enabledValue = cell.value(QStringLiteral("enabled"));
         if (!enabledValue.isUndefined() && !enabledValue.isBool()) {
-            details->append(presetText("「%1」：目标上那一格的 enabled 是个%2，不是开关，"
-                                       "没动它。")
+            details->append(QCoreApplication::translate(
+                                "Presets",
+                                "「%1」：目标配置项的 enabled 类型为%2，应为开关，已保留原值。")
                                 .arg(entry.label(), jsonTypeName(enabledValue)));
             result.typeMismatch = true;
             return result;
@@ -366,8 +364,10 @@ CellApply applyCell(QJsonObject &root, const MalilibEntry &entry, ApplyMode mode
         if (cellPresent && enabledValue.isUndefined()) {
             // 这一档要的是"连开关一起搬"：搬不了开关就整格不动（半搬比不搬更难解释，
             // 用户看到"热键搬过去了、开关没搬"只会以为我们搞坏了）。
-            details->append(presetText("「%1」：目标那一格没有 enabled 这一项，这一格整格跳过"
-                                       "（要的是连开关一起搬，搬不了开关就不搬这一格）。")
+            details->append(QCoreApplication::translate(
+                                "Presets",
+                                "「%1」：目标配置项缺少 enabled；"
+                                "热键与开关须一并应用，已跳过此项。")
                                 .arg(entry.label()));
             result.skipped = true;
             return result;
@@ -759,8 +759,8 @@ bool malilibEntriesFromSections(const QList<PresetSection> &sections, QList<Mali
 
             const QJsonValue modValue = item.value(QStringLiteral("mod"));
             if (!modValue.isString() || modValue.toString().isEmpty()) {
-                failWith(problemOut, presetText("MaLiLib 那一段里第 %1 项缺了 mod（或者它不是"
-                                                "一个字符串）。")
+                failWith(problemOut, QCoreApplication::translate(
+                                         "Presets", "MaLiLib 配置第 %1 项缺少 mod，或其类型不是字符串。")
                                          .arg(i + 1));
                 return false;
             }
@@ -777,8 +777,10 @@ bool malilibEntriesFromSections(const QList<PresetSection> &sections, QList<Mali
             } else if (modId != itemMod) {
                 // 一段 = 一份文件（`config/<modId>.json`）：一段里两个模组，那这一段就没有
                 // "落到哪儿"这回事了。
-                failWith(problemOut, presetText("MaLiLib 那一段里第 %1 项是「%2」，而前面那些是"
-                                                "「%3」—— 一段只能装一个模组。")
+                failWith(problemOut, QCoreApplication::translate(
+                                         "Presets",
+                                         "MaLiLib 配置第 %1 项的模组为「%2」，与前面各项的「%3」不一致；"
+                                         "每段只能包含一个模组。")
                                          .arg(i + 1)
                                          .arg(itemMod)
                                          .arg(modId));
@@ -797,8 +799,8 @@ bool malilibEntriesFromSections(const QList<PresetSection> &sections, QList<Mali
             const QJsonValue optionValue = item.value(QStringLiteral("option"));
             if (!groupValue.isString() || groupValue.toString().isEmpty() ||
                 !optionValue.isString() || optionValue.toString().isEmpty()) {
-                failWith(problemOut, presetText("MaLiLib 那一段里第 %1 项缺了 group 或者 option"
-                                                "（或者它们不是字符串）。")
+                failWith(problemOut, QCoreApplication::translate(
+                                         "Presets", "MaLiLib 配置第 %1 项缺少 group 或 option，或其类型不是字符串。")
                                          .arg(i + 1));
                 return false;
             }
@@ -821,8 +823,8 @@ bool malilibEntriesFromSections(const QList<PresetSection> &sections, QList<Mali
                     for (const QJsonValue &one : keysValue.toArray()) {
                         if (!one.isString()) {
                             failWith(problemOut,
-                                     presetText("MaLiLib 那一段里第 %1 项的 keys 里有一项不是"
-                                                "字符串。")
+                                     QCoreApplication::translate(
+                                         "Presets", "MaLiLib 配置第 %1 项的 keys 中包含非字符串项。")
                                          .arg(i + 1));
                             return false;
                         }
@@ -841,8 +843,8 @@ bool malilibEntriesFromSections(const QList<PresetSection> &sections, QList<Mali
             if (item.contains(QStringLiteral("enabled"))) {
                 const QJsonValue enabledValue = item.value(QStringLiteral("enabled"));
                 if (!enabledValue.isBool()) {
-                    failWith(problemOut, presetText("MaLiLib 那一段里第 %1 项的 enabled 不是"
-                                                    "开关。")
+                    failWith(problemOut, QCoreApplication::translate(
+                                             "Presets", "MaLiLib 配置第 %1 项的 enabled 字段应为开关。")
                                              .arg(i + 1));
                     return false;
                 }
@@ -853,8 +855,8 @@ bool malilibEntriesFromSections(const QList<PresetSection> &sections, QList<Mali
             if (kind == MalilibEntryKind::Value) {
                 const QJsonValue valueOfItem = item.value(QStringLiteral("value"));
                 if (valueOfItem.isUndefined()) {
-                    failWith(problemOut, presetText("MaLiLib 那一段里第 %1 项是值那一档，却没有"
-                                                    "value。")
+                    failWith(problemOut, QCoreApplication::translate(
+                                             "Presets", "MaLiLib 配置第 %1 项为值类型，但缺少 value。")
                                              .arg(i + 1));
                     return false;
                 }
@@ -881,8 +883,9 @@ bool malilibEntriesFromSections(const QList<PresetSection> &sections, QList<Mali
         // 对不上说明这一份被谁动过。
         if (!section.id.isEmpty() && !modId.isEmpty() &&
             section.id != malilibSectionId(modId)) {
-            failWith(problemOut, presetText("MaLiLib 那一段的身份对不上（段 id 和里面的模组名"
-                                            "「%1」不是一对），不敢照着它改实例。")
+            failWith(problemOut, QCoreApplication::translate(
+                                     "Presets",
+                                     "MaLiLib 配置段的标识与其中的模组名称「%1」不一致，未修改实例。")
                                      .arg(modId));
             return false;
         }
@@ -1145,8 +1148,10 @@ MalilibApplyResult applyMalilibEntries(const QList<MalilibEntry> &entries,
             report.removed += sweep.removed;
             report.untouchable += sweep.untouched;
             if (sweep.untouched > 0) {
-                report.details << presetText("「%1」：「覆盖」档解绑了 %2 格热键，另外 %3 格"
-                                             "（值那些和认不出来是什么的）一个都没动。")
+                report.details << QCoreApplication::translate(
+                                      "Presets",
+                                      "「%1」：已解除 %2 个热键的绑定；"
+                                      "另有 %3 项（值类型或无法识别的配置项）未修改。")
                                       .arg(modId)
                                       .arg(sweep.removed)
                                       .arg(sweep.untouched);

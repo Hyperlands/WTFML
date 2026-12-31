@@ -297,9 +297,13 @@ int MwLoginCompletionChecks() {
 
             // 成功：卡片收起，再弹现有的「登录成功」。
             prompt = deliverCode(QStringLiteral("EFGH-5678"));
+            bool cancelledOnSuccess = false;
+            QObject observer;
+            if (prompt != nullptr)
+                QObject::connect(prompt, &MicrosoftLoginPrompt::cancelled, &observer, [&] { cancelledOnSuccess = true; });
             dismissNextPrompt();
             QMetaObject::invokeMethod(auth, "loginSucceeded", Qt::DirectConnection, Q_ARG(QString, QStringLiteral("Steve")));
-            check(prompt != nullptr && !prompt->isOpen() && g_modalTitle == QStringLiteral("登录成功"),
+            check(prompt != nullptr && !prompt->isOpen() && !cancelledOnSuccess && g_modalTitle == QStringLiteral("登录成功"),
                   "★ #184 loginSucceeded：卡片收起，提示「登录成功」", g_modalTitle);
             auth->cancelLogin();
 

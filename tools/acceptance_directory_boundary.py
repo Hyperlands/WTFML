@@ -115,13 +115,15 @@ def main():
               'another data/profile directory can run concurrently')
         second = spawn('install-b', ['--acceptance-profile', str(shared)])
         second_state = wait_for(shared, second, 'refused')
-        check(second_state.get('dialogShown') and second_state.get('screenshot'),
-              'same data directory shows and captures the real refusal dialog')
-        check(not second_state.get('mainWindowShown'), 'refused process never creates the main window')
-        check(exit_code(second) == 1, 'refused process exits with code 1 after its own test timer dismisses the dialog')
+        # 持有锁的那一份会应答「把窗口摆出来」，第二份进程直接以 0 退出
+        # （见 docs/features/DIRECTORY_SESSION_LOCK.md 第 1 节）。
+        check(second.poll() is not None and exit_code(second) == 0,
+              'same data directory hands over to the running launcher and exits 0')
+        check(not second_state.get('mainWindowShown') and not second_state.get('refused'),
+              'the second process creates no main window and shows no refusal dialog')
         after = log.read_bytes() if log.exists() else b''
-        check(bool(before) and after.startswith(before), 'refused process does not truncate the first process log')
-        check(first.poll() is None and other.poll() is None, 'both accepted windows survive the refused attempt')
+        check(bool(before) and after.startswith(before), 'second process does not truncate the first process log')
+        check(first.poll() is None and other.poll() is None, 'both accepted windows survive the second attempt')
         check(exit_code(other) == 0 and exit_code(first) == 0, 'accepted windows close normally on their own test timers')
         stderr = (root / 'install-a.stderr.log').read_bytes()
         check(sentinel.encode() not in stderr and stderr.count(b'[acceptance-stress]') == 800,

@@ -68,12 +68,14 @@ void runAgentMcpClientTests() {
     });
 
     // ---------- 握手 + 分页 ----------
+    qputenv("WTFML_FAKE_MCP_CRASH", "1");
     const McpManager::StartResult started = manager.start(server.id, &gate, &problem);
+    qunsetenv("WTFML_FAKE_MCP_CRASH");
     check(started == McpManager::StartResult::Started, "MCP 端到端：确认后启动进程", problem);
     const bool ready = waitFor([&manager] {
         return manager.state(QStringLiteral("fake-server")) == McpClient::State::Ready;
     });
-    check(ready, "MCP 端到端：握手并对接就绪",
+    check(ready, "MCP 端到端：空名单未继承父进程的崩溃开关，握手成功",
           McpClient::stateName(manager.state(QStringLiteral("fake-server"))));
     const QList<McpToolDescriptor> tools = manager.tools();
     check(tools.size() == 3, "MCP 端到端：分页后合并出 3 个工具",
@@ -157,6 +159,11 @@ void runAgentMcpClientTests() {
     check(result.status == AgentToolResult::Status::Error, "MCP 端到端：断开后调用被拒");
 
     // ---------- stdout 垃圾行 ----------
+    server.environmentNames = {QStringLiteral("WTFML_FAKE_MCP_GARBAGE"),
+                               QStringLiteral("WTFML_FAKE_MCP_CRASH")};
+    check(store.upsert(server, &problem) &&
+              store.confirm(server.id, QStringLiteral("start"), &gate, &problem) &&
+              manager.reload(&problem), "MCP 端到端：确认测试开关白名单", problem);
     qputenv("WTFML_FAKE_MCP_GARBAGE", "1");
     check(store.checkStart(server.id).allowed(), "MCP 端到端：垃圾行用例沿用同一份确认");
     check(manager.startConfirmed(server.id, &problem) == McpManager::StartResult::Started,

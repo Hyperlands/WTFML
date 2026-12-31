@@ -31,7 +31,10 @@
 #include "controllers/DownloadQueueController.hpp"
 #include "controllers/AgentController.hpp"
 #include "controllers/AgentLauncherHostImpl.hpp"
+#include "controllers/AgentGameHostImpl.hpp"
+#include "controllers/GameAskController.hpp"
 #include "controllers/AgentPlayHostImpl.hpp"
+#include "agent/GameBridge.hpp"
 #include "controllers/BackupController.hpp"
 #include "controllers/DownloadBatchController.hpp"
 #include "controllers/GameSessionController.hpp"
@@ -40,6 +43,7 @@
 #include "controllers/IntegrityController.hpp"
 #include "manage/VersionManager.hpp"
 #include "controllers/LaunchController.hpp"
+#include "controllers/MultiplayerController.hpp"
 #include "controllers/PresetController.hpp"
 #include "controllers/ServerRunController.hpp"
 #include "controllers/ServerWorkspaceController.hpp"
@@ -99,6 +103,7 @@ MainWindow::~MainWindow() {
     // 条照样得留：等的活儿在控制器里，等这一下得在这一层发。
     m_instanceIconController->waitForLookup();
     m_instanceUpdateCheck->waitForLookup();
+    m_gameAsk.reset();  // 它拿着 m_hud
     delete m_hud;  // 无父窗口（见 MainWindowHud.cpp 文件头），Qt 不会顺手删
     delete m_ui;
 }
@@ -128,6 +133,9 @@ void MainWindow::closeEvent(QCloseEvent *event) {
     saveWindowSizeNow();
     // 合雾播完回来的这一趟：前面的确认、交出进程都已经做过，直接关。
     if (m_closeFog == WindowMotion::CloseFog::Done) { QMainWindow::closeEvent(event); return; }
+    // 有没有「还在跑的会话 + 看得见的实时日志窗」：只读地问一句，旗子等真要关那一刻才立
+    // （见下面那段）。它决定这一趟要不要把游戏进程交出去 —— 留着日志窗的那几份要接着收输出。
+    const bool keepLiveLogs = m_gameSessionController->liveLogWindowsOpen();
     const QList<LauncherManager::GameSession> games = m_launcherManager->runningGames();
     // 还在跑的那些服务端（键 = serverId，**按名字排序** —— 提示里报出来的名字每次都得是
     // 同一个顺序，不然同一件事两句话看着像两件事）。
@@ -141,6 +149,16 @@ void MainWindow::closeEvent(QCloseEvent *event) {
         for (const auto &id : nativeServerIds) m_serverWorkspace->detach(id);
         m_serverConsole->closeAll();
     };
+
+    // 排在下面「取消本次启动」之前：在这里选了取消，正在进行的启动不受影响。
+    if (m_multiplayer->roomOpen()) {
+        const int choice = m_multiplayer->askQuit();
+        if (choice < 0) appendLog(tr("已暂缓关闭：仍有提示未处理，请处理后重新关闭。"));
+        if (choice != 0) {
+            event->ignore();
+            return;
+        }
+    }
 
     if (m_launchController->isStarting()) {
         const int choice = InlineMessage::ask(
@@ -208,125 +226,54 @@ void MainWindow::closeEvent(QCloseEvent *event) {
         }
     }
 
-    if (games.isEmpty() && serverIds.isEmpty()) {
-        if (m_downloadQueue != nullptr) m_downloadQueue->cancelQueuedOnClose();
-        leaveNativeConsoles();
-        if (WindowMotion::interceptClose(this, event, m_closeFog)) return;
-        QMainWindow::closeEvent(event);
-        return;
+    QStringList runningNames;
+    runningNames.reserve(games.size() + serverIds.size() + nativeServerIds.size());
+    for (const LauncherManager::GameSession &game : games) {
+        runningNames.append(tr("游戏：%1").arg(instanceDisplayName(game.versionId)));
     }
-
-    if (!games.isEmpty()) {
-        // 游戏还在跑。**什么都不做**的实际后果是**把游戏强杀**：
-        // MainWindow 是 main() 里的栈对象，窗口关掉 → exec() 返回 → MainWindow 析构 →
-        // LauncherManager（它的子对象）析构 → m_gameProcess（它的子对象）析构，而
-        // QProcess 的析构是这么写的（Qt 6.10，qprocess.cpp）：
-        //
-        // if (d->processState != NotRunning) { qWarning() << ...; kill(); waitForFinished(); }
-        //
-        // 也就是说，用户只是想关掉启动器，游戏却收到一个 TerminateProcess（Windows 上
-        // kill() 就是它）—— 游戏来不及存档、没有"保存并退出"。PCL 那种启动器关掉之后游戏
-        // 照跑，java.exe 本来也活得过启动器，这一步只是不让上面那条析构链碰到它。
-        //
-        // 所以这里问一句，而且**默认那一边是"别动游戏"**（回车 = 取消，不关窗口）：用户要
-        // 是真想停游戏，在游戏里按"退出游戏"那条路才是干净的。
-        // 同时开着好几份时，真名报出来（"还有 3 个游戏在跑：A、B、C"）比"游戏还在运行"
-        // 有用得多 —— 用户要判断的正是"我还开着哪些"。
-        QStringList names;
-        names.reserve(games.size());
-        for (const LauncherManager::GameSession &game : games) {
-            names.append(instanceDisplayName(game.versionId));
-        }
-        const QString text =
-            games.size() == 1
-                ? tr("「%1」仍在运行。关闭启动器后，游戏、存档和联机会继续运行。\n\n确认关闭启动器？")
-                      .arg(names.first())
-                : tr("仍有 %1 个游戏在运行：%2。\n\n关闭启动器后，这些游戏会继续运行。确认关闭启动器？")
-                      .arg(games.size())
-                      .arg(names.join(QStringLiteral("、")));
-        // 按钮文字自己写：启动器没装 Qt 的中文翻译，标准按钮在界面上是英文的 Yes/No。
-        // NOTE: 关掉窗口这一发**本身**在跑 closeEvent，不能开独立窗（界面上只有内容区
-        // 那一块覆盖层）—— 内嵌提示在 closeEvent 里同样作数：窗口这时候
-        // 还没关掉，`execPrompt` 那个嵌套事件循环照转，"事件循环里再开事件循环"
-        // 这件事和阻塞弹窗一样。
-        // 默认那一边照旧是**取消**（下标 1），回车 = 别动游戏。
-        // 第三格是 destructiveIndex —— 两个都不是危险动作（关的是启动器，游戏照跑），
-        // 所以给 -1。
+    for (const QString &id : serverIds + nativeServerIds) {
+        const ServerRegistry::Entry entry = ServerRegistry::describe(id);
+        runningNames.append(tr("服务端：%1").arg(entry.name.isEmpty() ? id : entry.name));
+    }
+    if (!runningNames.isEmpty()) {
         const int choice = InlineMessage::ask(
-            m_ui->overlay(), MessageKind::Question, tr("游戏正在运行"), text,
-            QStringList{tr("关闭启动器"), tr("取消")}, 1, -1);
+            m_ui->overlay(), MessageKind::Question, tr("仍有程序正在运行"),
+            tr("%1\n\n关闭启动器后，游戏和服务端会继续运行。")
+                .arg(runningNames.join(QStringLiteral("、"))),
+            QStringList{tr("继续关闭"), tr("取消")}, 1, -1);
+        if (choice < 0) {
+            appendLog(tr("已暂缓关闭：仍有提示未处理，请处理后重新关闭。"));
+            event->ignore();
+            return;
+        }
         if (choice != 0) {
             event->ignore();
             return;
         }
-    }
-
-    if (!serverIds.isEmpty()) {
-        // 服务端和游戏**不是一回事**，所以单独问一次（问一句再决定
-        // ——「停止服务端」/「保持后台运行」）。
-        //
-        // 为什么值得单独问：服务端不是"关掉启动器它也一样活着"的那种进程 —— 它是我们的子
-        // 进程，启动器一退，那条析构链就会把它 TerminateProcess 掉，**正在写的世界文件
-        // 就烂在那儿**。而"停干净"和"留着它继续跑"都是合理的诉求：前者是"我这台机器上
-        // 不想再开服了"，后者是"我还想让它继续开着，只是把启动器关了"。
-        QStringList names;
-        names.reserve(serverIds.size());
-        for (const QString &id : serverIds) {
-            const ServerRegistry::Entry entry = ServerRegistry::describe(id);
-            names.append(entry.name.isEmpty() ? id : entry.name);
+        // 先脱离所有子进程，再销毁主窗口，避免 QProcess 析构将它们结束。
+        // **留着实时日志窗的那几份不交出去**：主窗关了、进程还在，会话表留着，日志窗接着收
+        // 输出；进程真正退出时由 `~MainWindow()` 交出去（它认的是「保留实时日志」那面旗子）。
+        if (!games.isEmpty() && !keepLiveLogs) {
+            m_launchHistory->finishAllPlayTimes();
+            m_launcherManager->detachRunningGame();
         }
-        const QString text =
-            serverIds.size() == 1
-                ? tr("服务端「%1」仍在运行。\n\n可选择保存并停止服务端，或关闭启动器后让它在后台继续运行。")
-                      .arg(names.first())
-                : tr("仍有 %1 个服务端在运行：%2。\n\n可选择保存并停止服务端，或让它们在后台继续运行。")
-                      .arg(serverIds.size())
-                      .arg(names.join(QStringLiteral("、")));
-        // 默认那一边是**保持后台运行**（下标 1）：和游戏那一条同理 —— 不主动动别人的
-        // 进程更安全（突然停下来那一发万一赶在写存档的中间，就是丢存档的姿势）。
-        const int choice = InlineMessage::ask(
-            m_ui->overlay(), MessageKind::Question, tr("服务端正在运行"), text,
-            QStringList{tr("停止服务端"), tr("保持后台运行")}, 1, -1);
-        if (choice == 0) {
-            // 停要**等它走完**，而且等的是宽限那两个数算出来的时间（`ServerRun::
-            // gracefulStopMs()` —— 模组越多、存档越大，给的越宽）。这一句是阻塞的：
-            // 界面在这几秒里不动。选择让它静态地等，是因为另一种做法（发完 stop 就让
-            // 析构去杀）等于是**把这一问白问了** —— 那正是丢存档的那条路。
-            // R14：等完要看结果。`stopAndWait()` 回 false 的意思是**没能按正常那条路停下来**
-            // （stop 那一句写不进去，或者宽限期过了进程还在 —— 两种都走了强杀，强杀也不一定
-            // 成功）。无条件说"已经停下来"等于替用户保管了一句不成立的承诺，而那句话背后
-            // 是"存档写完了没有"。
-            QStringList notStopped;
-            for (int index = 0; index < serverIds.size(); ++index) {
-                if (!m_serverRun->stopAndWait(serverIds.at(index))) {
-                    notStopped.append(names.at(index));
-                }
-            }
-            if (notStopped.isEmpty()) {
-                appendLog(tr("已关闭启动器，服务端已停止。"));
-            } else {
-                appendLog(tr("启动器已关闭，但服务端 %1 未正常停止。最近的存档修改可能未保存。")
-                              .arg(notStopped.join(QStringLiteral("、"))));
-            }
-        } else {
-            // 交出去：脱离所有权（`ServerProcess::detach()` 里那段说明），启动器退了它们
-            // 照样在系统里跑。
-            for (const QString &id : serverIds) {
-                m_serverWorkspace->detach(id);
-            }
-            appendLog(tr("已关闭启动器，服务端继续运行。"));
-        }
-    }
-
-    // 确认期间游戏可能已经退出，按此刻仍在运行的会话决定是否保留日志窗口。
-    if (!m_launcherManager->runningGames().isEmpty() &&
-        (qGuiApp->isSavingSession() || !m_gameSessionController->keepLiveLogsOnClose())) {
-        m_launchHistory->finishAllPlayTimes();
-        m_launcherManager->detachRunningGame();
-        appendLog(tr("已关闭启动器，游戏继续运行。"));
+        for (const QString &id : serverIds) m_serverWorkspace->detach(id);
+        leaveNativeConsoles();
+        appendLog(tr("已关闭启动器，运行中的游戏和服务端继续运行。"));
     }
     if (m_downloadQueue != nullptr) m_downloadQueue->cancelQueuedOnClose();
-    if (m_gameSessionController->isKeepingLiveLogs()) {
+    m_multiplayer->shutdown();
+    // 走到这里就是真要关了（前面每一条「取消」都 return 了）：先收掉不再实时的日志窗（会话已
+    // 结束的那几扇、文件查看器），再按**此刻**还剩什么决定留不留实时日志。
+    m_gameSessionController->closeIdleLogWindows();
+    const bool keepingLogs = keepLiveLogs && m_gameSessionController->keepLiveLogsOnClose();
+    if (keepLiveLogs && !keepingLogs && !games.isEmpty()) {
+        // 确认期间那几扇实时日志窗自己关掉了（游戏退出、日志窗自动关闭）：这一趟不再保留日志，
+        // 照旧把进程交出去 —— 不交的话窗口析构链会把还在跑的游戏结束掉。
+        m_launchHistory->finishAllPlayTimes();
+        m_launcherManager->detachRunningGame();
+    }
+    if (keepingLogs) {
         m_expandedForPrompt = false;
         if (m_tray != nullptr) m_tray->hide();
         if (m_versionManager->isModpackImporting()) m_versionManager->cancelActiveDownload();

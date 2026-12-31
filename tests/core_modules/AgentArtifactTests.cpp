@@ -8,6 +8,8 @@
 #include "agent/AgentArtifactStore.hpp"
 
 #include <QFile>
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QTemporaryDir>
 
 void runAgentArtifactTests() {
@@ -89,5 +91,52 @@ void runAgentArtifactTests() {
         check(quota.putModelReadable(QStringLiteral("sq"), text, &id, &quotaProblem),
               "artifact：配额 0 表示不限", quotaProblem);
         check(quota.removeSession(QStringLiteral("sq")), "artifact：配额测试目录可清理");
+    }
+
+    // ---------- PR3：searchModel 支持超长单行多命中与 startOffset 续搜 ----------
+    {
+        AgentArtifactStore searchStore(fixture.path() + QStringLiteral("/search"));
+        const QString singleLine =
+            QStringLiteral("{\"a\":\"needle_1\",\"pad1\":\"") + QString(450, QLatin1Char('x')) +
+            QStringLiteral("\",\"b\":\"needle_2\",\"pad2\":\"") + QString(450, QLatin1Char('y')) +
+            QStringLiteral("\",\"c\":\"needle_3\"}");
+        QString singleId;
+        check(searchStore.putModelReadable(QStringLiteral("ss"), singleLine, &singleId, &problem),
+              "PR3 artifact：超长单行 JSON 落盘", problem);
+        QJsonArray page1;
+        int totalLines = 0;
+        int totalChars = 0;
+        bool truncated = false;
+        int nextOffset = -1;
+        check(searchStore.searchModel(QStringLiteral("ss"), singleId, QStringLiteral("needle_"),
+                                      2, 0, false, &page1, &totalLines, &totalChars, &problem,
+                                      8000, &truncated, &nextOffset, 0),
+              "PR3 artifact：超长单行首次检索成功", problem);
+        check(page1.size() == 2 && truncated && nextOffset > 0 &&
+                  page1.at(0).toObject().value(QStringLiteral("text")).toString().contains(
+                      QStringLiteral("needle_1")) &&
+                  page1.at(1).toObject().value(QStringLiteral("text")).toString().contains(
+                      QStringLiteral("needle_2")) &&
+                  page1.at(0).toObject().value(QStringLiteral("matchOffset")).toInt() <
+                      page1.at(1).toObject().value(QStringLiteral("matchOffset")).toInt(),
+              "PR3 artifact：超长单行返回多处独立命中与精确 nextOffset",
+              QStringLiteral("size=%1 next=%2").arg(page1.size()).arg(nextOffset));
+
+        QJsonArray page2;
+        bool truncated2 = true;
+        int nextOffset2 = 0;
+        check(searchStore.searchModel(QStringLiteral("ss"), singleId, QStringLiteral("needle_"),
+                                      2, 0, false, &page2, &totalLines, &totalChars, &problem,
+                                      8000, &truncated2, &nextOffset2, nextOffset) &&
+                  page2.size() == 1 && !truncated2 && nextOffset2 < 0 &&
+                  page2.at(0).toObject().value(QStringLiteral("text")).toString().contains(
+                      QStringLiteral("needle_3")),
+              "PR3 artifact：传 startOffset=nextOffset 可无缝续搜到第 3 处命中",
+              QStringLiteral("size=%1 next=%2").arg(page2.size()).arg(nextOffset2));
+
+        check(!searchStore.searchModel(QStringLiteral("ss"), singleId, QStringLiteral("needle_"),
+                                       5, 0, false, &page2, nullptr, nullptr, &problem, 8000,
+                                       nullptr, nullptr, -1),
+              "PR3 artifact：负数 startOffset 被拒绝");
     }
 }

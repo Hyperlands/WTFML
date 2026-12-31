@@ -121,7 +121,7 @@ int MwJavaSelectionChecks(const QDir &root) {
 
                 // ---- 代理 ----
                 // 盘上写着「手动 + 127.0.0.1:7890」⇒ 框选中「手动」、地址那一格露着并回填，
-                // 而且 **`QNetworkProxy::applicationProxy()` 真的换成了那个 HTTP 代理**
+                // 而且**进程上的网页代理真的换成了那个 HTTP 代理**
                 // （少了最后那半句 = 界面显示手动、请求还是走系统那条路）。
                 QComboBox *proxy5 =
                     comboByObjectName(&w5, MainWindowUI::downloadProxyComboName());
@@ -140,7 +140,13 @@ int MwJavaSelectionChecks(const QDir &root) {
                               !proxyEdit5->isHidden(),
                           "★★ 手动地址回填了，而且那一格在「手动」档是露着的",
                           proxyEdit5->text());
-                    QNetworkProxy applied = QNetworkProxy::applicationProxy();
+                    // 问的是「网页请求走哪里」：套接字一律直连，`applicationProxy()` 问不出来。
+                    const auto webProxy = [] {
+                        return QNetworkProxyFactory::proxyForQuery(
+                                   QNetworkProxyQuery(QUrl(QStringLiteral("https://example.com/"))))
+                            .constFirst();
+                    };
+                    QNetworkProxy applied = webProxy();
                     check(applied.type() == QNetworkProxy::HttpProxy &&
                               applied.hostName() == QStringLiteral("127.0.0.1") &&
                               applied.port() == 7890,
@@ -156,7 +162,7 @@ int MwJavaSelectionChecks(const QDir &root) {
                         proxy5->setCurrentIndex(directIndex);
                         QApplication::processEvents();
                         QSettings written;
-                        applied = QNetworkProxy::applicationProxy();
+                        applied = webProxy();
                         check(written.value(QStringLiteral("Download/ProxyMode")).toString()
                                       == QStringLiteral("direct") &&
                                   applied.type() == QNetworkProxy::NoProxy &&
@@ -171,6 +177,14 @@ int MwJavaSelectionChecks(const QDir &root) {
                     } else {
                         check(false, "框里找得到「直连」那一档（三档都在）");
                     }
+                    // 拨到「跟随系统」：系统里配了什么因机器而异，和照同一档新算的一份比。
+                    proxy5->setCurrentIndex(proxy5->findData(int(DownloadProxy::Mode::System)));
+                    QApplication::processEvents();
+                    LauncherProxyFactory system(DownloadProxy::Mode::System, QString());
+                    check(webProxy() == system.queryProxy(QNetworkProxyQuery(
+                                                              QUrl(QStringLiteral("https://example.com/"))))
+                                            .constFirst(),
+                          "★★ 拨到「跟随系统」：进程上的代理跟着换");
                 }
 
                 // 切回「自动」：**不**清掉记着的路径 —— 那个字段同时是"上次挑中的 Java"
@@ -209,9 +223,8 @@ int MwJavaSelectionChecks(const QDir &root) {
             // 那几节会全部往 127.0.0.1:7890 发请求（那儿没人接，一律超时）。
             reset.setProxyMode(DownloadProxy::kDefaultMode);
             reset.setProxyManualText(QString());
-            QNetworkProxy defaultProxy;
-            defaultProxy.setType(QNetworkProxy::DefaultProxy);
-            QNetworkProxy::setApplicationProxy(defaultProxy);
+            QNetworkProxyFactory::setApplicationProxyFactory(
+                new LauncherProxyFactory(DownloadProxy::kDefaultMode, QString()));
         }
     }
     return 0;

@@ -357,10 +357,12 @@ void InstanceSettingsDialog::buildLifecyclePage(const QString &key) {
         };
         int commandWidth = 160;
         for (const QString &name : {createSnapshotButtonName(), restoreSnapshotButtonName(),
-                 QStringLiteral("inspectRecoveryButton"), copyButtonName(), exportButtonName(),
+                 QStringLiteral("inspectRecoveryButton"), QStringLiteral("instanceOpenSnapshotFolderButton"),
+                 copyButtonName(), exportButtonName(),
                  deleteButtonName(), integrityCheckButtonName(), repairFilesButtonName()}) {
+            // 34 = 次要 / 危险按钮左右各 16 的内边距加 1px 边。
             if (auto *button = findChild<QPushButton *>(name))
-                commandWidth = qMax(commandWidth, button->fontMetrics().horizontalAdvance(button->text()) + 32);
+                commandWidth = qMax(commandWidth, button->fontMetrics().horizontalAdvance(button->text()) + 34);
         }
         const auto buttonRow = [page, addStaticWidget, commandWidth](const QList<QPushButton *> &buttons,
                                                                      bool singleLine = false) {
@@ -368,11 +370,18 @@ void InstanceSettingsDialog::buildLifecyclePage(const QString &key) {
             rowHost->setObjectName(QStringLiteral("instanceMaintenanceActionRow"));
             int rowWidth = commandWidth;
             for (auto *button : buttons)
-                if (button) rowWidth = qMax(rowWidth, button->fontMetrics().horizontalAdvance(button->text()) + 32);
+                if (button) rowWidth = qMax(rowWidth, button->fontMetrics().horizontalAdvance(button->text()) + 34);
             auto *line = singleLine ? new QHBoxLayout : nullptr;
             if (line) {
                 line->setContentsMargins(0, 0, 0, 0);
                 line->setSpacing(8);
+                // 强制单行的四颗放不下左右 16：字短（中文）用 11（字到边 12）；英文在 960 宽下连 11
+                // 也放不下，保持 6。530 是最小窗口宽下这一列放得下的宽度。
+                int need = 3 * 8 + 4 * 24;
+                for (auto *button : buttons)
+                    if (button) need += button->fontMetrics().horizontalAdvance(button->text());
+                rowHost->setStyleSheet(QStringLiteral("QPushButton { padding-left: %1px; padding-right: %1px; }")
+                                           .arg(need <= 530 ? 11 : 6));
             }
             QLayout *row = line ? static_cast<QLayout *>(line) : new FlowLayout(8, 8);
             rowHost->setLayout(row);
@@ -412,6 +421,14 @@ void InstanceSettingsDialog::buildLifecyclePage(const QString &key) {
             buttonRow({findChild<QPushButton *>(createSnapshotButtonName()),
                        findChild<QPushButton *>(restoreSnapshotButtonName()),
                        findChild<QPushButton *>(QStringLiteral("inspectRecoveryButton"))});
+            // 「打开快照文件夹」单独一行（#519）：`MainWindow::openBackupFolder()` 早就有
+            // `Kind::Instance` 那一档，只是没有入口。它只开目录、不碰盘。
+            auto *openSnapshots = new QPushButton(tr("打开快照文件夹"), page);
+            openSnapshots->setObjectName(QStringLiteral("instanceOpenSnapshotFolderButton"));
+            openSnapshots->setToolTip(tr("打开这个实例快照所在的备份目录。"));
+            connect(openSnapshots, &QPushButton::clicked, this,
+                    &InstanceSettingsDialog::openSnapshotFolderRequested);
+            buttonRow({openSnapshots});
             section(tr("自定义键位与选项"));
             const auto defaultButton = [this, page](const QString &text, const QString &name, GameDefaultsAction operation) {
                 auto *button = new QPushButton(text, page);

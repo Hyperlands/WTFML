@@ -136,7 +136,9 @@ class TitleBarButton : public QAbstractButton {
 
 public:
     enum class Glyph { Minimize, Maximize, Close, Text, Logo, Hud };
-    enum class NavIcon { None, Home, Instances, Download, Settings, Agent, Toolbox };
+    enum class NavIcon { None, Home, Instances, Download, Multiplayer, Settings, Agent, Toolbox };
+    /// 导航项上的状态点（联机会话）：运行 / 准备与连接 / 重连 / 出错。
+    enum class NavDot { None, Ok, Busy, Warn, Danger };
 
     TitleBarButton(Glyph glyph, const QColor &hoverColor, const QColor &hoverInk, QWidget *parent = nullptr);
 
@@ -144,6 +146,8 @@ public:
     QString label() const { return text(); }
     void setNavIcon(NavIcon icon);
     NavIcon navIcon() const { return m_icon; }
+    void setNavDot(NavDot dot);
+    NavDot navDot() const { return m_dot; }
     /// 当前页那一颗：底由轨画（会滑），自己只换字色。
     void setCurrent(bool current);
     bool isCurrent() const { return m_current; }
@@ -171,6 +175,8 @@ protected:
 private:
     Glyph m_glyph;
     NavIcon m_icon = NavIcon::None;
+    NavDot m_dot = NavDot::None;
+    QVariantAnimation *m_dotPulse = nullptr;
     QColor m_hoverColor;
     QColor m_hoverInk;
     QColor m_pressColor;

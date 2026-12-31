@@ -67,6 +67,9 @@ enum class Result {
     NormalExit,   ///< 以 0 退出
     Crash,        ///< 异常退出（判据只有 `GameExitDiagnosis::isAbnormal()` 一处）
     StartFailed,  ///< 压根没玩成（进程没起来、或者起来就死）
+    /// 已经结束了，可当时启动器没开着（启动游戏之后关掉了启动器，游戏自己在外面退的）：
+    /// 没看到结局，也不知道玩了多久 —— 照实写「不知道」，不写「游玩中」也不编一个结局。
+    Unknown,
 };
 
 /// 这一趟是**直接进游戏里的哪一块**，还是普通进主菜单。
@@ -97,7 +100,9 @@ struct Record {
     /// 这一趟玩了多久（秒）。**< 0 = 还在跑或者还没算出来**。
     qint64 durationSeconds = -1;
     Result result = Result::Running;
-    /// 进程退出码。**-1 = 旧记录或未知**（旧文件缺这一格读成 -1）。
+    /// 进程退出码。旧文件缺这一格时读成 -1（还没结束的记录也是 -1）。
+    /// NOTE: -1 同时也是 Minecraft 自己崩溃时会给出的**真实**退出码，所以这一格不能拿来
+    /// 判「读不到」；要不要算异常看 `result`（写它那一侧按 `GameExitDiagnosis::isAbnormal()` 判）。
     int exitCode = -1;
 
     /// 这一条拿得出去吗（主页那张卡要的三样：哪一份、什么时候）。
@@ -116,7 +121,9 @@ int historyLimit();
 /// 枚举 ↔ 落盘用的那几个词。**唯一出处**（写和读都走它；改一个字要一起改）。
 QString resultKey(Result result);
 QString targetKey(Target target);
-/// 认不出来的词回**默认那一档**（`Running` / `None`）—— 单条记录认不出来不该让整本账作废。
+/// 认不出来的词回**默认那一档**（结局落 `Unknown`、目标落 `None`）—— 单条记录认不出来不该让
+/// 整本账作废；`Unknown` 是结局那一列里唯一一档"既不谎称还在跑、也不谎称怎么退的"的值。
+/// NOTE: 以前这里落 `Running`，那会把一条读不懂的记录显示成「游玩中」。
 Result resultFromKey(const QString &key);
 Target targetFromKey(const QString &key);
 
@@ -137,7 +144,8 @@ QList<Record> prepend(const QList<Record> &records, const Record &record);
 /// 账本上"接着玩哪一份"的那一条：按 `startedAt` 取最新的一条可玩记录。
 ///
 /// **跳过 `StartFailed`**（那一趟压根没玩成，拿它当"上次游玩"是撒谎）；
-/// `Running` 算数（游戏这会儿正开着，主页那张卡更应该显示它）。
+/// `Running` 算数（游戏这会儿正开着，主页那张卡更应该显示它）；`Unknown` 也算（确实玩过，
+/// 只是当时启动器没开着、没看到结局 —— 它终究是"上一次玩的那一份"）。
 /// @return 一条都没有时回一个 `isValid() == false` 的空记录。
 Record latestPlayable(const QList<Record> &records);
 
@@ -160,7 +168,8 @@ QString whenText(const QDateTime &at);
 QString targetLine(const Record &record);
 
 /// 卡片上那句补充（`（上次是异常退出）` / `（还在玩）` / `（上次没起来）`）。
-/// 正常退出回空串 —— 绝大多数时候都正常，不必占一行。
+/// 正常退出与 `Unknown`（已结束，可当时启动器没开着、没看到结局）都回空串 ——
+/// 绝大多数时候都正常，不必占一行。
 QString resultNote(const Record &record);
 
 /// 「玩了 1 小时 12 分」那种写法。`< 0` 回空串（还没算出来）；不到一分钟写

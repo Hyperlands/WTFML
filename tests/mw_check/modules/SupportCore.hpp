@@ -41,6 +41,10 @@
 #include <QMouseEvent>
 #include <QNetworkAccessManager>
 #include <QNetworkProxy>
+#include <QNetworkProxyFactory>
+
+#include "net/LauncherProxyFactory.hpp"
+
 #include <QNetworkReply>
 #include <QPainter>
 #include <QImage>
@@ -528,7 +532,9 @@ inline QStringList groupChildrenOf(QTreeWidget *tree, const QString &headerText)
 
 inline QPushButton *startButton(QWidget *parent) {
     for (QPushButton *button : parent->findChildren<QPushButton *>()) {
-        if (buttonFirstLine(button) == QStringLiteral("启动游戏")) {
+        // 联机页也有「启动游戏」，这里只找主页那颗。
+        if (buttonFirstLine(button) == QStringLiteral("启动游戏") &&
+            !button->objectName().startsWith(QLatin1String("multiplayer"))) {
             return button;
         }
     }

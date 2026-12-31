@@ -1,4 +1,5 @@
 #include "NetworkMonitor.hpp"
+#include "util/RegionPolicy.hpp"
 #include "download/DownloadManager.hpp"
 #include "download/DownloadRetryPolicy.hpp"
 #include "util/AppPaths.hpp"
@@ -57,7 +58,7 @@ static int worker(QApplication &app, QJsonObject config) {
     const QString route = config.value("route").toString();
     const QString directory = config.value("directory").toString();
     const QString scratch = config.value("scratch").toString();
-    if (!url.isValid() || url.host().isEmpty() || !url.userInfo().isEmpty()
+    if (RegionPolicy::blocksMirror(url) || !url.isValid() || url.host().isEmpty() || !url.userInfo().isEmpty()
         || (url.scheme() != QStringLiteral("http") && url.scheme() != QStringLiteral("https"))
         || !QStringList{QStringLiteral("direct"), QStringLiteral("system"), QStringLiteral("explicit")}.contains(route)
         || (route == QStringLiteral("explicit") && !validProxy(QUrl(config.value("proxy").toString()))))
@@ -306,6 +307,10 @@ class Window final : public QMainWindow {
         cases.clear();
         for (const auto &line : lines) {
             const QUrl url(line.trimmed());
+            if (RegionPolicy::blocksMirror(url)) {
+                QMessageBox::warning(this, QStringLiteral("地址不可用"), RegionPolicy::mirrorUnavailable());
+                return;
+            }
             if (!url.isValid() || url.host().isEmpty() || !url.userInfo().isEmpty()
                 || (url.scheme() != QStringLiteral("http") && url.scheme() != QStringLiteral("https"))) {
                 QMessageBox::warning(this, QStringLiteral("地址无效"), QStringLiteral("只支持不含用户名/密码的 HTTP/HTTPS 地址。")); return;
@@ -346,7 +351,7 @@ public:
         auto *notice = new QLabel(QStringLiteral("固定地址、固定并发、全新下载目录，对比直连/代理和 H1/H2。H2 优先不保证协商成功，请看日志实际协议。"), body);
         notice->setWordWrap(true); layout->addWidget(notice);
         auto *sample = new QComboBox(body);
-        sample->addItems({QStringLiteral("小 JSON：官方与镜像"), QStringLiteral("大文件：日志中的 26.3 客户端（41.5 MB）"), QStringLiteral("自定义地址")});
+        sample->addItems({RegionPolicy::restricted() ? QStringLiteral("小 JSON：官方") : QStringLiteral("小 JSON：官方与镜像"), QStringLiteral("大文件：日志中的 26.3 客户端（41.5 MB）"), QStringLiteral("自定义地址")});
         layout->addWidget(sample);
         urls = new QPlainTextEdit(body); urls->setMaximumHeight(100); urls->setPlaceholderText(QStringLiteral("每行一个 URL；同一校验参数会用于所有地址。")); layout->addWidget(urls);
         auto *form = new QFormLayout;
@@ -395,10 +400,12 @@ public:
         connect(&sessionDeadline, &QTimer::timeout, this, [this] { cancelled = true; messages->appendPlainText(QStringLiteral("整轮达到 900 秒，已停止。")); if (process) process->kill(); });
         const auto fill = [this](int index) {
             if (index == 0) {
-                urls->setPlainText(QStringLiteral("https://piston-meta.mojang.com/v1/packages/11f1aefe473eefba0af62e3286c33b692807b2eb/26.3.json\nhttps://bmclapi2.bangbang93.com/version/26.3/json"));
+                urls->setPlainText(QStringLiteral("https://piston-meta.mojang.com/v1/packages/11f1aefe473eefba0af62e3286c33b692807b2eb/26.3.json")
+                    + (RegionPolicy::restricted() ? QString() : QStringLiteral("\nhttps://bmclapi2.bangbang93.com/version/26.3/json")));
                 sha1->setText(QStringLiteral("11f1aefe473eefba0af62e3286c33b692807b2eb")); size->setText(QStringLiteral("44992"));
             } else if (index == 1) {
-                urls->setPlainText(QStringLiteral("https://piston-data.mojang.com/v1/objects/e877b6a07acd633fb3bb475002175cec036e7b87/client.jar\nhttps://bmclapi2.bangbang93.com/version/26.3/client"));
+                urls->setPlainText(QStringLiteral("https://piston-data.mojang.com/v1/objects/e877b6a07acd633fb3bb475002175cec036e7b87/client.jar")
+                    + (RegionPolicy::restricted() ? QString() : QStringLiteral("\nhttps://bmclapi2.bangbang93.com/version/26.3/client")));
                 sha1->setText(QStringLiteral("e877b6a07acd633fb3bb475002175cec036e7b87")); size->setText(QStringLiteral("41483720"));
             } else { urls->clear(); sha1->clear(); size->clear(); }
         };

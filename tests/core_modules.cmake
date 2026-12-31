@@ -2,7 +2,7 @@
 # Assertion objects belong to one domain; a targeted build never builds other domains.
 add_library(wtfml_core_runtime STATIC ${PROJECT_SOURCES})
 target_include_directories(wtfml_core_runtime PUBLIC ${REPO_ROOT}/src ${REPO_ROOT}/ui ${REPO_ROOT}/tests)
-target_link_libraries(wtfml_core_runtime PUBLIC Qt6::Core Qt6::Network Qt6::Gui Qt6::Concurrent crypt32 ole32 shlwapi windowscodecs shell32 user32 uuid advapi32)
+target_link_libraries(wtfml_core_runtime PUBLIC Qt6::Core Qt6::Network Qt6::Gui Qt6::Concurrent crypt32 ole32 shlwapi windowscodecs shell32 user32 uuid advapi32 winhttp)
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
  target_compile_options(wtfml_core_runtime PRIVATE -O0)
 endif()
@@ -63,6 +63,8 @@ core_modules/UpgradeSelectionTests.cpp
 core_modules/UpgradeReportTests.cpp
 core_modules/UpgradeHistoryTests.cpp
 core_modules/UpgradeOptionsTests.cpp
+ core_modules/UpgradeModPreflightTests.cpp
+ core_modules/UpgradeAttemptMemoryTests.cpp
  core_modules/RenameInstanceTests.cpp
  core_modules/InstanceGroupTests.cpp
  core_modules/InstalledScanTests.cpp
@@ -80,6 +82,8 @@ core_modules/UpgradeOptionsTests.cpp
  core_modules/FolderRemovalTests.cpp
  core_modules/TransferPlannerTests.cpp
  core_modules/OperationReportTests.cpp
+ # 物品图标（#204 合成表）：离线从 jar 里读模型与贴图，画出物品栏里的样子。
+ core_modules/ItemIconsTests.cpp
  core_modules/LongPathTests.cpp
 )
 wtfml_core_compile(core_cases_instances)
@@ -162,6 +166,8 @@ add_library(core_cases_launch OBJECT
  core_modules/ElevationTests.cpp
  # HO：HUD 小窗实例列表的次序（当前 → 收藏 → 最近 → 其余，纯函数）。
  core_modules/HudInstanceOrderTests.cpp
+ # #204：启动时自动带上游戏内提问的模组 jar（挑资源、拼参数、释放到 Maven 目录）。
+ core_modules/BridgeModTests.cpp
 )
 wtfml_core_compile(core_cases_launch)
 list(APPEND WTFML_CORE_CASE_OBJECTS $<TARGET_OBJECTS:core_cases_launch>)
@@ -178,6 +184,7 @@ add_library(core_cases_servers OBJECT
  core_modules/ServerRegistryTests.cpp
  core_modules/ServerInstallRunTests.cpp
  core_modules/ServerRunTests.cpp
+ core_modules/ServerStartScriptTests.cpp
  core_modules/ServerSettingsTests.cpp
  # R2：NBT 读入的项数/元素上限（R2）。
  core_modules/NbtLimitsTests.cpp
@@ -255,6 +262,7 @@ add_library(core_cases_agent OBJECT
  core_modules/AgentSkillLibraryTests.cpp
  core_modules/AgentSkillAttachTests.cpp
  core_modules/AgentWorkspaceStoreTests.cpp
+ core_modules/LauncherCacheJanitorTests.cpp
  core_modules/AgentTestLaunchTests.cpp
  core_modules/AgentPlayToolsTests.cpp
  core_modules/AgentRepairTests.cpp
@@ -270,6 +278,8 @@ add_library(core_cases_agent OBJECT
  core_modules/AgentTaskLedgerTests.cpp
  core_modules/PlayAfterInstallTests.cpp
  core_modules/AgentToolTests.cpp
+ core_modules/AgentOperationReportToolsTests.cpp
+ core_modules/AgentArchiveToolsTests.cpp
  core_modules/AgentOpenAiClientTests.cpp
  core_modules/AgentDiagnosticProjectionTests.cpp
  core_modules/AgentLauncherToolsTests.cpp
@@ -280,6 +290,8 @@ add_library(core_cases_agent OBJECT
  core_modules/AgentMcpClientTests.cpp
  core_modules/AgentWebPolicyTests.cpp
  core_modules/AgentWebToolsTests.cpp
+ core_modules/AgentWebPicturesTests.cpp
+ core_modules/AgentWebSearchTests.cpp
  core_modules/AgentCommandToolsTests.cpp
  core_modules/AgentPerformanceTests.cpp
  core_modules/AgentInstancePathTests.cpp
@@ -287,6 +299,7 @@ add_library(core_cases_agent OBJECT
  core_modules/AgentCrashRescueCases.cpp
  core_modules/AgentLogIndexTests.cpp
  core_modules/AgentModTests.cpp
+ core_modules/AgentUpgradePreflightTests.cpp
  core_modules/AgentModBisectTests.cpp
  core_modules/AgentAutoSafeTests.cpp
  core_modules/AgentExecutionControllerTests.cpp
@@ -299,6 +312,12 @@ add_library(core_cases_agent OBJECT
  core_modules/AgentRescueRegressionTests.cpp
  core_modules/AgentAttachmentStoreTests.cpp
  core_modules/AgentAttachmentPolicyTests.cpp
+ # 游戏内提问（#204）：通信服务、答案切分、现场行与三个 game.* 工具。
+ core_modules/AgentGameBridgeTests.cpp
+ core_modules/AgentGameAnswerStepsTests.cpp
+ core_modules/AgentGameToolsTests.cpp
+ core_modules/AgentGameAskTests.cpp
+ core_modules/GameAskDeckTests.cpp
 )
 wtfml_core_compile(core_cases_agent)
 list(APPEND WTFML_CORE_CASE_OBJECTS $<TARGET_OBJECTS:core_cases_agent>)
@@ -307,6 +326,16 @@ wtfml_core_compile(verify_agent)
 list(APPEND WTFML_CORE_MODULE_TARGETS verify_agent)
 wtfml_add_test(NAME wtfml.core-agent COMMAND verify_agent)
 set_tests_properties(wtfml.core-agent PROPERTIES LABELS "core;core-agent;ci-core" TIMEOUT 300 RUN_SERIAL TRUE)
+add_library(core_cases_network OBJECT
+ core_modules/NetworkTests.cpp
+)
+wtfml_core_compile(core_cases_network)
+list(APPEND WTFML_CORE_CASE_OBJECTS $<TARGET_OBJECTS:core_cases_network>)
+add_executable(verify_network core_modules/network_main.cpp $<TARGET_OBJECTS:core_cases_network>)
+wtfml_core_compile(verify_network)
+list(APPEND WTFML_CORE_MODULE_TARGETS verify_network)
+wtfml_add_test(NAME wtfml.core-network COMMAND verify_network)
+set_tests_properties(wtfml.core-network PROPERTIES LABELS "core;core-network;ci-core" TIMEOUT 900 RUN_SERIAL TRUE)
 add_executable(verify_baseline main.cpp)
 target_compile_definitions(verify_baseline PRIVATE WTFML_CORE_BASELINE)
 wtfml_core_compile(verify_baseline)

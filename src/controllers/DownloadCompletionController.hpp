@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include <QCoreApplication>
 #include <QMap>
 #include <QObject>
 #include <QPair>
@@ -40,6 +41,7 @@
 class MainWindow;
 
 class DownloadCompletionController final : public QObject {
+    Q_DECLARE_TR_FUNCTIONS(DownloadCompletionController)
 public:
     explicit DownloadCompletionController(MainWindow *owner);
 

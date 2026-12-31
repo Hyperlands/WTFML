@@ -7,6 +7,7 @@
 
 #include "AgentPromptLibrary.hpp"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QHash>
 #include <QList>
@@ -41,52 +42,53 @@ bool parseHeader(const QString &text, const QString &expectedId, AgentSkillDoc *
                  QString *problem) {
     const QStringList lines = text.split(QLatin1Char('\n'));
     if (lines.size() < 5) {
-        // 标记写在这一行：i18n 检查按行认 `// i18n-ignore`，写在续行上不算。
-        *problem = QStringLiteral("skill 文件头不完整（需要 id / when / version 三行加一个空行）：%1")  // i18n-ignore
+        *problem = QCoreApplication::translate(
+                       "AgentSkillLibrary",
+                       "skill 文件头不完整（需要 id / when / version 三行加一个空行）：%1")
                        .arg(expectedId);
         return false;
     }
     if (!lines.at(0).startsWith(QStringLiteral("id: "))) {
-        *problem = QStringLiteral("skill 文件头第一行必须是 `id: <id>`：%1").arg(expectedId);  // i18n-ignore
+        *problem = QCoreApplication::translate("AgentSkillLibrary", "skill 文件头第一行必须是 `id: <id>`：%1").arg(expectedId);
         return false;
     }
     const QString headerId = lines.at(0).mid(4).trimmed();
     if (!AgentPromptLibrary::validId(headerId)) {
-        *problem = QStringLiteral("skill 文件头 id 不合法：%1").arg(headerId);  // i18n-ignore
+        *problem = QCoreApplication::translate("AgentSkillLibrary", "skill 文件头 id 不合法：%1").arg(headerId);
         return false;
     }
     if (headerId != expectedId) {
-        *problem = QStringLiteral("skill 文件头 id（%1）与文件名（%2）不一致").arg(headerId, expectedId);  // i18n-ignore
+        *problem = QCoreApplication::translate("AgentSkillLibrary", "skill 文件头 id（%1）与文件名（%2）不一致").arg(headerId, expectedId);
         return false;
     }
     if (!lines.at(1).startsWith(QStringLiteral("when: "))) {
-        *problem = QStringLiteral("skill 文件头第二行必须是 `when: <一句话>`：%1").arg(expectedId);  // i18n-ignore
+        *problem = QCoreApplication::translate("AgentSkillLibrary", "skill 文件头第二行必须是 `when: <一句话>`：%1").arg(expectedId);
         return false;
     }
     const QString when = lines.at(1).mid(6).trimmed();
     if (when.isEmpty()) {
-        *problem = QStringLiteral("skill 的 when 不能为空：%1").arg(expectedId);  // i18n-ignore
+        *problem = QCoreApplication::translate("AgentSkillLibrary", "skill 的 when 不能为空：%1").arg(expectedId);
         return false;
     }
     if (!lines.at(2).startsWith(QStringLiteral("version: "))) {
-        *problem = QStringLiteral("skill 文件头第三行必须是 `version: <正整数>`：%1").arg(expectedId);  // i18n-ignore
+        *problem = QCoreApplication::translate("AgentSkillLibrary", "skill 文件头第三行必须是 `version: <正整数>`：%1").arg(expectedId);
         return false;
     }
     const QString versionText = lines.at(2).mid(9).trimmed();
     bool versionOk = false;
     const int version = versionText.toInt(&versionOk);
     if (!versionOk || version <= 0 || versionText != QString::number(version)) {
-        *problem = QStringLiteral("skill 的 version 必须是正整数：%1（%2）")  // i18n-ignore
+        *problem = QCoreApplication::translate("AgentSkillLibrary", "skill 的 version 必须是正整数：%1（%2）")
                        .arg(expectedId, versionText);
         return false;
     }
     if (!lines.at(3).isEmpty()) {
-        *problem = QStringLiteral("skill 文件头之后必须是一个空行：%1").arg(expectedId);  // i18n-ignore
+        *problem = QCoreApplication::translate("AgentSkillLibrary", "skill 文件头之后必须是一个空行：%1").arg(expectedId);
         return false;
     }
     const QString body = lines.mid(4).join(QLatin1Char('\n')).trimmed();
     if (body.isEmpty()) {
-        *problem = QStringLiteral("skill 正文为空：%1").arg(expectedId);  // i18n-ignore
+        *problem = QCoreApplication::translate("AgentSkillLibrary", "skill 正文为空：%1").arg(expectedId);
         return false;
     }
     doc->id = headerId;
@@ -173,7 +175,7 @@ AgentSkillDoc AgentSkillLibrary::load(const QString &id, QString *problem) {
     AgentSkillDoc doc;
     QString localProblem;
     if (!AgentPromptLibrary::validId(id)) {
-        localProblem = QStringLiteral("skill id 不合法：%1").arg(id);  // i18n-ignore
+        localProblem = QCoreApplication::translate("AgentSkillLibrary", "skill id 不合法：%1").arg(id);
     } else {
         const AgentPrompt prompt =
             AgentPromptLibrary::loadResource(resourcePath(id), maxSkillBytes(), &localProblem);

@@ -23,8 +23,8 @@
  * - **没登录不启动**（#2）：账号没就绪就记下这一个实例、发 `launchNeedsLogin()`，等 `onAccountReady()`
  *   再启动，只触发一次。
  * - **内存**（#6、#2）：`MemoryFacts` 由主窗口给（包里 Memory Settings 的客户端最低值、清单的建议值、
- *   生效值、当前可用内存）。手动档、生效值低于要求值、且要求值放得进当前可用内存时，把**这个实例**
- *   的内存覆盖设成要求值并说一句；放不下就只提醒。自动档不动。
+ *   生效值、当前可用内存）。手动档、生效值低于要求值时说一句：要求值放得进当前可用内存时说设置页
+ *   当前分配多少，放不下时只提醒。自动档不动。这一发启动的内存跟设置页走，不改任何设置。
  */
 
 #pragma once
@@ -64,8 +64,6 @@ public:
         qint64 availableMb = -1;
     };
     using MemoryProbe = std::function<MemoryFacts(const QString &instanceName)>;
-    /// 把这个实例的内存覆盖设成给定值（全局不动）。主窗口接 `MainWindow::setInstanceHeapMb()`。
-    using MemoryApply = std::function<void(const QString &instanceName, int mb)>;
 
     explicit PlayAfterInstall(QObject *parent = nullptr);
 
@@ -78,8 +76,6 @@ public:
     void setSessionProbe(std::function<QString()> probe) { m_sessionProbe = std::move(probe); }
     /// 建议内存、要求内存与当前可用内存（#6、#2）。
     void setMemoryProbe(MemoryProbe probe) { m_memoryProbe = std::move(probe); }
-    /// 把要求值写成这个实例的内存覆盖（#2）。不接就不改设置，也不说「已分配」。
-    void setMemoryApply(MemoryApply apply) { m_applyMemory = std::move(apply); }
 
     /// 记一条：这个任务装完就启动这个实例。同一个任务重复记是空操作。
     void watch(Tasks::TaskId taskId, const QString &instanceName);
@@ -119,8 +115,7 @@ signals:
     void launchNeedsLogin(const QString &instanceName);
     /// 要写进对话的一句（#1）。@p sessionId 是 `watch()` 那一刻的会话，空串就交给调用方兜底。
     void conversationNote(const QString &sessionId, const QString &text);
-    /// 内存那一句（#2）。放得下要求值时设置已经改好（见 `setMemoryApply()`），这句是「已分配」；
-    /// 放不下时这句只提醒。HUD 那一头的连线已去掉，留这个信号是给测试和别的宿主用。
+    /// 内存那一句（#2）：只提醒，不改设置。HUD 那一头的连线已去掉，留这个信号是给测试和别的宿主用。
     void memoryNotice(const QString &instanceName, const QString &text);
 
 private:
@@ -135,7 +130,6 @@ private:
     std::function<bool()> m_accountReady;
     std::function<QString()> m_sessionProbe;
     MemoryProbe m_memoryProbe;
-    MemoryApply m_applyMemory;
     /// 任务号 → 实例名。只在内存里（方案 §6.3「重启」那一条）。
     QHash<Tasks::TaskId, QString> m_watched;
     /// 实例名 → 这条安装所属的会话号（`watch()` 时问一次，`settle()` 收尾时摘掉）。

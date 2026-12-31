@@ -21,17 +21,23 @@ void runAgentSkillsTests() {
     check(general.id == QStringLiteral("general"), "技能：general 可查");
     check(general.name == QStringLiteral("智能体"), "技能：名字是智能体");
     check(general.promptId == QStringLiteral("core"), "提示词：常驻段是 core.md");
-    check(general.promptVersion == 12, "提示词：promptVersion 是 12",
+    check(general.promptVersion == 14, "提示词：promptVersion 是 14",
           QString::number(general.promptVersion));
     check(general.promptProblem.isEmpty(), "提示词：常驻段可加载", general.promptProblem);
     check(general.promptHash.size() == 64, "提示词：有 SHA-256", general.promptHash);
+
+    // 预算数字是产品约定（docs/features/AGENT.md §11.4）：改了要同步那里的表格与提示词正文。
+    check(AgentPromptLibrary::maxCorePromptBytes() == 6 * 1024 &&
+              AgentPromptLibrary::maxSkillPromptBytes() == 10 * 1024 &&
+              AgentPromptLibrary::maxResidentPromptBytes() == 8 * 1024,
+          "提示词：预算常量与文档一致（core 6 KB / skill 10 KB / 常驻 8 KB）");
 
     // 系统提示 = core.md + 空行 + 由 skill 注册表生成的索引。
     {
         QString coreProblem;
         const AgentPrompt core = AgentPromptLibrary::load(QStringLiteral("core"), &coreProblem);
         check(core.ok() && core.text.toUtf8().size() <= AgentPromptLibrary::maxCorePromptBytes(),
-              "提示词：core.md 可加载且在 4 KB 预算内", coreProblem);
+              "提示词：core.md 可加载且在预算内", coreProblem);
         check(general.systemPrompt.startsWith(core.text),
               "提示词：系统提示以 core.md 开头");
         const QString index = AgentSkillLibrary::indexText();
@@ -39,7 +45,7 @@ void runAgentSkillsTests() {
               "提示词：系统提示带 skill 索引");
         check(general.systemPrompt.toUtf8().size() <=
                   AgentPromptLibrary::maxResidentPromptBytes(),
-              "提示词：常驻组合（core + 索引）不超过 6 KB",
+              "提示词：常驻组合（core + 索引）不超过预算",
               QString::number(general.systemPrompt.toUtf8().size()));
         check(general.commonPromptLength == core.text.size(),
               "提示词：记录常驻段长度");
@@ -64,44 +70,65 @@ void runAgentSkillsTests() {
               AgentSkillRegistry::find(QStringLiteral("play")).id.isEmpty(),
           "技能：crash-rescue / play 两个定义已删");
 
-    // 两个按配置下发的例外（#317 E3）：按当前设置算。
+    // 按配置下发的例外（#317 E3、#204）：按当前设置算。
     {
         const bool diagnoseBefore = AgentSettings::diagnoseCommandsEnabled();
-        const QString webBefore = AgentSettings::webSearchEndpoint();
+        const bool gameBefore = AgentSettings::gameAskEnabled();
         AgentSettings::setDiagnoseCommandsEnabled(false);
-        AgentSettings::setWebSearchEndpoint(QString());
+        AgentSettings::setGameAskEnabled(false);
         const AgentSkill plain = AgentSkillRegistry::find(QStringLiteral("general"));
         check(!plain.allowedTools.contains(QStringLiteral("command.diagnose")) &&
-                  !plain.allowedTools.contains(QStringLiteral("web.search")) &&
-                  !plain.allowedTools.contains(QStringLiteral("web.fetch")),
-              "技能：诊断命令与 web.* 默认不下发");
+                  plain.allowedTools.contains(QStringLiteral("web.search")) &&
+                  plain.allowedTools.contains(QStringLiteral("web.fetch")) &&
+                  !plain.allowedTools.contains(QStringLiteral("game.context")) &&
+                  !plain.allowedTools.contains(QStringLiteral("game.items")) &&
+                  !plain.allowedTools.contains(QStringLiteral("game.recipes")),
+              "技能：诊断命令与 game.* 在设置关着时不下发，web.* 默认就有");
         AgentSettings::setDiagnoseCommandsEnabled(true);
-        AgentSettings::setWebSearchEndpoint(QStringLiteral("http://127.0.0.1:8888"));
+        AgentSettings::setGameAskEnabled(true);
         const AgentSkill full = AgentSkillRegistry::find(QStringLiteral("general"));
         check(full.allowedTools.contains(QStringLiteral("command.diagnose")) &&
                   full.allowedTools.contains(QStringLiteral("web.search")) &&
-                  full.allowedTools.contains(QStringLiteral("web.fetch")),
-              "技能：设置打开后下发诊断命令与 web.*");
+                  full.allowedTools.contains(QStringLiteral("web.fetch")) &&
+                  full.allowedTools.contains(QStringLiteral("game.context")) &&
+                  full.allowedTools.contains(QStringLiteral("game.items")) &&
+                  full.allowedTools.contains(QStringLiteral("game.recipes")),
+              "技能：设置打开后下发诊断命令与 game.*，web.* 不变");
         AgentSettings::setDiagnoseCommandsEnabled(diagnoseBefore);
-        AgentSettings::setWebSearchEndpoint(webBefore);
+        AgentSettings::setGameAskEnabled(gameBefore);
     }
 
     // 每个注册的 skill 都能加载；正文引用的工具都在白名单里。
-    const QStringList ids = AgentSkillLibrary::registeredIds();
-    check(!ids.isEmpty(), "skill：注册表非空", QString::number(ids.size()));
+    //
+    // NOTE: 两项按配置下发的工具的**开关先打开**：这检查的是"skill 正文里写的工具名有没有
+    // 拼错 / 有没有从白名单里掉出去"，关着的时候 `game.*` 和 `command.diagnose` 本来就不在
+    // 白名单里，拿关着的那份白名单比会把「开关默认关」误报成「正文写错了」（步 148 之后
+    // 游戏内提问默认关，这一条就是这么红起来的）。
+    QStringList ids;
     QStringList broken;
     QStringList outside;
-    for (const QString &id : ids) {
-        QString problem;
-        const AgentSkillDoc doc = AgentSkillLibrary::load(id, &problem);
-        if (!doc.ok()) {
-            broken.append(id + QStringLiteral(": ") + problem);
-            continue;
+    {
+        const bool diagnoseBefore = AgentSettings::diagnoseCommandsEnabled();
+        const bool gameBefore = AgentSettings::gameAskEnabled();
+        AgentSettings::setDiagnoseCommandsEnabled(true);
+        AgentSettings::setGameAskEnabled(true);
+        const AgentSkill full = AgentSkillRegistry::find(QStringLiteral("general"));
+        ids = AgentSkillLibrary::registeredIds();
+        check(!ids.isEmpty(), "skill：注册表非空", QString::number(ids.size()));
+        for (const QString &id : ids) {
+            QString problem;
+            const AgentSkillDoc doc = AgentSkillLibrary::load(id, &problem);
+            if (!doc.ok()) {
+                broken.append(id + QStringLiteral(": ") + problem);
+                continue;
+            }
+            for (const AgentToolSpec &spec : AgentToolRegistry::builtins()) {
+                if (!doc.text.contains(spec.name)) continue;
+                if (!full.allows(spec.name)) outside.append(id + QStringLiteral("→") + spec.name);
+            }
         }
-        for (const AgentToolSpec &spec : AgentToolRegistry::builtins()) {
-            if (!doc.text.contains(spec.name)) continue;
-            if (!general.allows(spec.name)) outside.append(id + QStringLiteral("→") + spec.name);
-        }
+        AgentSettings::setDiagnoseCommandsEnabled(diagnoseBefore);
+        AgentSettings::setGameAskEnabled(gameBefore);
     }
     check(broken.isEmpty(), "skill：注册的 skill 都能加载", broken.join(QStringLiteral("; ")));
     check(outside.isEmpty(), "skill：正文引用的工具都在白名单里",
@@ -115,6 +142,14 @@ void runAgentSkillsTests() {
                   crash.text.contains(QStringLiteral("repair.verify")) &&
                   crash.text.contains(QStringLiteral("repair-plan")),
               "skill：崩溃手册指向诊断、计划与验证", problem);
+        check(crash.text.contains(QStringLiteral("Pre-flight")) &&
+                  crash.text.contains(QStringLiteral("repair-plan")) &&
+                  crash.text.contains(QStringLiteral("Same-version `loader.attach` is a no-op")) &&
+                  crash.text.contains(QStringLiteral("requiredCapability")) &&
+                  crash.text.contains(QStringLiteral("fabricResolution")) &&
+                  crash.text.contains(QStringLiteral("workflow.reportBlocked")) &&
+                  crash.text.contains(QStringLiteral("`task`")),
+              "skill：崩溃手册写清 pre-flight、阻断阶梯、诊断口径与 reportBlocked 必填项", problem);
     }
 
     // 提示词正文（#317 E3）：以前对 general / crash-rescue / play 整份提示词的断言，改成对
@@ -135,8 +170,18 @@ void runAgentSkillsTests() {
         check(core.text.contains(QStringLiteral("workflow.reportBlocked")) &&
                   core.text.contains(QStringLiteral("missing_capability")) &&
                   core.text.contains(QStringLiteral("missing_permission")) &&
-                  core.text.contains(QStringLiteral("missing_information")),
-              "提示词：core 写清 reportBlocked 与三种阻塞原因");
+                  core.text.contains(QStringLiteral("missing_information")) &&
+                  core.text.contains(QStringLiteral("requiredCapability")),
+              "提示词：core 写清 reportBlocked、三种阻塞原因与 requiredCapability");
+        check(core.text.contains(QStringLiteral("profile.unknown")) &&
+                  core.text.contains(QStringLiteral("state the conflict")) &&
+                  core.text.contains(QStringLiteral("false positive")) &&
+                  core.text.contains(QStringLiteral("Do not put unverified causality")) &&
+                  core.text.contains(QStringLiteral("out-of-scope changes")),
+              "提示词：core 写清冲突口径、未验证因果与越界改动");
+        check(core.text.contains(QStringLiteral("In-game context")) &&
+                  core.text.contains(QStringLiteral("write no URLs")),
+              "提示词：core 写明带 In-game context 的消息不写网址（照 in-game 手册）");
     }
     {
         QString problem;
@@ -145,6 +190,14 @@ void runAgentSkillsTests() {
                   plan.text.contains(QStringLiteral("step:0.result.data.workspaceId")) &&
                   plan.text.contains(QStringLiteral("errorCode")),
               "skill：repair-plan 写清 $from 引用与 errorCode", problem);
+        check(plan.text.contains(QStringLiteral("Pre-flight")) &&
+                  plan.text.contains(QStringLiteral("instance.classpath")) &&
+                  plan.text.contains(QStringLiteral("loader.verify")) &&
+                  plan.text.contains(QStringLiteral("instance.integrity")) &&
+                  plan.text.contains(QStringLiteral("Same-version `loader.attach` is a no-op")) &&
+                  plan.text.contains(QStringLiteral("`$from` placeholder is rejected")) &&
+                  plan.text.contains(QStringLiteral("Out-of-range `$from` errors")),
+              "skill：repair-plan 写清 pre-flight、同版本 attach 空操作与计划协议错误", problem);
         check(plan.text.contains(QStringLiteral("workflow.amendPlan")) &&
                   plan.text.contains(QStringLiteral("Do not resubmit the whole plan")),
               "skill：repair-plan 要求失败后改计划，不重交整份");
@@ -198,7 +251,7 @@ void runAgentSkillsTests() {
         check(compaction.ok() && compactionProblem.isEmpty(),
               "提示词：压缩请求的提示词可加载", compactionProblem);
         check(compaction.text.toUtf8().size() <= AgentPromptLibrary::maxSkillPromptBytes(),
-              "提示词：压缩提示词在 8 KB 预算内",
+              "提示词：压缩提示词在预算内",
               QString::number(compaction.text.toUtf8().size()));
     }
 

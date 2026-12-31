@@ -2,7 +2,7 @@
  * @file AgentPage.hpp
  * @brief 智能体页：全宽聊天区 + 左缘玻璃会话抽屉（#136 消除常驻双滚动条）。
  *
- * 顶行（拖动区下沿再空 12px）：「会话列表」抽屉钮 · 「新建对话」钮 · 会话标题（点击改名）·
+ * 顶行（拖动区下沿再空 12px）：「会话列表」抽屉钮 · 「新建会话」钮 · 会话标题（点击改名）·
  * API 未配置警示胶囊 · 「实例」下拉胶囊 · ⋯ 菜单（重命名 / 固定 / 加密存储 / 导出 / 删除会话）·
  * ⚙ API 设置。点「会话列表」从页面左缘滑出玻璃抽屉（宽 236，窗口窄于 1024 时 216），
  * 盖在对话区上不推开内容，内含「会话」标题、搜索框和按「固定 / 今天 / 更早」分组的会话列表。
@@ -21,6 +21,8 @@
 #include <QList>
 #include <QPointer>
 #include <QStringList>
+
+#include <functional>
 
 class QListWidgetItem;
 class QPoint;
@@ -93,7 +95,7 @@ public:
     void setModelLabel(const QString &label);
     /// 工作流的阶段/计划进度那一行（空串收起）。
     void setWorkflowStatus(const QString &text);
-    /// 「思考强度」那颗循环胶囊：空 = 当前模型不支持（整颗收起来）。
+    /// 输入框底栏的「思考」胶囊：只有一档 = 当前模型不支持（整颗收起来）。
     /// @param levels 可选的档位（值, 显示名），第一项是"不发送"那一档。
     void setReasoningLevels(const QList<QPair<QString, QString>> &levels, const QString &current);
     QString reasoningLevel() const;
@@ -112,6 +114,8 @@ public:
     /// 系统提示：对话流末尾居中一行淡字 + 两侧细线；空串收起。
     /// @param actionText 非空时右侧多一颗按钮（「新建会话」），点了发 newSessionRequested。
     void showNotice(const QString &text, const QString &actionText = QString());
+    /// 现在提示条上那句话（空 = 没露出来）。调用方据此判断「该不该盖掉 / 收掉」。
+    QString noticeText() const;
     /// 输入框上方「对话已较长」的提示条（本会话压缩过或上一次请求达到预算的 70%）。
     void setLongConversationHint(bool visible);
     void showEmptyState(bool empty);
@@ -127,12 +131,14 @@ public:
     void addPendingAttachments(const QList<AgentView::PendingAttachment> &attachments);
     /// 发送成功后由控制器调；被预检拦下时不清。
     void clearPendingAttachments();
-    /// ⋯ 菜单、实例下拉与权限档菜单（测试和验收图用；没弹过时下拉为空）。
+    /// ⋯ 菜单、实例下拉、权限档与思考档菜单（测试和验收图用；没弹过时下拉为空）。
     QWidget *moreMenu() const { return m_moreMenu; }
     QWidget *instanceMenu() const { return m_instanceMenu; }
     QWidget *permissionMenu() const { return m_permissionMenu; }
+    QWidget *reasoningMenu() const { return m_reasoningMenu; }
     void openMoreMenu();
     void openPermissionMenu();
+    void openReasoningMenu();
 
 protected:
     void resizeEvent(QResizeEvent *event) override;
@@ -150,9 +156,13 @@ signals:
     void stopRequested();
     void settingsRequested();
     void retryRequested(const QString &messageId);
+    /// 流中断后点「继续」：控制器保留已收到的正文再发一轮，模型从断点接着写。
+    void continueRequested(const QString &messageId);
     void encryptToggled(bool encrypted);
+    void storageHistoryRequested();
     /// 点了「实例」胶囊：控制器回一句 showInstanceMenu()。
     void instanceChipRequested();
+    void instanceSummaryRequested();
     /// 在实例下拉里选了一项；空串 = 跟随主页。
     void instanceChosen(const QString &instanceId);
     void approvalAllowed(const QString &approvalId);
@@ -164,7 +174,7 @@ signals:
     void strictEgressDisableRequested();
     /// 点了「已自动执行」卡上的还原按钮。
     void autoExecutedUndoRequested(const QString &recordId);
-    /// 用户点了「思考强度」，换了下一档（走一轮：off → low → medium → high → off）。
+    /// 在思考档菜单里选了一项（空串 = 不发送）。
     void reasoningLevelChosen(const QString &level);
     /// 点了输入框底栏的「添加图片」：请求控制器弹文件选择。
     void attachmentsPickRequested();
@@ -176,6 +186,8 @@ private:
     void scrollToLatest();
     /// 只在用户本来就贴着底时才跟随（流式正文/工具卡/提示的自动更新走这一条）。
     void scrollToLatestIfSticky();
+    void scheduleScrollToBottom();
+    void jumpScrollToBottom();
     bool atBottom() const;
     void rebuildSessionRow(QListWidgetItem *item, const AgentView::SessionMeta &meta);
     void updateSendEnabled();
@@ -201,12 +213,20 @@ private:
     // AgentPageParts.cpp（内部小部件）、AgentPageStream.cpp、AgentPageSessions.cpp。
     void buildHeader(QWidget *chat, QVBoxLayout *chatLayout);
     void buildStream(QWidget *chat, QVBoxLayout *chatLayout);
-    void buildChipBar(QWidget *chat, QVBoxLayout *chatLayout);
-    /// 思考强度胶囊不显示时收起整行。
-    void refreshChipBar();
+    void buildWorkflowStatus(QWidget *chat, QVBoxLayout *chatLayout);
     void buildComposer(QWidget *chat, QVBoxLayout *chatLayout);
     void buildDrawer();
     void wire();
+    /// 底栏胶囊（权限档、思考档）的下拉：再点一次收起，选中项打勾。
+    struct MenuOption {
+        QString key;
+        QString title;
+        QString description;
+    };
+    void openCapsuleMenu(QFrame *&slot, QPushButton *anchor, Popups::ChevronRotator *chevron,
+                         const QString &name, const QString &rowPrefix, int width,
+                         const QList<MenuOption> &options, const QString &current,
+                         const std::function<void(const QString &)> &pick);
 
     QWidget *m_sidebar = nullptr;
     QWidget *m_header = nullptr;
@@ -241,9 +261,12 @@ private:
     QLabel *m_noticeText = nullptr;
     QPushButton *m_noticeAction = nullptr;
     QWidget *m_longHint = nullptr;
-    QWidget *m_chipBar = nullptr;
     QLabel *m_workflowStatus = nullptr;
     QPushButton *m_reasoningChip = nullptr;
+    QLabel *m_reasoningValue = nullptr;
+    Popups::ChevronRotator *m_reasoningChevron = nullptr;
+    QFrame *m_reasoningMenu = nullptr;
+    QHBoxLayout *m_composerBar = nullptr;
     QList<QPair<QString, QString>> m_reasoningLevels;
     int m_reasoningIndex = 0;
     QWidget *m_composerRow = nullptr;
@@ -279,4 +302,7 @@ private:
     bool m_configured = false;
     /// 用户是不是贴着底：贴底时新内容跟随，上翻后不抢位置（Ctrl+End 或滚回底部恢复）。
     bool m_stickyBottom = true;
+    int m_lastScrollValue = 0;
+    bool m_programmaticScroll = false;
+    bool m_scrollToLatestQueued = false;
 };

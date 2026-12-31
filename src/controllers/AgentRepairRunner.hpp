@@ -43,6 +43,9 @@ public:
                            qint64 *scopeBytes, QString *problem);
     bool finish(const QString &transactionId, bool commit,
                 const AgentRepairHost::FinishCompletion &done, QString *problem);
+    /// 取消在飞的那一次 `begin()`（#498）：只置取消位，后台收尾时把事务记 cancelled、
+    /// 工作区连登记一起删。提交那一趟不受影响。
+    void cancelBegin();
 
 private:
     struct BeginPrepared {

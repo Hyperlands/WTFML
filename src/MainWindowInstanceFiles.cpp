@@ -392,6 +392,7 @@ bool MainWindow::applyInstanceSettings(const QString &versionId,
     InstanceSettingsController::Edit edit;
     edit.java = toSettingsOverride(override);
     edit.extraJvmArgs = dialog.appendJvmArgs();
+    edit.gameArgs = override.gameArgs;
     edit.window = toWindowOverride(override);
     edit.warnJavaMismatch = dialog.warnJavaMismatch();
     edit.iconChoice = dialog.iconChoice();

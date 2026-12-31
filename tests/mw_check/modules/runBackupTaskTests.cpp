@@ -25,8 +25,8 @@ void runBackupTaskTests() {
     // ---------- 夹具：一个"什么都有"的实例 ----------
     const QString id = QStringLiteral("1.20.1-T35");
     const QString displayName = QStringLiteral("T35快照目标");
-    // 下拉框里那一句（= 名字 + "-" + 目录名）：账本标题用的是它，不是裸目录名。
-    const QString expectedTitleName = displayName + QStringLiteral("-1.20.1-T35");
+    // 账本标题用的是**实例名**（`instanceTitle()`：改过名就是那个名字本身），不是裸目录名。
+    const QString expectedTitleName = displayName;
     const QString instancePath = AppPaths::versionDir(id);
     QDir().mkpath(instancePath);
     writeFileAt(instancePath + QLatin1Char('/') + id + QStringLiteral(".json"),
@@ -178,8 +178,8 @@ void runBackupTaskTests() {
             check(started.state == Tasks::TaskState::Interrupted,
                   "★★ T35.1 不 pump 事件就去看 ⇒ 它还在跑（盘上那一项还没收尾）",
                   QString::number(int(started.state)));
-            // 显示名是**下拉框里那一句** = 名字 + "-" + 目录名（`instanceDisplayName`
-            // 拿的就是它）—— 账本上写的是用户认得的那个名字，不是裸目录名。
+            // 实例名（`instanceTitle()`，下拉框与列表那一行写的就是它）—— 账本上写的是用户
+            // 认得的那个名字，不是裸目录名。
             check(started.title == QStringLiteral("创建「%1」的快照").arg(expectedTitleName),
                   "★ T35.1 标题里带着**用户认得的那个名字**（不是裸目录名）", started.title);
             // 快照跑着的时候这一号必须挂在「忙」名单上（`installingVersionIds()`

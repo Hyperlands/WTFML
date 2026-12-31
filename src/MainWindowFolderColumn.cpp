@@ -21,16 +21,19 @@
 #include "..\ui\MainWindowUI.hpp"
 #include "controllers/DownloadQueueController.hpp"
 #include "controllers/ServerConsoleController.hpp"
+#include "controllers/ServerWorkspaceController.hpp"
 #include "controllers/MainWindowViewData.hpp"
 #include "launcher/LauncherManager.hpp"
 #include "manage/BackupFiles.hpp"
 #include "manage/FolderManager.hpp"
 #include "manage/VersionManager.hpp"
 #include "operations/InstanceUpgrade.hpp"
+#include "server/ServerRegistry.hpp"
 #include "util/AppPaths.hpp"
 
 #include <QDir>
 #include <QListWidget>
+#include <QTimer>
 
 using namespace MainWindowViewData;
 
@@ -157,6 +160,15 @@ void MainWindow::applyCurrentFolderToPaths() {
     // 自带那份**不设覆盖**（传空串 = 用默认那份）：启动器被整个拷到别处之后，默认路径
     // 跟着 exe 走，而不是钉死在上次记下的那个老位置。
     AppPaths::setMinecraftDir(FolderManager::isDefaultFolder(root) ? QString() : root);
+    m_serverWorkspace->restoreManaged(ServerRegistry::serverIds());
+    // 还在跑的游戏同理：账上对得上的接回来，对不上的当场清掉（见 adoptRecordedSessions）。
+    // 界面那两处重画排在下一轮事件循环：启动时这一句在构造函数半路，底栏与实例树还没就位。
+    if (m_launcherManager->adoptRecordedSessions() > 0) {
+        QTimer::singleShot(0, this, [this] {
+            updateBottomBar();
+            updateInstanceTreeRunState();
+        });
+    }
     for (const QString &message : BackupFiles::recoverInterruptedRestores(AppPaths::minecraftDir()))
         appendLog(message);
     // 切到一个“之后才被搬过来”的游戏根时也补一次；启动时已经扫过全部根，这里是幂等的。

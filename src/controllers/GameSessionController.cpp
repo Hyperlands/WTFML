@@ -1,6 +1,10 @@
 #include "GameSessionController.hpp"
 #include <QCoreApplication>
 #include "util/SecretRedactor.hpp"
+#include "util/DiagnosticRedaction.hpp"
+#include "auth/AccountStore.hpp"
+#include <QAction>
+#include <QClipboard>
 
 #include "GameLogWindow.hpp"
 #include "InlineMessage.hpp"
@@ -38,6 +42,20 @@
 #endif
 
 namespace {
+QString sharedLog(const QString &snapshot, QStringList names) {
+    // 历史日志没有关联的会话，只在用户要求分享时读取已保存的账号名。
+    if (names.isEmpty()) {
+        for (const auto &account : AccountStore::accounts()) names.append(account.name);
+    }
+    return DiagnosticRedaction::text(snapshot, names);
+}
+
+void wireLogCopy(GameLogWindow *window, const QStringList &names = {}) {
+    QObject::connect(window->copyAction(), &QAction::triggered, window, [window, names] {
+        QGuiApplication::clipboard()->setText(sharedLog(window->allLogText(), names));
+    });
+}
+
 #ifdef Q_OS_WIN
 struct WindowProbe {
     DWORD pid = 0;
@@ -107,16 +125,45 @@ void GameSessionController::beginSession(int sessionId, const QString &displayNa
     }
 }
 
+bool GameSessionController::liveLogWindowsOpen() const {
+    if (m_launcherManager == nullptr) return false;
+    for (const auto &game : m_launcherManager->runningGames()) {
+        const GameLogWindow *window = m_gameLogWindows.value(game.sessionId, nullptr);
+        if (window != nullptr && window->isVisible()) return true;
+    }
+    return false;
+}
+
 bool GameSessionController::keepLiveLogsOnClose() {
+    // 先清掉再按此刻的现场重算：调用点只在「真要关主窗」那一刻来一次，旗子不留陈旧值。
+    m_keepLiveLogs = false;
     for (const auto &game : m_launcherManager->runningGames()) {
         if (auto *window = m_gameLogWindows.value(game.sessionId); window && window->isVisible()) {
-            // 保留 Qt 事件循环来读取游戏进程的输出，最后一扇日志关闭时再退出。
+            // 留着这几扇窗让事件循环继续跑（顶层 QDialog 构造时就带着 WA_QuitOnClose；这里再钉
+            // 一次，是把「最后一扇日志关掉才退出」这件事写在这一层）。
             window->setAttribute(Qt::WA_QuitOnClose);
             m_keepLiveLogs = true;
         }
     }
     if (m_keepLiveLogs) m_hiddenForGame = false;
     return m_keepLiveLogs;
+}
+
+void GameSessionController::closeIdleLogWindows() {
+    // 会话还在跑的那几扇留着（它们的输出还要接着收）；其余的——已经结束的那几扇和文件
+    // 查看器——跟着主窗一起收掉：它们同样带 WA_QuitOnClose，留着只会让进程继续跑。
+    const QList<int> ids = m_gameLogWindows.keys();
+    for (const int id : ids) {
+        GameLogWindow *window = m_gameLogWindows.value(id, nullptr);
+        if (window == nullptr) continue;
+        const bool running = m_launcherManager != nullptr && m_launcherManager->session(id).sessionId > 0;
+        if (!running) window->close();
+    }
+    const QList<QPointer<GameLogWindow>> viewers = m_logFileWindows.values();
+    m_logFileWindows.clear();
+    for (const QPointer<GameLogWindow> &viewer : viewers) {
+        if (viewer) viewer->close();
+    }
 }
 
 void GameSessionController::closeAllGameLogWindows() {
@@ -144,6 +191,7 @@ void GameSessionController::openLogFile(const QString &path) {
     }
     // 父窗口传 nullptr：理由同 ensureGameLogWindow()。
     auto *window = new GameLogWindow(QString(), nullptr);
+    wireLogCopy(window);
     window->beginFile(path);
     m_logFileWindows.insert(path, window);
     const int cascade = m_logFileWindows.size() - 1;
@@ -166,17 +214,20 @@ void GameSessionController::openLogFile(const QString &path) {
     });
     connect(window, &GameLogWindow::exportLogRequested, window, [this, window, path] {
         // 先取文本再弹框：保存框是嵌套事件循环，期间窗可能被关掉。
-        const QString text = window->allLogText();
-        QString name = QFileInfo(path).fileName();
-        if (name.endsWith(QStringLiteral(".gz"), Qt::CaseInsensitive)) name.chop(3);
-        if (!name.endsWith(QStringLiteral(".txt"), Qt::CaseInsensitive)
-            && !name.endsWith(QStringLiteral(".log"), Qt::CaseInsensitive))
-            name += QStringLiteral(".txt");
+        const QPointer<GameLogWindow> guard(window);
+        const QString text = sharedLog(window->allLogText(), {});
+        if (!guard) return;
+        const QString name = QStringLiteral("WTFML-%1.log").arg(
+            QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss")));
         const QString suggested = QDir(QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation))
                                       .filePath(name);
         const QString target = QFileDialog::getSaveFileName(
             window, tr("导出日志"), suggested, tr("文本文件 (*.log *.txt);;所有文件 (*)"));
         if (target.isEmpty()) return;
+        if (QFileInfo(target) == QFileInfo(path)) {
+            InlineMessage::warning(m_ui->overlay(), tr("导出失败"), tr("请另选文件，保留原始日志。"));
+            return;
+        }
         const QByteArray bytes = text.toUtf8();
         QSaveFile file(target);
         const bool ok = file.open(QIODevice::WriteOnly | QIODevice::Truncate)
@@ -395,6 +446,7 @@ GameLogWindow *GameSessionController::ensureGameLogWindow(int sessionId, bool us
     // 风格，所以只能不给它主。代价是"跟着启动器一起关掉"要自己接
     // （见 closeAllGameLogWindows()）。
     window = new GameLogWindow(live.displayName, nullptr, displayNumber);
+    wireLogCopy(window, {live.accountName, live.displayName, live.versionId});
     // 错开的位置数**在插进去之前**取：开第二扇时那是 1（往下错一点，不盖住第一扇）。
     const int cascade = m_gameLogWindows.size();
     m_gameLogWindows.insert(sessionId, window);
@@ -496,6 +548,42 @@ void GameSessionController::openGameLogForSession(int sessionId) {
     window->show();
     window->raise();
     window->activateWindow();
+}
+
+void GameSessionController::onAdoptedSessionFinished(int sessionId, int exitCode, qint64 startedAtMs) {
+    // 用户从运行面板停过它的话，那一笔没人来收（onGameFinished 才收）：在这里补上。
+    const bool userStopped = m_userStoppedSessions.remove(sessionId);
+    // ---------- 这一趟的结局写回「上一次启动」那本账 ----------
+    //
+    // 接回来的那一局不走 onGameFinished()（没有输出管道、没有启动事实），这一笔只能在这里收：
+    // 不收的话主页那张卡会一直写着「还在玩」。认的还是**启动时刻**那一把钥匙（同 onGameFinished），
+    // 而会话这会儿已经从 LauncherManager 的表里摘掉了 —— 所以启动时刻随信号带过来。
+    //
+    // 判据只有退出码这一位（接回来的会话没有 QProcess 的 CrashExit）：非 0 都算异常，
+    // **负数也算** —— Minecraft 自己崩的时候退 -1 / -2，系统级崩溃是 0xC0000005 这类
+    // NTSTATUS，转成 int 还是负数；只认正数的话真崩溃恰好全漏。用户自己从运行面板停掉的
+    // 不算（与 onGameFinished 同口径）。`onGameFinished()` 里 `abnormalExit` 用的是同一个
+    // `GameExitDiagnosis::isAbnormal()`，两处不各判一套。
+    // 游玩时长由 recordFinish() 按「启动时刻 → 此刻」算（`durationMs = -1`）：接回来的那一局
+    // 前半段不在这个办法里计时，但时间差是完整的。
+    const bool abnormalExit = !userStopped && GameExitDiagnosis::isAbnormal(exitCode, /*crashed=*/false);
+    m_launchHistory->recordFinish(
+        startedAtMs, LaunchHistoryController::resultFor(abnormalExit, /*neverStarted=*/false),
+        QDateTime::currentMSecsSinceEpoch(), /*durationMs=*/-1, exitCode);
+    m_host.updateInstanceTreeRunState();
+    m_host.updateBottomBar();
+}
+
+void GameSessionController::openInstanceLogFile(const QString &versionId) {
+    if (versionId.isEmpty()) {
+        return;
+    }
+    const QString path = AppPaths::versionDir(versionId) + QStringLiteral("/logs/latest.log");
+    if (!QFileInfo::exists(path)) {
+        m_host.log(tr("未找到该实例的日志文件：%1").arg(QDir::toNativeSeparators(path)));
+        return;
+    }
+    openLogFile(path);
 }
 
 void GameSessionController::onGameFinished(int sessionId, int exitCode, QProcess::ExitStatus exitStatus) {
@@ -673,13 +761,13 @@ QString GameSessionController::launchingInstanceName() const {
 
 QString GameSessionController::launchingStatusName() const {
     // 和上面 launchingInstanceName() 同一套判据（"只有一份时才报名字"，理由在那边），
-    // 只有名字的**写法**不同：走 VersionDisplay::launchStatusName()，也就是
-    // "有自定义名就只用它，没有就是 版本号-加载器名"，与显示名那一套无关。
+    // 名字的写法走 VersionDisplay::launchStatusName() —— 和实例列表、主页、下拉框同一个
+    // 出处（`instanceTitle()`），所以这一句里的名字和界面上那个实例的名字一字不差。
     if (m_launchingSessions.size() == 1) {
         const LauncherManager::GameSession game =
             m_launcherManager->session(*m_launchingSessions.constBegin());
         if (game.sessionId != 0) {
-            return launchStatusName(m_versionManager->displayParts(game.versionId));
+            return launchStatusName(m_versionManager->resolvedDisplayParts(game.versionId));
         }
     }
     return tr("%1 个实例").arg(m_launchingSessions.size());
@@ -726,8 +814,18 @@ void GameSessionController::stopGameSession(int sessionId) {
     m_userStoppedSessions.insert(sessionId);
     if (!m_launcherManager->stopGame(sessionId)) {
         m_userStoppedSessions.remove(sessionId);
-        // 上面那一问期间它退出了（游戏自己崩了/被别处停了）。
-        m_host.log(tr("「%1」已结束。").arg(titledName));
+        // 停不掉分两种：上面那一问期间它退出了（游戏自己崩了/被别处停了）；或者这一份是
+        // 接回来的、句柄没要到终止权 —— 进程还活着、那一行也还在，照实说，别报成"已结束"。
+        bool stillRunning = false;
+        const QList<LauncherManager::GameSession> games = m_launcherManager->runningGames();
+        for (const LauncherManager::GameSession &other : games) {
+            if (other.sessionId == sessionId) {
+                stillRunning = true;
+                break;
+            }
+        }
+        m_host.log(stillRunning ? tr("无法结束「%1」：没有结束该进程的权限。").arg(titledName)
+                                : tr("「%1」已结束。").arg(titledName));
         return;
     }
     m_host.log(tr("已停止「%1」。").arg(titledName));

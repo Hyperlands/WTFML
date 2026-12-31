@@ -314,5 +314,45 @@ void runServerModelTests() {
         check(!ServerModel::hasLaunchableInfo(fabric),
               "ZW8 Fabric 还要安装器版本");
     }
+
+    // ---------- ZW9. 服务端包压缩包：套了一层目录时那一层要剥掉 ----------
+    {
+        // 摊在根上的（多数服务端包）：不剥。
+        check(ServerModel::archiveWrapperPrefix(
+                  {QStringLiteral("server.jar"), QStringLiteral("server.properties"),
+                   QStringLiteral("mods/"), QStringLiteral("mods/a.jar"),
+                   QStringLiteral("config/"), QStringLiteral("config/a.toml")})
+                  .isEmpty(),
+              "ZW9 根上直接摊开的包不剥（`server.jar` 就在根上）");
+        // 套了一层的：剥。
+        check(ServerModel::archiveWrapperPrefix(
+                  {QStringLiteral("Pack/"), QStringLiteral("Pack/server.jar"),
+                   QStringLiteral("Pack/mods/"), QStringLiteral("Pack/mods/a.jar")}) ==
+                  QStringLiteral("Pack/"),
+              "ZW9 最外层只有一层目录时回那一层前缀（不剥的话入口文件一个都找不到）");
+        // 根上有文件 ⇒ 不剥（宁可多一层目录）。
+        check(ServerModel::archiveWrapperPrefix(
+                  {QStringLiteral("README.txt"), QStringLiteral("Pack/server.jar")}).isEmpty(),
+              "ZW9 根上有文件时**不剥**（混着的东西不替用户搬）");
+        // 第一层目录不止一个 ⇒ 不剥。
+        check(ServerModel::archiveWrapperPrefix(
+                  {QStringLiteral("Pack/server.jar"), QStringLiteral("Other/x.jar")}).isEmpty(),
+              "ZW9 第一层目录不止一个时不剥");
+        // 垃圾条目不参与判断（Mac 上打的包永远多这么一层）。
+        check(ServerModel::archiveWrapperPrefix(
+                  {QStringLiteral("Pack/server.jar"), QStringLiteral("__MACOSX/Pack/._server.jar"),
+                   QStringLiteral(".DS_Store")}) == QStringLiteral("Pack/"),
+              "ZW9 `__MACOSX/` 与 `.DS_Store` 不参与判断");
+        // 只有目录、没有文件 ⇒ 不剥（剥完什么都没有）。
+        check(ServerModel::archiveWrapperPrefix({QStringLiteral("Pack/"), QStringLiteral("Pack/mods/")})
+                  .isEmpty(),
+              "ZW9 剥完一个文件都不剩时不剥");
+        // 反斜杠也当分隔符；空表回空串。
+        check(ServerModel::archiveWrapperPrefix({QStringLiteral("Pack\\server.jar")}) ==
+                  QStringLiteral("Pack/"),
+              "ZW9 条目名里的 `\\` 也当分隔符");
+        check(ServerModel::archiveWrapperPrefix({}).isEmpty(),
+              "ZW9 空条目表回空串（整包解压）");
+    }
 }
 

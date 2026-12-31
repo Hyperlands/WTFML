@@ -41,7 +41,11 @@ public:
     /// 丢掉位置不对的 tool 结果、空 id 和同一个 id 的重复结果，去掉没有结果的 `tool_calls`；
     /// 调用被剥光且没有正文的 assistant 整条不发。发给模型前的最后一道闸 —— 端点要求
     /// 每个 `tool_call_id` 都有结果、每个结果都紧跟在它的调用后面。
-    static QList<Agent::Message> pairToolMessages(const QList<Agent::Message> &messages);
+    /// @param echoReasoning 这次请求会不会把 `reasoning` 发出去（send-back）。不会发时，只有推理、
+    ///                      没有正文也没有调用的 assistant 整条丢掉（#502-6）：留着只会序列化成
+    ///                      一条空 `{"role":"assistant","content":""}`。
+    static QList<Agent::Message> pairToolMessages(const QList<Agent::Message> &messages,
+                                                  bool echoReasoning = true);
     /// 输入总预算 = 最大合法输入：满足
     /// E + safetyMargin(W, E) <= W - reservedOutputTokens(W, O) 的最大 E，整数闭式求解。
     static int budgetFor(int contextWindow, int maxOutput);

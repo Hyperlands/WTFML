@@ -95,6 +95,18 @@ public:
     void recordFinish(qint64 startedAtMs, LaunchHistory::Result result, qint64 finishedAtMs,
                       qint64 durationMs = -1, int exitCode = -1);
 
+    /// 启动器关着的那几局：账上还写着 `Running`、可会话账里已经没有它了 —— 改成 `Unknown`
+    /// （已经结束了，当时启动器没开着，没看到结局；**时长保持未知**，不写也不编）。
+    ///
+    /// 认的还是**启动时刻**那一把钥匙（同 `recordFinish()`）。名单是**会话账上还活着的那些**
+    /// 启动时刻，不是 `LauncherManager::runningGames()` —— 别的游戏目录起的还活着的那几份不进
+    /// 会话表，只看接回来的那几份会把它们误判成"已经结束"。
+    ///
+    /// 真改到了才写盘、才发 `changed()`；写不进去只记一句日志（同 `recordFinish()`）。
+    /// @param aliveStartTimes 会话账上还活着的那些记录各自的启动时刻（Unix 毫秒）。
+    /// @return 改了几条。
+    int closeStaleRunning(const QList<qint64> &aliveStartTimes);
+
     struct RunningPlayTime {
         qint64 currentMs;
         qint64 totalMs;

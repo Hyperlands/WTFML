@@ -217,6 +217,7 @@ QList<RunningProcesses::Entry> MainWindow::runningProcessEntries() const {
         entry.versionId = game.versionId;
         entry.displayName = game.displayName.isEmpty() ? instanceDisplayName(game.versionId) : game.displayName;
         entry.accountName = game.accountName;
+        entry.adopted = game.adopted;
         entry.instanceNumber =
             RunningProcesses::displayedInstanceNumber(game.instanceNumber, game.instanceNumbered);
         entries.append(entry);

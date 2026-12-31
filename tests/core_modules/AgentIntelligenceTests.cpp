@@ -18,6 +18,7 @@
 #include "agent/AgentTool.hpp"
 #include "agent/AgentToolError.hpp"
 #include "agent/AgentWorkflow.hpp"
+#include "operations/ModVersionDeclaration.hpp"
 #include "util/AppPaths.hpp"
 
 #include <QDir>
@@ -490,6 +491,60 @@ void runAgentIntelligenceTests() {
                               QJsonArray{QStringLiteral("MEMORY_OOM")});
         check(AgentRepairState::faultTypeOf(plainDiagnosis) == QStringLiteral("memory"),
               "R12：OOM 归到内存那一类");
+
+        // #501 第 7 节：世界/实体/数据包崩溃与 world_load 阶段都归为 world_crash → world_loaded。
+        for (const QString &rule : {QStringLiteral("WORLD_LOAD_FAILURE"),
+                                    QStringLiteral("WORLD_LOCK_CONFLICT"),
+                                    QStringLiteral("DATAPACK_LOAD_FAILED"),
+                                    QStringLiteral("ENTITY_TICK_CRASH")}) {
+            const QJsonObject worldDiagnosis{
+                {QStringLiteral("matchedRules"), QJsonArray{rule}}};
+            const QString fault = AgentRepairState::faultTypeOf(worldDiagnosis);
+            check(fault == QStringLiteral("world_crash") &&
+                      AgentRepairState::milestoneForFault(fault, QString()) ==
+                          QStringLiteral("world_loaded"),
+                  "#501-7：世界相关崩溃规则映射为 world_crash / world_loaded",
+                  rule + QLatin1Char('=') + fault);
+        }
+        const QJsonObject phaseDiagnosis{{QStringLiteral("phase"), QStringLiteral("world_load")}};
+        check(AgentRepairState::faultTypeOf(phaseDiagnosis) == QStringLiteral("world_crash") &&
+                  AgentRepairState::milestoneForFault(
+                      AgentRepairState::faultTypeOf(phaseDiagnosis),
+                      phaseDiagnosis.value(QStringLiteral("phase")).toString()) ==
+                      QStringLiteral("world_loaded"),
+              "#501-7：phase=world_load 映射为 world_crash / world_loaded");
+
+        // 控制器记录 diagnostics.crashSnapshot 结果时兼容读取嵌套的 data.crash.phase。
+        class CrashSnapshotEngine final : public AgentToolEngine {
+        public:
+            QJsonArray schemas() const override { return {}; }
+            bool handles(const QString &internalName) const override {
+                return internalName == QLatin1String("diagnostics.crashSnapshot");
+            }
+            AgentToolResult invoke(const Agent::ToolCall &) override {
+                AgentToolResult result;
+                result.status = AgentToolResult::Status::Ok;
+                result.summary = QStringLiteral("world crash snapshot");
+                result.data = QJsonObject{
+                    {QStringLiteral("crash"),
+                     QJsonObject{{QStringLiteral("phase"), QStringLiteral("world_load")}}},
+                    {QStringLiteral("matchedRules"),
+                     QJsonArray{QStringLiteral("WORLD_LOAD_FAILURE")}}};
+                return result;
+            }
+            AgentToolResult resolveApproval(const QString &, bool) override { return {}; }
+            void cancelPending() override {}
+        };
+        CrashSnapshotEngine crashEngine;
+        AgentExecutionController controller;
+        controller.setEngine(&crashEngine);
+        controller.beginIncident();
+        const AgentToolResult snapshotResult =
+            controller.invoke(toolCall(QStringLiteral("diagnostics.crashSnapshot")));
+        check(snapshotResult.status == AgentToolResult::Status::Ok &&
+                  controller.repairState().requiredMilestone == QStringLiteral("world_loaded"),
+              "#501-7：recordEvidence 从 data.crash.phase 推导 world_loaded 验证目标",
+              controller.repairState().requiredMilestone);
     }
 
     // ---------------------------------------------------------------- R13 审批分档
@@ -515,9 +570,9 @@ void runAgentIntelligenceTests() {
                   AgentApprovalPolicy::Tier::SharedLibraryWrite,
               "R13：repairCore 是共享 libraries/ 写入档");
 
-        // 放行策略：只有联网那一档可以"本会话允许"（#221 第 5 项）。
-        check(!AgentApprovalPolicy::allowsSessionApproval(QStringLiteral("mods.listVersions")),
-              "第 5 项：平台查询不给本会话放行");
+        // 放行策略：联网与平台查询两档可以"本会话允许"（严格外发下一律不给）。
+        check(AgentApprovalPolicy::allowsSessionApproval(QStringLiteral("mods.listVersions")),
+              "第 5 项：平台查询在非严格外发下给本会话放行");
         check(!AgentApprovalPolicy::allowsSessionApproval(QStringLiteral("fs.write"),
                                                           QStringLiteral("ws-1")),
               "第 5 项：工作区修改不给本会话放行");
@@ -551,8 +606,9 @@ void runAgentIntelligenceTests() {
             QJsonObject());
         check(readRequest.value(QStringLiteral("approvalTier")).toString() ==
                       QStringLiteral("platform_query") &&
-                  !readRequest.value(QStringLiteral("sessionAllowAvailable")).toBool(),
-              "第 5 项：平台查询那一档不给「本会话允许」（没有实现，点了也不生效）");
+                  readRequest.value(QStringLiteral("sessionAllowAvailable")).toBool() &&
+                  readRequest.value(QStringLiteral("batchMergeable")).toBool(),
+              "第 5 项：平台查询那一档给「本会话允许」并可并卡");
     }
 
     // ---------------------------------------------------------------- R9 版本区间
@@ -676,6 +732,163 @@ void runAgentIntelligenceTests() {
               "R9：声明为空时不当作不支持");
     }
 
+    // ---------------------------------------------------------------- R9 求解：禁用真从世界里拿掉、换版本是替换
+    {
+        const ModVersionDeclaration::Syntax semver = ModVersionDeclaration::Syntax::Semver;
+
+        // 候选声明与已装模组冲突，而那个已装模组没有候选可换：得真能禁它才解得开。
+        AgentModSolve::Request disable;
+        disable.gameVersion = QStringLiteral("26.2");
+        disable.loader = QStringLiteral("fabric");
+        disable.installed = {installed(QStringLiteral("old-renderer"), QStringLiteral("1.0"))};
+        disable.mayDisable = {QStringLiteral("old-renderer")};
+        disable.mustEnable = {QStringLiteral("target")};
+        AgentModSolve::Candidate target = candidate(QStringLiteral("target"), QStringLiteral("2.0"));
+        target.breaks = {QStringLiteral("old-renderer")};
+        disable.candidates = {target};
+        const AgentModSolve::Solution disabled = AgentModSolve::solve(disable);
+        check(disabled.solved &&
+                  disabled.disabledMods == QStringList{QStringLiteral("old-renderer")},
+              "R9 求解：与没有候选可换的已装模组冲突时，禁用它才解得开", disabled.explanation);
+        check(!disabled.selectedVersions.contains(QStringLiteral("old-renderer")),
+              "R9 求解：被禁用的模组不进 selectedVersions");
+        AgentModSolve::Request keep = disable;
+        keep.mayDisable.clear();
+        const AgentModSolve::Solution kept = AgentModSolve::solve(keep);
+        check(!kept.solved, "R9 求解：不允许禁用时如实报无解", kept.explanation);
+
+        // 换版本是**替换**：旧版本不能继续留在区间判定里。
+        AgentModSolve::Request replace;
+        replace.gameVersion = QStringLiteral("26.2");
+        replace.loader = QStringLiteral("fabric");
+        AgentModSolve::Installed pinned = installed(QStringLiteral("needy"), QStringLiteral("1.0"));
+        pinned.depends.append({QStringLiteral("lib"), QStringLiteral("<2.0"), semver});
+        replace.installed = {installed(QStringLiteral("lib"), QStringLiteral("1.0")), pinned};
+        replace.candidates = {candidate(QStringLiteral("lib"), QStringLiteral("2.0"))};
+        const AgentModSolve::Solution replaced = AgentModSolve::solve(replace);
+        check(!replaced.solved,
+              "R9 求解：换成 2.0 后旧版本不再顶替区间判定，如实报无解", replaced.explanation);
+
+        // 被禁用的模组自己声明的依赖不再核对：它已经从盘上拿掉了。
+        AgentModSolve::Request chain;
+        chain.gameVersion = QStringLiteral("26.2");
+        chain.loader = QStringLiteral("fabric");
+        AgentModSolve::Installed provider = installed(QStringLiteral("provider"),
+                                                       QStringLiteral("1.0"),
+                                                       QStringList{QStringLiteral("shared-lib")});
+        AgentModSolve::Installed dependent = installed(QStringLiteral("dependent"),
+                                                       QStringLiteral("1.0"));
+        dependent.depends.append({QStringLiteral("shared-lib"), QStringLiteral("*"), semver});
+        chain.installed = {provider, dependent};
+        chain.mayDisable = {QStringLiteral("provider"), QStringLiteral("dependent")};
+        chain.mustEnable = {QStringLiteral("target2")};
+        AgentModSolve::Candidate target2 = candidate(QStringLiteral("target2"), QStringLiteral("1.0"));
+        target2.breaks = {QStringLiteral("provider"), QStringLiteral("dependent")};
+        chain.candidates = {target2};
+        const AgentModSolve::Solution chained = AgentModSolve::solve(chain);
+        check(chained.solved && chained.disabledMods.size() == 2 &&
+                  !chained.selectedVersions.contains(QStringLiteral("provider")) &&
+                  !chained.selectedVersions.contains(QStringLiteral("dependent")),
+              "R9 求解：禁掉提供方与依赖它的模组后，它自己的声明不再核对", chained.explanation);
+
+        // 候选声明与已装模组提供的 provides 别名冲突，而提供方也有候选（排序靠后）且允许禁用：
+        // 前向检查要认得出所有提供方都还没定且可禁用，不能提前把唯一解剪掉。
+        AgentModSolve::Request aliasBreak;
+        aliasBreak.gameVersion = QStringLiteral("26.2");
+        aliasBreak.loader = QStringLiteral("fabric");
+        aliasBreak.installed = {installed(QStringLiteral("alias-provider"), QStringLiteral("1.0"),
+                                          QStringList{QStringLiteral("shared-alias")})};
+        aliasBreak.mayDisable = {QStringLiteral("alias-provider")};
+        aliasBreak.mustEnable = {QStringLiteral("alias-breaker")};
+        AgentModSolve::Candidate breaker = candidate(QStringLiteral("alias-breaker"),
+                                                     QStringLiteral("1.0"));
+        breaker.breaks = {QStringLiteral("shared-alias")};
+        AgentModSolve::Candidate provider11 =
+            candidate(QStringLiteral("alias-provider"), QStringLiteral("1.1"));
+        provider11.provides = {QStringLiteral("shared-alias")};
+        AgentModSolve::Candidate provider12 =
+            candidate(QStringLiteral("alias-provider"), QStringLiteral("1.2"));
+        provider12.provides = {QStringLiteral("shared-alias")};
+        aliasBreak.candidates = {breaker, provider11, provider12};
+        const AgentModSolve::Solution aliasSolved = AgentModSolve::solve(aliasBreak);
+        check(aliasSolved.solved &&
+                  aliasSolved.disabledMods == QStringList{QStringLiteral("alias-provider")},
+              "R9 求解：冲突指向 provides 别名且提供方还没定并允许禁用时，前向检查放行并禁用提供方",
+              aliasSolved.explanation);
+    }
+
+    // ---------------------------------------------------------------- R9 求解：Maven 声明、只靠 provides 的文件、放过旧约束
+    {
+        const ModVersionDeclaration::Syntax maven = ModVersionDeclaration::Syntax::Maven;
+
+        // mods.toml 的裸版本号是 Maven「推荐版本」，不限制版本：citadel 2.6.1 满足 citadel_fix 的 "1.0.0"。
+        AgentModSolve::Request recommended;
+        recommended.gameVersion = QStringLiteral("1.20.1");
+        recommended.loader = QStringLiteral("forge");
+        AgentModSolve::Installed fixer = installed(QStringLiteral("citadel_fix"),
+                                                   QStringLiteral("1.2"));
+        fixer.depends.append({QStringLiteral("citadel"), QStringLiteral("1.0.0"), maven});
+        recommended.installed = {fixer, installed(QStringLiteral("citadel"),
+                                                  QStringLiteral("2.6.1"))};
+        const AgentModSolve::Solution recommendedSolution = AgentModSolve::solve(recommended);
+        check(recommendedSolution.solved && recommendedSolution.unsatisfiedConstraints.isEmpty(),
+              "R9 求解：mods.toml 裸版本号不判成不满足", recommendedSolution.explanation);
+
+        // 带限定符的版本（2.4-Fix）与区间边界比不出大小：保守判未知，不冒充不满足。
+        AgentModSolve::Request qualified;
+        qualified.gameVersion = QStringLiteral("1.20.1");
+        qualified.loader = QStringLiteral("forge");
+        AgentModSolve::Installed cataclysm = installed(QStringLiteral("cataclysm"),
+                                                       QStringLiteral("3.07"));
+        cataclysm.depends.append({QStringLiteral("lionfishapi"), QStringLiteral("[2.4,)"), maven});
+        qualified.installed = {cataclysm, installed(QStringLiteral("lionfishapi"),
+                                                    QStringLiteral("2.4-Fix"))};
+        const AgentModSolve::Solution qualifiedSolution = AgentModSolve::solve(qualified);
+        check(qualifiedSolution.solved && qualifiedSolution.unsatisfiedConstraints.isEmpty(),
+              "R9 求解：带限定符的版本不因比不出大小而报不满足", qualifiedSolution.explanation);
+
+        // 只靠 provides / 嵌套 JAR 提供 id 的文件（读不出顶层 mod id 的库 JAR）也算提供方。
+        AgentModSolve::Request provided;
+        provided.gameVersion = QStringLiteral("1.20.1");
+        provided.loader = QStringLiteral("forge");
+        AgentModSolve::Installed fzzy = installed(QStringLiteral("fzzy_config"),
+                                                  QStringLiteral("1.0.0"));
+        fzzy.depends.append({QStringLiteral("kotlinforforge"),
+                             QStringLiteral("[4.11.0,4.99.0]"), maven});
+        AgentModSolve::Installed kff;
+        kff.fileName = QStringLiteral("kotlinforforge-4.11.0-all.jar");
+        kff.enabled = true;
+        kff.provides = {QStringLiteral("kotlinforforge")};
+        kff.providedVersions.insert(QStringLiteral("kotlinforforge"), QStringLiteral("4.11.0"));
+        provided.installed = {fzzy, kff};
+        const AgentModSolve::Solution providedSolution = AgentModSolve::solve(provided);
+        check(providedSolution.solved && providedSolution.unsatisfiedConstraints.isEmpty(),
+              "R9 求解：只靠 provides 提供 id 的文件不再被当成缺口", providedSolution.explanation);
+
+        // 与本次目标无关的旧声明：默认如实报无解；显式放过时进 ignoredConstraints。
+        AgentModSolve::Request dead;
+        dead.gameVersion = QStringLiteral("1.20.1");
+        dead.loader = QStringLiteral("forge");
+        AgentModSolve::Installed needy = installed(QStringLiteral("needy"), QStringLiteral("1.0"));
+        needy.depends.append({QStringLiteral("absent-lib"), QStringLiteral("[1.0,)"), maven});
+        dead.installed = {needy};
+        const AgentModSolve::Solution deadSolution = AgentModSolve::solve(dead);
+        check(!deadSolution.solved && !deadSolution.unsatisfiedConstraints.isEmpty(),
+              "R9 求解：补不上的已装约束默认如实报无解");
+        AgentModSolve::Request ignored = dead;
+        ignored.ignoreInstalledViolations = true;
+        const AgentModSolve::Solution ignoredSolution = AgentModSolve::solve(ignored);
+        check(ignoredSolution.solved && ignoredSolution.unsatisfiedConstraints.isEmpty() &&
+                  ignoredSolution.ignoredConstraints.size() == 1 &&
+                  ignoredSolution.ignoredConstraints.constFirst().to ==
+                      QStringLiteral("absent-lib"),
+              "R9 求解：ignoreInstalledViolations 放过旧约束但如实列出",
+              ignoredSolution.explanation);
+        const QJsonObject ignoredJson = ignoredSolution.toJson();
+        check(ignoredJson.value(QStringLiteral("ignoredConstraints")).toArray().size() == 1,
+              "R9 求解：被放过的约束写进结果 JSON");
+    }
+
     // ---------------------------------------------------------------- R10 版本列表分页
     {
         auto entry = [](const QString &version, const QString &type) {
@@ -729,5 +942,43 @@ void runAgentIntelligenceTests() {
             QStringLiteral("99"), &total);
         check(beyond.value(QStringLiteral("count")).toInt() == 0 && total == 4,
               "R10：游标越界回空页");
+
+        // A5：行只留六格；gameVersions 只给前 3 个；主文件 sha1 提到行顶层。
+        QJsonObject fat;
+        fat.insert(QStringLiteral("versionId"), QStringLiteral("v-fat"));
+        fat.insert(QStringLiteral("versionNumber"), QStringLiteral("9.9.9"));
+        fat.insert(QStringLiteral("versionType"), QStringLiteral("release"));
+        fat.insert(QStringLiteral("gameVersions"),
+                   QJsonArray{QStringLiteral("1.20.1"), QStringLiteral("1.20.2"),
+                              QStringLiteral("1.20.3"), QStringLiteral("1.20.4")});
+        fat.insert(QStringLiteral("loaders"), QJsonArray{QStringLiteral("fabric")});
+        fat.insert(QStringLiteral("publishedAt"), QStringLiteral("2026-01-02T03:04:05Z"));
+        fat.insert(QStringLiteral("files"),
+                   QJsonArray{QJsonObject{{QStringLiteral("fileName"), QStringLiteral("x.jar")},
+                                          {QStringLiteral("primary"), false},
+                                          {QStringLiteral("sha1"), QStringLiteral("secondary")}},
+                              QJsonObject{{QStringLiteral("fileName"), QStringLiteral("y.jar")},
+                                          {QStringLiteral("primary"), true},
+                                          {QStringLiteral("sha1"), QStringLiteral("primarysha")}}});
+        fat.insert(QStringLiteral("dependencies"),
+                   QJsonArray{QJsonObject{{QStringLiteral("projectId"), QStringLiteral("p")},
+                                          {QStringLiteral("dependencyType"),
+                                           QStringLiteral("required")}}});
+        const QJsonObject fatPage = AgentModToolEngine::pageVersions(
+            QJsonArray{fat}, QString(), QStringLiteral("1.20.1"), QStringLiteral("fabric"), 10,
+            QString(), &total);
+        const QJsonObject fatRow = fatPage.value(QStringLiteral("versions")).toArray().at(0).toObject();
+        QStringList fatKeys = fatRow.keys();
+        fatKeys.sort();
+        check(fatKeys == QStringList({QStringLiteral("datePublished"),
+                                      QStringLiteral("gameVersions"), QStringLiteral("loaders"),
+                                      QStringLiteral("sha1"), QStringLiteral("versionId"),
+                                      QStringLiteral("versionNumber")}) &&
+                  fatRow.value(QStringLiteral("gameVersions")).toArray().size() == 3 &&
+                  fatRow.value(QStringLiteral("sha1")).toString() == QStringLiteral("primarysha") &&
+                  fatRow.value(QStringLiteral("datePublished")).toString() ==
+                      QStringLiteral("2026-01-02T03:04:05Z"),
+              "A5：版本行瘦身（只留六格、游戏版本前 3 个、主文件 sha1）",
+              fatKeys.join(QLatin1Char(',')));
     }
 }

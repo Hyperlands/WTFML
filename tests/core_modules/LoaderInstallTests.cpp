@@ -1,6 +1,7 @@
 #include "Support.hpp"
 #include "manage/ModpackImport.hpp"
 #include "manage/VersionManagerInternals.hpp"
+#include "support/RegionScope.hpp"
 
 void runLoaderInstallTests() {
     section("V. 加载器安装（纯函数：地址 / 挑版本 / profile 检查 / 下标翻译）");
@@ -457,6 +458,28 @@ void runLoaderInstallTests() {
               LoaderMeta::neoforgeInstallerUrl(QStringLiteral("21.1.251")));
     }
 
+    {
+        const auto forge = LoaderMeta::forgeInstallerUrl(QStringLiteral("1.20.1"), QStringLiteral("47.4.10"));
+        const auto legacy = LoaderMeta::forgeInstallerUrlAlternate(QStringLiteral("1.8.9"), QStringLiteral("11.15.1.2318"));
+        const auto neo = LoaderMeta::neoforgeInstallerUrl(QStringLiteral("21.1.251"));
+        for (const QString &url : {forge, legacy, neo}) {
+            const QUrl official(url);
+            const QString file = official.fileName();
+            check(LoaderMeta::officialInstallerFileName(official) == file &&
+                  LoaderMeta::officialInstallerFileName(QUrl(DownloadManager::mirrorUrl(url))).isEmpty() &&
+                  LoaderMeta::officialInstallerFileName(QUrl(QString(url).replace("https:", "http:"))).isEmpty(),
+                  "V6 安装器只认官方 HTTPS 坐标，含旧版 Forge 坐标", file);
+            const QByteArray digest(40, 'A');
+            const QString expected = QString::fromLatin1(digest.toLower());
+            check(LoaderMeta::installerSha1(digest + "\r\n", file) == expected &&
+                  LoaderMeta::installerSha1(digest + "  " + file.toLatin1(), file) == expected &&
+                  LoaderMeta::installerSha1(digest + " *another.jar", file).isEmpty() &&
+                  LoaderMeta::installerSha1(digest + "0", file).isEmpty() &&
+                  LoaderMeta::installerSha1("<html>error</html>", file).isEmpty(),
+                  "V6 只接受单个 SHA-1 摘要，附带文件名时必须对应当前安装器", file);
+        }
+    }
+
     // --- V6b. 官方地址 -> 镜像地址（含 新认的 Forge / NeoForge 那几条）------
     //
     // 这一批是**纯函数**、不碰网络，钉的是"哪条地址会被换成什么"。换错的症状不是崩，而是
@@ -563,6 +586,16 @@ void runLoaderInstallTests() {
                   base + QStringLiteral("/maven/net/minecraftforge/forge/maven-metadata.xml"),
               "V6k Forge 清单的镜像地址就是 /maven/ 那条标准布局",
               DownloadManager::mirrorUrl(LoaderMeta::forgeMavenMetadataUrl()));
+
+        const RegionScope region(u"HK");
+        check(!VersionManager::loaderVersionListWantsMirror(Kind::NeoForge, false) &&
+                  !VersionManager::loaderVersionListWantsMirror(Kind::NeoForge, true) &&
+                  !VersionManager::loaderVersionListWantsMirror(Kind::Forge, true),
+              "V6k 非大陆地区即使曾优先镜像，也只向官方查询 Forge 和 NeoForge 版本");
+        for (const auto &url : {LoaderMeta::forgeMavenMetadataUrl(), LoaderMeta::neoforgeMavenMetadataUrl(),
+                                LoaderMeta::forgePromotionsUrl()}) {
+            check(DownloadManager::mirrorUrl(url) == url, "V6k 非大陆地区保留加载器的官方地址", url);
+        }
     }
 
     // --- V6c. 安装器命令行（--mirror 把安装器自己那条下载路钉到一个明确的根上）-----
@@ -2135,17 +2168,19 @@ void runLoaderInstallTests() {
                       .isEmpty(),
                   "V8.6 页面上没有我们要的那个文件名（又是两条）-> 空，不猜");
         }
-        // 页面里**只有一条**链接时就直接用它 —— 实测那个 token 和文件名**不绑定**（拿 H7 的
-        // token 去请求 H9，下下来的照样是 6.7 MB 的 H9 jar），所以"只有一条"是可以信的。
-        // NOTE: 这一条是**自造**的一条链接（上面那两条才是真页面）—— 真页面里凑不出"只有一条
-        // 而且文件名对不上"的形状，但那条分支在真实请求里会走到（页面结构变简单时）。
+        const QString requested = QStringLiteral("OptiFine_1.18.2_HD_U_H9.jar");
+        const QString link = QStringLiteral("downloadx?f=OptiFine_1.18.2_HD_U_H9.jar&x=0123456789abcdef");
+        check(LoaderMeta::officialInstallerFileName(QUrl(QStringLiteral("https://optifine.net/") + link)) == requested &&
+              LoaderMeta::officialInstallerFileName(QUrl(QStringLiteral("https://other.invalid/") + link)).isEmpty() &&
+              LoaderMeta::optifineJarUrlFromAdPage(link, QStringLiteral("OptiFine_1.18.2_HD_U_H7.jar")).isEmpty(),
+              "V8.6 OptiFine 只接受官网和对应文件名，单条链接也须匹配");
         check(LoaderMeta::optifineJarUrlFromAdPage(
                   QStringLiteral("<a href=\"downloadx?f=OptiFine_1.18.2_HD_U_H9.jar"
                                  "&x=0123456789abcdef\">"),
                   QStringLiteral("OptiFine_1.18.2_HD_U_H9.jar")) ==
                   QStringLiteral("https://optifine.net/downloadx?f=OptiFine_1.18.2_HD_U_H9.jar"
                                  "&x=0123456789abcdef"),
-              "V8.6 只有一条链接时直接用（token 不跟文件名绑定）");
+              "V8.6 单条链接与请求的文件名一致时可以使用");
         check(LoaderMeta::optifineJarUrlFromAdPage(QString(), QStringLiteral("x.jar")).isEmpty() &&
                   LoaderMeta::optifineJarUrlFromAdPage(
                       QStringLiteral("<a href=\"downloadx?f=a.jar&x=zz\">"),

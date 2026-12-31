@@ -6,7 +6,8 @@
  * 只是视图：不 include `src/`，数据由 MainWindow 灌进来（`setInstances` 等），动作全部以信号交出去。
  * 接线在 `src/MainWindowHud.cpp`（B3）。方案见 `.tongxi/任务书/方案-HUD模式.md` §12.2（覆盖 §2、§3 的窗口结构）。
  *
- * 几何：窗口就是第一版（ff1a4230）那条胶囊，宽 `kWidth`、高 `kHeight` 恒定，不随列表、浮层变化。
+ * 几何：窗口就是第一版（ff1a4230）那条胶囊，2560×1440 的屏幕上宽 `kWidth`、高 `kHeight`，不随列表、浮层变化；
+ * 别的屏幕上连列表、浮层和字号一起按 `HudScale::forScreen` 缩放，拖到另一块屏幕松手后换成那块的大小。
  * 无边框、透明底：胶囊外全透明（不挂 DWM 背板、不铺风景、点得穿），胶囊面垫页底色再压玻璃色，和下拉弹层一样实。
  * 位置按**输入条底边中点**（`anchor()`）记。
  * - 实例列表：`Qt::Popup` 顶层弹层（`Popups::preparePopup` + `paintSurface`），默认在输入条上方，
@@ -23,6 +24,10 @@
  * 对话（#447 A3，方案 §4.2、§6.2、§6.3）：住在下方浮层里（`HudConversation`），整块浮层最高 `kPanelMaxHeight`，
  * 超出就滚。智能体这一段在 Thinking / Confirming 时 ▷ 换成「停止」；输入框为空时 Esc 收起浮层
  * （不取消正在跑的请求，有新内容再展开），Confirming 时 Esc 等于「取消」。
+ * 游戏里（`enterGame`，#204）：小方点开后就是这同一条胶囊。窗口改成不接受焦点并一直置顶，大小用小方那个系数
+ * （`GameAskOverlay::scale`），能拖到任意屏幕，不碰桌面上记住的位置；实例图标和 ▷ 收起，最右边那颗钮和 W 都是「收回小方」。
+ * 输入框只读，占位处写按哪个键提问。
+ *
  * 给 B7 直连的入口：`showAgentMessage` / `showToolStatus` / `showApproval` / `hideApproval` / `setAgentStreaming`
  * 对应 AgentController 的 hud* 信号；进度和启动结果另有 setter；出口是 `submitted` / `approvalAnswered` /
  * `approvalSessionAllowed` / `stopRequested`。
@@ -31,6 +36,7 @@
 
 #include "AgentViewTypes.hpp"
 #include "HudAgentState.hpp"
+#include "HudScale.hpp"
 
 #include <QIcon>
 #include <QJsonObject>
@@ -45,6 +51,7 @@ class HudConversation;
 class OverlayHost;
 class QLabel;
 class QLineEdit;
+class QPainter;
 class QScrollArea;
 class QTimer;
 class QVBoxLayout;
@@ -78,6 +85,7 @@ public:
     explicit HudWindow(QWidget *parent = nullptr);
     ~HudWindow() override;
 
+    /// 系数为 1 时的尺寸；实际多大用 `width()`、`height()`，还没摆出来时用 `capsuleAt()`。
     static constexpr int kWidth = 540;
     static constexpr int kHeight = 52;
     static constexpr int kMaxVisibleRows = 6;
@@ -117,14 +125,28 @@ public:
 
     /// 输入条底边中点（全局逻辑坐标）。
     QPoint anchor() const;
-    /// 把输入条底边中点摆到 @p point。不做屏幕范围校验（B3 负责兜底）。
+    /// 把输入条底边中点摆到 @p point，大小换成那块屏幕的。不做屏幕范围校验（B3 负责兜底）。
     void setAnchor(const QPoint &point);
+    /// 桌面上底边中点在 @p anchor 时输入条占哪里。
+    static QRect capsuleAt(const QPoint &anchor);
     /// 默认位置（§12.1）：在 @p available 里水平居中，胶囊中线落在高度约三分之一处。
     static QPoint defaultAnchor(const QRect &available);
 
     /// 置顶（默认开）。游戏运行期间 MainWindow 临时关掉；换标志不会把窗口藏起来。
     void setPinned(bool pinned);
     bool isPinned() const { return windowFlags().testFlag(Qt::WindowStaysOnTopHint); }
+
+    // ---- 游戏里的对话框（#204） ----
+    /// 进入：不接受焦点、置顶、按 @p scale 倍画。@p bounds 是游戏画面（全局逻辑坐标），占位处写按 @p askKey 提问。
+    /// 已在里面时只更新。
+    void enterGame(const QRect &bounds, const QString &askKey, qreal scale);
+    /// 退出：标志、控件、占位文字都回到桌面上的样子。不改显示 / 隐藏。
+    void leaveGame();
+    bool inGame() const { return m_inGame; }
+    /// 品牌标的全局矩形（胶囊和小方互相变时，W 从这里走）。
+    QRect brandRect() const;
+    /// 胶囊的底：玻璃色 + 内侧高光 + 描边。小方用同一套。
+    static void paintGlass(QPainter &painter, const QRectF &rect, qreal radius);
 
     /// 智能体这一段走到哪了。
     HudAgentState agentState() const;
@@ -146,7 +168,7 @@ public slots:
     // ---- B7 直连 AgentController 的 hud* 信号（一一对应） ----
     void showAgentMessage(const AgentView::Message &message);
     /// 工具状态行：`displayName` 加「…」；空串收起。@p mutating 为真表示该工具会改动状态（非 ReadOnly / NetworkRead）。
-    void showToolStatus(const QString &displayName, bool mutating = false);
+    void showToolStatus(const QString &displayName, bool mutating = false, bool spelledOut = false);
     /// 确认卡：带 `play` 对象是「安装并启动」卡，否则是通用审批卡。
     void showApproval(const QJsonObject &request);
     void hideApproval();
@@ -197,6 +219,11 @@ signals:
     void approvalSessionAllowed();
     /// Thinking 时点了 ▷ 位的「停止」。
     void stopRequested();
+    /// 游戏里：收回小方。
+    void tileRequested();
+    /// 游戏里拖完松手（不改桌面上记住的位置）。
+    void gameDragFinished();
+
 protected:
     void paintEvent(QPaintEvent *event) override;
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -205,6 +232,7 @@ protected:
     void mouseMoveEvent(QMouseEvent *event) override;
     void mouseReleaseEvent(QMouseEvent *event) override;
     void keyPressEvent(QKeyEvent *event) override;
+    void wheelEvent(QWheelEvent *event) override;
     void moveEvent(QMoveEvent *event) override;
     void showEvent(QShowEvent *event) override;
     void hideEvent(QHideEvent *event) override;
@@ -218,6 +246,14 @@ private:
     void triggerLaunch();
     void restyle();
     void fitPanel();
+    /// 能摆的范围：所在屏幕的可用区（游戏全屏铺满那块屏幕时是整块）。
+    QRect room() const;
+    void setScale(qreal scale);
+    int px(qreal value) const { return HudScale::px(value, m_scale); }
+    void dragTo(QPoint to);
+    /// 按置顶、游戏里两样算出两块窗口的标志并换上。
+    void applyFlags();
+    void finishDrag();
     void placePopup();
     /// 要在胶囊上方或下方摆一块高 @p extra 的东西：放不下就把整窗临时挪进屏幕（记下原处）。
     void nudgeInside(int extra);
@@ -278,6 +314,12 @@ private:
 
     QList<Instance> m_instances;
     QString m_currentId;
+    bool m_pinned = true;
+    bool m_inGame = false;
+    QRect m_gameBounds;
+    qreal m_scale = 0.0;  ///< 构造时 setScale(1) 定下来
+    int m_brandSide = 0;  ///< 品牌标原来多大
+    QString m_askKey;
     bool m_starting = false;
     bool m_configured = false;
     bool m_brandDragging = false;

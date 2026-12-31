@@ -113,8 +113,9 @@ bool AgentController::confirmAndStart(const QString &serverId, bool reconnect) {
                                 ? QCoreApplication::translate("AgentController", "（智能体数据目录）")
                                 : gate.server.workingDirectory,
                             gate.server.environmentNames.isEmpty()
-                                ? QCoreApplication::translate("AgentController", "（不继承）")
-                                : gate.server.environmentNames.join(QCoreApplication::translate("AgentController", "、")));
+                                ? QCoreApplication::translate("AgentController", "仅系统必需项（SystemRoot、PATH）")
+                                : QCoreApplication::translate("AgentController", "系统必需项（SystemRoot、PATH）及 %1")
+                                      .arg(gate.server.environmentNames.join(QCoreApplication::translate("AgentController", "、"))));
     if (!gate.reason.isEmpty()) text = gate.reason + QStringLiteral("\n\n") + text;
     const int choice = InlineMessage::ask(
         m_overlay, MessageKind::Question,

@@ -128,6 +128,30 @@ void LaunchHistoryController::recordFinish(qint64 startedAtMs, LaunchHistory::Re
     }
 }
 
+int LaunchHistoryController::closeStaleRunning(const QList<qint64> &aliveStartTimes) {
+    QList<qint64> alive;
+    alive.reserve(aliveStartTimes.size());
+    for (const qint64 startedAtMs : aliveStartTimes) {
+        if (startedAtMs > 0) alive.append(startedAtMs);
+    }
+    int closed = 0;
+    for (LaunchHistory::Record &record : m_records) {
+        if (record.result != LaunchHistory::Result::Running) continue;
+        // 认的是**启动时刻**：会话账里还有它（还活着）就接着让它写「游玩中」，
+        // 没了就是启动器不在场的时候结束的 —— 照实写 `Unknown`，时长照旧是未知（-1）。
+        if (alive.contains(record.startedAt.toMSecsSinceEpoch())) continue;
+        record.result = LaunchHistory::Result::Unknown;
+        ++closed;
+    }
+    if (closed == 0) return 0;  // 一条都没改到：不写盘、不发信号
+    if (!LaunchHistory::save(LaunchHistory::historyPath(), m_records)) {
+        emit logMessage(tr("无法记录本次运行结果，写入失败：%1")
+                            .arg(QDir::toNativeSeparators(LaunchHistory::historyPath())));
+    }
+    emit changed();
+    return closed;
+}
+
 void LaunchHistoryController::startPlayTime(int sessionId, const QString &versionId,
                                            VersionManager &versions, InstanceGroupStore &groups) {
     if (m_playTimeSessions.contains(sessionId)) return;
