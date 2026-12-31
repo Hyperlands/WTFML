@@ -333,8 +333,8 @@ int MwWorkspaceCheck(QApplication &app) {
                     };
                     checkResponse(R"({"tag_name":"v0.6.10","html_url":"https://example.invalid/"})", 200,
                                   QStringLiteral("发现新版本 0.6.10。"), releaseList + QStringLiteral("/tag/v0.6.10"));
-                    checkResponse(R"({"tag_name":"v0.6.9"})", 200, QStringLiteral("已是最新"), releaseList);
-                    checkResponse(R"({"tag_name":"v0.6.8"})", 200, QStringLiteral("高于最新正式版"), releaseList);
+                    checkResponse(R"({"tag_name":"v0.6.9"})", 200, QStringLiteral("已是最新"), releaseList + QStringLiteral("/tag/v0.6.9"));
+                    checkResponse(R"({"tag_name":"v0.6.8"})", 200, QStringLiteral("高于最新正式版"), releaseList + QStringLiteral("/tag/v0.6.8"));
                     checkResponse(R"({"tag_name":"v0.6.10-rc.1","prerelease":true})", 200,
                                   QStringLiteral("暂无可用的正式版本。"), releaseList);
                     checkResponse(QByteArrayLiteral("{}"), 404, QStringLiteral("暂无可用的正式版本。"), releaseList);
