@@ -206,9 +206,7 @@ public:
     /// 这里去直接摆状态，等于把"谁说了算"挪到一个不该有决定权的地方。
     MainWindowUI *ui() const { return m_ui; }
 
-    /// 启动器自身更新的三条轻提示。发现新版本：点击到「关于」页，同一版本只提示一次（记在设置里）；
-    /// 窗口没显示时不提示也不记，下次检查再说。
-    void notifyLauncherUpdateAvailable(const QString &version);
+    /// 启动器更新后首次启动 / 换回旧版的轻提示。主窗口没显示（只开着 HUD）时先记着，下次显示再提示。
     void notifyLauncherUpdateApplied(const QString &version);
     void notifyLauncherUpdateRolledBack(const QString &version);
     /// 智能体控制器（Stage 1A：无工具对话）。验证工程用它注入假模型客户端。
@@ -2158,8 +2156,8 @@ private:
     /// 见 .cpp 里的说明。
     void appendLog(const QString &text);
     /// 「已开始 / 已排队」的轻提示（#168）：内容区底部居中淡入，不挡操作。
-    /// @p onClick 非空时提示可以点，点了调用它。
-    void showStartNotice(const QString &text, std::function<void()> onClick = {});
+    void showStartNotice(const QString &text);
+    void showUpdateNotice(const QString &text);
     /// 启动器更新：「关于」页的状态、按钮、三档和轻提示都接到 m_launcherUpdater（见 .cpp）。
     void setupLauncherUpdates(LauncherUpdaterConfig config);
     /// 后台取一次游戏内提问模组的清单（步 148）：开关开着时启动器启动后取一次，设置页把开关
@@ -2942,6 +2940,7 @@ private:
     /// 共享下载器排队（#355）：见 `controllers/DownloadQueueController.hpp`。
     DownloadQueueController *m_downloadQueue = nullptr;
     SettingsParts::SavedToast *m_startNotice = nullptr;
+    QString m_pendingUpdateNotice;  ///< 主窗口没显示时攒下的更新提示
     /// 共享下载器（VersionManager 那一份 DownloadManager 与它周边的单份状态）此刻是否空着。
     /// 原来六处各抄一份的判忙合成这一份，排队任务以它为「可以开始」的公共判据。
     bool sharedDownloaderIdle() const;

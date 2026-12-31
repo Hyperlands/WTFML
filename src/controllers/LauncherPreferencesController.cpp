@@ -1,6 +1,7 @@
 #include "controllers/LauncherPreferencesController.hpp"
 
 #include "MainWindowUI.hpp"
+#include "TitleBar.hpp"
 #include "download/ResourceStore.hpp"
 #include "manage/VersionManager.hpp"
 #include "launcher/LaunchWrapper.hpp"
@@ -64,6 +65,13 @@ LauncherPreferencesController::LauncherPreferencesController(
         const auto value = LauncherUpdateMode(mode->currentData().toInt());
         if (m_settings) m_settings->setLauncherUpdateMode(value);
         emit launcherUpdateModeChanged(value);
+    });
+    if (m_settings) m_ui->setUpdateSeenVersion(m_settings->updateNotifiedVersion());
+    connect(m_ui->titleBar(), &TitleBar::updateHintClicked, this, [this](const QString &version) {
+        if (m_settings) m_settings->setUpdateNotifiedVersion(version);
+        m_ui->setUpdateSeenVersion(version);
+        m_ui->getTabWidget()->setCurrentIndex(MainWindowUI::settingsTabIndex());
+        m_ui->showSettingsCategory(QStringLiteral("about"));
     });
     // 「关于」页的用户协议：正文是运行时资源，这一层读完交给界面（ui/ 不 include src/）。
     m_ui->setAboutUserAgreement(UserAgreement::text());

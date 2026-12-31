@@ -982,24 +982,17 @@ void MainWindow::setupLauncherUpdates(LauncherUpdaterConfig config) {
     m_launcherUpdater->setMode(m_settings->launcherUpdateMode());
 }
 
-void MainWindow::notifyLauncherUpdateAvailable(const QString &version) {
-    if (version.isEmpty() || !isVisible() || isMinimized() ||
-        m_settings->updateNotifiedVersion() == version) {
-        return;
-    }
-    m_settings->setUpdateNotifiedVersion(version);
-    showStartNotice(tr("发现新版本 %1。").arg(version), [this] {
-        m_ui->getTabWidget()->setCurrentIndex(MainWindowUI::settingsTabIndex());
-        m_ui->showSettingsCategory(QStringLiteral("about"));
-    });
+void MainWindow::showUpdateNotice(const QString &text) {
+    if (isVisible()) showStartNotice(text);
+    else m_pendingUpdateNotice = text;  // 显示时由 eventFilter() 补上
 }
 
 void MainWindow::notifyLauncherUpdateApplied(const QString &version) {
-    showStartNotice(tr("启动器已更新至 %1。").arg(version));
+    showUpdateNotice(tr("启动器已更新至 %1。").arg(version));
 }
 
 void MainWindow::notifyLauncherUpdateRolledBack(const QString &version) {
-    showStartNotice(tr("新版本 %1 无法启动，已恢复原版本。").arg(version));
+    showUpdateNotice(tr("新版本 %1 无法启动，已恢复原版本。").arg(version));
 }
 
 void MainWindow::onApplyExtraJvmArgsClicked() {

@@ -1525,14 +1525,14 @@ void MainWindow::appendLog(const QString &text) {
     qDebug().noquote() << QStringLiteral("[WTFML]") << SecretRedactor::redact(text);
 }
 
-void MainWindow::showStartNotice(const QString &text, std::function<void()> onClick) {
+void MainWindow::showStartNotice(const QString &text) {
     if (m_startNotice == nullptr) {
         // 挂在中央控件上（不是某一页上）：换页、开着覆盖层时都看得见。
         QTabWidget *tabs = m_ui->getTabWidget();
         m_startNotice = new SettingsParts::SavedToast(tabs->parentWidget(), tabs);
         m_startNotice->setObjectName(QStringLiteral("startNoticeToast"));
     }
-    m_startNotice->ping(text, std::move(onClick));
+    m_startNotice->ping(text);
 }
 
 void MainWindow::refreshBridgeModManifest() {
