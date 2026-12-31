@@ -457,6 +457,7 @@ void LauncherUpdater::prepared(Prepared result) {
         setStatus(UpdateState::Failed, UpdateProblem::NotWritable);
         return;
     }
+    QDir(m_config.paths.dir + QStringLiteral("/parts")).removeRecursively();  // 连同以前没下完的几版
     qInfo().noquote() << "[update] 新版已就绪" << state.stagedVersion << m_current.package.name;  // i18n-ignore
     // 下载途中玩家关掉了自动更新：东西留着，但退出时不换。
     setStatus(m_automatic && m_mode == LauncherUpdateMode::Off ? UpdateState::Available : UpdateState::Ready);

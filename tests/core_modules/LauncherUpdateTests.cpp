@@ -379,7 +379,7 @@ void flowTests() {
         check(rig.selfCheckedBytes == rig.newExe && rig.selfChecks == 1, "UP4.3 自检跑的是还原出来的那一份");
         check(readAll(rig.paths.exe) == rig.oldExe, "UP4.4 退出之前不动玩家的程序");
         check(QDir(rig.paths.dir).entryList(QDir::Files).contains("staged.exe") &&
-                  !QFileInfo::exists(rig.paths.dir + "/package.bin"),
+                  !QFileInfo::exists(rig.paths.dir + "/package.bin") && !QFileInfo::exists(rig.paths.dir + "/parts"),
               "UP4.5 下载的包用完就删");
         updater.setMode(LauncherUpdateMode::Off);
         check(is(updater, UpdateState::Available) && !exitPlan().install, "UP4.6 自动下好后关掉自动更新，退出时不替换");
@@ -520,6 +520,7 @@ void flowTests() {
     }
     {
         Rig rig;
+        QDir().mkpath(rig.paths.dir);  // 更新目录可写，只有程序所在目录不行
         const QString folder = QDir::toNativeSeparators(rig.dir.path());
         QProcess::execute("icacls", {folder, "/deny", "*S-1-1-0:(WD,AD)"});
         LauncherUpdater updater(nullptr, rig.config);
