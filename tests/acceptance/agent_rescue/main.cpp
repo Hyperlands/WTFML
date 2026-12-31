@@ -999,7 +999,7 @@ QString fixtureSearxngEndpoint() { return QStringLiteral("http://127.0.0.1:9/sea
 
 void applyFixtureAgentSettings() {
     AgentSettings::setDiagnoseCommandsEnabled(true);
-    AgentSettings::setWebSearchProvider(QStringLiteral("searxng"));
+    AgentSettings::setWebSearchServices({QStringLiteral("searxng")});
     AgentSettings::setWebSearchEndpoint(fixtureSearxngEndpoint());
 }
 
@@ -2382,7 +2382,7 @@ int runSelfCheck(const QDir &catalog, const QString &promptOverridePath, bool fu
         for (const QString &name : {u"command.diagnose"_s, u"web.search"_s, u"web.fetch"_s}) {
             expect(full.contains(name), u"工具清单：固定设置后下发 %1"_s.arg(name));
         }
-        expect(AgentSettings::webSearchProvider() == u"searxng"_s &&
+        expect(AgentSettings::webSearchServices() == QStringList{u"searxng"_s} &&
                    AgentSettings::webSearchEndpoint() == fixtureSearxngEndpoint() &&
                    AgentSettings::diagnoseCommandsEnabled(),
                u"工具清单：评测固定诊断命令与 SearXNG 端点"_s);

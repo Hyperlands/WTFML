@@ -1464,10 +1464,6 @@ This server runs with your Windows user privileges and can access local files an
             <translation>This chat has been deleted.</translation>
         </message>
         <message>
-            <source>SearXNG 地址须为 http/https。</source>
-            <translation>SearXNG URL must use http or https.</translation>
-        </message>
-        <message>
             <source>无可用的 API Key；请填写或保存后再测试。</source>
             <translation>No API key available. Enter or save one before testing.</translation>
         </message>
@@ -1516,10 +1512,6 @@ This server runs with your Windows user privileges and can access local files an
             <translation>This model doesn't accept image input; later images are blocked before sending and aren't resent.</translation>
         </message>
         <message>
-            <source>自动</source>
-            <translation>Automatic</translation>
-        </message>
-        <message>
             <source>API 与模型设置</source>
             <translation>API and model settings</translation>
         </message>
@@ -1528,8 +1520,8 @@ This server runs with your Windows user privileges and can access local files an
             <translation>Will clear on save; the old key won't be shown again.</translation>
         </message>
         <message>
-            <source>尚未填写搜索服务密钥。</source>
-            <translation>Enter the search service key.</translation>
+            <source>搜索服务</source>
+            <translation>Search services</translation>
         </message>
         <message>
             <source>接口地址已更改，请填写新密钥或清除已存密钥。</source>
@@ -6855,23 +6847,7 @@ Start a new chat for each separate problem.</translation>
         </message>
         <message>
             <source>搜索服务</source>
-            <translation>Search service</translation>
-        </message>
-        <message>
-            <source>联网查找资料时使用。「自动」无需密钥，服务不可用时自动更换。</source>
-            <translation>Used for web lookups. "Automatic" needs no key and switches services when one is unavailable.</translation>
-        </message>
-        <message>
-            <source>申请密钥</source>
-            <translation>Get a key</translation>
-        </message>
-        <message>
-            <source>搜索服务密钥</source>
-            <translation>Search service key</translation>
-        </message>
-        <message>
-            <source>实例须启用 JSON 输出格式。</source>
-            <translation>The instance must have JSON output enabled.</translation>
+            <translation>Search services</translation>
         </message>
         <message>
             <source>游戏中</source>
@@ -7066,12 +7042,16 @@ Start a new chat for each separate problem.</translation>
             <translation>Advanced</translation>
         </message>
         <message>
-            <source>SearXNG 地址</source>
-            <translation>SearXNG URL</translation>
-        </message>
-        <message>
             <source>「自动」会向接口确认该模型是否支持图片（依据模型列表中的声明，或发送一张小图检测一次）；也可以在此直接指定。</source>
             <translation>"Automatic" asks the endpoint whether this model accepts images (either declared in the model list, or tested once with a small image); you can also set it here directly.</translation>
+        </message>
+        <message>
+            <source>配置…</source>
+            <translation>Configure…</translation>
+        </message>
+        <message>
+            <source>联网查找资料时使用。可同时启用多个，按顺序使用，不可用时自动更换。</source>
+            <translation>Used for web lookups. Enable several to use them in order, switching when one is unavailable.</translation>
         </message>
         <message>
             <source>游戏内 HUD 大小</source>
@@ -7194,12 +7174,12 @@ Start a new chat for each separate problem.</translation>
             <translation>Context limit %1 tokens (from the built-in list). Supports thinking effort.</translation>
         </message>
         <message>
-            <source>可留空</source>
-            <translation>Optional</translation>
+            <source>未启用</source>
+            <translation>Disabled</translation>
         </message>
         <message>
-            <source>可不填写，使用该服务的免费额度。</source>
-            <translation>Optional. Without a key, the service's free quota is used.</translation>
+            <source>、</source>
+            <translation>, </translation>
         </message>
         <message>
             <source>上下文上限 %1 token（来自接口），支持思考强度。</source>
@@ -7965,6 +7945,93 @@ Start a new chat for each separate problem.</translation>
         </message>
     </context>
     <context>
+        <name>AgentWebSearchPage</name>
+        <message>
+            <source>按顺序使用已启用的服务，不可用时自动更换为下一项。</source>
+            <translation>Enabled services are used in order. When one is unavailable, the next one is used.</translation>
+        </message>
+        <message>
+            <source>已启用</source>
+            <translation>Enabled</translation>
+        </message>
+        <message>
+            <source>未启用搜索服务，智能体无法联网搜索。</source>
+            <translation>No search service is enabled, so the assistant can't search the web.</translation>
+        </message>
+        <message>
+            <source>未启用</source>
+            <translation>Disabled</translation>
+        </message>
+        <message>
+            <source>上移</source>
+            <translation>Move up</translation>
+        </message>
+        <message>
+            <source>下移</source>
+            <translation>Move down</translation>
+        </message>
+        <message>
+            <source>SearXNG 地址</source>
+            <translation>SearXNG URL</translation>
+        </message>
+        <message>
+            <source>实例须启用 JSON 输出格式。</source>
+            <translation>The instance must have JSON output enabled.</translation>
+        </message>
+        <message>
+            <source>%1 密钥</source>
+            <translation>%1 key</translation>
+        </message>
+        <message>
+            <source>申请密钥</source>
+            <translation>Get a key</translation>
+        </message>
+        <message>
+            <source>清除已存密钥</source>
+            <translation>Clear saved key</translation>
+        </message>
+        <message>
+            <source>密钥无效</source>
+            <translation>Invalid key</translation>
+        </message>
+        <message>
+            <source>额度已用尽或请求过于频繁</source>
+            <translation>Quota used up or too many requests</translation>
+        </message>
+        <message>
+            <source>尚未保存密钥</source>
+            <translation>No key saved</translation>
+        </message>
+        <message>
+            <source>连接失败</source>
+            <translation>Couldn't connect</translation>
+        </message>
+        <message>
+            <source>无需密钥</source>
+            <translation>No key needed</translation>
+        </message>
+        <message>
+            <source>需要地址</source>
+            <translation>URL required</translation>
+        </message>
+        <message>
+            <source>已保存密钥</source>
+            <translation>Key saved</translation>
+        </message>
+        <message>
+            <source>需要密钥</source>
+            <translation>Key required</translation>
+        </message>
+        <message>
+            <source>密钥可选</source>
+            <translation>Key optional</translation>
+        </message>
+        <message>
+            <source>可留空</source>
+            <translation>Optional</translation>
+        </message>
+    </context>
+    <context>
         <name>AgentWebTools</name>
         <message>
             <source>审批请求已失效。</source>
@@ -7999,16 +8066,16 @@ Start a new chat for each separate problem.</translation>
             <translation>Read web pages</translation>
         </message>
         <message>
-            <source>尚未填写 %1 的密钥，请在设置中填写或更换搜索服务。</source>
-            <translation>No key for %1. Add one in Settings or switch the search service.</translation>
-        </message>
-        <message>
             <source>联网组件未接入。</source>
             <translation>Web component not connected.</translation>
         </message>
         <message>
             <source>搜索词不能为空。</source>
             <translation>Search query can't be empty.</translation>
+        </message>
+        <message>
+            <source>没有可用的搜索服务，请在设置中启用。</source>
+            <translation>No search service is available. Enable one in Settings.</translation>
         </message>
         <message>
             <source>搜索词将发送至 %1。</source>
@@ -8065,10 +8132,6 @@ Start a new chat for each separate problem.</translation>
         <message>
             <source>读取了 %1 个网页，%2 个读取失败。</source>
             <translation>Pages read: %1. Failed: %2.</translation>
-        </message>
-        <message>
-            <source>SearXNG 地址不可用：%1</source>
-            <translation>SearXNG URL unavailable: %1</translation>
         </message>
         <message>
             <source>用户拒绝了此次联网请求。</source>
