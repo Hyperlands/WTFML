@@ -89,9 +89,12 @@ public:
         s.replace(invite, QStringLiteral("U/****"));
         for (const auto &name : m_names) s.replace(name, SecretRedactor::replacement());
 
-        // 必须能解析为地址。保留端口、时间戳和 Java 堆栈中的行号。
+        // WSL 内核的四段版本号也能被解析为 IPv4，只在带内核后缀时排除它。
         static const Regex address(QStringLiteral(
-            R"((?i)(?<![a-z0-9_.])(?:[0-9a-f]{0,4}:(?=[0-9a-f]{0,4}:)[0-9a-f:.]{1,44}(?:%[a-z0-9_.-]+)?|(?:\d{1,3}\.){3}\d{1,3})(?![a-z0-9_]|\.\d))"));
+            R"((?ix)(?<![a-z0-9_.])(?:
+                [0-9a-f]{0,4}:(?=[0-9a-f]{0,4}:)[0-9a-f:.]{1,44}(?:%[a-z0-9_.-]+)?
+              | (?:\d{1,3}\.){3}\d{1,3}(?!-microsoft-standard(?:-WSL2)?\b)
+            )(?![a-z0-9_]|\.\d))"));
         QString out;
         qsizetype pos = 0;
         auto matches = address.globalMatch(s);

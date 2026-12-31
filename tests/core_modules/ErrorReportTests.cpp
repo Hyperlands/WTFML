@@ -83,6 +83,11 @@ void runErrorReportTests() {
                   clean.count('\n') == original.count('\n') && DiagnosticRedaction::text(clean) == clean,
               "导出保留排错线索、换行和末尾半行，重复过滤结果一致", clean);
 
+        const auto wsl = DiagnosticRedaction::text(
+            QStringLiteral("Ubuntu (6.6.87.2-microsoft-standard-WSL2) x86_64 peer=6.6.87.2:25565"));
+        check(wsl == QStringLiteral("Ubuntu (6.6.87.2-microsoft-standard-WSL2) x86_64 peer=<ipv4>:25565"),
+              "保留 WSL 内核版本，同一行相同数字的 IP 仍须遮盖", wsl);
+
         QByteArray bytes(65532, 'x');
         bytes += " --accessToken HiddenAcrossBoundary\r\n";
         bytes += QByteArray(131071 - bytes.size(), 'y');
