@@ -149,10 +149,12 @@ void LauncherUpdater::setMode(LauncherUpdateMode mode) {
         return;
     }
     // 上次已经下好、但没有正常退出过（关机、被结束）：不必重下。
-    const QString staged = Update::loadState(m_config.paths).stagedVersion;
+    const Update::State state = Update::loadState(m_config.paths);
+    const QString staged = state.stagedVersion;
     if (m_status.state == UpdateState::Idle && stagedMatches(staged) &&
         Update::compareVersions(staged, m_config.currentVersion).value_or(0) > 0) {
         m_status.version = staged;
+        m_status.tag = state.stagedTag;
         m_automatic = true;
         setStatus(UpdateState::Ready);
     }
@@ -195,6 +197,11 @@ void LauncherUpdater::fetchManifest(int source) {
             m_status = m_beforeCheck;
             setStatus(UpdateState::Ready);
         } else {
+            // 版本号非空的「失败」表示确有新版：上次查到的若不比当前新，就不能留着。
+            if (Update::compareVersions(m_config.currentVersion, m_status.version).value_or(0) >= 0) {
+                m_status.version.clear();
+                m_status.tag.clear();
+            }
             setStatus(UpdateState::Failed, m_problem);
         }
         return;
@@ -452,6 +459,7 @@ void LauncherUpdater::prepared(Prepared result) {
         return;
     }
     state.stagedVersion = m_manifest->version;
+    state.stagedTag = m_manifest->tag;
     state.stagedSha256 = m_manifest->exeSha256;
     if (!Update::saveState(m_config.paths, state)) {
         setStatus(UpdateState::Failed, UpdateProblem::NotWritable);

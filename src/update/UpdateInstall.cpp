@@ -53,6 +53,7 @@ State loadState(const Paths &paths) {
     const auto root = QJsonDocument::fromJson(file.readAll()).object();
     State state;
     state.stagedVersion = root.value(QLatin1String("stagedVersion")).toString();
+    state.stagedTag = root.value(QLatin1String("stagedTag")).toString();
     state.stagedSha256 = root.value(QLatin1String("stagedSha256")).toString();
     state.pendingVersion = root.value(QLatin1String("pendingVersion")).toString();
     state.attempts = root.value(QLatin1String("attempts")).toInt();
@@ -67,6 +68,7 @@ State loadState(const Paths &paths) {
 bool saveState(const Paths &paths, const State &state) {
     const QJsonObject root{
         {QStringLiteral("stagedVersion"), state.stagedVersion},
+        {QStringLiteral("stagedTag"), state.stagedTag},
         {QStringLiteral("stagedSha256"), state.stagedSha256},
         {QStringLiteral("pendingVersion"), state.pendingVersion},
         {QStringLiteral("attempts"), state.attempts},

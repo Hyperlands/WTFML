@@ -41,6 +41,7 @@
 #include "operations/LauncherCacheJanitor.hpp"
 #include "settings/GlobalJavaSettings.hpp"
 #include "settings/LauncherSettings.hpp"
+#include "update/LauncherUpdater.hpp"
 #include "util/AppPaths.hpp"
 #include "util/DirectorySessionLock.hpp"
 #include "util/IsolatedProfile.hpp"
@@ -951,6 +952,34 @@ void MainWindow::onCurseForgeApiKeyEdited() {
     if (m_presetController != nullptr) {
         m_presetController->setCurseForgeApiKey(m_settings->curseForgeApiKey());
     }
+}
+
+void MainWindow::setupLauncherUpdates(LauncherUpdaterConfig config) {
+    using Preferences = LauncherPreferencesController;
+    m_launcherUpdater = new LauncherUpdater(this, std::move(config));
+    if (!m_launcherUpdater->isSupported()) {
+        // 不能自己换自己的构建只查一下 GitHub 发布接口，给发布页链接。
+        connect(m_launcherPreferences, &Preferences::updateCheckRequested, m_launcherPreferences,
+                &Preferences::checkLauncherUpdate);
+        return;
+    }
+    connect(m_launcherUpdater, &LauncherUpdater::statusChanged, this,
+            [this] { m_ui->setLauncherUpdateStatus(m_launcherUpdater->status()); });
+    connect(m_launcherUpdater, &LauncherUpdater::updateApplied, this, &MainWindow::notifyLauncherUpdateApplied);
+    connect(m_launcherUpdater, &LauncherUpdater::updateRolledBack, this,
+            &MainWindow::notifyLauncherUpdateRolledBack);
+    connect(m_launcherPreferences, &Preferences::updateCheckRequested, m_launcherUpdater, &LauncherUpdater::check);
+    connect(m_launcherPreferences, &Preferences::updateDownloadRequested, m_launcherUpdater,
+            &LauncherUpdater::download);
+    connect(m_launcherPreferences, &Preferences::launcherUpdateModeChanged, m_launcherUpdater,
+            &LauncherUpdater::setMode);
+    connect(m_launcherPreferences, &Preferences::updateRestartRequested, this, [this] {
+        // closeEvent() 看这一位决定留不留实时日志窗，所以先置真再关。
+        m_launcherUpdater->setRestartAfterExit(true);
+        // 合雾动画期间 close() 也回假，那是正在关；除此之外的假都是玩家取消了。
+        if (!close() && m_closeFog != WindowMotion::CloseFog::Running) m_launcherUpdater->setRestartAfterExit(false);
+    });
+    m_launcherUpdater->setMode(m_settings->launcherUpdateMode());
 }
 
 void MainWindow::notifyLauncherUpdateAvailable(const QString &version) {

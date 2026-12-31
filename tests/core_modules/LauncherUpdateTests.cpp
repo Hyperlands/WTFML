@@ -210,6 +210,7 @@ struct Rig {
         put(paths.staged(), newExe);
         State state;
         state.stagedVersion = version;
+        state.stagedTag = "v" + version;
         state.stagedSha256 = sha(newExe);
         saveState(paths, state);
     }
@@ -461,6 +462,12 @@ void flowTests() {
         second.check();
         rig.settle(second);
         check(is(second, UpdateState::Available), "UP4.15 清单换下一条线路", show(second.status()));
+        rig.server.files.clear();
+        second.check();
+        rig.settle(second);
+        check(is(second, UpdateState::Failed, UpdateProblem::NotPublished) && second.status().version == "0.8.2" &&
+                  second.status().tag == "v0.8.2",
+              "UP4.15b 查到过新版，再查失败仍带着版本号和标签", show(second.status()));
     }
     {
         Rig rig;
@@ -492,6 +499,12 @@ void flowTests() {
         rig.settle(newer);
         check(is(same, UpdateState::UpToDate) && is(newer, UpdateState::Newer) && newer.status().version == "0.8.2",
               "UP4.19 已是最新 / 比正式版还新");
+        rig.server.files.clear();
+        same.check();
+        rig.settle(same);
+        check(is(same, UpdateState::Failed, UpdateProblem::NotPublished) && same.status().version.isEmpty() &&
+                  same.status().tag.isEmpty(),
+              "UP4.19b 没有新版时检查失败，不留旧版本号", show(same.status()));
     }
     {
         Rig rig;
@@ -549,7 +562,8 @@ void flowTests() {
         rig.stage();
         LauncherUpdater updater(nullptr, rig.config);
         updater.setMode(LauncherUpdateMode::Automatic);
-        check(is(updater, UpdateState::Ready) && updater.status().version == "0.8.2" && exitPlan().install,
+        check(is(updater, UpdateState::Ready) && updater.status().version == "0.8.2" &&
+                  updater.status().tag == "v0.8.2" && exitPlan().install,
               "UP4.25 上次下好没来得及换的，这次接着用");
         rig.publish("0.8.1");
         updater.check();

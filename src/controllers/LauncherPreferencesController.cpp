@@ -58,8 +58,6 @@ LauncherPreferencesController::LauncherPreferencesController(
         case MainWindowUI::UpdateAction::None: break;
         }
     });
-    connect(this, &LauncherPreferencesController::updateCheckRequested,
-            this, &LauncherPreferencesController::checkLauncherUpdate);
     QComboBox *mode = m_ui->launcherUpdateModeCombo();
     if (m_settings) mode->setCurrentIndex(mode->findData(int(m_settings->launcherUpdateMode())));
     connect(mode, &QComboBox::currentIndexChanged, this, [this, mode] {

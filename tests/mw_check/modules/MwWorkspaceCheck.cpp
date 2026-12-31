@@ -288,6 +288,9 @@ int MwWorkspaceCheck(QApplication &app) {
                     &about, nullptr, nullptr, nullptr, nullptr,
                     {.releaseApiUrl = QUrl(QStringLiteral("http://127.0.0.1:%1/releases/latest")
                                                .arg(releases.server.serverPort()))});
+                // 主窗口在不能自动更新的构建里就是这么接的（MainWindow::setupLauncherUpdates）。
+                QObject::connect(&controller, &LauncherPreferencesController::updateCheckRequested, &controller,
+                                 &LauncherPreferencesController::checkLauncherUpdate);
                 aboutWindow.show();
                 about.getTabWidget()->setCurrentIndex(MainWindowUI::settingsTabIndex());
                 about.showSettingsCategory(QStringLiteral("about"));

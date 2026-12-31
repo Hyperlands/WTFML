@@ -1104,6 +1104,7 @@ inline void killProcess(qint64 pid) {
 }
 
 void runShutdownTests();
+void runLauncherUpdateTests();
 
 
 int MwHighSpeedDownloadCheck(QApplication &app);

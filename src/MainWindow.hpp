@@ -95,6 +95,8 @@ class ServerVersionPicker;
 class JavaSettingsController;
 class PresetController;
 class LauncherPreferencesController;
+class LauncherUpdater;
+struct LauncherUpdaterConfig;
 class CrashReportController;
 class IntegrityController;
 class ToolboxController;
@@ -192,6 +194,8 @@ class MainWindow : public QMainWindow {
 
 public:
     explicit MainWindow(QWidget *parent = nullptr);
+    /// @p updates 决定启动器更新走哪条路；产品用上面那个（`LauncherUpdaterConfig::production()`）。
+    MainWindow(QWidget *parent, LauncherUpdaterConfig updates);
     ~MainWindow() override;
 
     /// 这一窗里那个界面对象（`MainWindowUI`，不是 QObject，findChild 找不着它）。
@@ -2156,6 +2160,8 @@ private:
     /// 「已开始 / 已排队」的轻提示（#168）：内容区底部居中淡入，不挡操作。
     /// @p onClick 非空时提示可以点，点了调用它。
     void showStartNotice(const QString &text, std::function<void()> onClick = {});
+    /// 启动器更新：「关于」页的状态、按钮、三档和轻提示都接到 m_launcherUpdater（见 .cpp）。
+    void setupLauncherUpdates(LauncherUpdaterConfig config);
     /// 后台取一次游戏内提问模组的清单（步 148）：开关开着时启动器启动后取一次，设置页把开关
     /// 由关改开并保存时再取一次。取不到就用盘上那份，不提示（见 `AgentSettings::gameAskEnabled()`）。
     void refreshBridgeModManifest();
@@ -2919,6 +2925,7 @@ private:
     JavaSettingsController *m_javaSettingsController = nullptr;
     PresetController *m_presetController = nullptr;
     LauncherPreferencesController *m_launcherPreferences = nullptr;
+    LauncherUpdater *m_launcherUpdater = nullptr;
     CrashReportController *m_crashReports = nullptr;
     IntegrityController *m_integrityController = nullptr;
     /// 工具箱那九件小工具（第六个选项卡，入口是导航轨底部的「工具箱」）。页面、算术、后台线程全在它那儿。

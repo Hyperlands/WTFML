@@ -50,6 +50,7 @@ public:
     /// 这个构建能不能自己换自己：Windows 静态构建、且没有跑在隔离档案里。
     /// 为假时本类什么都不做，手动检查由「关于」页原有的 GitHub 查询承担。
     static bool supported();
+    bool isSupported() const { return m_config.supported; }
 
     const UpdateStatus &status() const { return m_status; }
     void setMode(LauncherUpdateMode mode);

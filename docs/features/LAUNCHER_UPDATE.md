@@ -10,6 +10,9 @@
 - 装前自检：后台运行新程序的 `--update-self-check`，30 秒内退出 0 且打印的版本与清单一致才算过。这个参数在 `main()` 最前面处理，不开窗，不碰目录锁、日志和设置。
 - 替换在启动器正常退出、主窗口析构之后：当前程序改名为同名加 `.old`，新程序移到原路径，文件名不变。第二步失败就把原程序放回。关机、注销时不替换，下次启动直接用已下好的那一份。
 - 换回：替换后记下待确认，主窗口显示 5 秒后清掉并删除 `.old`。待确认期间崩溃或被强行结束，再次启动时换回 `.old` 并拉起它，坏版本记进 `badVersions`，不再自动安装。五秒内正常关闭不算没起来。
+- 「关于」页的「立即重启更新」走正常关窗，联机、启动中、安装、排队和仍在运行的确认都照问；取消就不重启也不替换。确认后不保留实时日志窗：游戏和服务端交出去继续运行，新启动器按会话账把游戏接回。
+- 普通关窗时若还开着实时日志窗，进程要等日志窗也关掉才退出，替换也在那时进行。
+- 状态里的版本号：查到新版之后的失败带着版本号和标签；没有新版时检查失败，两者都是空的。
 - 后台检查失败只记日志；手动检查才给出原因。签名或校验值不对时不安装、删掉暂存、换下一条线路。
 - 程序所在目录不可写时不下载，提示手动下载。
 - 服务端后台会话（`ServerRun::runServerSessionCommand`）和提权副本（`Elevation`）用同一个 exe，它们在更新核对之前就返回，不会触发检查、替换或换回。
@@ -25,7 +28,7 @@
 | `src/update/UpdateInstall` | 记录文件、自检进程、替换、换回 |
 | `src/update/UpdateSources.hpp` | 线路与正式公钥 |
 
-`src/main.cpp` 负责三处接入：自检参数、启动时换回、主窗口析构后的 `finishUpdateOnExit()`。落盘位置见 [DATA_PATHS](../dev/DATA_PATHS.md) 第 2 节。
+`MainWindow::setupLauncherUpdates()` 把状态、按钮、三档和轻提示接到 `LauncherUpdater`；不能自动更新的构建只接原来的 GitHub 发布接口。`src/main.cpp` 负责三处接入：自检参数、启动时换回、主窗口析构后的 `finishUpdateOnExit()`。落盘位置见 [DATA_PATHS](../dev/DATA_PATHS.md) 第 2 节。
 
 ## 发布文件
 
@@ -71,7 +74,9 @@
 ## 本机测试
 
 ```powershell
-./tools/test.ps1 -Suite affected -Modules core-update
+./tools/test.ps1 -Suite affected -Modules core-update          # 清单、下载、替换、换回
+./tools/test.ps1 -Suite affected -Modules window               # 含主窗口接线 T43U
+build/verification-mingw13/tests/mw_check/mw_check.exe launcher-update-check   # 只跑 T43U
 ```
 
 核对真补丁：设 `WTFML_UPDATE_TEST_OLD_EXE`、`WTFML_UPDATE_TEST_PATCH`、`WTFML_UPDATE_TEST_NEW_EXE` 为三个文件的完整路径再跑，多出 `UP3.9` 一条。

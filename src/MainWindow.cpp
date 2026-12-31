@@ -177,6 +177,7 @@
 #include "controllers/JavaSettingsController.hpp"
 #include "controllers/PresetController.hpp"
 #include "controllers/LauncherPreferencesController.hpp"
+#include "update/LauncherUpdater.hpp"
 #include "controllers/CrashReportController.hpp"
 #include "controllers/IntegrityController.hpp"
 #include "controllers/ToolboxController.hpp"
@@ -316,7 +317,9 @@ private:
 
 }  // namespace
 
-MainWindow::MainWindow(QWidget *parent)
+MainWindow::MainWindow(QWidget *parent) : MainWindow(parent, LauncherUpdaterConfig::production()) {}
+
+MainWindow::MainWindow(QWidget *parent, LauncherUpdaterConfig updates)
     : QMainWindow(parent),
       m_ui(new MainWindowUI(this)),
       m_settings(new LauncherSettings(this)),
@@ -591,6 +594,7 @@ MainWindow::MainWindow(QWidget *parent)
             [this](const QString &text) { appendLog(text); },
             [this] { refreshInstalledVersions(); }, [this] { refreshAvailableVersions(); }},
         this);
+    setupLauncherUpdates(std::move(updates));
     m_crashReports = new CrashReportController(
         m_activityCenter, m_ui->overlay(), this,
         CrashReportController::Host{

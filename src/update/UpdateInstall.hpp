@@ -33,6 +33,7 @@ struct Paths {
 struct State {
     // 已下好并通过自检、等退出时替换的那一版。
     QString stagedVersion;
+    QString stagedTag;
     QString stagedSha256;
     // 已经换上、还没确认能起来的那一版，以及它已经启动过几次。
     QString pendingVersion;

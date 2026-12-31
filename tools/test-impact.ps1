@@ -143,8 +143,8 @@ function Get-TestImpact([string[]]$Paths, [bool]$ForceFull = $false) {
             '(?i)(ArmorTrim|Toolbox|ToolFeature|Banner|Beacon|Enchantment)' { @('core','toolbox','ui'); break }
             '(?i)(TaskCenter|TaskDetail|Activity|Workspace|HomeQuick)' { @('workspace','ui','window'); break }
             '^src/agent/|^src/util/SecretProtector\.' { @('core-agent'); break }
-            # 启动器自动更新：清单、补丁、替换与换回都在 core-update。
-            '^src/update/' { @('core-update'); break }
+            # 启动器自动更新：清单、补丁、替换与换回在 core-update，和主窗口的接线在 window。
+            '^src/update/' { @('core-update','window'); break }
             # 联机后端：core-network 钉状态机、配置生成与解析，multiplayer-window 钉它和界面的接线。
             '^src/network/' { @('core-network', 'multiplayer-window'); break }
             '(?i)(ModAction|ModDepend|ResourceStore|ResourceCatalog|InstanceFile|ResourcePack)' { @('core','mods','resources','upgrade','presets','ui'); break }
