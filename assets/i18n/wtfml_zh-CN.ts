@@ -11723,6 +11723,195 @@
         </message>
     </context>
     <context>
+        <name>CompanionCopy</name>
+        <message>
+            <source>「%1」不可读取、包含链接或在复制时发生变化。请关闭游戏或服务端后重试。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>原实例目录不可用或指向链接。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>模组目录指向链接，无法安全复制。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>模组目录不可读，请检查访问权限。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>原实例目录已变化，请重新选择。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法在游戏目录中创建临时目录。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已取消创建副本。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>副本名称已被占用，或无法创建目标目录。请换一个名称。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法标记新建目录，已取消创建副本。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>目标已变化，未写入副本内容。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>目标目录「%1」已有内容，未覆盖任何文件。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法将「%1」放入新副本。原实例未改动。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>临时目录已变化，未写入副本内容。</source>
+            <translation type="unfinished"></translation>
+        </message>
+    </context>
+    <context>
+        <name>CompanionDialog</name>
+        <message>
+            <source>生成配套服务端</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>生成配套客户端</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>原实例「%1」会保留。新副本使用 Minecraft %2 · %3 %4。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source> 服务端</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source> 客户端</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>副本名称</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>不复制存档</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>存档</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>复制常用模组配置（跳过疑似含凭据的文件）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在识别模组和存档…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>模组文件</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>建议</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>判断依据</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>只看待确认项</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已禁用和仅适用于另一端的模组会跳过。待确认项默认不复制，请核对模组依赖。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>创建副本</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>跳过</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>待确认</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>复制</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法获取安装器版本，请检查网络后重试。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>共 %1 个模组，已选 %2 个，待确认 %3 个</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在获取安装器版本…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已有同名目录，请更换副本名称。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>游戏目录已切换，请重新打开此窗口。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在复制并校验所选文件…</source>
+            <translation type="unfinished"></translation>
+        </message>
+    </context>
+    <context>
+        <name>CompanionMods</name>
+        <message>
+            <source>运行端声明互相矛盾，请确认。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>声明不支持服务端。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>声明不支持客户端。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>声明支持服务端。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>声明支持客户端。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>未找到明确的运行端声明，请确认。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>读取模组文件失败，请检查文件。</source>
+            <translation type="unfinished"></translation>
+        </message>
+    </context>
+    <context>
         <name>ConfigEntries</name>
         <message>
             <source>布尔</source>
@@ -21043,6 +21232,10 @@ Minecraft %2 / %3 %4</source>
             <source>重试</source>
             <translation type="unfinished"></translation>
         </message>
+        <message>
+            <source>重试：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
     </context>
     <context>
         <name>LogFileReader</name>
@@ -21371,6 +21564,10 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>继续</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>更新</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -22236,10 +22433,6 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>%1（后缀不是 %2）</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>目标名称「%1」已存在，请选择其他名称。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -22454,14 +22647,6 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>世界尚未生成</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>服务端 %1 的「%2」已启用（当前为「%3」）。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>服务端 %1 的「%2」已禁用（当前为「%3」）。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -23758,24 +23943,6 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>已删除服务端 %1。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>删除文件</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>要从服务端「%1」里删除这个文件吗？
-
-%2</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>无法删除「%1」。请检查文件是否被占用。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>已从服务端内容里删除「%1」。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -40318,23 +40485,11 @@ Minecraft %2 / %3
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>跟随全局设置</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>%1 MB（服务端自带）</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>最大内存</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
             <source>JVM 参数</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>保存启动设置</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -40411,14 +40566,6 @@ Minecraft %2 / %3
         </message>
         <message>
             <source>服务端设置</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>使用原生命令行窗口</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>启动后在 Windows 命令行窗口查看输出、输入命令和停止服务端。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -45668,193 +45815,4 @@ Minecraft %2 / %3
             <translation type="unfinished"></translation>
         </message>
     </context>
-    <context>
-        <name>CompanionCopy</name>
-        <message>
-            <source>「%1」不可读取、包含链接或在复制时发生变化。请关闭游戏或服务端后重试。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>原实例目录不可用或指向链接。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>模组目录指向链接，无法安全复制。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>模组目录不可读，请检查访问权限。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>原实例目录已变化，请重新选择。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>无法在游戏目录中创建临时目录。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>已取消创建副本。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>副本名称已被占用，或无法创建目标目录。请换一个名称。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>无法标记新建目录，已取消创建副本。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>目标已变化，未写入副本内容。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>目标目录「%1」已有内容，未覆盖任何文件。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>无法将「%1」放入新副本。原实例未改动。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>临时目录已变化，未写入副本内容。</source>
-            <translation type="unfinished"></translation>
-        </message>
-    </context>
-    <context>
-        <name>CompanionDialog</name>
-        <message>
-            <source>生成配套服务端</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>生成配套客户端</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>原实例「%1」会保留。新副本使用 Minecraft %2 · %3 %4。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source> 服务端</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source> 客户端</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>副本名称</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>不复制存档</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>存档</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>复制常用模组配置（跳过疑似含凭据的文件）</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>正在识别模组和存档…</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>模组文件</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>建议</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>判断依据</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>只看待确认项</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>已禁用和仅适用于另一端的模组会跳过。待确认项默认不复制，请核对模组依赖。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>创建副本</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>跳过</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>待确认</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>复制</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>无法获取安装器版本，请检查网络后重试。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>共 %1 个模组，已选 %2 个，待确认 %3 个</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>正在获取安装器版本…</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>已有同名目录，请更换副本名称。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>游戏目录已切换，请重新打开此窗口。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>正在复制并校验所选文件…</source>
-            <translation type="unfinished"></translation>
-        </message>
-    </context>
-    <context>
-        <name>CompanionMods</name>
-        <message>
-            <source>运行端声明互相矛盾，请确认。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>声明不支持服务端。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>声明不支持客户端。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>声明支持服务端。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>声明支持客户端。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>未找到明确的运行端声明，请确认。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>读取模组文件失败，请检查文件。</source>
-            <translation type="unfinished"></translation>
-        </message>
-    </context>
-</TS>
+    </TS>
