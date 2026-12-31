@@ -155,6 +155,7 @@ protected:
 class ThemeAdvancedEditor;
 class AgentPage;
 class MultiplayerPage;
+struct UpdateStatus;
 class MainWindowUI {
 public:
     explicit MainWindowUI(QMainWindow *parent);
@@ -2933,8 +2934,13 @@ public:
     /// 「关于」页显示的版本号。文字取自 `QCoreApplication::applicationVersion()`（唯一出处是
     /// CMakeLists.txt 的 `project(... VERSION ...)`），这里只给控件名。
     static QString aboutVersionLabelName() { return QStringLiteral("aboutVersionLabel"); }
+    /// 「关于」页的启动器更新：两颗按钮的文字、显隐和那行状态都由 setLauncherUpdateStatus() 一处决定。
+    /// 主按钮此刻按下去是哪件事；打开发布页由界面自己做，其余由 LauncherPreferencesController 发信号。
+    enum class UpdateAction { None, Check, Download, Restart, OpenRelease };
     QPushButton *aboutCheckUpdateButton() const { return m_aboutCheckUpdate; }
-    void setAboutUpdateState(bool checking, const QString &message, const QString &releaseTag = {});
+    QComboBox *launcherUpdateModeCombo() const { return m_launcherUpdateModeCombo; }
+    UpdateAction launcherUpdateAction() const { return m_launcherUpdateAction; }
+    void setLauncherUpdateStatus(const UpdateStatus &status);
     static QString aboutLicenseButtonName() { return QStringLiteral("aboutLicenseButton"); }
     static QString aboutSourceButtonName() { return QStringLiteral("aboutSourceButton"); }
     /// 「关于」页的用户协议：正文是运行时资源，由 `src/` 那一层读出来交给这里
@@ -4118,6 +4124,8 @@ private:
     QStackedWidget *settingsCategoryStack = nullptr;
     QPushButton *m_aboutCheckUpdate = nullptr;
     QPushButton *m_aboutReleaseLink = nullptr;
+    QComboBox *m_launcherUpdateModeCombo = nullptr;
+    UpdateAction m_launcherUpdateAction = UpdateAction::None;
     QLabel *m_aboutUpdateStatus = nullptr;
     QLabel *m_aboutUserAgreement = nullptr;
     SettingsParts::ExpandSection *m_aboutUserAgreementSection = nullptr;

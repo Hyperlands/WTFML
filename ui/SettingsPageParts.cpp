@@ -35,6 +35,8 @@
 #include <QVBoxLayout>
 #include <QVariantAnimation>
 
+#include <utility>
+
 using namespace MainWindowPageLayout;
 
 namespace SettingsParts {
@@ -704,8 +706,12 @@ void SavedToast::animateTo(qreal target, int ms) {
     m_anim->start();
 }
 
-void SavedToast::ping(const QString &message) {
+void SavedToast::ping(const QString &message, std::function<void()> onClick) {
     m_text = message;
+    m_onClick = std::move(onClick);
+    setAttribute(Qt::WA_TransparentForMouseEvents, !m_onClick);  // 不能点的提示不挡下面的控件
+    if (m_onClick) setCursor(Qt::PointingHandCursor);
+    else unsetCursor();
     const int wanted = sizeHint().width();
     const QWidget *area = m_bottomOf ? m_bottomOf.data() : parentWidget();
     setFixedSize(area != nullptr ? qMin(wanted, area->width() - 36) : wanted, 26);
@@ -716,6 +722,18 @@ void SavedToast::ping(const QString &message) {
     raise();
     animateTo(1, 180);
     m_hold->start(m_text.isEmpty() ? 1200 : 4000);
+}
+
+void SavedToast::mousePressEvent(QMouseEvent *event) {
+    event->accept();
+}
+
+void SavedToast::mouseReleaseEvent(QMouseEvent *event) {
+    if (event->button() != Qt::LeftButton || !rect().contains(event->position().toPoint()) || !m_onClick) return;
+    const auto action = std::exchange(m_onClick, {});
+    m_hold->stop();
+    animateTo(0, 180);
+    action();
 }
 
 void SavedToast::paintEvent(QPaintEvent *) {

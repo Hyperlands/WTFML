@@ -201,6 +201,12 @@ public:
     /// 产品代码里**不要拿它抄近路** —— 那个类的方法本来就是给 MainWindow 调的，但绕开
     /// 这里去直接摆状态，等于把"谁说了算"挪到一个不该有决定权的地方。
     MainWindowUI *ui() const { return m_ui; }
+
+    /// 启动器自身更新的三条轻提示。发现新版本：点击到「关于」页，同一版本只提示一次（记在设置里）；
+    /// 窗口没显示时不提示也不记，下次检查再说。
+    void notifyLauncherUpdateAvailable(const QString &version);
+    void notifyLauncherUpdateApplied(const QString &version);
+    void notifyLauncherUpdateRolledBack(const QString &version);
     /// 智能体控制器（Stage 1A：无工具对话）。验证工程用它注入假模型客户端。
     AgentController *agentController() const { return m_agentController; }
 
@@ -2148,7 +2154,8 @@ private:
     /// 见 .cpp 里的说明。
     void appendLog(const QString &text);
     /// 「已开始 / 已排队」的轻提示（#168）：内容区底部居中淡入，不挡操作。
-    void showStartNotice(const QString &text);
+    /// @p onClick 非空时提示可以点，点了调用它。
+    void showStartNotice(const QString &text, std::function<void()> onClick = {});
     /// 后台取一次游戏内提问模组的清单（步 148）：开关开着时启动器启动后取一次，设置页把开关
     /// 由关改开并保存时再取一次。取不到就用盘上那份，不提示（见 `AgentSettings::gameAskEnabled()`）。
     void refreshBridgeModManifest();

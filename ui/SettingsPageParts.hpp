@@ -199,8 +199,8 @@ class SavedToast : public QWidget {
 public:
     /// @p bottomOf 非空时（parent 的直接子控件）改摆在它的底部居中，离底边一个页面边距。
     explicit SavedToast(QWidget *parent, QWidget *bottomOf = nullptr);
-    /// 空串 = 「已保存」；给了别的句子时停留 4s。
-    void ping(const QString &message = QString());
+    /// 空串 = 「已保存」；给了别的句子时停留 4s。给了 @p onClick 时可以点，点了收起并调用它。
+    void ping(const QString &message = QString(), std::function<void()> onClick = {});
     QString text() const;
     qreal opacity() const { return m_opacity; }
     /// 把自己摆到位（亮着时 parent 或 bottomOf 的几何变了会自己重摆）。
@@ -209,10 +209,13 @@ public:
 
 protected:
     void paintEvent(QPaintEvent *event) override;
+    void mousePressEvent(QMouseEvent *event) override;
+    void mouseReleaseEvent(QMouseEvent *event) override;
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
     void animateTo(qreal target, int ms);
+    std::function<void()> m_onClick;
     qreal m_opacity = 0;
     QString m_text;
     QPointer<QWidget> m_bottomOf;

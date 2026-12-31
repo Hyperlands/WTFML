@@ -57,10 +57,18 @@ public:
     /// 校验只判"这一行拆不拆得开 / 拆开了能不能用"（`LaunchWrapper` 那一层），**不拦**
     /// 程序不在盘上那一档 —— 那条判据留给真要启动的那一次（见 LaunchController）。
     void applyLaunchWrapper(const QString &command);
+    /// 查 GitHub 发布接口，结果直接画到「关于」页；有新版时只给 ManualOnly（开发构建与 Linux 用）。
+    void checkLauncherUpdate();
+
+signals:
+    /// 「关于」页的更新按钮与「启动器更新」那一项（已落盘）。
+    void updateCheckRequested();
+    void updateDownloadRequested();
+    void updateRestartRequested();
+    void launcherUpdateModeChanged(LauncherUpdateMode mode);
 
 private:
     void log(const QString &message) const;
-    void checkLauncherUpdate();
 
     MainWindowUI *m_ui = nullptr;
     LauncherSettings *m_settings = nullptr;

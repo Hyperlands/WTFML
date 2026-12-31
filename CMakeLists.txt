@@ -429,6 +429,7 @@ set(HEADER_FILES
     src/settings/GlobalJavaSettings.hpp
     src/settings/GameWindowSettings.hpp
     src/settings/LauncherSettings.hpp
+    src/update/UpdateStatus.hpp
     src/download/DownloadManager.hpp
     src/download/LocalFileReuse.hpp
     src/download/AssetDirectorKnownSet.hpp
