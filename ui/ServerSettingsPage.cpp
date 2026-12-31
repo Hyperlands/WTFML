@@ -725,7 +725,10 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         modes->addRow(tr("分配方式"), m_memoryMode);
         m_consoleMode = new WheelSafeComboBox(this);
         m_consoleMode->setObjectName(QStringLiteral("serverConsoleMode"));
-        m_consoleMode->addItems({tr("跟随全局"), tr("启动器内置控制台"), tr("系统原生控制台")});
+        m_consoleMode->addItems({tr("跟随全局"), tr("启动器内置控制台")});
+#ifdef Q_OS_WIN
+        m_consoleMode->addItem(tr("系统原生控制台"));
+#endif
         modes->addRow(tr("控制台"), m_consoleMode);
         layout->addLayout(modes);
         m_manualMemory = new QWidget(this);
@@ -1004,7 +1007,7 @@ void ServerSettingsPage::setLaunchSettings(const LaunchSettings &settings) {
                              qMax(settings.memoryMb, m_launchMemoryCapMb));
     m_launchMemory->setValue(settings.memoryMb > 0 ? settings.memoryMb : qMin(2048, m_launchMemoryCapMb));
     m_launchJvm->setPlainText(settings.jvmArguments);
-    m_consoleMode->setCurrentIndex(settings.nativeConsole ? 2 : settings.builtinConsole ? 1 : 0);
+    m_consoleMode->setCurrentIndex(settings.nativeConsole && m_consoleMode->count() > 2 ? 2 : settings.builtinConsole ? 1 : 0);
     refreshSectionActions();
 }
 
@@ -1012,7 +1015,7 @@ void ServerSettingsPage::setLaunchDefaults(int scriptMb, int globalMb, bool glob
     m_memoryMode->setItemText(0, scriptMb > 0 ? tr("沿用启动脚本") : tr("跟随全局"));
     m_defaultMemoryHint = scriptMb > 0 ? tr("启动脚本指定的最大内存为 %1 MB。").arg(scriptMb)
         : globalAuto ? tr("跟随全局，启动时自动分配内存。") : tr("跟随全局，最大内存为 %1 MB。").arg(globalMb);
-    m_consoleMode->setItemText(0, tr("跟随全局（%1）").arg(m_consoleMode->itemText(globalNative ? 2 : 1)));
+    m_consoleMode->setItemText(0, tr("跟随全局（%1）").arg(m_consoleMode->itemText(globalNative && m_consoleMode->count() > 2 ? 2 : 1)));
     refreshSectionActions();
 }
 
@@ -1028,8 +1031,11 @@ void ServerSettingsPage::setLaunchMemoryCapMb(int capMb) {
 }
 
 ServerSettingsPage::LaunchSettings ServerSettingsPage::launchSettings() const {
+    // 在 Linux 上编辑另一平台带来的服务端时，修改内存或 Java 不清掉原来的 Windows 控制台偏好。
+    const bool native = m_consoleMode->currentIndex() == 2 ||
+        (m_consoleMode->count() == 2 && m_consoleMode->currentIndex() == 0 && m_savedLaunch.nativeConsole);
     return {m_launchJava->text().trimmed(), m_memoryMode->currentIndex() == 2 ? m_launchMemory->value() : 0,
-            m_launchJvm->toPlainText().trimmed(), m_consoleMode->currentIndex() == 2,
+            m_launchJvm->toPlainText().trimmed(), native,
             m_launchJavaCombo->currentIndex() == JavaRuntimeCombo::Automatic, m_memoryMode->currentIndex() == 1,
             m_consoleMode->currentIndex() == 1};
 }

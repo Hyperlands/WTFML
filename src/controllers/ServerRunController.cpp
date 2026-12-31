@@ -154,6 +154,7 @@ void ServerRunController::start(const QString &serverId, bool automatic) {
             ? runtime.preferredJavaMajor : requiredJavaMajor;
         m_owner.m_javaSettings->serverJavaFor(selectedJavaMajor, configuredJava, autoJava, &java, &javaReason);
     }
+#ifdef Q_OS_WIN
     const bool nativeConsole = info.usesNativeConsole(
         m_owner.m_settings->serverConsoleStyle() == ServerConsoleStyle::SystemNative);
     if (nativeConsole && QFileInfo(java).fileName().compare(QStringLiteral("javaw.exe"), Qt::CaseInsensitive) == 0) {
@@ -165,6 +166,9 @@ void ServerRunController::start(const QString &serverId, bool automatic) {
             javaReason = MainWindow::tr("使用原生命令行窗口需要 java.exe。请在启动设置中选择 Java。");
         }
     }
+#else
+    constexpr bool nativeConsole = false;
+#endif
     if (java.isEmpty()) {
         m_owner.appendLog(MainWindow::tr("无法获取启动此服务端所需的 Java：%1").arg(javaReason));
         m_owner.finishTask(m_startupTasks.take(serverId), false, javaReason);

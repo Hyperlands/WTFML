@@ -238,7 +238,9 @@ void MainWindow::applySettingsToUi() {
 
         QComboBox *styleCombo = m_ui->getServerConsoleStyleCombo();
         styleCombo->clear();
+#ifdef Q_OS_WIN
         styleCombo->addItem(tr("使用系统原生控制台"), int(ServerConsoleStyle::SystemNative));
+#endif
         styleCombo->addItem(tr("使用启动器内置控制台"), int(ServerConsoleStyle::LauncherBuiltin));
         selectByEnumData(styleCombo, m_settings->serverConsoleStyle());
 

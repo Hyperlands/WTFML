@@ -318,13 +318,23 @@ void runServerSettingsPageTests() {
         auto *memoryMode = page->findChild<QComboBox *>(QStringLiteral("serverMemoryMode"));
         auto *memory = page->findChild<QSpinBox *>(QStringLiteral("serverSettingsMemory"));
         if (consoleMode && memoryMode && memory && saveLaunch) {
+#ifdef Q_OS_WIN
             consoleMode->setCurrentIndex(2);
+#else
+            check(consoleMode->count() == 2, "T42 Linux 仅提供跟随全局和内置控制台");
+            consoleMode->setCurrentIndex(0);
+#endif
             memoryMode->setCurrentIndex(1);
             saveLaunch->click();
             const auto automatic = ServerRegistry::readMeta(serverId);
-            check(automatic.usesNativeConsole(false) && automatic.autoMemory && automatic.memoryMb == 0 &&
+#ifdef Q_OS_WIN
+            check(automatic.usesNativeConsole(false), "T42 服务端单独选择原生控制台");
+#else
+            check(!automatic.usesNativeConsole(false), "T42 Linux 自动内存不启用 Windows 原生控制台");
+#endif
+            check(automatic.autoMemory && automatic.memoryMb == 0 &&
                       !memory->isEnabled() && propsTextOnDisk() == originalProps,
-                  "T42 服务端单独选择原生控制台和自动内存");
+                  "T42 服务端单独选择自动内存");
             consoleMode->setCurrentIndex(1);
             memoryMode->setCurrentIndex(2);
             memory->setValue(512);
