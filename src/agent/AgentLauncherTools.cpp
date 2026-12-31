@@ -311,6 +311,8 @@ QList<AgentToolSpec> AgentLauncherTools::specs() {
                      QCoreApplication::translate("AgentLauncherTools", "升级预检"),
                      QStringLiteral("只读：用与执行同一套计划算出目标版本下每个模组的替换发行版与依赖闭包，"  // i18n-ignore
                                     "返回可解 / 不可解与原因；不下载、不写盘。"  // i18n-ignore
+                                    "行里带 pinnedVersionId / pinnedBy 的，是被父发行版的精确前置要求锁在这一版"  // i18n-ignore
+                                    "（可能不是平台最新版）；升级向导的预览按这份结果回写并锁定，不要让用户再去挑版本。"  // i18n-ignore
                                     "可传已有本地实例 targetId，或直接传 gameVersion（及可选 loader / loaderVersion）预检原地升级。"  // i18n-ignore
                                     "平台查询只发模组文件的 SHA-1，不发文件名。"),  // i18n-ignore
                      AgentRisk::NetworkRead,

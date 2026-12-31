@@ -87,6 +87,15 @@ QJsonObject rowJson(const Presets::ModInstallRow &row, const QString &status,
         object.insert(QStringLiteral("fileName"), row.file.filename);
         object.insert(QStringLiteral("size"), double(row.file.size));
     }
+    // 被父发行版的精确前置要求锁到这一版的：不说的话，看报告的人会以为这是平台最新版。
+    if (!row.pinnedVersionId.isEmpty()) {
+        object.insert(QStringLiteral("pinnedVersionId"), row.pinnedVersionId);
+        object.insert(QStringLiteral("pinnedBy"), QJsonArray::fromStringList(row.pinSources));
+    }
+    if (!row.details.isEmpty()) {
+        object.insert(QStringLiteral("details"),
+                      QJsonArray::fromStringList(row.details.mid(0, 8)));
+    }
     return object;
 }
 
@@ -521,6 +530,13 @@ Result run(const Request &request, const Platform &platform) {
     if (!unidentified.isEmpty()) {
         notes.append(tr("平台未能识别 %1 个文件的项目号，升级向导将按未识别处理（保留或禁用）。")
                          .arg(unidentified.size()));
+    }
+    // 被精确前置锁改选的那几行：向导预览会按预检结果回写并锁定，不点名的话玩家会以为
+    // 「选了最新版怎么装的是另一版」。
+    for (const Presets::ModInstallRow &row : plan.rows) {
+        if (row.pinSources.isEmpty() || notes.size() >= 20) continue;
+        notes.append(tr("「%1」被「%2」的精确前置要求锁在发行版 %3；升级向导的预览按这一版回写并锁定。")
+                         .arg(row.title, row.pinSources.join(tr("、")), row.pinnedVersionId));
     }
 
     result.data = QJsonObject{
