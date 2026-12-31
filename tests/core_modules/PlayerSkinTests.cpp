@@ -466,5 +466,76 @@ void runPlayerSkinTests(const QString &sandbox) {
         PlayerSkinStore::setEndpointOverrides({}, {});
         QFile::remove(cached);
     }
+
+    // ---- T9 贴图首次下载失败后自动再试（网络瞬时失败重试一次就能补上披风） ----
+    {
+        QTcpServer server;
+        check(server.listen(QHostAddress::LocalHost), "T9 夹具端口");
+        const QByteArray png = fakeSkinPng(64, 64);
+        const QString base = QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort());
+        PlayerSkinStore::setEndpointOverrides(QString(), base);
+        const QString hash = QStringLiteral("abcdef0123456789").repeated(4);
+        const QString textureUrl = PlayerSkinStore::textureUrlForHash(hash);
+        check(!textureUrl.isEmpty() && textureUrl.startsWith(base),
+              "T9 夹具贴图地址落在本机假接口上", textureUrl);
+        const QString cached = PlayerSkinStore::cachePathForUrl(textureUrl);
+        QFile::remove(cached);
+        int requests = 0;
+        QObject::connect(&server, &QTcpServer::newConnection, &server, [&] {
+            while (auto *socket = server.nextPendingConnection()) {
+                QObject::connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+                QObject::connect(socket, &QTcpSocket::readyRead, socket, [&, socket] {
+                    const QByteArray request = socket->readAll();
+                    if (socket->property("answered").toBool()) return;
+                    socket->setProperty("answered", true);
+                    ++requests;
+                    const bool fail = requests == 1;
+                    const QByteArray body = fail ? QByteArrayLiteral("{}") : png;
+                    socket->write(QByteArrayLiteral("HTTP/1.1 ") +
+                                  (fail ? QByteArrayLiteral("500 Error") : QByteArrayLiteral("200 OK")) +
+                                  QByteArrayLiteral("\r\nContent-Length: ") +
+                                  QByteArray::number(body.size()) +
+                                  QByteArrayLiteral("\r\nConnection: close\r\n\r\n") + body);
+                    socket->disconnectFromHost();
+                });
+            }
+        });
+        const auto pump = [](int ms) {
+            QEventLoop loop;
+            QTimer::singleShot(ms, &loop, &QEventLoop::quit);
+            loop.exec();
+        };
+        const auto pumpUntil = [&](auto done, int ms) {
+            QElapsedTimer clock;
+            clock.start();
+            while (!done() && clock.elapsed() < ms) pump(30);
+            return done();
+        };
+        PlayerSkinStore store;
+        int ready = 0;
+        int failures = 0;
+        QString lastError;
+        QObject::connect(&store, &PlayerSkinStore::textureReady, &store,
+                         [&](const QString &url, const QString &path) {
+                             if (url == textureUrl && QFile::exists(path)) ++ready;
+                         });
+        QObject::connect(&store, &PlayerSkinStore::failed, &store, [&](const QString &message) {
+            ++failures;
+            lastError = message;
+        });
+        store.fetchTexture(textureUrl);
+        // 同一地址还在下载（或等重试）时再叫一次不重复发。
+        store.fetchTexture(textureUrl);
+        const bool retried = pumpUntil([&] { return ready > 0; }, 4500);
+        const QString detail = QStringLiteral("requests=%1 ready=%2 failures=%3 err=%4")
+                                   .arg(requests)
+                                   .arg(ready)
+                                   .arg(failures)
+                                   .arg(lastError);
+        check(retried && requests == 2 && ready == 1 && failures == 0,
+              "T9 贴图首次下载失败后自动再试一次就补上（不重复发同一地址）", detail);
+        PlayerSkinStore::setEndpointOverrides({}, {});
+        QFile::remove(cached);
+    }
 }
 

@@ -51,13 +51,22 @@ public:
 private:
     std::function<void()> m_go;
 };
+
+/// 底那一层（主窗口的中央控件。起点常常在构造里，树很大；先看直接子对象，别每次都递归全树）。
+Glass::Backdrop *backdropOf(QWidget *window) {
+    if (window == nullptr) return nullptr;
+    for (QObject *child : window->children()) {
+        if (auto *backdrop = qobject_cast<Glass::Backdrop *>(child)) return backdrop;
+    }
+    return window->findChild<Glass::Backdrop *>();
+}
 }  // namespace
 
 namespace WindowMotion {
 
 void armOpening(QWidget *window) {
     if (window == nullptr || !Anim::enabled()) return;
-    auto *backdrop = window->findChild<Glass::Backdrop *>();
+    auto *backdrop = backdropOf(window);
     if (backdrop == nullptr) return;
     backdrop->deferHeroUntilFirstPaint();
 
@@ -108,7 +117,7 @@ void armOpening(QWidget *window) {
     QPointer<TitleBarButton> logo = window->findChild<TitleBarButton *>(QStringLiteral("titleBarLogo"));
     if (logo != nullptr) logo->setWriteProgress(0.0);
 
-    new FirstPaint(backdrop, [held, launch, lightGlow, logo]() {
+    runAfterFirstPaint(window, [held, launch, lightGlow, logo]() {
         bool launchRising = false;
         for (const Held &h : held) {
             if (h.widget == nullptr) continue;
@@ -135,6 +144,13 @@ void armOpening(QWidget *window) {
             });
         }
     });
+}
+
+void runAfterFirstPaint(QWidget *window, std::function<void()> task) {
+    if (window == nullptr || !task) return;
+    QWidget *target = backdropOf(window);
+    if (target == nullptr) target = window;
+    new FirstPaint(target, std::move(task));
 }
 
 bool interceptClose(QWidget *window, QCloseEvent *event, CloseFog &state) {
