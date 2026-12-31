@@ -151,6 +151,7 @@ void ResourcePageController::selectVersionSource(const QString &key) {
     m_state.serverPackRequestKey.clear();
     m_state.serverPackVersionId.clear();
     m_page->setDependencies({});
+    m_page->setOpenLink(ResourceCatalog::sourceLabel(found->source), m_sourcePages.value(key));
     refreshVersions();
 }
 
@@ -231,7 +232,9 @@ bool ResourcePageController::open(const QString &iconKey, const QString &kindKey
     header.openLabel = ResourceCatalog::sourceLabel(hit->source);
     header.openUrl = ResourceCatalog::projectPageUrl(hit->source, kind, hit->slug);
     if (!RegionPolicy::restricted()) header.mcmodUrl = ResourceCatalog::mcmodSearchUrl(hit->title);
-    if (!header.openUrl.isEmpty()) header.platformLinks.append({header.openLabel, header.openUrl});
+    m_sourcePages = {{ResourceCatalog::sourceKey(hit->source), header.openUrl}};
+    // 另一家的链接：只在只有一个来源、它又拼不出网址时顶上。
+    QString otherLabel, otherUrl;
     if (kind == ResourceCatalog::Kind::Mod) {
         const auto match = ModNameIndex::local().match(hit->source, hit->projectId, header.openUrl, hit->title);
         if (match.entry != nullptr) {
@@ -245,36 +248,34 @@ bool ResourcePageController::open(const QString &iconKey, const QString &kindKey
             const auto alternate = hit->source == ResourceCatalog::Source::Modrinth
                 ? ResourceCatalog::Source::CurseForge : ResourceCatalog::Source::Modrinth;
             const auto &project = match.entry->project(alternate);
-            const QString label = ResourceCatalog::sourceLabel(alternate);
-            for (const auto &url : project.urls) {
-                const QString display = project.urls.size() == 1
-                    ? label : label + QStringLiteral(" · ") + QUrl(url).fileName();
-                header.platformLinks.append({display, url});
-            }
+            otherLabel = ResourceCatalog::sourceLabel(alternate);
+            otherUrl = project.urls.value(0);
             if (!project.id.isEmpty()) {
                 ResourceCatalog::Hit other;
                 other.source = alternate;
                 other.projectId = project.id;
                 other.title = hit->title;
-                if (project.urls.size() == 1) other.slug = QUrl(project.urls.first()).fileName();
                 m_versionSources.append(other);
+                // 索引记了多个网址时按项目编号开，和版本列表是同一个项目；两家网站都认编号。
+                m_sourcePages.insert(ResourceCatalog::sourceKey(alternate),
+                    project.urls.size() <= 1 ? otherUrl
+                    : alternate == ResourceCatalog::Source::CurseForge
+                        ? QStringLiteral("https://www.curseforge.com/projects/") + project.id
+                        : ResourceCatalog::projectPageUrl(alternate, kind, project.id));
             }
         }
         if (m_versionSources.size() == 1 && m_owner.m_instanceIconController) {
             const auto paired = m_owner.m_instanceIconController->pairedModProject(iconKey);
             if (!paired.projectId.isEmpty()) {
                 m_versionSources.append(paired);
-                const QString url = ResourceCatalog::projectPageUrl(paired.source, kind, paired.slug);
-                const auto exists = std::any_of(header.platformLinks.cbegin(), header.platformLinks.cend(),
-                    [&url](const auto &link) { return link.second == url; });
-                if (!url.isEmpty() && !exists)
-                    header.platformLinks.append({ResourceCatalog::sourceLabel(paired.source), url});
+                m_sourcePages.insert(ResourceCatalog::sourceKey(paired.source),
+                                     ResourceCatalog::projectPageUrl(paired.source, kind, paired.slug));
             }
         }
     }
-    if (header.openUrl.isEmpty() && !header.platformLinks.isEmpty()) {
-        header.openLabel = header.platformLinks.first().first;
-        header.openUrl = header.platformLinks.first().second;
+    if (header.openUrl.isEmpty() && m_versionSources.size() == 1) {
+        header.openLabel = otherLabel;
+        header.openUrl = otherUrl;
     }
     header.nameToCopy = hit->title;
     page->setHeader(header);

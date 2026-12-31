@@ -15,7 +15,6 @@
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
-#include <QMenu>
 #include <QPainter>
 #include <QPersistentModelIndex>
 #include <QPushButton>
@@ -33,7 +32,6 @@
 #include "LoadingState.hpp"
 #include "MainWindowPageLayout.hpp"
 #include "MainWindowUI.hpp"
-#include "Popups.hpp"
 #include "RowActivation.hpp"
 #include "Theme.hpp"
 #include "VersionIcons.hpp"
@@ -289,21 +287,6 @@ ResourceDetailPage::ResourceDetailPage(QWidget *parent) : QDialog(parent) {
     connect(m_open, &QPushButton::clicked, this,
             [this] { emit openExternalRequested(m_header.openUrl); });
     buttonRow->addWidget(m_open);
-    m_platformMenu = new QPushButton(QStringLiteral("…"), card);
-    m_platformMenu->setObjectName(QStringLiteral("resourceDetailPlatformMenu"));
-    m_platformMenu->setAccessibleName(tr("选择模组平台"));
-    m_platformMenu->setToolTip(m_platformMenu->accessibleName());
-    Theme::markButton(m_platformMenu, Theme::ButtonKind::Neutral);
-    m_platformMenu->hide();
-    connect(m_platformMenu, &QPushButton::clicked, this, [this] {
-        QMenu menu(this);
-        Popups::suppressAnchorReplay(&menu, m_platformMenu);
-        for (const auto &[label, url] : std::as_const(m_header.platformLinks)) {
-            menu.addAction(label, this, [this, url] { emit openExternalRequested(url); });
-        }
-        menu.exec(m_platformMenu->mapToGlobal(QPoint(0, m_platformMenu->height())));
-    });
-    buttonRow->addWidget(m_platformMenu);
 
     m_mcmod = new QPushButton(tr("在 MC 百科搜索"), card);
     m_mcmod->setObjectName(mcmodButtonName());
@@ -483,26 +466,21 @@ void ResourceDetailPage::setHeader(const Header &header) {
     m_description->setToolTip(header.description);
     m_meta->setText(header.metaLine);
     m_meta->setToolTip(header.metaLine);
-    if (!header.openUrl.isEmpty()) {
-        m_open->setText(tr("转到 %1").arg(header.openLabel));
-        m_open->setVisible(true);
-    } else {
-        m_open->setVisible(false);
-        // **文字也要清掉**，不能光藏。这一颗的文字是 openButtonText() 的唯一
-        // 出处，而那个访问器的约定是"没摆 = 空串"（见 .hpp）—— 光藏不清的话，先看过一个
-        // 有来源页的资源、再翻到一个没有的（CurseForge 那一类），那一格**看不见**但
-        // openButtonText() 照旧答「转到 Modrinth」：界面和读它的人各说各的，
-        // 而验证工程正是照着那句话断言"这一页有没有可跳转的来源"。
-        // NOTE: 判"摆没摆"**不能**改成去看 isVisible() —— 这一页自己收起来的时候，
-        // 子控件跟着一起 isVisible()=false，那样答出来的空串是假的。
-        m_open->setText(QString());
-    }
+    setOpenLink(header.openLabel, header.openUrl);
     m_mcmod->setVisible(!RegionPolicy::restricted() && !header.mcmodUrl.isEmpty());
     m_mcmod->setText(header.mcmodDirect ? tr("转到 MC 百科") : tr("在 MC 百科搜索"));
-    m_platformMenu->setVisible(header.platformLinks.size() > 1);
     m_copyName->setVisible(!header.nameToCopy.isEmpty());
     // 这一页自己的窗口标题也换掉：覆盖层那一层显示的是 titleText()，两处同一个出处。
     setWindowTitle(titleText());
+}
+
+void ResourceDetailPage::setOpenLink(const QString &label, const QString &url) {
+    m_header.openLabel = label;
+    m_header.openUrl = url;
+    // 没有网址时**文字也要清掉**：openButtonText() 的约定是"没摆 = 空串"。
+    // NOTE: 那个约定不能改成看 isVisible() —— 页面自己收起来时子控件也答 false。
+    m_open->setText(url.isEmpty() ? QString() : tr("转到 %1").arg(label));
+    m_open->setVisible(!url.isEmpty());
 }
 
 void ResourceDetailPage::setVersionSources(const QList<Chip> &sources, const QString &activeKey) {
