@@ -494,6 +494,7 @@ bool relaunchWithSameArguments() {
     // 起不来就把锁拿回来：这一份窗还在跑，不能让它停在无锁状态。
     DirectorySessionLock::acquire(AppPaths::minecraftDir());
     DirectorySessionLock::acquire(FolderManager::defaultFolder());
+    DirectorySessionLock::acquire(AppPaths::launcherDataDir());
     return false;
 }
 
