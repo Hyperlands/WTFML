@@ -248,7 +248,7 @@ agent/
 
 内部消息转 OpenAI：system、user/assistant 文本、assistant `tool_calls`、tool 结果带 `tool_call_id`；工具结果是 JSON：`ok`、`summary`、`data`、`error?`，`data.evidence[]` 是证据。
 
-带附件的 user 消息（#389）：至少有一张图发得出去时 `content` 是 content-parts 数组（先 `{"type":"text"}` 再 `{"type":"image_url"}`），只带文本附件时仍是字符串（正文后接 `[Attached file: 名称 (N bytes)]` 与附件正文）。读不到的附件降级成一句英文占位（`[Image attachment not sent: 名称]`），这一轮照发。assistant / tool 消息永不带附件。附件的 token 估算按元数据算（文本按 UTF-8 字节 / 3，图片按 512×512 块数、上限 1600），不读盘。
+带附件的 user 消息（#389）：至少有一张图发得出去时 `content` 是 content-parts 数组（先 `{"type":"text"}` 再 `{"type":"image_url"}`），只带文本附件时仍是字符串（正文后接 `[Attached file: 名称 (N bytes)]` 与附件正文）。读不到的附件按消息内序号占位（`[Image attachment #1 not sent]`），这一轮照发。压缩上下文时用序号代替文件名，保留字节数或图片尺寸。assistant / tool 消息永不带附件。附件的 token 估算按元数据算（文本按 UTF-8 字节 / 3，图片按 512×512 块数、上限 1600），不读盘。
 
 发给模型前统一做一次配对清洗（`AgentContextBuilder::pairToolMessages`，压缩投影共用同一个函数）：按「一条 `Assistant(tool_calls)` + 紧跟的连续 Tool 段」逐批匹配。位置不对的 tool 结果（排在调用之前、中间夹了别的消息）、空 `tool_call_id`、同一个 id 的重复结果都丢掉；没有结果的 `tool_calls` 去掉（正文留着）；调用被剥光且没有正文的 assistant 整条不发。端点要求每个 `tool_call_id` 都有结果、每个结果都紧跟在它的调用后面、不出现空 assistant，不配对会整轮被拒。`AgentLoop::setHistory()` 用同一套划批：旧会话里缺席的结果补一条 `status=error` 的 tool 消息，不静默把调用剪掉。
 

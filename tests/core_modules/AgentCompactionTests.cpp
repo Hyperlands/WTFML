@@ -640,8 +640,9 @@ void runAgentCompactionTests() {
         const QList<Agent::Message> request = AgentContextCompactor::requestMessages(
             {withImage, withText}, AgentContextCompactor::State{}, 2, 8000, &problem);
         const QString record = request.isEmpty() ? QString() : request.constFirst().content;
-        check(record.contains(QStringLiteral("[image: shot.png (1200x800)]")) &&
-                  record.contains(QStringLiteral("[text file: pasted-text-1.txt (4096 bytes)]")),
+        check(record.contains(QStringLiteral("[image #1 (1200x800)]")) &&
+                  record.contains(QStringLiteral("[text file #1 (4096 bytes)]")) &&
+                  !record.contains(image.fileName) && !record.contains(file.fileName),
               "#389 压缩：转录里出现图片与文本附件的元数据", problem.isEmpty() ? record : problem);
     }
 

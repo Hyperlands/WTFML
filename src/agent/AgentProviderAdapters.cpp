@@ -191,10 +191,10 @@ QJsonArray buildMessages(const AgentProviderProfile &profile, const QList<Agent:
                         {QStringLiteral("image_url"),
                          QJsonObject{{QStringLiteral("url"), payload}}}});
                 } else {
-                    content += QStringLiteral("\n\n[%1 not sent: %2]")
+                    content += QStringLiteral("\n\n[%1 #%2 not sent]")
                                    .arg(attachment.isText() ? QStringLiteral("Text attachment")
-                                                            : QStringLiteral("Image attachment"),
-                                        attachment.fileName);
+                                                            : QStringLiteral("Image attachment"))
+                                   .arg(i + 1);
                 }
             }
             QJsonObject object{{QStringLiteral("role"), QStringLiteral("user")}};

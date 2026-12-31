@@ -664,6 +664,7 @@ set(PROJECT_SOURCES
     # ErrorReport：日志窗底下那颗「导出错误报告…」那一份文本怎么拼（纯函数：时间由调用方
     # 传进来，所以报告头部那几行能被断言钉死）。
     ${REPO_ROOT}/src/util/ErrorReport.cpp
+    ${REPO_ROOT}/src/util/DiagnosticRedaction.cpp
     ${REPO_ROOT}/src/util/ErrorReport.hpp
     # GameExitDiagnosis：游戏异常退出之后那几句话。**纯函数**（值进、
     # 字符串出，不看时钟、不读盘、不起进程）—— "哪条提示是从哪个字段推出来的"这件事只能

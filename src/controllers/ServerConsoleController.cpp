@@ -1,6 +1,6 @@
 #include "controllers/ServerConsoleController.hpp"
 #include "TextMarks.hpp"
-#include "util/SecretRedactor.hpp"
+#include "util/DiagnosticRedaction.hpp"
 #include "util/AppPaths.hpp"
 
 #include "InlineMessage.hpp"
@@ -14,7 +14,6 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFileDialog>
-#include <QRegularExpression>
 #include <QSaveFile>
 #include <QStandardPaths>
 
@@ -153,21 +152,17 @@ void ServerConsoleController::closeAll() {
 
 void ServerConsoleController::exportLog(ServerConsolePage *page, const QString &serverId) {
     page->setExportFeedback({});
-    const QString text = SecretRedactor::redact(page->allLogText());
+    const ServerRegistry::Entry entry = ServerRegistry::describe(serverId);
+    const QString text = DiagnosticRedaction::text(page->allLogText(), {entry.name, serverId});
     if (text.isEmpty()) {
         page->setExportFeedback(tr("控制台尚无输出。"));
         return;
     }
-    const ServerRegistry::Entry entry = ServerRegistry::describe(serverId);
-    // 文件名里不许出现路径分隔符和 Windows 的那几个非法字符 —— 服务端名是用户自己起的。
-    QString safeName = entry.name.isEmpty() ? serverId : entry.name;
-    safeName.replace(QRegularExpression(QStringLiteral("[\\\\/:*?\"<>|]")),
-                     QStringLiteral("_"));
     const QString desktop = QStandardPaths::writableLocation(QStandardPaths::DesktopLocation);
     const QString suggested =
         QDir(desktop.isEmpty() ? QDir::homePath() : desktop)
-            .filePath(QStringLiteral("server-%1-%2.log")
-                          .arg(safeName, QDateTime::currentDateTime().toString(
+            .filePath(QStringLiteral("server-%1.log")
+                          .arg(QDateTime::currentDateTime().toString(
                                              QStringLiteral("yyyyMMdd-HHmmss"))));
     const QPointer<ServerConsolePage> stillOpen(page);
     const QString path = QFileDialog::getSaveFileName(

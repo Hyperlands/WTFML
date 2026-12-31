@@ -8,6 +8,7 @@
 #include "OverlayHost.hpp"
 #include "util/AppPaths.hpp"
 #include "util/ErrorReport.hpp"
+#include "util/DiagnosticRedaction.hpp"
 #include "util/SystemMemory.hpp"
 #include "settings/GlobalJavaSettings.hpp"
 
@@ -16,6 +17,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QTimer>
@@ -304,12 +306,17 @@ void CrashReportController::exportFullLog(const QString &key) {
     const QDateTime now = QDateTime::currentDateTime();
     const QString suggested = QDir(exportDirectory())
                                   .filePath(ErrorReport::suggestedLogFileName(
-                                      record.facts.instanceName, now));
+                                      {}, now));
     const QString path = QFileDialog::getSaveFileName(
         m_dialogParent, tr("导出完整日志"), suggested,
         tr("日志文件 (*.log *.txt);;所有文件 (*)"));
     if (path.isEmpty()) return;
-    const QString error = writeExportFile(path, completeLog);
+    if (QFileInfo(path) == QFileInfo(latestLog)) {
+        InlineMessage::warning(m_overlay, tr("导出失败"), tr("请另选文件，保留原始日志。"));
+        return;
+    }
+    const QString error = writeExportFile(path, DiagnosticRedaction::text(completeLog,
+        {record.accountName, record.facts.instanceName, record.facts.instanceId}));
     if (!error.isEmpty()) {
         log(tr("导出完整日志失败：%1").arg(error));
         InlineMessage::warning(m_overlay, tr("导出失败"),
@@ -370,7 +377,7 @@ void CrashReportController::exportReport(const QString &key) {
     facts.hints = GameExitDiagnosis::hints(record.facts);
     const QDateTime now = QDateTime::currentDateTime();
     const QString suggested = QDir(exportDirectory()).filePath(
-        ErrorReport::suggestedFileName(record.facts.instanceName, now));
+        ErrorReport::suggestedFileName({}, now));
     const QString path = QFileDialog::getSaveFileName(m_dialogParent, tr("导出错误报告"),
                                                       suggested, tr("文本文件 (*.txt);;所有文件 (*)"));
     if (path.isEmpty()) return;

@@ -19,7 +19,7 @@
  *
  * 会话事实留在 `GameSessionController`（会话一结束，`LauncherManager` 那份记录和日志窗里
  * 的两段日志就都没了，所以必须在活的时侯留）；报告文件格式在 `CrashReportController` /
- * `ErrorReport`；涂凭据在 `util/SecretRedactor`。
+ * `ErrorReport`；分享副本由 `util/DiagnosticRedaction` 脱敏。
  */
 
 #include "MainWindow.hpp"
@@ -47,7 +47,7 @@
 #include "util/ErrorReport.hpp"
 #include "util/DownloadDiagnostics.hpp"
 #include "util/LaunchScriptCredentials.hpp"
-#include "util/SecretRedactor.hpp"
+#include "util/DiagnosticRedaction.hpp"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -95,10 +95,9 @@ int lineCountOf(const QString &text) {
  * @brief 把一段文本写进那个文件。
  * @return 空串 = 写成功了；否则是给用户看的原因（原样来自系统，已经能读懂）。
  */
-QString writeExportFile(const QString &path, const QString &text) {
+QString writeExportFile(const QString &path, QString body) {
     // 换行写成 CRLF：这两份文件的主要用途是在 Windows 上双击打开（记事本）——
     // 纯 LF 在旧一点的记事本里是一整坨。**不改内存里那一份**，只改写出去的那一份。
-    QString body = SecretRedactor::redact(text);
     body.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
     body.replace(QStringLiteral("\n"), QStringLiteral("\r\n"));
     const QByteArray bytes = body.toUtf8();
@@ -203,15 +202,10 @@ void MainWindow::exportLauncherLog() {
     if (!file.seek(0) || !copy.open(QIODevice::WriteOnly)) {
         error = tr("无法打开日志或目标文件。");
     } else {
-        qint64 remaining = file.size();
-        while (remaining > 0) {
-            const QByteArray bytes = file.read(qMin<qint64>(remaining, 65536));
-            if (bytes.isEmpty() || copy.write(bytes) != bytes.size()) {
-                error = tr("无法完整复制日志。");
-                break;
-            }
-            remaining -= bytes.size();
-        }
+        QStringList names;
+        for (const auto &account : AccountStore::accounts()) names.append(account.name);
+        if (!DiagnosticRedaction::copyLog(file, copy, file.size(), names))
+            error = tr("无法完整复制日志。");
         if (error.isEmpty() && !copy.commit()) error = copy.errorString();
     }
     if (!error.isEmpty()) InlineMessage::warning(m_ui->overlay(), tr("导出失败"), error);
@@ -229,12 +223,13 @@ void MainWindow::exportGameLog(int sessionId) {
     // `autoCloseOnExit()` 会把这一扇 close() 掉、随之销毁。所以：要读的东西**在弹框
     // 之前**读好（那一份日志也正好是用户点这颗键那一刻看到的），框回来之后只用
     // `QPointer` 判一下还能不能写回那行"已导出"。
-    const QString instanceName = window->instanceName();
-    const QString logText = window->allLogText();
+    const auto saved = m_gameSessionController->logFacts(sessionId);
+    const QString logText = DiagnosticRedaction::text(window->allLogText(),
+        {window->instanceName(), saved.instanceId, saved.accountName});
     QPointer<GameLogWindow> windowGuard(window);
     const QString suggested =
         QDir(exportDefaultDirectory())
-            .filePath(ErrorReport::suggestedLogFileName(instanceName, now));
+            .filePath(ErrorReport::suggestedLogFileName({}, now));
     // 保存框**挂在那个日志窗上**（不是主窗）：它是用户刚点过的那扇窗，弹出来的框该压着它，
     // 而不是被它盖住（日志窗没有父窗，是独立的顶层窗口，见它的文件头）。
     // NOTE: 不用 `DontUseNativeDialog` —— 这一颗是**导出到哪儿**，要的是那个熟悉的
@@ -305,7 +300,7 @@ void MainWindow::exportGameErrorReport(int sessionId) {
 
     const QString suggested =
         QDir(exportDefaultDirectory())
-            .filePath(ErrorReport::suggestedFileName(window->instanceName(), now));
+            .filePath(ErrorReport::suggestedFileName({}, now));
     const QString path = QFileDialog::getSaveFileName(
         window, tr("导出错误报告"), suggested,
         tr("文本文件 (*.txt);;所有文件 (*)"));

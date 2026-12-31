@@ -4,6 +4,7 @@
  */
 
 #include "MultiplayerSessionController.hpp"
+#include "util/DiagnosticRedaction.hpp"
 
 #include "MultiplayerConfig.hpp"
 #include "NetworkManager.hpp"
@@ -1164,11 +1165,12 @@ QString MultiplayerSessionController::diagnosticsSummary() const {
             summary += QStringLiteral("nat=%1(%2)\n").arg(member.virtualIp, member.natType);
         }
     }
-    return masked(summary);
+    return DiagnosticRedaction::text(masked(summary));
 }
 
 QString MultiplayerSessionController::diagnosticDetails() const {
-    return masked(diagnosticsSummary() + QStringLiteral("\n--- log ---\n") + m_log.join(QLatin1Char('\n')));
+    return diagnosticsSummary() + QStringLiteral("\n--- log ---\n") +
+           DiagnosticRedaction::text(masked(m_log.join(QLatin1Char('\n'))));
 }
 
 void MultiplayerSessionController::appendLog(const QString &line) {
@@ -1204,7 +1206,7 @@ MultiplayerErrorCode MultiplayerSessionController::engineFailureCode() const {
 
 bool MultiplayerSessionController::writeDiagnosticLog(const QString &path, const QString &snapshot, QString *problem) {
     QSaveFile file(path);
-    const QByteArray bytes = snapshot.toUtf8();
+    const QByteArray bytes = DiagnosticRedaction::text(snapshot).toUtf8();
     if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit()) {
         if (problem) *problem = tr("日志写入失败：%1").arg(file.errorString());
         return false;

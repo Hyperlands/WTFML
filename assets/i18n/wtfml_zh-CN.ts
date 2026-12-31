@@ -11850,6 +11850,10 @@
     <context>
         <name>CrashReportController</name>
         <message>
+            <source>请另选文件，保留原始日志。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>游戏异常退出</source>
             <translation type="unfinished"></translation>
         </message>
@@ -13674,11 +13678,11 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>将全部游戏输出保存为文本文件（含已筛除的级别，最多 %1 行）。</source>
+            <source>导出全部游戏输出并遮盖常见隐私信息（含已筛除的级别，最多 %1 行）。分享前请检查。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>导出可直接发送的报告，含启动器版本、系统、当前实例、退出码、错误行与完整日志。</source>
+            <source>导出脱敏报告，含启动器版本、系统、退出码、错误行与完整日志。分享前请检查。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -13979,6 +13983,10 @@
     </context>
     <context>
         <name>GameSessionController</name>
+        <message>
+            <source>请另选文件，保留原始日志。</source>
+            <translation type="unfinished"></translation>
+        </message>
         <message>
             <source>打开文件</source>
             <translation type="unfinished"></translation>

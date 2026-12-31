@@ -327,9 +327,9 @@ void runAgentProviderAdapterTests() {
             AgentProviderAdapters::buildMessages(plain, {unresolved}, QStringLiteral("sys"));
         const QJsonValue fallbackContent = fallback.at(1).toObject().value(QStringLiteral("content"));
         check(fallbackContent.isString() &&
-                  fallbackContent.toString().contains(
-                      QStringLiteral("[Image attachment not sent: %1]").arg(image.fileName)),
-              "#389 附件：inlinePayloads 尺寸不齐时降级成带文件名的占位文本");
+                  fallbackContent.toString().contains(QStringLiteral("[Image attachment #1 not sent]")) &&
+                  !fallbackContent.toString().contains(image.fileName),
+              "#389 附件：读取失败时只给出类型和序号，隐藏本地文件名");
 
         // 前缀诊断：data URL 换成摘要后哈希稳定，换一张图哈希跟着变（摘要对内容敏感）。
         const QJsonObject payload = AgentProviderAdapters::buildRequest(

@@ -1442,7 +1442,7 @@ void testSessionController() {
 
     const QString share = controller.diagnosticsSummary();
     check(share.contains(QStringLiteral("role=host")) && share.contains(QStringLiteral("error=")) &&
-              share.contains(QStringLiteral("FullCone")),
+              share.contains(QStringLiteral("FullCone")) && !share.contains(controller.members().first().virtualIp),
           "N24 诊断摘要带角色、错误类别和 NAT 类型");
     const QString details = controller.diagnosticDetails();
     check(details.contains(share) && details.contains(QStringLiteral("--- log ---")) &&
@@ -1453,6 +1453,14 @@ void testSessionController() {
     QFile exported(exportPath);
     check(exported.open(QIODevice::ReadOnly) && exported.readAll() == details.toUtf8(),
           "N24 写出的文件与导出内容一致");
+    exported.close();
+    check(controller.writeDiagnosticLog(exportPath,
+              QStringLiteral("token=HiddenKey [fd00::1234]:25565 192.168.5.4 nat=FullCone"), &problem) &&
+              exported.open(QIODevice::ReadOnly), "N24 写文件前也过滤外部传入的快照", problem);
+    const auto publicLog = exported.readAll();
+    check(!publicLog.contains("HiddenKey") && !publicLog.contains("fd00") && !publicLog.contains("192.168.") &&
+              publicLog.contains(":25565") && publicLog.contains("FullCone"),
+          "N24 快照隐藏真实地址与凭据，保留端口和 NAT 类型");
 
     controller.resetToIdle();
     check(controller.state() == SessionState::HostActive, "N24 运行中不能直接回空闲");

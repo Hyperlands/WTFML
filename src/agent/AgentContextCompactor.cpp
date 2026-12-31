@@ -103,14 +103,16 @@ QString messageLine(const Agent::Message &message, double scale = 1.0) {
     switch (message.role) {
     case Agent::Role::User: {
         QString line = QStringLiteral("User: ") + capped(message.content, cap(kUserChars));
-        // #389：压缩请求本身不带附件，只在转录里留一行元数据。
+        // 压缩时只保留序号和规格，不把本地文件名带进摘要。
+        int index = 0;
         for (const Agent::Attachment &attachment : message.attachments) {
+            ++index;
             line += attachment.isText()
-                        ? QStringLiteral("\n[text file: %1 (%2 bytes)]")
-                              .arg(attachment.fileName)
+                        ? QStringLiteral("\n[text file #%1 (%2 bytes)]")
+                              .arg(index)
                               .arg(attachment.bytes)
-                        : QStringLiteral("\n[image: %1 (%2x%3)]")
-                              .arg(attachment.fileName)
+                        : QStringLiteral("\n[image #%1 (%2x%3)]")
+                              .arg(index)
                               .arg(attachment.width)
                               .arg(attachment.height);
         }

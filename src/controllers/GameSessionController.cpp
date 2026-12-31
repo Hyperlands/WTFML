@@ -1,6 +1,10 @@
 #include "GameSessionController.hpp"
 #include <QCoreApplication>
 #include "util/SecretRedactor.hpp"
+#include "util/DiagnosticRedaction.hpp"
+#include "auth/AccountStore.hpp"
+#include <QAction>
+#include <QClipboard>
 
 #include "GameLogWindow.hpp"
 #include "InlineMessage.hpp"
@@ -39,6 +43,20 @@
 #endif
 
 namespace {
+QString sharedLog(const QString &snapshot, QStringList names) {
+    // 历史日志没有关联的会话，只在用户要求分享时读取已保存的账号名。
+    if (names.isEmpty()) {
+        for (const auto &account : AccountStore::accounts()) names.append(account.name);
+    }
+    return DiagnosticRedaction::text(snapshot, names);
+}
+
+void wireLogCopy(GameLogWindow *window, const QStringList &names = {}) {
+    QObject::connect(window->copyAction(), &QAction::triggered, window, [window, names] {
+        QGuiApplication::clipboard()->setText(sharedLog(window->allLogText(), names));
+    });
+}
+
 // Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
 struct WindowProbe {
@@ -176,6 +194,7 @@ void GameSessionController::openLogFile(const QString &path) {
     }
     // 父窗口传 nullptr：理由同 ensureGameLogWindow()。
     auto *window = new GameLogWindow(QString(), nullptr);
+    wireLogCopy(window);
     window->beginFile(path);
     m_logFileWindows.insert(path, window);
     const int cascade = m_logFileWindows.size() - 1;
@@ -198,17 +217,20 @@ void GameSessionController::openLogFile(const QString &path) {
     });
     connect(window, &GameLogWindow::exportLogRequested, window, [this, window, path] {
         // 先取文本再弹框：保存框是嵌套事件循环，期间窗可能被关掉。
-        const QString text = window->allLogText();
-        QString name = QFileInfo(path).fileName();
-        if (name.endsWith(QStringLiteral(".gz"), Qt::CaseInsensitive)) name.chop(3);
-        if (!name.endsWith(QStringLiteral(".txt"), Qt::CaseInsensitive)
-            && !name.endsWith(QStringLiteral(".log"), Qt::CaseInsensitive))
-            name += QStringLiteral(".txt");
+        const QPointer<GameLogWindow> guard(window);
+        const QString text = sharedLog(window->allLogText(), {});
+        if (!guard) return;
+        const QString name = QStringLiteral("WTFML-%1.log").arg(
+            QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss")));
         const QString suggested = QDir(QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation))
                                       .filePath(name);
         const QString target = QFileDialog::getSaveFileName(
             window, tr("导出日志"), suggested, tr("文本文件 (*.log *.txt);;所有文件 (*)"));
         if (target.isEmpty()) return;
+        if (QFileInfo(target) == QFileInfo(path)) {
+            InlineMessage::warning(m_ui->overlay(), tr("导出失败"), tr("请另选文件，保留原始日志。"));
+            return;
+        }
         const QByteArray bytes = text.toUtf8();
         QSaveFile file(target);
         const bool ok = file.open(QIODevice::WriteOnly | QIODevice::Truncate)
@@ -427,6 +449,7 @@ GameLogWindow *GameSessionController::ensureGameLogWindow(int sessionId, bool us
     // 风格，所以只能不给它主。代价是"跟着启动器一起关掉"要自己接
     // （见 closeAllGameLogWindows()）。
     window = new GameLogWindow(live.displayName, nullptr, displayNumber);
+    wireLogCopy(window, {live.accountName, live.displayName, live.versionId});
     // 错开的位置数**在插进去之前**取：开第二扇时那是 1（往下错一点，不盖住第一扇）。
     const int cascade = m_gameLogWindows.size();
     m_gameLogWindows.insert(sessionId, window);

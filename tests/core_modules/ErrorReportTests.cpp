@@ -1,6 +1,8 @@
 #include "Support.hpp"
 #include "util/SecretRedactor.hpp"
+#include "util/DiagnosticRedaction.hpp"
 #include "util/LaunchScriptCredentials.hpp"
+#include <QBuffer>
 
 void runErrorReportTests() {
     section("日志凭据保护：完整值、跨块与导出");
@@ -50,6 +52,53 @@ void runErrorReportTests() {
     secretFacts.instanceName = credential;
     const QString report = ErrorReport::text(secretFacts, QDateTime::currentDateTime(), credential, credential);
     check(!report.contains(credential) && report.contains(masked), "报告头部与日志统一遮盖");
+    {
+        const QString original = QStringLiteral(
+            "[21:03:10] [main/ERROR] OutOfMemoryError 1.21.1 Java 21\n"
+            "    at net.example.Main.run(Main.java:42)\r\n"
+            "--username HiddenUser --accessToken HiddenSecret --uuid 00001111222233334444555566667777\n"
+            "{\"refresh_token\":\"Hidden With Spaces\",\"password\":\"abc\"}\n"
+            "Authorization: Basic HiddenAuth\nCookie: a=HiddenA; b=HiddenB\n"
+            "https://HiddenName:HiddenPass@example.org/mod.jar?sig=HiddenSig#HiddenAnchor\n"
+            "C:\\Users\\Hidden Folder\\mods\\sample.jar /home/HiddenHome/logs/latest.log\n"
+            "D:\\HiddenGame\\custom\\versions\\HiddenInstance\\mods\\test.jar <SecretPack>\n"
+            "00:1b:2c:3d:4e:5f S-1-5-21-123456-234567-345678-456789 serial=\"Hidden Device\"\n"
+            "--clientId HiddenClient --username \"Hidden Player\" --accessToken \"Hidden Unterminated\n"
+            "[::ffff:192.168.2.3]:25567 [fe80::1%eth0]:25568\n"
+            "HiddenMail@example.org 192.168.45.2:25565 [2001:db8::88]:25566 U/ABCD-EFGH-1234-5678\n"
+            "-----BEGIN PRIVATE KEY-----\nHiddenKey\n-----END PRIVATE KEY-----\n"
+            "SecretPack account-77 12345678-1234-abcd-1234-123456789abc\n"
+            "Exit code: -42");
+        const auto clean = DiagnosticRedaction::text(original,
+            {QStringLiteral("SecretPack"), QStringLiteral("account-77"), QStringLiteral("1.21.1")});
+        check(!clean.contains("Hidden") && !clean.contains("SecretPack") && !clean.contains("account-77") &&
+                  !clean.contains("00001111") && !clean.contains("12345678") && !clean.contains("\"abc\"") &&
+                  !clean.contains("192.168.") && !clean.contains("2001:") && !clean.contains("ABCD-EFGH") &&
+                  !clean.contains("fe80") && !clean.contains("00:1b:") && !clean.contains("S-1-5-"),
+              "导出遮盖账号、凭据、请求头、个人路径、地址与邀请码", clean);
+        check(clean.startsWith("[21:03:10] [main/ERROR] OutOfMemoryError 1.21.1 Java 21\n") &&
+                  clean.contains("at net.example.Main.run(Main.java:42)\r\n") &&
+                  clean.contains("example.org/mod.jar") && clean.contains("sample.jar") &&
+                  clean.contains(":25565") && clean.contains(":25566") && clean.endsWith("Exit code: -42") &&
+                  clean.count('\n') == original.count('\n') && DiagnosticRedaction::text(clean) == clean,
+              "导出保留排错线索、换行和末尾半行，重复过滤结果一致", clean);
+
+        QByteArray bytes(65532, 'x');
+        bytes += " --accessToken HiddenAcrossBoundary\r\n";
+        bytes += QByteArray(131071 - bytes.size(), 'y');
+        bytes += QStringLiteral("汉字\n").toUtf8() + credential.toUtf8() + "\nlast";
+        QBuffer source(&bytes), target;
+        source.open(QIODevice::ReadOnly);
+        target.open(QIODevice::WriteOnly);
+        const qint64 snapshot = bytes.size();
+        bytes += "later";
+        check(DiagnosticRedaction::copyLog(source, target, snapshot) &&
+                  target.data() == DiagnosticRedaction::text(QString::fromUtf8(bytes.left(snapshot))).toUtf8() &&
+                  !target.data().contains("Hidden") && !target.data().contains(credential.toUtf8()) &&
+                  target.data().contains(QStringLiteral("汉字").toUtf8()) && target.data().endsWith("last"),
+              "主日志快照跨 64 KiB 的参数、凭据和 UTF-8 无泄漏、无乱码，不包含追加内容");
+        check(!DiagnosticRedaction::copyLog(source, target, 64), "主日志中途缩短时拒绝提交残缺的副本");
+    }
     const QString scriptArg = LaunchScriptCredentials::argument(
         QStringLiteral("-Dminecraft.accessToken=") + LaunchScriptCredentials::placeholder());
     check(scriptArg == QStringLiteral("\"-Dminecraft.accessToken=%WTFML_MC_ACCESS_TOKEN%\""),
@@ -76,6 +125,12 @@ void runErrorReportTests() {
     full.finished = true;
     full.crashed = false;
     full.exitCode = 0;
+
+    const QString shared = ErrorReport::text(full, now, QStringLiteral("Steve / 我的整合包"),
+        QStringLiteral("Steve 1.20.1-forge NettyException"));
+    check(!shared.contains(full.accountName) && !shared.contains(full.instanceName) &&
+              !shared.contains(full.instanceId) && shared.contains("NettyException") && shared.contains("0.9.3"),
+          "报告头、错误摘录和日志中的身份都脱敏，版本和错误保留", shared);
 
     const QString fullHeader = ErrorReport::header(full, now);
     const QStringList fullLines = fullHeader.split(QLatin1Char('\n'));
@@ -143,7 +198,9 @@ void runErrorReportTests() {
                           QStringLiteral("[21:03:11] [Render thread/ERROR] 炸了\n"
                                          "[21:03:11] [Render thread/ERROR] 又炸了\n"),
                           QStringLiteral("[21:03:10] 起\n[21:03:11] 中\n"));
-    check(withErrors.startsWith(ErrorReport::header(full, now)), "ZI2 报告从头部开始");
+    auto publicFacts = full;
+    publicFacts.instanceName = publicFacts.instanceId = publicFacts.accountName = masked;
+    check(withErrors.startsWith(ErrorReport::header(publicFacts, now)), "ZI2 报告从脱敏后的头部开始");
     check(withErrors.contains(QStringLiteral("错误与致命（共 2 行）")), "ZI2 错误那一段的标题");
     check(withErrors.contains(QStringLiteral("完整日志（共 5 行）")), "ZI2 日志那一段的标题");
     check(withErrors.contains(QLatin1Char('\n') +

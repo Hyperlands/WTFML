@@ -951,6 +951,7 @@ set(SOURCE_FILES
     src/util/NbtTree.cpp
     src/util/ServerPing.cpp
     src/util/ErrorReport.cpp
+    src/util/DiagnosticRedaction.cpp
     src/util/DownloadDiagnostics.cpp
     src/util/RegionPolicy.cpp
     src/util/RegionPolicy.hpp

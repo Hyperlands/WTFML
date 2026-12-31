@@ -11947,6 +11947,10 @@ Pre-restore snapshot saved at:
     <context>
         <name>CrashReportController</name>
         <message>
+            <source>请另选文件，保留原始日志。</source>
+            <translation>Choose another file to keep the original log.</translation>
+        </message>
+        <message>
             <source>游戏异常退出</source>
             <translation>Game exited abnormally</translation>
         </message>
@@ -13817,12 +13821,12 @@ Files already moved can be restored from the Recycle Bin.</translation>
             <translation>Export error report…</translation>
         </message>
         <message>
-            <source>将全部游戏输出保存为文本文件（含已筛除的级别，最多 %1 行）。</source>
-            <translation>Save all game output to a text file (including hidden log levels, up to %1 lines).</translation>
+            <source>导出全部游戏输出并遮盖常见隐私信息（含已筛除的级别，最多 %1 行）。分享前请检查。</source>
+            <translation>Export all game output with common private details masked (including hidden log levels, up to %1 lines). Review before sharing.</translation>
         </message>
         <message>
-            <source>导出可直接发送的报告，含启动器版本、系统、当前实例、退出码、错误行与完整日志。</source>
-            <translation>Save a shareable report with the launcher version, system info, instance, exit code, error lines, and full log.</translation>
+            <source>导出脱敏报告，含启动器版本、系统、退出码、错误行与完整日志。分享前请检查。</source>
+            <translation>Export a redacted report with the launcher version, system info, exit code, error lines, and full log. Review before sharing.</translation>
         </message>
         <message>
             <source>搜索日志</source>
@@ -14122,6 +14126,10 @@ Files already moved can be restored from the Recycle Bin.</translation>
     </context>
     <context>
         <name>GameSessionController</name>
+        <message>
+            <source>请另选文件，保留原始日志。</source>
+            <translation>Choose another file to keep the original log.</translation>
+        </message>
         <message>
             <source>打开文件</source>
             <translation>Open file</translation>
