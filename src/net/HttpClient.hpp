@@ -27,6 +27,7 @@
 #include <QtGlobal>
 
 #include <algorithm>
+#include <atomic>
 
 class QNetworkAccessManager;
 class QNetworkReply;
@@ -154,7 +155,8 @@ public:
                       int timeoutMs = kDefaultTimeoutMs,
                       const QList<QPair<QByteArray, QByteArray>> &extraHeaders = {},
                       int maxBodyBytes = kDefaultMaxBodyBytes,
-                      ResponseFormat format = ResponseFormat::Json);
+                      ResponseFormat format = ResponseFormat::Json,
+                      const std::atomic<bool> *cancelled = nullptr);
 
     /// 对瞬时网络失败自动重试的 `send()`：`timeoutMs` 是**整趟**的预算（含排队、
     /// 每次尝试和退避等待），不会把 15 秒乘成 45 秒。最多 `maxAttempts` 次；
@@ -167,7 +169,8 @@ public:
                               const QList<QPair<QByteArray, QByteArray>> &extraHeaders = {},
                               int maxBodyBytes = kDefaultMaxBodyBytes,
                               ResponseFormat format = ResponseFormat::Json,
-                              int maxAttempts = 3);
+                              int maxAttempts = 3,
+                              const std::atomic<bool> *cancelled = nullptr);
 
     /// HTTP 重试判据的唯一出处（下载重试与限流退避共用）。定义放在头文件里，
     /// 只链 `DownloadRetryPolicy.hpp` 的验证目标（network_diag / 下载类测试）不必链 HttpClient.cpp。

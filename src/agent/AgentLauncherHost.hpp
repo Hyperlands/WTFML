@@ -455,6 +455,8 @@ public:
         if (errorCode != nullptr) *errorCode = QStringLiteral("unsupported_operation");
         return false;
     }
+    /// 取消仍在飞的 `upgrade.preflight` 任务，置位取消标记并丢弃晚到结果。
+    virtual void cancelUpgradePreflights() {}
     /// 只打开已有入口，不执行写操作（§9.4 `launcher.openPage`）。
     virtual bool openPage(const QString &page, const QString &instanceId, QString *problem) = 0;
 };

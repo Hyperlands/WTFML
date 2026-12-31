@@ -2017,6 +2017,13 @@ void runAgentLauncherToolsTests() {
                   !host.lastPreflightLoader.isEmpty(),
               "启动器工具：upgrade.preflight 省略 loader 时沿用锁定实例加载器",
               host.lastPreflightLoader);
+        check(!tools.allowsConcurrentRead(callFor(QStringLiteral("upgrade.preflight"))) &&
+                  tools.allowsConcurrentRead(callFor(QStringLiteral("upgrade.inspect"))),
+              "启动器工具：upgrade.preflight 禁止同批并发，其他只读工具仍允许并发");
+        const int cancelsBefore = host.cancelPreflightCalls;
+        tools.cancelPending();
+        check(host.cancelPreflightCalls == cancelsBefore + 1,
+              "启动器工具：cancelPending 调用宿主 cancelUpgradePreflights");
         tools.setCompletionSink(nullptr);
     }
 
