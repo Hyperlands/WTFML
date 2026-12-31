@@ -652,6 +652,11 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/ui/ConfigFileText.cpp
     ${REPO_ROOT}/ui/ConfigFileText.hpp
     ${REPO_ROOT}/src/launcher/QuickPlay.hpp
+    ${REPO_ROOT}/src/update/LauncherUpdater.cpp
+    ${REPO_ROOT}/src/update/UpdateInstall.cpp
+    ${REPO_ROOT}/src/update/UpdateManifest.cpp
+    ${REPO_ROOT}/src/update/UpdatePatch.cpp
+    ${REPO_ROOT}/src/update/LauncherUpdater.hpp
     ${REPO_ROOT}/src/util/ZipUtil.cpp
     ${REPO_ROOT}/src/util/ZipUtil.hpp
     ${REPO_ROOT}/src/util/NbtUtil.cpp

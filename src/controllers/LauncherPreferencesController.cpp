@@ -1,6 +1,7 @@
 #include "controllers/LauncherPreferencesController.hpp"
 
 #include "MainWindowUI.hpp"
+#include "TitleBar.hpp"
 #include "download/ResourceStore.hpp"
 #include "manage/VersionManager.hpp"
 #include "launcher/LaunchWrapper.hpp"
@@ -49,8 +50,29 @@ LauncherPreferencesController::LauncherPreferencesController(
     VersionManager *versions, ResourceStore *resources, Host host, QObject *parent)
     : QObject(parent), m_ui(ui), m_settings(settings), m_javaSettings(javaSettings),
       m_versions(versions), m_resources(resources), m_host(std::move(host)) {
-    connect(m_ui->aboutCheckUpdateButton(), &QPushButton::clicked,
-            this, &LauncherPreferencesController::checkLauncherUpdate);
+    connect(m_ui->aboutCheckUpdateButton(), &QPushButton::clicked, this, [this] {
+        switch (m_ui->launcherUpdateAction()) {
+        case MainWindowUI::UpdateAction::Check: emit updateCheckRequested(); break;
+        case MainWindowUI::UpdateAction::Download: emit updateDownloadRequested(); break;
+        case MainWindowUI::UpdateAction::Restart: emit updateRestartRequested(); break;
+        case MainWindowUI::UpdateAction::OpenRelease:
+        case MainWindowUI::UpdateAction::None: break;
+        }
+    });
+    QComboBox *mode = m_ui->launcherUpdateModeCombo();
+    if (m_settings) mode->setCurrentIndex(mode->findData(int(m_settings->launcherUpdateMode())));
+    connect(mode, &QComboBox::currentIndexChanged, this, [this, mode] {
+        const auto value = LauncherUpdateMode(mode->currentData().toInt());
+        if (m_settings) m_settings->setLauncherUpdateMode(value);
+        emit launcherUpdateModeChanged(value);
+    });
+    if (m_settings) m_ui->setUpdateSeenVersion(m_settings->updateNotifiedVersion());
+    connect(m_ui->titleBar(), &TitleBar::updateHintClicked, this, [this](const QString &version) {
+        if (m_settings) m_settings->setUpdateNotifiedVersion(version);
+        m_ui->setUpdateSeenVersion(version);
+        m_ui->getTabWidget()->setCurrentIndex(MainWindowUI::settingsTabIndex());
+        m_ui->showSettingsCategory(QStringLiteral("about"));
+    });
     // 「关于」页的用户协议：正文是运行时资源，这一层读完交给界面（ui/ 不 include src/）。
     m_ui->setAboutUserAgreement(UserAgreement::text());
 }
@@ -60,32 +82,36 @@ void LauncherPreferencesController::log(const QString &message) const {
 }
 
 void LauncherPreferencesController::checkLauncherUpdate() {
+    const auto fail = [this](UpdateProblem problem) {
+        UpdateStatus status;
+        status.state = UpdateState::Failed;
+        status.problem = problem;
+        m_ui->setLauncherUpdateStatus(status);
+    };
     const QString currentText = QCoreApplication::applicationVersion().trimmed();
     const auto current = releaseVersion(currentText);
     if (current.isNull()) {
-        m_ui->setAboutUpdateState(false, tr("无法识别当前版本。可打开版本记录手动核对。"));
+        fail(UpdateProblem::Network);
         return;
     }
     if (!m_updateNetwork) m_updateNetwork = new QNetworkAccessManager(this);
-    m_ui->setAboutUpdateState(true, tr("正在检查更新…"));
+    UpdateStatus checking;
+    checking.state = UpdateState::Checking;
+    m_ui->setLauncherUpdateStatus(checking);
 
     QNetworkRequest request(m_host.releaseApiUrl.isEmpty() ? latestReleaseApi() : m_host.releaseApiUrl);
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::SameOriginRedirectPolicy);
     request.setRawHeader("Accept", "application/vnd.github+json");
     request.setRawHeader("User-Agent", QByteArrayLiteral("WTFML/") + currentText.toLatin1());
     RequestBudget::ControlGet::start(this, m_updateNetwork, request, HttpClient::kDefaultTimeoutMs,
-        [this, current](QNetworkReply *reply, const QString &) {
-            const int status = reply ? reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() : 0;
-            if (status == 429 || (status == 403 && reply->rawHeader("X-RateLimit-Remaining") == "0")) {
-                m_ui->setAboutUpdateState(false, tr("检查次数达到上限，请稍后再试。"));
+        [this, current, fail](QNetworkReply *reply, const QString &) {
+            const int http = reply ? reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() : 0;
+            if (http == 404) {
+                fail(UpdateProblem::NotPublished);
                 return;
             }
-            if (status == 404) {
-                m_ui->setAboutUpdateState(false, tr("GitHub 暂无可用的正式版本。"));
-                return;
-            }
-            if (!reply || reply->error() != QNetworkReply::NoError || status != 200) {
-                m_ui->setAboutUpdateState(false, tr("无法从 GitHub 检查更新，请稍后重试。"));
+            if (!reply || reply->error() != QNetworkReply::NoError || http != 200) {
+                fail(UpdateProblem::Network);
                 return;
             }
             const auto release = QJsonDocument::fromJson(reply->readAll()).object();
@@ -93,17 +119,15 @@ void LauncherPreferencesController::checkLauncherUpdate() {
             const auto latest = releaseVersion(tag);
             if (latest.isNull() || release.value(QStringLiteral("draft")).toBool() ||
                 release.value(QStringLiteral("prerelease")).toBool()) {
-                m_ui->setAboutUpdateState(false, tr("无法识别 GitHub 上的正式版本。"));
+                fail(UpdateProblem::NotPublished);
                 return;
             }
             const int order = QVersionNumber::compare(current, latest);
-            if (order < 0) {
-                m_ui->setAboutUpdateState(false, tr("发现新版本 %1。").arg(tag), tag);
-            } else if (order > 0) {
-                m_ui->setAboutUpdateState(false, tr("当前版本高于最新正式版 %1。").arg(tag));
-            } else {
-                m_ui->setAboutUpdateState(false, tr("当前已是最新正式版。"));
-            }
+            UpdateStatus status;
+            status.state = order < 0 ? UpdateState::ManualOnly : order > 0 ? UpdateState::Newer : UpdateState::UpToDate;
+            status.tag = tag;
+            status.version = tag.startsWith(QLatin1Char('v'), Qt::CaseInsensitive) ? tag.mid(1) : tag;
+            m_ui->setLauncherUpdateStatus(status);
         });
 }
 

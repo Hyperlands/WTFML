@@ -5,6 +5,9 @@
 #include "controllers/LaunchController.hpp"
 #include "launcher/BridgeMod.hpp"
 
+#include <QElapsedTimer>
+#include <functional>
+
 // ------------------------------------------------------------------
 // 步 148：启动那一刻的 WTFML Bridge 模组按需下载（三条）。
 //
@@ -22,13 +25,14 @@
 namespace {
 
 /// 假 Release：按路径答清单与 jar。`silent` 摆成"收下请求不答"（验取消），
-/// `status` 摆成 404（验下不动）。
+/// `status` 摆成 404（验下不动）。`onRequest` 在收到一条请求时报出去（BM3 用它钉取消的时机）。
 struct BridgeReleaseServer {
     QTcpServer server;
     QHash<QString, QByteArray> bodies;
     bool silent = false;
     int status = 200;
     QStringList requested;
+    std::function<void(const QString &)> onRequest;
 
     bool start() {
         QObject::connect(&server, &QTcpServer::newConnection, &server, [this]() {
@@ -60,6 +64,7 @@ struct BridgeReleaseServer {
             }
         }
         requested << path;
+        if (onRequest) onRequest(path);
         if (silent) return;  // 收下就完：验的是"等着的时候取消"
         const bool ok = status == 200 && bodies.contains(path);
         const QByteArray payload = ok ? bodies.value(path) : QByteArray();
@@ -235,15 +240,36 @@ int MwBridgeModLaunchChecks(const QDir &root, const QDir &versionsDir) {
         MainWindow w;
         LaunchController *launch = w.findChild<LaunchController *>();
         QElapsedTimer clock;
-        clock.start();
-        // 清单那一发还没回来（假 Release 收下不答）时按取消 —— 400 毫秒后到。
-        QTimer::singleShot(400, &w, [launch] {
-            if (launch != nullptr) launch->abortStart(LaunchController::StartCancelSource::TaskCenter);
-        });
+        bool requested = false;
+        bool aborted = false;
+        // 取消钉在「**启动那条路**的清单请求到了」那一刻：开窗、选实例、点启动要多久都算得进去，
+        // 时间也只从那一刻起量（机器忙时开窗就可能超过几百毫秒，用固定毫秒数会赶在点启动之前到）。
+        // 为什么要判 `isStarting()`：`MainWindow` 构造时就会在后台先取一次清单
+        // （`refreshBridgeModManifest()`，「游戏内提问」开着就发）——假 Release 收到的第一条
+        // `index.json` 是后台那条，那时候还没点「启动」，取消会被 `LaunchController` 每趟开头
+        // 清旗子（`m_abortRequested = false`）冲掉；只认启动期间到的那一条。
+        // 用 singleShot(0) 投递，不在收包回调里直接调回产品那一边。
+        server.onRequest = [&](const QString &path) {
+            if (requested || !path.endsWith(QStringLiteral("index.json"))) return;
+            if (launch == nullptr || !launch->isStarting()) return;
+            requested = true;
+            clock.start();
+            QTimer::singleShot(0, &w, [launch, &aborted] {
+                aborted = true;
+                if (launch != nullptr) launch->abortStart(LaunchController::StartCancelSource::TaskCenter);
+            });
+        };
         openWindowAndLaunch(w, QStringLiteral("BM3"));
-        const qint64 elapsed = clock.elapsed();
+        server.onRequest = nullptr;
+        const qint64 elapsed = requested ? clock.elapsed() : -1;
         auto *manager = w.findChild<LauncherManager *>();
-        check(elapsed < 4000 && manager != nullptr && manager->runningGames().isEmpty(),
+        check(requested, QStringLiteral("BM3 前提：启动期间假 Release 收到过清单请求（取消那一发才有落点）"),
+              QStringLiteral("请求 %1 条 / 控制器 %2 / 取消送出 %3")
+                  .arg(server.requested.size())
+                  .arg(launch != nullptr)
+                  .arg(aborted));
+        check(requested && elapsed >= 0 && elapsed < 4000 && manager != nullptr &&
+                  manager->runningGames().isEmpty(),
               QStringLiteral("★ BM3 等待当中取消：立刻停下（不等满 8 秒），不起进程"),
               QStringLiteral("%1 ms / 在跑 %2 份").arg(elapsed).arg(manager != nullptr
                                                                         ? manager->runningGames().size()

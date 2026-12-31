@@ -146,6 +146,20 @@ QPushButton *textButton(const QString &text, QWidget *parent) {
     return button;
 }
 
+QString updateActionText(MainWindowUI::UpdateAction action) {
+    using Action = MainWindowUI::UpdateAction;
+    switch (action) {
+    case Action::Check: return QCoreApplication::translate("MainWindowSettingsPage", "检查更新");
+    case Action::Download: return QCoreApplication::translate("MainWindowSettingsPage", "下载更新");
+    case Action::Restart: return QCoreApplication::translate("MainWindowSettingsPage", "立即重启更新");
+    case Action::OpenRelease: return QCoreApplication::translate("MainWindowSettingsPage", "打开发布页");
+    case Action::None: break;
+    }
+    return {};
+}
+QString updateRetryText() { return QCoreApplication::translate("MainWindowSettingsPage", "重试"); }
+QString updateHistoryText() { return QCoreApplication::translate("MainWindowSettingsPage", "版本记录"); }
+
 }  // namespace
 
 void MainWindowUI::setupSettingsPage(QWidget *page) {
@@ -945,15 +959,38 @@ void MainWindowUI::setupSettingsAboutPanel(QStackedWidget *stack) {
     QWidget *form = panel.form;
 
     SettingsGroup *app = addGroup(panel, QStringLiteral("WTFML"));
-    m_aboutCheckUpdate = textButton(QCoreApplication::translate("MainWindowSettingsPage", "检查更新"), form);
+    m_aboutCheckUpdate = textButton(QString(), form);
     m_aboutCheckUpdate->setObjectName(QStringLiteral("aboutCheckUpdate"));
     Theme::markButton(m_aboutCheckUpdate, Theme::ButtonKind::Primary);
-    m_aboutReleaseLink = textButton(QCoreApplication::translate("MainWindowSettingsPage", "版本记录"), form);
+    m_aboutReleaseLink = textButton(QString(), form);
     m_aboutReleaseLink->setObjectName(QStringLiteral("aboutReleaseLink"));
-    QObject::connect(m_aboutReleaseLink, &QPushButton::clicked, m_aboutReleaseLink, [link = m_aboutReleaseLink] {
-        QDesktopServices::openUrl(QUrl(link->toolTip()));
+    const auto openRelease = [link = m_aboutReleaseLink] { QDesktopServices::openUrl(QUrl(link->toolTip())); };
+    QObject::connect(m_aboutReleaseLink, &QPushButton::clicked, m_aboutReleaseLink, openRelease);
+    QObject::connect(m_aboutCheckUpdate, &QPushButton::clicked, m_aboutReleaseLink, [this, openRelease] {
+        if (m_launcherUpdateAction == UpdateAction::OpenRelease) openRelease();
     });
-    app->setHeaderAction(hbox(form, {m_aboutReleaseLink, m_aboutCheckUpdate}));
+    // 换状态时按钮区不跳：每颗按钮占一个按最宽文字定死的格子，隐藏时格子还在。
+    // 宽度定在格子上：按钮自己的最小宽度会被主题样式表的 min-width 盖掉。
+    const auto slot = [form](QPushButton *button, const QStringList &texts) {
+        button->ensurePolished();
+        int width = 0;
+        for (const QString &text : texts) {
+            button->setText(text);
+            width = qMax(width, button->sizeHint().width());
+        }
+        QSizePolicy policy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        policy.setRetainSizeWhenHidden(true);
+        button->setSizePolicy(policy);
+        QWidget *cell = hbox(form, {button});
+        cell->setFixedWidth(width);
+        return cell;
+    };
+    QWidget *side = slot(m_aboutReleaseLink, {updateHistoryText(), updateActionText(UpdateAction::OpenRelease)});
+    QWidget *primary = slot(m_aboutCheckUpdate,
+                            {updateActionText(UpdateAction::Check), updateActionText(UpdateAction::Download),
+                             updateActionText(UpdateAction::Restart), updateActionText(UpdateAction::OpenRelease),
+                             updateRetryText()});
+    app->setHeaderAction(hbox(form, {side, primary}));
 
     // main.cpp 将构建时的项目版本写入 QApplication。
     auto *version = new QLabel(form);
@@ -972,7 +1009,22 @@ void MainWindowUI::setupSettingsAboutPanel(QStackedWidget *stack) {
     m_aboutUpdateStatus->setTextFormat(Qt::PlainText);
     addRow(app, QCoreApplication::translate("MainWindowSettingsPage", "更新状态"), m_aboutUpdateStatus,
            Placement::Wide);
-    setAboutUpdateState(false, QCoreApplication::translate("MainWindowSettingsPage", "尚未检查更新。"));
+    m_launcherUpdateModeCombo = new QComboBox(form);
+    m_launcherUpdateModeCombo->setObjectName(QStringLiteral("launcherUpdateModeCombo"));
+    m_launcherUpdateModeCombo->addItem(QCoreApplication::translate("MainWindowSettingsPage", "自动更新"),
+                                       int(LauncherUpdateMode::Automatic));
+    m_launcherUpdateModeCombo->addItem(QCoreApplication::translate("MainWindowSettingsPage", "仅提示"),
+                                       int(LauncherUpdateMode::NotifyOnly));
+    m_launcherUpdateModeCombo->addItem(QCoreApplication::translate("MainWindowSettingsPage", "关闭", "启动器更新"),
+                                       int(LauncherUpdateMode::Off));
+    WheelGuard::install(m_launcherUpdateModeCombo);
+    QObject::connect(m_launcherUpdateModeCombo, &QComboBox::currentIndexChanged, m_launcherUpdateModeCombo,
+                     [this] { refreshUpdateHint(); });
+    addRow(app, QCoreApplication::translate("MainWindowSettingsPage", "启动器更新"), m_launcherUpdateModeCombo,
+           Placement::Column,
+           QCoreApplication::translate("MainWindowSettingsPage",
+                                       "自动更新会在后台下载新版本，并在退出启动器后替换。"));
+    setLauncherUpdateStatus({});
 
     const auto linkButton = [&](const QString &text, const QString &name, const QString &address) {
         auto *button = textButton(text, form);
@@ -1109,14 +1161,111 @@ void MainWindowUI::setupSettingsAboutPanel(QStackedWidget *stack) {
     panel.layout->addStretch(1);
 }
 
-void MainWindowUI::setAboutUpdateState(bool checking, const QString &message, const QString &releaseTag) {
-    m_aboutCheckUpdate->setEnabled(!checking);
-    m_aboutUpdateStatus->setText(message);
-    const bool newer = !releaseTag.isEmpty();
-    m_aboutReleaseLink->setText(newer ? QCoreApplication::translate("MainWindowSettingsPage", "查看新版本")
-                                     : QCoreApplication::translate("MainWindowSettingsPage", "版本记录"));
+void MainWindowUI::setLauncherUpdateStatus(const UpdateStatus &status) {
+    QString text;
+    QString side;  // 左边那颗的文字，空 = 不显示
+    bool retry = false;
+    UpdateAction action = UpdateAction::Check;
+    const QString openRelease = updateActionText(UpdateAction::OpenRelease);
+    switch (status.state) {
+    case UpdateState::Idle:
+        text = QCoreApplication::translate("MainWindowSettingsPage", "尚未检查更新。");
+        break;
+    case UpdateState::Checking:
+        text = QCoreApplication::translate("MainWindowSettingsPage", "正在检查更新…");
+        break;
+    case UpdateState::UpToDate:
+        text = QCoreApplication::translate("MainWindowSettingsPage", "当前已是最新正式版。");
+        break;
+    case UpdateState::Newer:
+        text = QCoreApplication::translate("MainWindowSettingsPage", "当前版本高于最新正式版 %1。").arg(status.version);
+        break;
+    case UpdateState::Available:
+        text = QCoreApplication::translate("MainWindowSettingsPage", "发现新版本 %1。").arg(status.version);
+        action = UpdateAction::Download;
+        side = updateHistoryText();
+        break;
+    case UpdateState::Downloading:
+        text = status.total > 0
+                   ? QCoreApplication::translate("MainWindowSettingsPage", "正在下载新版本 %1（%2%）。")
+                         .arg(status.version, QString::number(qBound(qint64(0), status.received * 100 / status.total, qint64(100))))
+                   : QCoreApplication::translate("MainWindowSettingsPage", "正在下载新版本 %1。").arg(status.version);
+        action = UpdateAction::None;
+        break;
+    case UpdateState::Ready:
+        text = QCoreApplication::translate("MainWindowSettingsPage", "新版本 %1 已就绪，将在退出启动器后替换。")
+                   .arg(status.version);
+        action = UpdateAction::Restart;
+        break;
+    case UpdateState::ManualOnly:
+        text = QCoreApplication::translate("MainWindowSettingsPage", "发现新版本 %1。").arg(status.version);
+        action = UpdateAction::OpenRelease;
+        break;
+    case UpdateState::Failed:
+        // 知道新版本号 = 失败在下载这一段，重试接着下载；不知道就重新检查。
+        action = status.version.isEmpty() ? UpdateAction::Check : UpdateAction::Download;
+        switch (status.problem) {
+        case UpdateProblem::NotPublished:
+            text = QCoreApplication::translate("MainWindowSettingsPage", "暂无可用的正式版本。");
+            action = UpdateAction::Check;
+            break;
+        case UpdateProblem::Invalid:
+            text = QCoreApplication::translate("MainWindowSettingsPage", "更新文件校验失败，未安装。");
+            retry = true;
+            side = openRelease;
+            break;
+        case UpdateProblem::NotWritable:
+            text = QCoreApplication::translate("MainWindowSettingsPage", "启动器所在文件夹无法写入，请手动下载新版本。");
+            action = UpdateAction::OpenRelease;
+            break;
+        case UpdateProblem::DiskFull:
+            text = QCoreApplication::translate("MainWindowSettingsPage", "磁盘空间不足，无法下载更新。");
+            retry = true;
+            break;
+        case UpdateProblem::SelfCheck:
+            text = QCoreApplication::translate("MainWindowSettingsPage", "新版本无法在本机运行，已保留当前版本。");
+            action = UpdateAction::OpenRelease;
+            break;
+        case UpdateProblem::Network:
+        case UpdateProblem::None:
+            text = QCoreApplication::translate("MainWindowSettingsPage", "无法检查或下载更新，请稍后重试。");
+            retry = true;
+            side = openRelease;
+            break;
+        }
+        break;
+    }
+    m_launcherUpdateAction = action;
+    m_aboutUpdateStatus->setText(text);
+    m_aboutCheckUpdate->setText(retry ? updateRetryText() : updateActionText(action));
+    m_aboutCheckUpdate->setEnabled(status.state != UpdateState::Checking);
+    m_aboutCheckUpdate->setVisible(action != UpdateAction::None);
+    m_aboutReleaseLink->setText(side);
+    m_aboutReleaseLink->setVisible(!side.isEmpty());
     const QString releases = aboutSourceUrl() + QStringLiteral("/releases");
-    m_aboutReleaseLink->setToolTip(newer ? releases + QStringLiteral("/tag/") + releaseTag : releases);
+    const QString url = status.tag.isEmpty() ? releases : releases + QStringLiteral("/tag/") + status.tag;
+    m_aboutReleaseLink->setToolTip(url);
+    m_aboutCheckUpdate->setToolTip(action == UpdateAction::OpenRelease ? url : QString());
+    if (status.state != UpdateState::Checking && status.state != UpdateState::Downloading) {
+        m_settledUpdateStatus = status;
+        refreshUpdateHint();
+    }
+}
+
+void MainWindowUI::setUpdateSeenVersion(const QString &version) {
+    m_updateSeenVersion = version;
+    refreshUpdateHint();
+}
+
+void MainWindowUI::refreshUpdateHint() {
+    const auto mode = LauncherUpdateMode(m_launcherUpdateModeCombo->currentData().toInt());
+    const UpdateState state = m_settledUpdateStatus.state;
+    const bool wanted = state == UpdateState::Available
+                            ? mode == LauncherUpdateMode::NotifyOnly
+                            : mode != LauncherUpdateMode::Off &&
+                                  (state == UpdateState::Failed || state == UpdateState::ManualOnly);
+    const QString version = m_settledUpdateStatus.version;
+    bar->setUpdateHint(wanted && version != m_updateSeenVersion ? version : QString());
 }
 
 void MainWindowUI::setAboutUserAgreement(const QString &text) {

@@ -2316,6 +2316,10 @@ This server runs with your Windows user privileges and can access local files an
             <source>升级预检尚未就绪。</source>
             <translation>Upgrade preflight isn't connected yet.</translation>
         </message>
+        <message>
+            <source>原地升级预检尚未就绪。</source>
+            <translation>In-place upgrade preflight isn't connected yet.</translation>
+        </message>
     </context>
     <context>
         <name>AgentLauncherHostImpl</name>
@@ -2358,10 +2362,6 @@ This server runs with your Windows user privileges and can access local files an
         <message>
             <source>targetId 必须是 upgrade.inspect 列出的另一个目标。</source>
             <translation>targetId must be another target listed by upgrade.inspect.</translation>
-        </message>
-        <message>
-            <source>找不到目标版本「%1」；先用 upgrade.inspect 看候选目标。</source>
-            <translation>Target version "%1" not found; use upgrade.inspect to see the candidate targets.</translation>
         </message>
         <message>
             <source>没有算得出 CurseForge 指纹的模组文件。</source>
@@ -2488,8 +2488,16 @@ This server runs with your Windows user privileges and can access local files an
             <translation>The files to back up exceed 512 MB, so no backup was created. Narrow the scope (for example, back up only config).</translation>
         </message>
         <message>
+            <source>找不到目标版本「%1」；先用 upgrade.inspect 看候选目标，或直接传 gameVersion 与 loader 预检原地升级。</source>
+            <translation>Target version "%1" not found; use upgrade.inspect to see candidate targets, or pass gameVersion and loader to preflight an in-place upgrade.</translation>
+        </message>
+        <message>
             <source>无法识别目标版本对应的 Minecraft 版本，不能预检。</source>
             <translation>Can't determine the target version's Minecraft version, so preflight isn't possible.</translation>
+        </message>
+        <message>
+            <source>需要 targetId 或 gameVersion。</source>
+            <translation>targetId or gameVersion is required.</translation>
         </message>
         <message>
             <source>下载队列中还有任务正在进行，请待其完成后再修复。</source>
@@ -2803,6 +2811,10 @@ This server runs with your Windows user privileges and can access local files an
             <translation>No instance locked for this chat.</translation>
         </message>
         <message>
+            <source>%1（%2 · %3），自动内存估算 Xmx %4 MB</source>
+            <translation>%1 (%2 · %3), estimated automatic memory Xmx %4 MB</translation>
+        </message>
+        <message>
             <source>%1（%2 · %3），Xmx %4 MB</source>
             <translation>%1 (%2 · %3), Xmx %4 MB</translation>
         </message>
@@ -2989,6 +3001,10 @@ This server runs with your Windows user privileges and can access local files an
         <message>
             <source>升级目标「%1」不在候选中；省略 targetId 可查看全部候选。</source>
             <translation>Upgrade target "%1" isn't among the candidates; drop targetId to see all candidates.</translation>
+        </message>
+        <message>
+            <source>需要 targetId（已有本地目标），或 gameVersion（原地升级目标版本）。</source>
+            <translation>targetId (an existing local target) or gameVersion (the in-place upgrade target version) is required.</translation>
         </message>
         <message>
             <source>向 Modrinth / CurseForge 发送模组文件的 SHA-1 与目标版本，不发送文件名；不下载、不写入文件。</source>
@@ -3233,10 +3249,6 @@ This server runs with your Windows user privileges and can access local files an
         <message>
             <source>升级检查：%1 个候选目标</source>
             <translation>Upgrade check: %1 candidate targets</translation>
-        </message>
-        <message>
-            <source>需要 targetId（取 upgrade.inspect 的 targets[].id）。</source>
-            <translation>targetId is required (take it from targets[].id in upgrade.inspect).</translation>
         </message>
         <message>
             <source>预检升级到 %1：算出每个模组的替换发行版与依赖闭包</source>
@@ -4323,6 +4335,10 @@ Location: %4
         <message>
             <source>%1 的版本列表返回 HTTP %2。</source>
             <translation>The %1 version list returned HTTP %2.</translation>
+        </message>
+        <message>
+            <source>平台查询已取消。</source>
+            <translation>Platform lookup canceled.</translation>
         </message>
         <message>
             <source>平台查询超过 %1 秒，已返回部分结果。</source>
@@ -7819,12 +7835,36 @@ Start a new chat for each separate problem.</translation>
             <translation>The target game version is empty, so preflight isn't possible.</translation>
         </message>
         <message>
+            <source>目标是原版（无模组加载器），无法运行模组。</source>
+            <translation>The target is vanilla (no mod loader), so it can't run mods.</translation>
+        </message>
+        <message>
+            <source>目标为原版（Minecraft %1），当前实例没有已启用的模组。</source>
+            <translation>The target is vanilla (Minecraft %1); this instance has no enabled mods.</translation>
+        </message>
+        <message>
+            <source>不可解：目标是原版（Minecraft %1），无法运行当前已启用的 %2 个模组。</source>
+            <translation>Unresolvable: the target is vanilla (Minecraft %1) and can't run the currently enabled mods (%2).</translation>
+        </message>
+        <message>
+            <source>升级预检已取消。</source>
+            <translation>Upgrade preflight canceled.</translation>
+        </message>
+        <message>
             <source>平台版本查询未接入。</source>
             <translation>Platform version lookup isn't connected yet.</translation>
         </message>
         <message>
+            <source>升级预检已超过时间预算。</source>
+            <translation>Upgrade preflight ran past its time budget.</translation>
+        </message>
+        <message>
             <source>依赖展开达到 %1 项上限，未继续展开。</source>
             <translation>Dependency expansion reached the limit of %1 items and stopped.</translation>
+        </message>
+        <message>
+            <source>升级预检超过 %1 秒时间预算，未继续查询剩余项目。</source>
+            <translation>Upgrade preflight ran past its %1-second time budget; the remaining items weren't checked.</translation>
         </message>
         <message>
             <source>可解：%1 个模组在 %2 / %3 下有平台发行版，依赖闭包 %4 项全部可解。</source>
@@ -18512,10 +18552,6 @@ Use a different instance name to keep the existing progress. To resume that impo
             <translation>Leave blank to use global Java.</translation>
         </message>
         <message>
-            <source>java.exe 的完整路径</source>
-            <translation>Full path to java.exe</translation>
-        </message>
-        <message>
             <source>浏览…</source>
             <translation>Browse…</translation>
         </message>
@@ -21317,42 +21353,6 @@ Change its Java path in Instance settings or switch to Global.</translation>
         <message>
             <source>已保存启动包装器：%1</source>
             <translation>Launch wrapper saved: %1</translation>
-        </message>
-        <message>
-            <source>无法识别当前版本。可打开版本记录手动核对。</source>
-            <translation>Could not identify the installed version. Compare it in the release history.</translation>
-        </message>
-        <message>
-            <source>正在检查更新…</source>
-            <translation>Checking for updates…</translation>
-        </message>
-        <message>
-            <source>检查次数达到上限，请稍后再试。</source>
-            <translation>The update check limit was reached. Try again later.</translation>
-        </message>
-        <message>
-            <source>GitHub 暂无可用的正式版本。</source>
-            <translation>There are no stable releases on GitHub yet.</translation>
-        </message>
-        <message>
-            <source>无法从 GitHub 检查更新，请稍后重试。</source>
-            <translation>Could not check GitHub for updates. Try again later.</translation>
-        </message>
-        <message>
-            <source>无法识别 GitHub 上的正式版本。</source>
-            <translation>Could not identify the stable release on GitHub.</translation>
-        </message>
-        <message>
-            <source>发现新版本 %1。</source>
-            <translation>Version %1 is available.</translation>
-        </message>
-        <message>
-            <source>当前版本高于最新正式版 %1。</source>
-            <translation>This build is newer than the latest stable release, %1.</translation>
-        </message>
-        <message>
-            <source>当前已是最新正式版。</source>
-            <translation>You have the latest stable release.</translation>
         </message>
         <message>
             <source>仅下载所选版本，跳过前置检查。</source>
@@ -24603,6 +24603,14 @@ Export as a standard instance (Prism / MultiMC) or continue with CurseForge form
             <translation>Can't start a new launcher process. Close the launcher and reopen it manually.</translation>
         </message>
         <message>
+            <source>启动器已更新至 %1。</source>
+            <translation>Launcher updated to %1.</translation>
+        </message>
+        <message>
+            <source>新版本 %1 无法启动，已恢复原版本。</source>
+            <translation>Version %1 couldn't start. The previous version was restored.</translation>
+        </message>
+        <message>
             <source>第 %1 / %2 步 · %3</source>
             <translation>Step %1 / %2 · %3</translation>
         </message>
@@ -25604,6 +25612,22 @@ Exit details: %4
             <translation>Log colors</translation>
         </message>
         <message>
+            <source>下载更新</source>
+            <translation>Download update</translation>
+        </message>
+        <message>
+            <source>立即重启更新</source>
+            <translation>Restart to update</translation>
+        </message>
+        <message>
+            <source>打开发布页</source>
+            <translation>Open release page</translation>
+        </message>
+        <message>
+            <source>重试</source>
+            <translation>Retry</translation>
+        </message>
+        <message>
             <source>启动器日志</source>
             <translation>Launcher log</translation>
         </message>
@@ -25716,6 +25740,27 @@ Exit details: %4
             <translation>Version</translation>
         </message>
         <message>
+            <source>自动更新</source>
+            <translation>Automatic</translation>
+        </message>
+        <message>
+            <source>仅提示</source>
+            <translation>Notify only</translation>
+        </message>
+        <message>
+            <source>关闭</source>
+            <comment>启动器更新</comment>
+            <translation>Off</translation>
+        </message>
+        <message>
+            <source>启动器更新</source>
+            <translation>Launcher updates</translation>
+        </message>
+        <message>
+            <source>自动更新会在后台下载新版本，并在退出启动器后替换。</source>
+            <translation>Automatic downloads new versions in the background and installs them after you exit the launcher.</translation>
+        </message>
+        <message>
             <source>用户协议</source>
             <translation>User Agreement</translation>
         </message>
@@ -25730,6 +25775,58 @@ Exit details: %4
         <message>
             <source>以 GNU GPL v3 发布。</source>
             <translation>Released under GNU GPL v3.</translation>
+        </message>
+        <message>
+            <source>正在检查更新…</source>
+            <translation>Checking for updates…</translation>
+        </message>
+        <message>
+            <source>当前已是最新正式版。</source>
+            <translation>You have the latest stable release.</translation>
+        </message>
+        <message>
+            <source>当前版本高于最新正式版 %1。</source>
+            <translation>This build is newer than the latest stable release, %1.</translation>
+        </message>
+        <message>
+            <source>发现新版本 %1。</source>
+            <translation>Version %1 is available.</translation>
+        </message>
+        <message>
+            <source>正在下载新版本 %1（%2%）。</source>
+            <translation>Downloading version %1 (%2%).</translation>
+        </message>
+        <message>
+            <source>正在下载新版本 %1。</source>
+            <translation>Downloading version %1.</translation>
+        </message>
+        <message>
+            <source>新版本 %1 已就绪，将在退出启动器后替换。</source>
+            <translation>Version %1 is ready and will be installed after you exit the launcher.</translation>
+        </message>
+        <message>
+            <source>暂无可用的正式版本。</source>
+            <translation>No stable release is available.</translation>
+        </message>
+        <message>
+            <source>更新文件校验失败，未安装。</source>
+            <translation>Couldn't verify the update file. It was not installed.</translation>
+        </message>
+        <message>
+            <source>启动器所在文件夹无法写入，请手动下载新版本。</source>
+            <translation>Can't write to the launcher folder. Download the new version manually.</translation>
+        </message>
+        <message>
+            <source>磁盘空间不足，无法下载更新。</source>
+            <translation>Not enough disk space to download the update.</translation>
+        </message>
+        <message>
+            <source>新版本无法在本机运行，已保留当前版本。</source>
+            <translation>The new version can't run on this computer. The current version was kept.</translation>
+        </message>
+        <message>
+            <source>无法检查或下载更新，请稍后重试。</source>
+            <translation>Couldn't check for or download updates. Try again later.</translation>
         </message>
         <message>
             <source>打开仓库</source>
@@ -25802,10 +25899,6 @@ Exit details: %4
         <message>
             <source>作者与鸣谢</source>
             <translation>Contributors and acknowledgments</translation>
-        </message>
-        <message>
-            <source>查看新版本</source>
-            <translation>View new release</translation>
         </message>
         <message>
             <source>模组原名</source>
@@ -34746,6 +34839,18 @@ Not captured: %1</translation>
             <translation>"%1" is installed at version %2, which doesn't meet required version %3; confirm replacement.</translation>
         </message>
         <message>
+            <source>与「%1」指向同一文件（SHA-1 相同），已合并。</source>
+            <translation>Same file as "%1" (matching SHA-1); merged.</translation>
+        </message>
+        <message>
+            <source>已由「%1」（%2）提供同名文件，跳过跨平台重复下载。</source>
+            <translation>"%1" (%2) already provides a file with the same name; skipped the duplicate download from the other platform.</translation>
+        </message>
+        <message>
+            <source>文件名「%1」与「%2」（%3）冲突且内容不同，未写入。</source>
+            <translation>File name "%1" conflicts with "%2" (%3) and the contents differ; not written.</translation>
+        </message>
+        <message>
             <source>必要前置「%1」未解决：%2</source>
             <translation>Required dependency "%1" unresolved: %2</translation>
         </message>
@@ -35545,6 +35650,10 @@ Not captured: %1</translation>
             <translation>Optional file download failed; skipped mod and dependents: %1. Other independent items continue.</translation>
         </message>
         <message>
+            <source>文件名「%1」与「%2」（%3）冲突且内容不同，未写入。</source>
+            <translation>File name "%1" conflicts with "%2" (%3) and the contents differ; not written.</translation>
+        </message>
+        <message>
             <source>必要模组或前置缺失、未知或冲突；未写入模组文件。</source>
             <translation>Required mods or dependencies are missing, unknown, or conflicting; no mod files written.</translation>
         </message>
@@ -35591,14 +35700,6 @@ Not captured: %1</translation>
         <message>
             <source>无法创建模组目录。</source>
             <translation>Can't create mods folder.</translation>
-        </message>
-        <message>
-            <source>多个模组使用相同文件名但内容不同，未写入。</source>
-            <translation>Several mods use the same file name with different content; nothing was written.</translation>
-        </message>
-        <message>
-            <source>多个模组使用相同文件名但内容不同，未写入：%1</source>
-            <translation>Multiple mods share the same filename with different content; not written: %1</translation>
         </message>
         <message>
             <source>无法保存部署阶段报告，未写入模组。</source>
@@ -41233,6 +41334,22 @@ Close the app using the port, or change the port in General.</translation>
     <context>
         <name>SkinApi</name>
         <message>
+            <source>无法识别玩家 UUID，未缓存披风列表</source>
+            <translation>Can't recognize the player UUID; cape list not cached</translation>
+        </message>
+        <message>
+            <source>无法创建目录 %1。</source>
+            <translation>Can't create folder %1.</translation>
+        </message>
+        <message>
+            <source>无法写入 %1。</source>
+            <translation>Can't write to %1.</translation>
+        </message>
+        <message>
+            <source>写入 %1 失败。</source>
+            <translation>Couldn't write %1.</translation>
+        </message>
+        <message>
             <source>%1：%2</source>
             <translation>%1: %2</translation>
         </message>
@@ -42359,6 +42476,10 @@ Close the app using the port, or change the port in General.</translation>
         <message>
             <source>加宽窗口后方可展开</source>
             <translation>Widen the window to expand navigation</translation>
+        </message>
+        <message>
+            <source>新版本 %1</source>
+            <translation>Version %1 available</translation>
         </message>
     </context>
     <context>

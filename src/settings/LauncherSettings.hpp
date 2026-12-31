@@ -21,6 +21,7 @@
 #include "../download/DownloadProxy.hpp"
 #include "../download/DownloadSpeedLimit.hpp"
 #include "../launcher/ProcessPriority.hpp"
+#include "../update/UpdateStatus.hpp"
 #include "../util/GameHudPercent.hpp"
 #include "GameWindowSettings.hpp"
 
@@ -225,6 +226,14 @@ public:
 
     /// 设置档位并立刻落盘。
     void setStartupView(StartupView view);
+
+    /// 启动器自身的更新方式（「关于」页「启动器更新」）；盘上没有或认不出来时是 Automatic。
+    LauncherUpdateMode launcherUpdateMode() const { return m_launcherUpdateMode; }
+    void setLauncherUpdateMode(LauncherUpdateMode mode);
+
+    /// 主页「新版本」提示点过的那个版本号（点过就不再在主页显示）；没点过就是空串。
+    QString updateNotifiedVersion() const { return m_updateNotifiedVersion; }
+    void setUpdateNotifiedVersion(const QString &version);
 
     /// HUD 输入条底边中点（`Launcher/HudAnchor`，用户拖过才记）。没记过时 `hasHudAnchor()` 为假，用默认位置；
     /// 记下的点落不落在哪块屏幕上由 MainWindow 核对（屏幕会被拔掉）。
@@ -503,6 +512,11 @@ public:
     /// @return 认不出来的值一律当 Full。
     static StartupView startupViewFromKey(const QString &key);
 
+    /// @return 存进 QSettings 的字符串：`automatic` / `notify` / `off`。
+    static QString launcherUpdateModeKey(LauncherUpdateMode mode);
+    /// @return 认不出来的值一律当 Automatic。
+    static LauncherUpdateMode launcherUpdateModeFromKey(const QString &key);
+
     /// @return 存进 QSettings 的字符串。
     static QString downloadSourceKey(DownloadSource source);
     /// @return 认不出来的值一律当 Official。
@@ -550,6 +564,8 @@ private:
     LauncherBehaviour m_launcherBehaviour = LauncherBehaviour::Unchanged;
     /// 默认**完整界面**：谁都不动这一项时，行为和加这一项之前一个字都不变。
     StartupView m_startupView = StartupView::Full;
+    LauncherUpdateMode m_launcherUpdateMode = LauncherUpdateMode::Automatic;
+    QString m_updateNotifiedVersion;
     bool m_hasHudAnchor = false;
     QPoint m_hudAnchor;
     std::optional<QPointF> m_gameAskTile;

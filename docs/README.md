@@ -29,6 +29,7 @@
 | [MODPACK_IMPORT.md](features/MODPACK_IMPORT.md) | 整合包导入的支持范围与安全边界：声明式启动补丁（GTNH）、MCLib AssetDirector 首启资源预取、缺项报告 |
 | [PRESETS.md](features/PRESETS.md) | 实例预设的使用方式与边界：清单校验、综合预设投影、模组执行保护、查询/确认/恢复 |
 | [INSTANCE_UPGRADE.md](features/INSTANCE_UPGRADE.md) | 实例版本更新：向导、模组适配替换/声明覆盖、两种模组判断分开显示、原地升级与回滚的数据保护 |
+| [LAUNCHER_UPDATE.md](features/LAUNCHER_UPDATE.md) | 启动器自动更新：检查、补丁与整包、自检、退出时替换、换回，发布文件格式，怎么加线路和本机测 |
 | [JAVA_MANAGEMENT.md](features/JAVA_MANAGEMENT.md) | Java 发现与额外扫描目录、运行时下载来源（Temurin / Zulu / GraalVM CE / EE）、垃圾回收器与 JVM 参数 |
 | [UPGRADE_ACCEPTANCE.md](features/UPGRADE_ACCEPTANCE.md) | U8 真机验收清单：1000×750 布局、兼容性弹窗、ACL/占用/空间、取消重入中断、历史回滚 |
 | [MANUAL_RECOVERY.md](features/MANUAL_RECOVERY.md) | 人工恢复目录：用旧目录替换当前目录的入口、事务登记、运行状态检查 |
