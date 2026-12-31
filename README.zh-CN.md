@@ -81,7 +81,7 @@
 
 **怎么在 Linux 上运行**
 
-下载 `WTFMinecraftLauncher-*.AppImage`，执行 `chmod +x WTFMinecraftLauncher-*.AppImage` 后打开。没有 FUSE 时，运行 `./WTFMinecraftLauncher-*.AppImage --appimage-extract-and-run`。AppImage 基于 Ubuntu 20.04 构建。
+下载 `WTFMinecraftLauncher-*.AppImage`，执行 `chmod +x WTFMinecraftLauncher-*.AppImage` 后打开。没有 FUSE 时，运行 `./WTFMinecraftLauncher-*.AppImage --appimage-extract-and-run`。AppImage 基于 Ubuntu 20.04 构建。Linux 版缺少的 Java 从 Temurin 下载。
 
 **数据放在哪里**
 

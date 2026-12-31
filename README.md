@@ -81,7 +81,7 @@
 
 **How do I run it on Linux?**
 
-Download `WTFMinecraftLauncher-*.AppImage`, run `chmod +x WTFMinecraftLauncher-*.AppImage` and open it. Without FUSE, use `./WTFMinecraftLauncher-*.AppImage --appimage-extract-and-run`. The AppImage is built on Ubuntu 20.04.
+Download `WTFMinecraftLauncher-*.AppImage`, run `chmod +x WTFMinecraftLauncher-*.AppImage` and open it. Without FUSE, use `./WTFMinecraftLauncher-*.AppImage --appimage-extract-and-run`. The AppImage is built on Ubuntu 20.04. On Linux, missing Java versions are downloaded from Temurin.
 
 **Where is my data stored?**
 
