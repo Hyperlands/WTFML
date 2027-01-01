@@ -300,7 +300,8 @@ void ConnectionsController::setup() {
             [this] {
                 // 用户手选的才记成「上次选中」；刷新时自动挑的那一下（wtfmlAutoPick）不记。
                 QComboBox *installed = m_owner->m_ui->getInstalledVersionCombo();
-                if (!installed->property("wtfmlAutoPick").toBool()) {
+                const bool autoPick = installed->property("wtfmlAutoPick").toBool();
+                if (!autoPick) {
                     // 手选了 ⇒ 不再等那个被挤掉的实例回来（见 refreshInstalledVersions()）。
                     installed->setProperty("wtfmlDisplacedId", QVariant());
                     if (const QString id = MainWindowViewData::selectedVersionId(installed); !id.isEmpty()) {
@@ -308,7 +309,8 @@ void ConnectionsController::setup() {
                     }
                 }
                 m_owner->updateStartButtonText();
-                m_owner->updateHomeRecent();
+                // 自动选中后，applyInstalledVersions() 会用最终的清单统一重建主页。
+                if (!autoPick) m_owner->updateHomeRecent();
                 // 底栏左下角那条状态要看"选中的是不是正在跑的那个实例"，
                 // 所以换版本也得跟着刷一遍。
                 m_owner->updateBottomBar();

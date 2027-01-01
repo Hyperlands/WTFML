@@ -383,6 +383,19 @@ int MwWorkspaceCheck(QApplication &app) {
             }
             const HomeQuickController::Rows rows =
                 HomeQuickController::build(installed, history, QStringLiteral("a"), 3, 3);
+            QHash<QString, int> details;
+            const auto limited = HomeQuickController::build(
+                installed, history, QStringLiteral("a"), 1, 2, [&](HomeQuickController::Instance &instance) {
+                    ++details[instance.id];
+                    instance.version = QStringLiteral("Minecraft ") + instance.id;
+                });
+            check(details.size() == 2 && details.value(QStringLiteral("a")) == 1 &&
+                      details.value(QStringLiteral("b")) == 1 && limited.current.size() == 1 &&
+                      limited.favorites.size() == 1 && limited.recent.size() == 2 &&
+                      limited.current.first().detail.startsWith(QStringLiteral("Minecraft a\n")) &&
+                      limited.favorites.first().detail.startsWith(QStringLiteral("Minecraft b\n")) &&
+                      limited.favorites.first().detail == limited.recent.last().detail,
+                  "主页只为显示的实例读取详情，当前、收藏和最近共用版本与游玩记录");
             // 「当前」那一张卡（左下启动区）另算：它只有一份，眉题是「当前实例」。
             int currentRows = 0;
             QStringList currentKeys;
@@ -580,6 +593,15 @@ int MwWorkspaceCheck(QApplication &app) {
         auto *versions = window.findChild<VersionManager *>();
         auto *tree = window.ui()->getInstanceList();
         if (versions && tree) {
+            const auto currentCardMatches = [&](const QString &name) {
+                const auto *combo = window.ui()->getInstalledVersionCombo();
+                const auto *title = window.findChild<QLabel *>(QStringLiteral("homeCurrentName"));
+                const auto *meta = window.findChild<QLabel *>(QStringLiteral("homeCurrentVersion"));
+                return combo && MainWindowViewData::selectedVersionId(combo) == version &&
+                       combo->currentText() == name && title && title->text() == name &&
+                       meta && meta->text().contains(localGameVersion);
+            };
+            check(currentCardMatches(version), "自动选中实例后，主页立即显示当前实例名和本地游戏版本");
             const auto findInstance = [&]() -> QTreeWidgetItem * {
                 for (QTreeWidgetItemIterator it(tree); *it; ++it)
                     if (MainWindowViewData::instanceIdOf(*it) == version) return *it;
@@ -613,6 +635,7 @@ int MwWorkspaceCheck(QApplication &app) {
             check(pumpUntil([&] { return scans == 2; }, 5000) && resets > 0
                       && findInstance() && findInstance()->text(0) == renamed,
                   "后台扫描发现实例变化时更新管理列表");
+            check(currentCardMatches(renamed), "后台扫描改名后，主页卡片和已选实例仍保持一致");
             QObject::disconnect(scanned);
             QObject::disconnect(reset);
         }

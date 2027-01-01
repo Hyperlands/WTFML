@@ -8,7 +8,8 @@
 
 HomeQuickController::Rows HomeQuickController::build(
     const QList<Instance> &installed, const QList<LaunchHistory::Record> &history,
-    const QString &currentId, int favoriteCount, int recentCount) {
+    const QString &currentId, int favoriteCount, int recentCount,
+    const std::function<void(Instance &)> &loadDetails) {
     Rows rows;
     QHash<QString, Instance> installedById;
     for (const Instance &instance : installed) {
@@ -28,7 +29,11 @@ HomeQuickController::Rows HomeQuickController::build(
         recentIds.append(entry.instanceId);
     }
 
-    const auto makeItem = [&](const Instance &instance) {
+    QHash<QString, MainWindowUI::HomeQuickItem> cards;
+    const auto makeItem = [&](Instance instance) {
+        const auto existing = cards.constFind(instance.id);
+        if (existing != cards.cend()) return existing.value();
+        if (loadDetails) loadDetails(instance);
         MainWindowUI::HomeQuickItem item;
         item.key = instance.id;
         item.name = instance.name;
@@ -47,6 +52,7 @@ HomeQuickController::Rows HomeQuickController::build(
             }
             item.detail += LaunchHistory::resultNote(record);
         }
+        cards.insert(instance.id, item);
         return item;
     };
 
