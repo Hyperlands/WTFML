@@ -411,6 +411,12 @@ void runUpdateRollbackTests() {
         writeAt(QDir(oldDir).filePath(added), "dependency");
         check(point.isValid() && UpdateRollback::commit(oldId) && QDir().rename(oldDir, newDir),
               "ZU8 稳定标识随实例改名", problem);
+        writeAt(AppPaths::versionMetaPath(oldId), readAt(AppPaths::versionMetaPath(newId)));
+        writeAt(QDir(oldDir).filePath(mainFile), "new");
+        check(!UpdateRollback::read(newId).isValid() &&
+              !UpdateRollback::create(newDir, newId, {mainFile}, &problem, true).isValid() &&
+              QFileInfo::exists(QDir(point.dir).filePath(UpdateRollback::manifestName())),
+              "ZU8 旧目录仍持同一个标识时，手工复制的目录不能接管或覆盖旧还原点");
         writeAt(AppPaths::versionMetaPath(oldId), R"({"instanceId":"704d4260-f8ba-46ab-bdd7-4ee79a24a653"})");
         writeAt(QDir(oldDir).filePath(mainFile), "new");
         writeAt(QDir(oldDir).filePath(added), "dependency");

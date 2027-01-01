@@ -173,7 +173,7 @@ void MainWindow::finishUpdateBatch(bool success, const QString &errorMessage) {
                                               : ServerContent::modsDir(ServerRegistry::workingDirectory(id));
         const bool idle = run.stagedClient ? !(m_launcherManager && m_launcherManager->isVersionRunning(id))
             : m_serverRun->fileBusy(id) && !m_serverRun->isStarting(id) && !(process && process->isRunning());
-        const bool ready = idle && success && !userCancelled && !run.failedSteps && !run.pathByFileName.isEmpty()
+        const bool ready = idle && (!run.stagedClient || (run.ownsRollback && run.ownsRollback())) && success && !userCancelled && !run.failedSteps && !run.pathByFileName.isEmpty()
             && QFileInfo(run.pathByFileName.constBegin().value()).absolutePath() == QDir(folder).absolutePath();
         auto *watcher = new QFutureWatcher<UpdatePublishResult>(this);
         connect(watcher, &QFutureWatcher<UpdatePublishResult>::finished, this,
@@ -183,6 +183,8 @@ void MainWindow::finishUpdateBatch(bool success, const QString &errorMessage) {
             watcher->deleteLater();
             if (!run.stagedClient) m_serverRun->setFileBusy(id, false);
             if (!errorMessage.isEmpty() && !success) issue = errorMessage;
+            const bool sameOwner = !run.stagedClient || (run.ownsRollback && run.ownsRollback());
+            if (!sameOwner) issue = tr("文件位置已变化，请刷新后重试。");
             const bool ok = issue.isEmpty();
             auto *tasks = m_activityCenter->tasks();
             if (tasks->has(run.task)) {
@@ -192,7 +194,7 @@ void MainWindow::finishUpdateBatch(bool success, const QString &errorMessage) {
             // 下载和发布都在后台。换根后的同名实例不能接收旧任务的回滚点与检测状态。
             const auto currentFolder = run.stagedClient ? instanceFileDirs(id).value(QStringLiteral("mod"))
                 : ServerContent::modsDir(ServerRegistry::workingDirectory(id));
-            const bool sameFolder = !currentFolder.isEmpty() && !run.pathByFileName.isEmpty() &&
+            const bool sameFolder = sameOwner && !currentFolder.isEmpty() && !run.pathByFileName.isEmpty() &&
                 QFileInfo(run.pathByFileName.constBegin().value()).absolutePath() == QDir(currentFolder).absolutePath();
             if (run.stagedClient && sameFolder) {
                 UpdateBatchRun result = run;
@@ -232,7 +234,7 @@ void MainWindow::finishUpdateBatch(bool success, const QString &errorMessage) {
     }
     // 普通更新会逐个写入。部分成功也保留整批回滚点，全部失败时优先恢复已有的上一份。
     const auto point = UpdateRollback::read(run.instanceId);
-    if (point.isValid() && point.taskId == run.task && !run.pathByFileName.isEmpty() &&
+    if (run.ownsRollback && run.ownsRollback() && point.isValid() && point.taskId == run.task && !run.pathByFileName.isEmpty() &&
         RestoreJournal::ordinaryPath(AppPaths::versionDir(run.instanceId), run.pathByFileName.cbegin().value())) {
         const bool skip = run.succeeded.isEmpty() && (!success || userCancelled || run.failedSteps)
             && QFileInfo::exists(point.dir + QStringLiteral(".previous"));

@@ -125,7 +125,10 @@ QString pointDir(const QString &id, const QString &owner) {
 
 bool belongsTo(const Snapshot &point, const QString &id) {
     if (point.ownerId != ownerOf(id)) return false;
-    if (!point.ownerId.isEmpty()) return true;
+    if (!point.ownerId.isEmpty()) {
+        // 手工复制可能带走元数据。旧名仍持有同一标识时不能视作改名。
+        return point.instanceId == id || ownerOf(point.instanceId) != point.ownerId;
+    }
     if (point.instanceId != id) return false;
     const auto born = QFileInfo(AppPaths::versionDir(id)).birthTime();
     return !born.isValid() || (point.createdAt.isValid() && born <= point.createdAt);
@@ -341,6 +344,11 @@ Snapshot create(const QString &instanceDir, const QString &instanceId,
         !RestoreJournal::ordinaryPath(AppPaths::minecraftDir(), previous)) {
         if (problemOut) *problemOut = QObject::tr("此回滚点不可用（清单不完整或实例目录不存在）。");
         return Snapshot{};
+    }
+    if (!owner.isEmpty() && QFileInfo::exists(QDir(dir).filePath(manifestName())) &&
+        !read(instanceId).isValid()) {
+        if (problemOut) *problemOut = QObject::tr("此回滚点不可用（清单不完整或实例目录不存在）。");
+        return {};
     }
     // 两份都完整说明中断时可能已经替换过文件，不能用旧点覆盖最新点。
     if (keepPrevious && QFileInfo::exists(previous) &&

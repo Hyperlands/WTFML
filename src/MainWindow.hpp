@@ -2960,6 +2960,7 @@ private:
         /// 有几步是失败的（收尾时决定记成功还是失败）。
         int failedSteps = 0;
         bool stagedClient = false;
+        std::function<bool()> ownsRollback; ///< 校验下载前创建的还原点仍属于这一批、这一个实例。
     };
     UpdateBatchRun m_updateBatch;
     void finishClientModUpdates(const UpdateBatchRun &run, bool success, const QString &problem, bool cancelled);

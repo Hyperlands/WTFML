@@ -354,6 +354,7 @@ void MainWindow::startInstanceUpdate(Tasks::TaskId task, const QueuedInstanceUpd
     // 看着"能退回来"这句话才按下去的，抄不出来还硬更新比没有这个功能更糟）。
     // 排到这里时已经没有提示框可弹（#160），原因写进任务和日志。
     std::function<UpdatePublishResult(bool)> publish;
+    std::function<bool()> ownsRollback;
     QString stagingName;
     if (!server.isEmpty() || !request.addedHashes.isEmpty()) {
         // 只下载到同盘独立目录，核验整批后发布，失败时先恢复主件。
@@ -463,12 +464,17 @@ void MainWindow::startInstanceUpdate(Tasks::TaskId task, const QueuedInstanceUpd
             finishTask(task, false, tr("无法为待更新文件创建回滚点，已取消更新。%1").arg(rollbackProblem));
             return;
         }
+        ownsRollback = [instanceId, owner, task, dir = snapshot.dir, created = snapshot.createdAt] {
+            const auto point = UpdateRollback::read(instanceId);
+            return point.isValid() && point.dir == dir && point.ownerId == owner &&
+                   point.taskId == task && point.createdAt == created;
+        };
         // 确认前已由来源识别读过摘要。复用快照摘要拦截同尺寸、同时间戳的外部替换。
         for (const auto &entry : snapshot.entries) {
             const auto path = QDir(instanceDir).filePath(entry.relativePath);
             const auto hash = request.originalHashes.value(path);
             if (!hash.isEmpty() && entry.sha1.compare(hash, Qt::CaseInsensitive) != 0) {
-                UpdateRollback::discard(instanceId);
+                if (ownsRollback()) UpdateRollback::discard(instanceId);
                 finishTask(task, false, tr("文件「%1」已变化，请刷新后重试。").arg(entry.relativePath));
                 return;
             }
@@ -480,6 +486,7 @@ void MainWindow::startInstanceUpdate(Tasks::TaskId task, const QueuedInstanceUpd
     }
     m_updateBatch = UpdateBatchRun{};
     m_updateBatch.publishStaged = publish;
+    m_updateBatch.ownsRollback = ownsRollback;
     m_updateBatch.stagedClient = !request.addedHashes.isEmpty();
     if (m_updateBatch.stagedClient) markFileOperationBusy(instanceId);
     m_updateBatch.label = label;
@@ -517,7 +524,7 @@ void MainWindow::startInstanceUpdate(Tasks::TaskId task, const QueuedInstanceUpd
         m_activityCenter->tasks()->fail(m_updateBatch.task, tr("无法开始批量更新。"));
         m_downloadTaskLedger->clearOwnerIf(m_updateBatch.task);
         m_updateBatch = UpdateBatchRun{};
-        UpdateRollback::discard(instanceId);
+        if (ownsRollback && ownsRollback()) UpdateRollback::discard(instanceId);
     }
     // NOTE: 这一批下完之后**不刷新那一页**。理由：换的是同一个文件名，列表上那一行
     // 一个字都不会变；而"可更新"那几颗计数在收尾时按**真换成功的**那几条摘掉
