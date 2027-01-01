@@ -14598,8 +14598,28 @@ Install Java %1, or set a Java path in Settings.</translation>
             <translation>Groups</translation>
         </message>
         <message>
-            <source>使用行尾箭头调整顺序；按住 Shift 可直接移至最上 / 最下。</source>
-            <translation>Use the arrows on each row to reorder; hold Shift to move to the top or bottom.</translation>
+            <source>Alt 加上下方向键调整顺序，同时按住 Shift 移至最上或最下。按 Shift+F10 打开排序菜单。</source>
+            <translation>Press Alt with the Up or Down arrow to reorder. Hold Shift as well to move to the top or bottom. Press Shift+F10 for the reorder menu.</translation>
+        </message>
+        <message>
+            <source>行尾箭头或 Alt+↑/↓ 调整顺序。按住 Shift 移至最上或最下。</source>
+            <translation>Use the row arrows or Alt+↑/↓ to reorder. Hold Shift to move to the top or bottom.</translation>
+        </message>
+        <message>
+            <source>上移分组</source>
+            <translation>Move group up</translation>
+        </message>
+        <message>
+            <source>下移分组</source>
+            <translation>Move group down</translation>
+        </message>
+        <message>
+            <source>移至最上</source>
+            <translation>Move to top</translation>
+        </message>
+        <message>
+            <source>移至最下</source>
+            <translation>Move to bottom</translation>
         </message>
         <message>
             <source>重命名…</source>

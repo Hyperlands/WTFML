@@ -260,8 +260,7 @@ int UiGroupEditorChecks() {
               "组不存在时那两个也返回 false（不弹窗：那不是用户此刻做的操作）");
         check(dialog.groups().size() == 3, "上面这几下没有凭空多出/少掉组",
               QString::number(dialog.groups().size()));
-        // Shift 那一条手势界面上**没有别的痕迹**（两个槽本身长得和上移/下移一样），
-        // 所以提示语是它唯一的出处 —— 少一句用户就永远不知道有这一档。
+        // 键盘提示和菜单加入后，原来悬停在箭头上的说明仍要保留。
         if (list != nullptr && list->count() == 3) {
             // 提示挂在**行尾那两格**上（GroupListDelegate::rowActionTip()，走代理的
             // helpEvent()）—— 行矩形在这儿是现摆的（这一节没有真视口，那张窗没摆出来），
@@ -276,6 +275,93 @@ int UiGroupEditorChecks() {
                       downTip.contains(QStringLiteral("Shift")),
                   "行尾那两格的悬停提示都写明了「按住 Shift = 直接放到最上/最下面」",
                   upTip + QStringLiteral(" / ") + downTip);
+        }
+
+        // #542 走真实键盘事件和 Qt 原生菜单的读屏动作，不能直接调排序槽。
+        {
+            GroupDialog editor(defaults, defaultCounts, defaults, defaultCounts);
+            auto *rows = editor.findChild<QListWidget *>(GroupDialog::groupListName());
+            auto *confirm = editor.findChild<QPushButton *>(GroupDialog::confirmButtonName());
+            editor.show();
+            editor.activateWindow();
+            QApplication::processEvents();
+            check(rows && confirm, "#542 找得到分组列表和确定按钮");
+            if (rows && confirm) {
+                rows->setFocus(Qt::TabFocusReason);
+                const auto key = [](QWidget *target, Qt::Key code, Qt::KeyboardModifiers mods = {}) {
+                    QKeyEvent press(QEvent::KeyPress, code, mods);
+                    QKeyEvent release(QEvent::KeyRelease, code, mods);
+                    QApplication::sendEvent(target, &press);
+                    QApplication::sendEvent(target, &release);
+                    QApplication::processEvents();
+                };
+                const int last = rows->count() - 1;
+                const auto at = [&](int row) {
+                    const auto *item = rows->currentItem();
+                    return rows->hasFocus() && rows->currentRow() == row && item && item->isSelected()
+                        && item->data(Qt::UserRole).toString() == defaults.last().id
+                        && editor.groups().at(row) == defaults.last()
+                        && rows->viewport()->rect().intersects(rows->visualItemRect(item));
+                };
+                key(rows, Qt::Key_End);
+                check(at(last) && editor.groups() == defaults, "#542 普通导航键只移动选中项");
+                key(rows, Qt::Key_Up, Qt::AltModifier);
+                check(at(last - 1), "#542 Alt+上移一格，列表保留焦点，原分组保持选中");
+                key(rows, Qt::Key_Up, Qt::AltModifier);
+                check(at(last - 2), "#542 连续上移仍移动同一分组");
+                key(rows, Qt::Key_Down, Qt::AltModifier);
+                check(at(last - 1), "#542 Alt+下移一格");
+                key(rows, Qt::Key_Up, Qt::AltModifier | Qt::ShiftModifier);
+                auto onTop = defaults;
+                onTop.move(last, 0);
+                check(at(0) && editor.groups() == onTop, "#542 Alt+Shift+上移至最上，其他分组次序不变");
+                key(rows, Qt::Key_Up, Qt::AltModifier);
+                check(at(0) && editor.groups() == onTop, "#542 第一组无法再上移");
+                key(rows, Qt::Key_Down, Qt::AltModifier | Qt::ShiftModifier);
+                key(rows, Qt::Key_Down, Qt::AltModifier);
+                check(at(last) && editor.groups() == defaults, "#542 移回末尾后无法再下移");
+
+                const auto *listInterface = QAccessible::queryAccessibleInterface(rows);
+                const QString help = listInterface ? listInterface->text(QAccessible::Description) : QString();
+                check(listInterface && !listInterface->text(QAccessible::Name).isEmpty()
+                          && help.contains(QStringLiteral("Alt")) && help.contains(QStringLiteral("Shift+F10")),
+                      "#542 读屏可读出列表名称、键盘操作和排序菜单入口", help);
+                const auto invokeMove = [&](const QString &name, const QString &disabled = {}) {
+                    QContextMenuEvent request(QContextMenuEvent::Keyboard, QPoint(), rows->mapToGlobal(QPoint()));
+                    QApplication::sendEvent(rows, &request);
+                    QApplication::processEvents();
+                    auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+                    auto *iface = menu ? QAccessible::queryAccessibleInterface(menu) : nullptr;
+                    QAccessibleActionInterface *action = nullptr;
+                    bool boundaryOk = disabled.isEmpty();
+                    for (int i = 0; iface && i < iface->childCount(); ++i) {
+                        auto *item = iface->child(i);
+                        if (!item || item->role() != QAccessible::MenuItem) continue;
+                        const QString label = item->text(QAccessible::Name);
+                        if (label == name && !item->state().disabled) action = item->actionInterface();
+                        if (label == disabled && item->state().disabled) boundaryOk = true;
+                    }
+                    const auto press = QAccessibleActionInterface::pressAction();
+                    const bool ready = action && action->actionNames().contains(press);
+                    if (ready) action->doAction(press);
+                    QApplication::processEvents();
+                    const bool closed = menu && !menu->isVisible();
+                    if (menu && !closed) menu->hide();
+                    return ready && closed && boundaryOk;
+                };
+                check(invokeMove(QStringLiteral("上移分组"), QStringLiteral("下移分组")) && at(last - 1),
+                      "#542 末行菜单下移禁用，读屏可执行上移，焦点返回分组");
+                check(invokeMove(QStringLiteral("下移分组")) && at(last),
+                      "#542 读屏可执行下移并返回同一分组");
+                key(rows, Qt::Key_Up, Qt::AltModifier | Qt::ShiftModifier);
+                check(invokeMove(QStringLiteral("移至最下"), QStringLiteral("上移分组")) && at(last),
+                      "#542 首行菜单上移禁用，读屏可执行移至最下");
+                key(rows, Qt::Key_Up, Qt::AltModifier | Qt::ShiftModifier);
+                confirm->setFocus(Qt::TabFocusReason);
+                key(confirm, Qt::Key_Space);
+                check(editor.result() == QDialog::Accepted && editor.groups() == onTop,
+                      "#542 键盘确定后保留排好的分组顺序");
+            }
         }
 
         // ---- 行尾那两颗上下移三角（ 傍晚从实例树搬进来的） ----
