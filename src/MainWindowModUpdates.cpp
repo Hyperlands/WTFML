@@ -333,13 +333,21 @@ bool MainWindow::reviewModUpdates(QString instanceId, QStringList &paths, ModUpd
         value.loader = ServerInstall::flavorToken(entry.flavor);
         return value;
     };
-    const auto readOwner = [server, instanceId] {
-        if (server) return QString();
+    // 在线清单可能尚未收录新版本，解析结果会回落到目录名。另读原始字段，
+    // 也能发现外部工具在相同修改时间内写回等长的加载器版本。
+    const auto readTargetMeta = [server, instanceId]() -> QStringList {
+        if (server) return {};
         const auto path = AppPaths::versionMetaPath(instanceId);
-        if (!RestoreJournal::ordinaryPath(AppPaths::minecraftDir(), path)) return QString();
-        return InstanceMetaFile::read(path).value(QStringLiteral("instanceId")).toString();
+        if (!RestoreJournal::ordinaryPath(AppPaths::minecraftDir(), path)) return {};
+        InstanceMetaFile::Status status{};
+        const auto meta = InstanceMetaFile::read(path, &status);
+        if (status != InstanceMetaFile::Status::Ok && status != InstanceMetaFile::Status::Missing) return {};
+        return {meta.value(QStringLiteral("instanceId")).toString(),
+                meta.value(QStringLiteral("realVersion")).toString(),
+                meta.value(QStringLiteral("loaderName")).toString(),
+                meta.value(QStringLiteral("loaderVersion")).toString()};
     };
-    const auto owner = readOwner();
+    const auto targetMeta = readTargetMeta();
     auto target = readTarget();
     target.requestConsumer = QUuid::createUuid().toString(QUuid::WithoutBraces);
     const QString folder = directory();
@@ -622,10 +630,10 @@ bool MainWindow::reviewModUpdates(QString instanceId, QStringList &paths, ModUpd
         return false;
     }
     // 队列可能晚于预览窗口关闭才开始，只按值保留核对所需的上下文。
-    review.stillCurrent = [directory, readTarget, readOwner, owner, inventory, folder, stamps,
+    review.stillCurrent = [directory, readTarget, readTargetMeta, targetMeta, server, inventory, folder, stamps,
                            version = target.gameVersion, loader = target.loader] {
         const auto now = readTarget();
-        return directory() == folder && readOwner() == owner &&
+        return directory() == folder && (server || (!targetMeta.isEmpty() && readTargetMeta() == targetMeta)) &&
                now.gameVersion == version && now.loader == loader &&
                inventory() == stamps;
     };

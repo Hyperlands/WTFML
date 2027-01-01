@@ -313,6 +313,7 @@ void runUpdateCenterActionTests() {
                 check(false, what);
                 return;
             }
+            const auto requestsBefore = countOccurrences(api.requests, QStringLiteral("/nope-38.jar"));
             w.seedDownloadInFlightForTest(true);
             PromptAnswerer queued({0});
             queued.start();
@@ -331,15 +332,23 @@ void runUpdateCenterActionTests() {
             const auto reason = tasks->snapshot(id).errorSummary;
             check(rejected && reason.contains(QStringLiteral("请重新检查更新")) && queued.answered.size() == 1 &&
                       readBytesAt(modJar) == originalBytes && snapshotFiles() == 0 &&
-                      countOccurrences(api.requests, QStringLiteral("/nope-38.jar")) == 0, what, reason);
+                      countOccurrences(api.requests, QStringLiteral("/nope-38.jar")) == requestsBefore, what, reason);
         };
         staleQueue([&] {
-            makeVersionMeta(versionsDir, idV, QByteArrayLiteral(R"({"loaderName":"NeoForge"})"));
+            makeVersionMeta(versionsDir, idV, QByteArrayLiteral(R"({"loaderName":"NeoForge","loaderVersion":"0.15.11"})"));
         }, QStringLiteral("T38.4 排队期间切换加载器，原更新不下载、不建回滚点"));
         makeVersionMeta(versionsDir, idV, originalMeta);
         staleQueue([&] {
-            makeVersionMeta(versionsDir, idV, QByteArrayLiteral(R"({"loaderName":"Fabric","realVersion":"1.20.4"})"));
+            makeVersionMeta(versionsDir, idV, QByteArrayLiteral(R"({"loaderName":"Fabric","loaderVersion":"0.15.11","realVersion":"1.20.4"})"));
         }, QStringLiteral("T38.4 排队期间切换游戏版本，原更新不下载、不建回滚点"));
+        makeVersionMeta(versionsDir, idV, originalMeta);
+        staleQueue([&] {
+            makeVersionMeta(versionsDir, idV, QByteArrayLiteral(R"({"loaderName":"Fabric","loaderVersion":"0.15.11","realVersion":"1.21.4"})"));
+        }, QStringLiteral("T38.4 排队期间切换到清单已收录的游戏版本，原更新不下载、不建回滚点"));
+        makeVersionMeta(versionsDir, idV, originalMeta);
+        staleQueue([&] {
+            makeVersionMeta(versionsDir, idV, QByteArrayLiteral(R"({"loaderName":"Fabric","loaderVersion":"0.15.12"})"));
+        }, QStringLiteral("T38.4 排队期间只改变加载器版本，原更新不下载、不建回滚点"));
         makeVersionMeta(versionsDir, idV, originalMeta);
         const auto retained = dirV + QStringLiteral("/mods/retained.jar");
         check(writeFileAt(retained, QByteArrayLiteral("T38-retained")), "T38.4 准备保留模组");
