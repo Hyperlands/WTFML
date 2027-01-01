@@ -664,6 +664,34 @@ void runDependencyAndBatchTests() {
         check(fetched.contains(QStringLiteral("/dep-b.jar")) && !fetched.contains(QStringLiteral("/mod-c.jar"))
                   && !fetched.contains(QStringLiteral("/dep-b-latest.jar")) && readBytesAt(releasePath) == releaseBytes,
               "T31.1c 已有同版主模组时只补所选前置，原件保持不变", fetched.left(250));
+
+        // 复用上一趟前置的 404。重试返回后先同步重扫，再让假接口应答，避免依赖目录监听时序。
+        {
+            PromptAnswerer retryPrompt({0});
+            bool restoredAtPrompt = false;
+            retryPrompt.prepareFirstAnswer = [&] {
+                restoredAtPrompt = launchable->currentData().toString() == idV;
+                return true;
+            };
+            retryPrompt.start();
+            const bool started = versions && versions->canRetryDownload() && versions->retryDownload();
+            check(started, "T31.1c 前置下载失败后可重试");
+            if (started) {
+                const QString depPath = QDir::cleanPath(dirV + QStringLiteral("/mods/前置乙.jar"));
+                check(versions->busyVersionId() == idV &&
+                          versions->activeResourceDownloadPaths() == QSet<QString>{depPath},
+                      "T31.1c 重试仅占用失败的前置文件");
+                w.refreshInstalledVersionsForTest();
+                check(launchable->findData(idV) < 0 && launchable->findData(alternateId) >= 0,
+                      "T31.1c 重试中重扫仍只隐藏正在写入的实例");
+                const bool finished = pumpUntil([&] { return !retryPrompt.answered.isEmpty(); }, 20000);
+                check(finished && restoredAtPrompt && versions->activeResourceDownloadPaths().isEmpty() &&
+                          launchable->currentData().toString() == idV,
+                      "T31.1c 重试再次失败时在提示前恢复原实例及启动选择");
+            }
+            retryPrompt.stop();
+        }
+
         const QByteArray different = QByteArrayLiteral("T31-V1-ABC");
         writeFileAt(releasePath, different);
         api.requests.clear();

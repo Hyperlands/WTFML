@@ -679,6 +679,11 @@ bool VersionManager::retryDownload(QString *problem) {
         m_resourceDownload.running = true;
         m_resourceDownload.preserveExisting = batch.preserveExisting;
         m_resourceDownload.label = batch.label;
+        // 上一批收尾已清空写入路径。重试只占用失败项，目录重扫也要能认出正在写的实例。
+        m_resourceDownload.targetPaths.reserve(batch.jobs.size());
+        for (const DownloadManager::FailedJob &job : batch.jobs) {
+            m_resourceDownload.targetPaths.insert(QDir::cleanPath(job.destinationPath));
+        }
         downloadManager->setAllowOverwrite(!batch.preserveExisting);
     }
     m_currentVersionDownloading = batch.id;
