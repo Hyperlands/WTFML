@@ -308,6 +308,83 @@ void runResourceDetailPageTests() {
         // ---- 翻页：先关预取，单独量失败/重试/回退 ----
         ResourceSearchController::setPrefetchNextPageForTest(false);
         api.holdCurseForgeSearchReplies = false;
+        {
+            const QString pack = ResourceCatalog::kindKey(ResourceCatalog::Kind::Modpack);
+            auto *source = ui->getDownloadFilterSourceCombo(pack);
+            auto *edit = ui->getDownloadSearchEdit(pack);
+            auto *submit = ui->getDownloadFilterSearchButton(pack);
+            auto *results = ui->getDownloadResourceTree(pack);
+            auto *pager = ui->getDownloadResourcePager(pack);
+            auto *next = ui->getDownloadResourceNextPage(pack);
+            auto *prev = ui->getDownloadResourcePrevPage(pack);
+            const int cf = source ? source->findData(ResourceCatalog::sourceKey(ResourceCatalog::Source::CurseForge)) : -1;
+            const bool ready = cf >= 0 && edit && submit && results && pager && next && prev;
+            check(ready, "ZJ1 整合包分页与来源选择控件齐全");
+            if (ready) {
+                source->setCurrentIndex(cf);
+                api.requests.clear();
+                api.searchBody = QByteArrayLiteral(R"({"data":[
+                  {"id":88001,"name":"Atmosphere","slug":"atmosphere","downloadCount":100000},
+                  {"id":88002,"name":"All the Mods 10","slug":"all-the-mods-10"}
+                ],"pagination":{"index":0,"pageSize":20,"resultCount":2,"totalCount":4}})");
+                edit->setText(QStringLiteral("1.21.1 AtM"));
+                submit->click();
+                const bool first = pumpUntil([&] {
+                    return results->topLevelItemCount() == 2 && results->topLevelItem(0)->text(0) ==
+                           QStringLiteral("All the Mods 10") && !pager->isHidden() && next->isEnabled();
+                }, 5000);
+                const auto requests = api.requests.filter(QStringLiteral("classId=4471"));
+                check(first && requests.size() == 2 && requests.filter(QStringLiteral("gameVersion=1.21.1")).size() == 2 &&
+                          requests.filter(QStringLiteral("searchFilter=atm")).size() == 1 &&
+                          requests.filter(QStringLiteral("searchFilter=all%20the%20mods")).size() == 1,
+                      "ZJ1 整合包全名和缩写查询共用筛选，合并真实结果并按系列优先排序",
+                      requests.join(QLatin1Char('\n')));
+                if (first) {
+                    api.searchBody = QByteArrayLiteral(R"({"data":[
+                      {"id":88002,"name":"All the Mods 10","slug":"all-the-mods-10"},
+                      {"id":88003,"name":"All the Mods 9","slug":"all-the-mods-9"}
+                    ],"pagination":{"index":2,"pageSize":20,"resultCount":2,"totalCount":4}})");
+                    next->click();
+                    const bool second = pumpUntil([&] {
+                        return results->topLevelItemCount() == 1 && results->topLevelItem(0)->text(0) ==
+                               QStringLiteral("All the Mods 9") && !next->isEnabled();
+                    }, 5000);
+                    const auto pages = api.requests.filter(QStringLiteral("classId=4471"));
+                    check(second && pages.filter(QStringLiteral("index=2")).size() == 2,
+                          "ZJ1 各词独立翻页，上一页已出现的项目不再重复");
+                    prev->click();
+                    check(results->topLevelItemCount() == 2 &&
+                              api.requests.filter(QStringLiteral("classId=4471")).size() == pages.size(),
+                          "ZJ1 回翻使用整合包结果缓存，保留同前缀的真实项目");
+                }
+                const int both = source->findData(QStringLiteral("all"));
+                check(both >= 0, "ZJ1 整合包可同时搜索两个来源");
+                if (both >= 0) {
+                    source->setCurrentIndex(both);
+                    api.curseForgeSearchStatus = 522;
+                    api.holdSearchFragment = QStringLiteral("query=atm");
+                    api.searchBody = QByteArrayLiteral(R"({"hits":[
+                      {"project_id":"atm10","title":"All the Mods 10","slug":"all-the-mods-10"}
+                    ],"offset":0,"limit":20,"total_hits":1})");
+                    edit->setText(QStringLiteral("atm"));
+                    submit->click();
+                    const auto shown = [&] {
+                        return results->topLevelItemCount() >= 1 &&
+                               results->topLevelItem(0)->text(0) == QStringLiteral("All the Mods 10");
+                    };
+                    check(pumpUntil([&] { return !api.heldSearchReplies.isEmpty() && shown(); }, 5000),
+                          "ZJ1 缩写查询未回时立即显示 Modrinth 全名查询的首屏");
+                    api.holdSearchFragment.clear();
+                    api.releaseSearchReplies();
+                    check(pumpUntil([&] {
+                        return shown() && results->topLevelItemCount() == 2 &&
+                               next->toolTip().contains(QStringLiteral("522"));
+                    }, 10000), "ZJ1 CurseForge 镜像 522 只增加失败提示，Modrinth 成功行仍保留且不重复");
+                    api.curseForgeSearchStatus = 0;
+                }
+                api.requests.clear();
+            }
+        }
         api.searchBody = QByteArrayLiteral(R"({"data":[
           {"id":2990000000,"name":"Page one","slug":"page-one",
             "latestFilesIndexes":[{"gameVersion":"1.21.1","modLoader":4}]}

@@ -29,6 +29,68 @@
 
 namespace ModpackImport {
 
+namespace {
+QString displayText(const QString &value) {
+    static const QRegularExpression controls(QStringLiteral("[\\p{Cc}\\p{Cf}]"));
+    return value.left(160).replace(controls, QStringLiteral(" ")).simplified();
+}
+
+bool validPackSlug(const QString &slug) {
+    static const QRegularExpression slugPattern(QStringLiteral("\\A[A-Za-z0-9_-]{1,128}\\z"));
+    return slugPattern.match(slug).hasMatch();
+}
+} // namespace
+
+bool Origin::hasProject() const {
+    static const QRegularExpression mrId(QStringLiteral("\\A[A-Za-z0-9]{1,32}\\z"));
+    static const QRegularExpression cfId(QStringLiteral("\\A[1-9][0-9]{0,18}\\z"));
+    if (!imported) return false;
+    if (platform == QLatin1String("modrinth"))
+        return mrId.match(projectId).hasMatch() && mrId.match(releaseId).hasMatch();
+    return platform == QLatin1String("curseforge") &&
+           cfId.match(projectId).hasMatch() && cfId.match(releaseId).hasMatch();
+}
+
+QString Origin::versionsUrl() const {
+    // wtfml.meta 可以手写。只拼接白名单路径段，不从元数据、报告或包内取网址。
+    if (!hasProject()) return {};
+    if (platform == QLatin1String("modrinth"))
+        return QStringLiteral("https://modrinth.com/modpack/%1/versions").arg(projectId);
+    if (!validPackSlug(slug)) return {};
+    return QStringLiteral("https://www.curseforge.com/minecraft/modpacks/%1/files/all").arg(slug);
+}
+
+QJsonObject Origin::toJson() const {
+    if (!imported) return {};
+    QJsonObject result{{"schemaVersion", 1}, {"name", displayText(name)}, {"version", displayText(version)}};
+    if (hasProject()) {
+        result.insert("platform", platform);
+        result.insert("projectId", projectId);
+        result.insert("releaseId", releaseId);
+        if (validPackSlug(slug)) result.insert("slug", slug);
+    }
+    return result;
+}
+
+Origin Origin::fromJson(const QJsonObject &value) {
+    if (value.value("schemaVersion") != QJsonValue(1) || !value.value("name").isString() ||
+        !value.value("version").isString()) return {};
+    Origin origin{true, displayText(value.value("name").toString()), displayText(value.value("version").toString()),
+                  value.value("platform").toString(), value.value("projectId").toString(),
+                  value.value("releaseId").toString(), value.value("slug").toString()};
+    if (!origin.hasProject()) return {true, origin.name, origin.version, {}, {}, {}, {}};
+    if (!validPackSlug(origin.slug)) origin.slug.clear();
+    return origin;
+}
+
+Origin Pack::installationOrigin() const {
+    Origin result = origin;
+    result.imported = true;
+    result.name = name;
+    if (result.version.isEmpty()) result.version = version;
+    return result;
+}
+
 QString modrinthIndexName() { return QStringLiteral("modrinth.index.json"); }
 
 QString curseForgeManifestName() { return QStringLiteral("manifest.json"); }

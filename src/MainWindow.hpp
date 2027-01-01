@@ -55,8 +55,7 @@ namespace LauncherCacheJanitor { struct Options; }
 #include "controllers/ResourcePageController.hpp"
 #include "controllers/ServerListController.hpp"
 #include "manage/InstanceFilter.hpp"
-#include "..\ui\UpdateCenterPage.hpp"
-#include "..\ui\NewServerPage.hpp"
+#include "../ui/NewServerPage.hpp"
 #include "server/ServerInstallController.hpp"
 #include "..\ui\ServerSettingsPage.hpp"
 #include "server/ServerCheck.hpp"
@@ -68,7 +67,7 @@ class QDragEnterEvent;  // 拖进来的文件（只用指针，所以前置声�
 class QDropEvent;
 class InstanceUpdateCheckController;
 class ResourceSearchController;
-class UpdateCenterController;
+class ModUpdateController;
 class ServerSettingsPageController;
 class InstallPageController;
 class ServerRunController;
@@ -178,6 +177,7 @@ class InstanceSettingsController;
 // 值结构的定义没有意义。
 struct EffectiveJavaSettings;
 struct JavaSettingsOverride;
+struct LaunchMemoryPlan;
 namespace ModpackExport {
 enum class Format;
 struct ExportPlan;
@@ -1254,7 +1254,7 @@ private slots:
     /// 直接沿用现有的 @p taskId 推进任务中心步骤并进入导入。
     void importModpackOneClick(const QString &zipPath, const QString &confirmedInstanceName,
                                Tasks::TaskId taskId = Tasks::invalidTaskId(), const QString &coverCacheId = {},
-                               const QString &packTitle = {});
+                               const QString &packTitle = {}, const ModpackImport::Origin &origin = {});
 
     void markOneClickModpack(const QString &instanceId) { m_oneClickModpackIds.insert(instanceId); }
     bool takeOneClickModpack(const QString &instanceId) { return m_oneClickModpackIds.remove(instanceId); }
@@ -1286,17 +1286,9 @@ public:
                                                   bool thirdParty = false);
     /// 关联/命令行带进来的文件：原理图类打开摘要，其余按拖入处理。
     void openExternalFile(const QString &path);
-    /// 这个实例启动时内存是不是跟设置页走：主页选中的那一个。
-    ///
-    /// 设置页的「分配方式 / 最大内存」管的就是主页选中的实例；没被选中的实例用自己在
-    /// 「实例设置 → 启动 → 分配方式 / 最大内存」里定的那一份。
-    bool memoryFollowsSettings(const QString &versionId) const;
-    /// 这个实例这次要用的覆盖层：盘上那一份，主页选中的实例去掉内存那三项
-    /// （分配方式、最大 / 最小内存），其余几项原样。
-    ///
-    /// 启动、导出启动脚本、启动诊断与智能体那几条读实例内存的路都走这一句 —— 判据只有
-    /// 这一处，换一个调用点自己拼一次就会和别处各说各的。
+    /// 只读取目标实例保存的覆盖项。主页的选择只决定启动哪个实例。
     JavaSettingsOverride javaOverrideForLaunch(const QString &versionId) const;
+    static int requiredJavaMajor(const QString &versionId, const QJsonObject &versionJson);
 private slots:
 
     /// 把一个本地文件装进 @p versionId 这个实例的 @p kind 那一类目录里（没有目录就建）。
@@ -1434,7 +1426,7 @@ private:
     friend class DownloadFilterController;
     friend class InstanceUpdateCheckController;
     friend class ResourceSearchController;
-    friend class UpdateCenterController;
+    friend class ModUpdateController;
     friend class ServerSettingsPageController;
     friend class InstallPageController;
     friend class ServerRunController;
@@ -1700,39 +1692,7 @@ private:
         const QHash<QString, ResourceCatalog::VersionEntry> &latest, const QString &problem);
     void finishUpdateCheck(QString instanceId);
 
-    // ---------- 更新中心 ----------
-    //
-    // 要做的是：把实例概览已有的"检查更新"结果做成可操作列表；支持逐项/多选更新、忽略某个
-    // 版本、固定版本；更新前创建轻量回滚点，失败时可恢复原文件；更新任务显示每个资源的结果，
-    // 不只显示总数；禁用资源保持跳过，不擅自启用或更新。
-    //
-    // 【为什么是一页、不是一个弹框】
-    //
-    // 一段文本（`InlineMessage::information`）关掉就没了，更不能动手。而逐条更新 / 忽略 /
-    // 固定 / 撤销四件事全都得**看着那一行**按下去 —— 文本上没法按。所以是
-    // `ui/UpdateCenterPage`（形状照完整性报告页那一套）。
-    //
-    // 【判据在哪一层】
-    //
-    // "这一条现在要不要提示"（忽略 / 固定两档）**不在界面里判** —— `src/manage/UpdatePolicy`
-    // 是唯一出处，界面只画它算好的那一档（见那一页文件头那段）。回滚那一层同理
-    // （`src/manage/UpdateRollback`）。
-    // / 开「更新中心」那一页（`OverlayHost::showPage`，收在内容区里）。
-    // /
-    // / @param instanceId 看哪个实例的结论。**必须传**（不是"当前选中的那个"）：这一页可以从
-    // / 实例设置那一页点进来 —— 那时候"选中的实例"就是它，但也可以从底栏 / 主页绕进来，
-    // / 那时候去猜一个实例是错的。
-    void openUpdateCenter(const QString &instanceId);
-    /// 把上面那一页要的那份 `Report` 造出来 —— **唯一翻译点**（和 `integrityReportForPage()`
-    /// / `taskCenterItem()` 是同一个路数）。忽略 / 固定那两档在这一处算好，页面自己不再判。
-    UpdateCenterPage::Report updateCenterReportForPage(const QString &instanceId) const;
-    /// 按**现在**这本账把"这个实例哪几条要更新"重算一遍，写回 `m_instanceOutdatedPaths`，
-    /// 并把开着的更新中心那一页重摆一次。忽略 / 固定一动就要走它 —— 名单和界面必须**同一次**
-    /// 动，不然用户会看到"已经忽略了、但计数里还算着它"。
-    ///
-    /// NOTE: 上面这四条都是**壳**，实现在 `controllers/UpdateCenterController`（那一页的全部
-    /// 状态也在那儿：这本账、页面对象、开页时记下的实例 id）。留着名字是因为检测收尾那条路
-    /// 还要按主窗口叫它们（`InstanceUpdateCheckController::finishUpdateCheck()`）。
+    /// 忽略或固定版本后重算可更新的模组，结果与模组列表同步。
     void rebuildInstanceOutdatedPaths(const QString &instanceId);
     /// 那一本账写回盘（`<exe>/WTFML/wtfml.updates`）。写不成**只写日志**：用户按的是一颗
     /// "以后别提示我"，弹一个"存不进去"的框除了让他分心以外没有下一步可做（那一份记录在
@@ -1759,23 +1719,11 @@ private:
     // `downloadManager->isBusy()`（见那儿那句 qWarning），第二发会被**直接拒掉**并回一句
     // "已有下载任务正在进行"。也就是说那一圈里只有第一条真下得动，剩下 N-1 条全是失败弹框。
     //
-    // 所以更新走的是一整批，前置检查也留在外面 —— 那是**刻意**的：前置是在**装**的时候
-    // 要解决的事，而这一颗按钮动的是**已经装好的**那几条（它们当初装进来时前置就过过一遍
-    // 了）。真要补前置，用户走的是下载页那条路（那儿有那个框）。
-    // / 「更新」：把这一批路径各自换成一趟检测查出来的**最新那一版**，并成**一批**下。
-    // /
-    // / ★：这一批是**就地换**的 —— 每一条落回**它自己原来那个目录、
-    // / 用原来那个文件名**（`ResourceFile::dir` / `filename` 都从盘上那一条算）。
-    // / **不能**按接口给的文件名下到"这一页那个目录"里：两家接口给的文件名常常和盘上那个
-    // / 不一样（`sodium-fabric-0.6.13.jar` vs `sodium-0.6.13.jar`）⇒ 换完之后**多出一个
-    // / jar、旧的还在**，而且"更新"按几次就多几份。
-    // /
-    // / @param instanceId 哪个实例（`m_instanceUpdateTargets` 的键）。
-    // / @param pageKey `instanceFileDirs()` 的键（`mod` / `resourcepack` / `datapack` /
-    // / `shader`）—— 界面那边只说"是哪一页"。**空串 = 不是从某一页来的**（更新中心
-    // / 那一批是跨类勾出来的），那时候落点全按每条自己那个目录算，不做校验。
-    void updateInstanceFiles(const QString &instanceId, const QString &pageKey,
-                             const QStringList &paths, bool checkNewDependencies = false);
+    /// 客户端与服务端核对同一批更新。弹窗期间若目标文件、实例或候选发生变化，整批重新预览。
+    bool reviewModUpdates(QString instanceId, QStringList &paths, QList<ModDependencies::Resolved> &extras);
+    /// 旧模组按原文件名替换。新前置按确认的文件名独占添加。
+    void updateInstanceFiles(const QString &instanceId, const QString &pageKey, const QStringList &paths,
+                             const QList<ModDependencies::Resolved> &extras = {});
     /// 「禁用」/「启用」：@p disable 为真 = 禁用。**只动该动的那几条**（选中集里本来就
     /// 混着已启用和已禁用 —— 灰化规则是"至少有一条能切"，不是"全都是同一种"）。
     void toggleInstanceFiles(const QStringList &paths, bool disable);
@@ -1914,14 +1862,10 @@ private:
     bool clampXmsToXmx(int xmxMb);
     /// 按实测余量计算自动堆内存。整合包也可替换尚未配置的出厂内存值。
     /// 结果用于这次启动，不写入全局或实例配置。
-    /// @param availableMb 启动检查所用的可用内存快照；负数表示由此函数读取。
-    /// @return 整合包推荐堆内存，0 表示沿用常规启动检查。
-    int resolveMemoryForLaunch(const QString &versionId, EffectiveJavaSettings &io,
-                               const JavaSettingsOverride &override, qint64 availableMb = -1);
-    /// 主页「已安装版本」下拉框里现在选中的实例 id（没选 = 空串）。
-    QString homeSelectedInstanceId() const;
-    /// 切到设置页的「内存」那一行（启动弹窗里「打开设置」那一颗）。
-    void openMemorySettings();
+    LaunchMemoryPlan resolveMemoryForLaunch(const QString &versionId, EffectiveJavaSettings &io,
+                                             const JavaSettingsOverride &override) const;
+    /// 实例独立配置时打开实例的启动页，跟随时打开全局内存设置。
+    void openMemorySettings(const QString &versionId, bool independent);
     /// 这个实例的 `mods/` 目录里有多少个模组（按 `*.jar` 数）。
     ///
     /// 只数 `*.jar`：禁用的模组在盘上是 `X.jar.disabled`（见 InstanceFilesPage 的
@@ -1945,13 +1889,12 @@ private:
     /// （`Target{}`）—— 导出启动脚本那一路就是这么调的（一个"直接进这个存档"的
     /// .bat 不是用户要的东西），真启动那一路从 `m_pendingQuickPlay` 取。
     ///
-    /// NOTE: assetIndexId 与 javaMajorVersion 的兜底值（"29" / 21）也在这条路上算，见
-    /// versionRuntimeIds()。它**不**去挑 Java、也不下运行时 —— 那两件事分别是
-    /// ensureJavaForVersion 和 startGame 的事，都不属于"拼命令行"。
+    /// 传入已经按主类修正的 Java 主版本，避免反复读取旧整合包的主类。
     QStringList launchArguments(const QString &versionId, const QJsonObject &versionJson,
                                 const EffectiveJavaSettings &javaSettings, const QString &token,
                                 bool offlineMode,
-                                const QuickPlay::Target &quickPlay = QuickPlay::Target()) const;
+                                const QuickPlay::Target &quickPlay = QuickPlay::Target(),
+                                int javaMajorVersion = 0) const;
     /// 用户在那个「Java 版本对不上」的框里选的哪一条路。
     enum class JavaMismatchAnswer {
         /// 没问（绝大多数启动都走这条：实例没钉 Java、总闸关着、这个实例表过态不再问、
@@ -1998,11 +1941,8 @@ private:
     void onLauncherBehaviourChanged();
     /// 「语言」那一格（界面语言）：落盘 + 提示重启 + 可选「立即重启」。
     void onLanguageChanged();
-    void onClearLauncherCache();
-    /// 「游戏目录缓存 → 清理缓存…」（#471、#519）：盘点 `versions/.wtfml/cache` 里可回收的那几类，
-    /// 按类别分堆、一堆问一次再删（工作区副本 / 暂存 / 旧报告一份，实例快照一份，智能体文件
-    /// 备份一份，升级回滚数据一份）。见 `operations/LauncherCacheJanitor.hpp`。
-    void onClearGameDirCache();
+    /// 打开存储空间页后才在后台盘点。每次操作只确认和处理选中的一类。
+    void onManageStorage();
     /// 「启动器数据 → 自动清理旧备份」那个勾选框（#519）：落盘，下次启动那趟回收照它办。
     void onAutoCleanProgramBackupsChanged();
     /// 缓存清理此刻的判据输入：谁在跑、谁在被改、哪个智能体会话还开着、设置里那个开关。
@@ -2516,7 +2456,7 @@ private:
     /// 跑安装器要哪个 java（**判据和装加载器那条路同一套**：版本 json 说要哪个主版本，
     /// 就用那个）。回 false = 已经弹过窗说清楚为什么了，调用方别再往下走。
     /// 这一档不跑安装器时不碰 java，直接回 true（`*out` 留空）。
-    bool pickServerInstallerJava(const ServerInstall::Request &request, QString *out);
+    bool pickServerInstallerJava(const ServerInstall::Request &request, QString *out, const QString &serverId = {});
     int serverJavaMajor(const QString &gameVersion);
 
     // ---------- 服务端的启动 / 停止 / 控制台 ----------
@@ -2989,7 +2929,7 @@ private:
     /// 结果（成功 / 失败 + 原因）要一条一条记进任务账本（"不只显示总数"）。
     /// 文件名 → 步骤下标这层对应关系**只有发起那一处知道**（下载那一侧回来的就是文件名）。
     struct UpdateBatchRun {
-        std::function<QString(bool)> finishServerMods;  ///< 服务端更新批次结束后校验并发布暂存文件。
+        std::function<QString(bool)> publishStaged;  ///< 下载完毕后校验并发布整批暂存文件。
         QString label;                ///< 这一批叫什么（和 `resourceDownloadFinished` 带的是同一个）
         QString instanceId;           ///< 更新的是哪个实例
         Tasks::TaskId task = Tasks::invalidTaskId();
@@ -2998,23 +2938,18 @@ private:
         QHash<QString, QList<int>> pendingSteps;
         /// 文件名 → 盘上那条的绝对路径（成功之后要按它从「可更新」名单里摘）。
         QHash<QString, QString> pathByFileName;
+        /// 入队时已确认的版本。后续重新检查可能得到另一个版本，不能用它结算已下载的文件。
+        QHash<QString, ResourceCatalog::VersionEntry> confirmedTargets;
         /// 已经确认下好了的那些路径。
         QStringList succeeded;
         /// 每个资源一行（`名字 —— 结果`），收尾时写日志 + 弹那份清单。
         QStringList lines;
         /// 有几步是失败的（收尾时决定记成功还是失败）。
         int failedSteps = 0;
-        /// 用户勾选「检查新增前置并补全」时为真：收尾后检查成功更新的模组新增了哪些缺失必装前置。
-        bool checkNewDependencies = false;
-        struct UpdatedModMeta {
-            ResourceCatalog::Source source = ResourceCatalog::Source::Modrinth;
-            QString projectId;
-            ResourceCatalog::VersionEntry previousVersion;
-            ResourceCatalog::VersionEntry targetVersion;
-        };
-        QHash<QString, UpdatedModMeta> modMetaByPath;
+        bool stagedClient = false;
     };
     UpdateBatchRun m_updateBatch;
+    void finishClientModUpdates(const UpdateBatchRun &run, bool success, const QString &problem, bool cancelled);
     /// 排队中的一批「更新」（#355），定义在 MainWindowInstanceFiles.cpp。
     struct QueuedInstanceUpdate;
     void startInstanceUpdate(Tasks::TaskId task, const QueuedInstanceUpdate &request);
@@ -3078,6 +3013,7 @@ private:
         QString gameRoot;
         QString coverCacheId;
         QString packTitle;
+        ModpackImport::Origin packOrigin;
     };
     QHash<QString, PendingModpackImport> m_pendingModpackImports;
     /// 下载页「整合包」详情页上某一版的**服务端包**下回来落在哪 —— 下完之后要接着解压成
@@ -3117,8 +3053,8 @@ private:
     DownloadFilterController *m_downloadFilter = nullptr;
     /// 搜索请求、结果树与该次查询词由控制器管理；跨页面会话缓存仍在本窗口。
     ResourceSearchController *m_resourceSearch = nullptr;
-    /// 「更新中心」那一页的全部状态 + 四个动作（见 `controllers/UpdateCenterController.hpp`）。
-    UpdateCenterController *m_updateCenter = nullptr;
+    /// 模组更新策略和还原点操作。
+    ModUpdateController *m_modUpdates = nullptr;
     /// 单次更新检测的请求集合、弱页面引用和反查线程。析构 UI 前先等它收尾。
     InstanceUpdateCheckController *m_instanceUpdateCheck = nullptr;
     /// 「这个项目号叫什么」的**会话级**缓存（键 = `Hit::iconCacheId()`，也就是
@@ -3158,10 +3094,8 @@ private:
     // 开页那一刻的快照），收页之后由 openGroupDialogNow() 里那条 pageClosed 钩子收掉，
     // 所以这一格只在"开着"的这一段有效。
     GroupDialog *m_groupDialog = nullptr;
-    // 玩家外观的数据层（免鉴权问官方 + 内容寻址的本地缓存）。
+    // 主页与账号页共用同一次账号档案请求，SkinApi 随 PlayerSkinStore 释放。
     PlayerSkinStore *m_skinStore;
-    // 改外观那一层（**要令牌**：换皮肤、换披风）。和上面那个是两条路，见 SkinApi.hpp
-    // 文件头那句分工。
     SkinApi *m_skinApi;
     PlayerSkinController *m_playerSkin = nullptr;
     // 「账号与皮肤」那个窗。**懒建**：没点过那个入口就是空的（见

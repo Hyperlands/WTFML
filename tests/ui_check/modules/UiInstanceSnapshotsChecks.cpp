@@ -1,5 +1,29 @@
 #include "Support.hpp"
 int UiInstanceSnapshotsChecks() {
+    {
+        using Dlg = InstanceSettingsDialog;
+        Dlg dialog(QStringLiteral("测试包"), QStringLiteral("test-pack"), Dlg::Override(),
+                   Dlg::GlobalValues(), QStringList(), true);
+        const QString upgrade = QStringLiteral("upgrade");
+        check(!dialog.makeModpackNotice(&dialog, upgrade),
+              "U30.2 普通实例不显示整合包提示");
+        dialog.setModpackOrigin(QStringLiteral("本地包"), QStringLiteral("1.0"), {}, false);
+        auto *local = dialog.makeModpackNotice(&dialog, upgrade);
+        check(local && !local->findChild<QPushButton *>(),
+              "U30.2 本地整合包的升级页只提示风险，不提供猜测的链接");
+        dialog.setModpackOrigin(QStringLiteral("测试包"), QStringLiteral("1.2"), QStringLiteral("modrinth"), true);
+        auto *identity = dialog.findChild<QWidget *>(QStringLiteral("modpackOrigin_") + Dlg::overviewCategoryKey());
+        auto *title = identity ? identity->findChild<QLabel *>() : nullptr;
+        check(title && title->text().contains(QStringLiteral("测试包 · 1.2 · Modrinth")),
+              "U30.2 概览显示整合包名称、版本和平台");
+        int opened = 0;
+        QObject::connect(&dialog, &Dlg::modpackVersionsRequested, &dialog, [&opened] { ++opened; });
+        auto *mods = dialog.filesPage(QStringLiteral("mod"));
+        auto *button = dialog.findChild<QPushButton *>(QStringLiteral("modpackVersions_mod"));
+        if (button) button->click();
+        check(mods && button && opened == 1,
+              "U30.2 模组页按需创建后仍能请求查看整合包版本");
+    }
     // ---------- 实例概览那一排上那两颗「快照」 ----------
     {
         using Dlg = InstanceSettingsDialog;

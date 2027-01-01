@@ -92,6 +92,7 @@ public:
         ///
         /// 取优先展开的实例分组里的第一版，没有匹配时取列表第一版。切换筛选后重新计算。
         QList<ResourceCatalog::Dependency> dependencies;
+        QStringList dependencyParentLoaders;
         /// 问那几个前置**叫什么**的那一发（`ModDependencies::projectsKeyFor("detail", …)`）。
         /// 空串 = 这一页这会儿没有在问名字。
         QString dependencyRequestKey;

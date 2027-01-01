@@ -1,6 +1,10 @@
 #include "Support.hpp"
 
 #include "net/RequestBudget.hpp"
+#include "auth/SkinApi.hpp"
+#include <QNetworkAccessManager>
+#include <QNetworkProxy>
+#include <QNetworkReply>
 
 void runPlayerSkinTests(const QString &sandbox) {
     section("T. 玩家外观（档案解析 + 内容寻址缓存）");
@@ -238,6 +242,27 @@ void runPlayerSkinTests(const QString &sandbox) {
     }
 
     {
+        const QString hash(64, QLatin1Char('a'));
+        const QString official = PlayerSkinStore::textureUrlForHash(hash);
+        const auto eligible = [](const QString &url) { return PlayerSkinStore::isPublicTexture(QUrl(url)); };
+        check(eligible(official) && !eligible(official + "?key=fixture") &&
+                  !eligible(official + "#fragment") && !eligible(official + "/extra") &&
+                  !eligible(QStringLiteral("https://textures.minecraft.net:8443/texture/") + hash) &&
+                  !eligible(QStringLiteral("https://fixture@textures.minecraft.net/texture/") + hash) &&
+                  !eligible(QStringLiteral("https://example.invalid/texture/") + hash) &&
+                  !eligible(SkinApi::baseUrl() + SkinApi::profilePath()) &&
+                  !PlayerSkinStore::isPublicTexture(PlayerSkinStore::profileRequestUrl(hash.left(32))),
+              "T6 直连严格限定官方贴图地址，排除账号、公开档案和带参数的地址");
+        const auto retry = &PlayerSkinStore::retryableTextureFailure;
+        check(retry(QNetworkReply::RemoteHostClosedError, 200) &&
+                  retry(QNetworkReply::ProxyConnectionRefusedError, 0) &&
+                  retry(QNetworkReply::ServiceUnavailableError, 503) &&
+                  !retry(QNetworkReply::SslHandshakeFailedError, 0) &&
+                  !retry(QNetworkReply::ProxyAuthenticationRequiredError, 407) &&
+                  !retry(QNetworkReply::OperationCanceledError, 0) &&
+                  !retry(QNetworkReply::ContentAccessDenied, 403) &&
+                  !retry(QNetworkReply::UnknownContentError, 429),
+              "T6 断连可换路，证书、认证、取消、拒绝访问和限流不换路");
         PlayerSkinStore::setEndpointOverrides({}, QStringLiteral("http://127.0.0.1:12345"));
         const QString local = QStringLiteral("http://127.0.0.1:12345/texture/example");
         check(PlayerSkinStore::textureRequestUrl(local) == QUrl(local),
@@ -356,28 +381,56 @@ void runPlayerSkinTests(const QString &sandbox) {
         const QByteArray listBody =
             QStringLiteral(R"JSON({"skins":[{"texture":"%1"}]})JSON").arg(hash).toUtf8();
 
+        const QString uuid = QStringLiteral("0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f");
+        SkinApi::setBaseUrlOverride(base);
+        int accountRequests = 0;
+        bool authenticated = false;
+        bool sameAccount = true;
+        bool wrongPublicId = false;
+        bool exposedAuthorization = false;
+        int publicStatus = 200;
         int profileRequests = 0;
         int textureRequests = 0;
+        int textureFailures = 0;
+        int texture408At = 0;
         int listRequests = 0;
         QObject::connect(&server, &QTcpServer::newConnection, &server, [&] {
             while (auto *socket = server.nextPendingConnection()) {
                 QObject::connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
                 QObject::connect(socket, &QTcpSocket::readyRead, socket, [&, socket] {
-                    const QByteArray request = socket->readAll();
-                    if (socket->property("answered").toBool()) return;
+                    const QByteArray request = socket->property("request").toByteArray() + socket->readAll();
+                    socket->setProperty("request", request);
+                    if (!request.contains("\r\n\r\n") || socket->property("answered").toBool()) return;
                     socket->setProperty("answered", true);
                     QByteArray body = png;
+                    int status = 200;
+                    if (!request.startsWith("GET /minecraft/profile ")) {
+                        exposedAuthorization |= request.toLower().contains("authorization:");
+                    }
                     if (request.startsWith("GET /profile/")) {
                         ++profileRequests;
                         body = profileBody;
-                    } else if (request.startsWith("GET /texture/")) {
+                        if (wrongPublicId) body.replace(uuid.toUtf8(), QByteArray(32, 'a'));
+                        status = publicStatus;
+                        if (status != 200) body.clear();
+                    } else if (request.startsWith("GET /minecraft/profile ")) {
+                        ++accountRequests;
+                        authenticated = request.toLower().contains("authorization: bearer fixture-token");
+                        body = QStringLiteral(R"({"id":"%1","skins":[{"state":"ACTIVE","url":"%2","variant":"SLIM"}]})")
+                                   .arg(sameAccount ? uuid : QString(32, QLatin1Char('a')), textureUrl).toUtf8();
+                    } else if (request.startsWith("GET /texture/") ||
+                               request.startsWith("GET " + base.toUtf8() + "/texture/")) {
                         ++textureRequests;
-                        body = png;
+                        if (textureFailures > 0) {
+                            --textureFailures;
+                            status = textureRequests == texture408At ? 408 : 503;
+                            body.clear();
+                        }
                     } else {
                         ++listRequests;
                         body = listBody;
                     }
-                    socket->write("HTTP/1.1 200 OK\r\nContent-Length: " +
+                    socket->write("HTTP/1.1 " + QByteArray::number(status) + " Test\r\nContent-Length: " +
                                   QByteArray::number(body.size()) +
                                   "\r\nConnection: close\r\n\r\n");
                     socket->write(body);
@@ -404,7 +457,6 @@ void runPlayerSkinTests(const QString &sandbox) {
             return holds;
         };
         const int baseline = RequestBudget::snapshot().control;
-        const QString uuid = QStringLiteral("0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f");
         const QString cached = PlayerSkinStore::cachePathForUrl(textureUrl);
         QFile::remove(cached);
 
@@ -428,6 +480,22 @@ void runPlayerSkinTests(const QString &sandbox) {
                       profileSkinUrl == textureUrl,
                   "T8 名额回来这一发就发出去，档案照常到达", profileSkinUrl);
 
+            store.refreshForUuid(uuid, QStringLiteral("fixture-token"));
+            check(pumpUntil([&] { return profiles == 2; }, 2000) && profileRequests == 1 &&
+                      accountRequests == 1 && authenticated && profileSkinUrl == textureUrl,
+                  "T8 有有效登录凭据时可从 Minecraft 账号档案立即获取外观");
+            check(SkinApi::loadCachedCapes(uuid, nullptr) &&
+                      store.skinApi()->cachedSkin(uuid).variant == QStringLiteral("slim"),
+                  "T8 账号响应同时保留披风磁盘缓存与当前皮肤");
+            sameAccount = false;
+            store.refreshForUuid(uuid, QStringLiteral("fixture-token"));
+            check(pumpUntil([&] { return profiles == 3; }, 2000) && profileRequests == 2 &&
+                      accountRequests == 2 && profileSkinUrl == textureUrl,
+                  "T8 账号档案 UUID 不符时弃用该响应，改用指定 UUID 的公开档案");
+            check(!store.skinApi()->storeCapesFromProfile(uuid, R"({"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"})") &&
+                      store.skinApi()->cachedSkin(uuid).url == textureUrl,
+                  "T8 续期档案错号不会覆盖当前外观");
+
             int textures = 0;
             QString gotPath;
             QObject::connect(&store, &PlayerSkinStore::textureReady, &store,
@@ -437,6 +505,7 @@ void runPlayerSkinTests(const QString &sandbox) {
                              });
             holds = fillControlLane();
             store.fetchTexture(textureUrl);
+            store.fetchTexture(textureUrl);
             pump(150);
             check(textureRequests == 0 && textures == 0,
                   "T8 额度占满时下贴图也只排队（那一发还没发出去）");
@@ -445,7 +514,87 @@ void runPlayerSkinTests(const QString &sandbox) {
                       QFile::exists(gotPath),
                   "T8 名额回来就下贴图、过 PNG 判据、落盘",
                   QDir::toNativeSeparators(gotPath));
+            check(!exposedAuthorization, "T8 公开档案和贴图请求不携带账号凭据");
 
+            int unavailable = 0;
+            QObject::connect(&store, &PlayerSkinStore::profileUnavailable, &store, [&] { ++unavailable; });
+            wrongPublicId = true;
+            store.refreshForUuid(uuid);
+            check(pumpUntil([&] { return unavailable == 1; }, 2000) && profiles == 3 &&
+                      !store.fetching({}), "T8 公开档案错号时保留上次结果并结束加载提示");
+            wrongPublicId = false;
+            publicStatus = 429;
+            store.refreshForUuid(uuid);
+            check(pumpUntil([&] { return unavailable == 2; }, 2000) && !store.fetching({}),
+                  "T8 限流保留已有外观，退避期间不挂加载提示");
+            const int before = profileRequests;
+            store.refreshForUuid(uuid);
+            pump(100);
+            check(profileRequests == before && profiles == 3, "T8 限流期间重复刷新不会再次请求");
+            publicStatus = 200;
+        }
+        {
+            PlayerSkinStore store;
+            int delivered = 0;
+            QObject::connect(&store, &PlayerSkinStore::profileReady, &store,
+                             [&](const QString &, const PlayerSkinProfile &) { ++delivered; });
+            sameAccount = true;
+            const int before = accountRequests;
+            store.refreshForUuid(uuid, QStringLiteral("fixture-token"));
+            store.selectAccount(QString(32, QLatin1Char('b')));
+            check(pumpUntil([&] { return store.skinApi()->cachedCapes(uuid, true) != nullptr; }, 2000) &&
+                      delivered == 0, "T8 切换账号后只保留原账号的内存缓存，不投递给当前账号");
+            store.refreshForUuid(uuid, QStringLiteral("fixture-token"), /*reuseFresh=*/true);
+            check(delivered == 1 && accountRequests == before + 1 && !store.fetching({}),
+                  "T8 切回原账号直接复用刚到的档案，无需再次请求");
+        }
+
+        // 只给本测试的网络管理器设本机代理。代理和目标由同一台回环夹具应答，
+        // 即使平台对本机域名免代理，也能按发起请求的管理器区分前两次和最后一次。
+        enum class Route { Default, OptedIn, Revoked, TimeoutFirst, TimeoutSecond, Local };
+        for (const Route route : {Route::Default, Route::OptedIn, Route::Revoked,
+                                  Route::TimeoutFirst, Route::TimeoutSecond, Route::Local}) {
+            const bool directExpected = route == Route::OptedIn;
+            PlayerSkinStore store;
+            auto *primary = store.findChild<QNetworkAccessManager *>(QString(), Qt::FindDirectChildrenOnly);
+            check(primary != nullptr, "T9 可单独设置本机贴图代理");
+            if (!primary) continue;
+            // 留一组走应用默认代理，异步查询应识别出回环地址不需要额外换路。
+            if (route != Route::Local)
+                primary->setProxy(QNetworkProxy(QNetworkProxy::HttpProxy, QStringLiteral("127.0.0.1"),
+                                                server.serverPort()));
+            const auto originalProxy = primary->proxy();
+            store.setAllowDirectTextures(route != Route::Default);
+            int primaryHits = 0, ready = 0;
+            QObject::connect(primary, &QNetworkAccessManager::finished, &store,
+                             [&](QNetworkReply *) {
+                                 ++primaryHits;
+                                 if (route == Route::Revoked) store.setAllowDirectTextures(false);
+                             });
+            QObject::connect(&store, &PlayerSkinStore::textureReady, &store,
+                             [&](const QString &, const QString &) { ++ready; });
+            const QString key(64, QLatin1Char(char('a' + int(route))));
+            const QString testUrl = PlayerSkinStore::textureUrlForHash(key);
+            const int before = textureRequests;
+            textureFailures = 2;
+            texture408At = route == Route::TimeoutFirst ? before + 1 : route == Route::TimeoutSecond ? before + 2 : 0;
+            store.fetchTexture(testUrl);
+            store.fetchTexture(testUrl);
+            const bool done = pumpUntil([&] { return ready > 0; }, 6000);
+            bool direct = false;
+            const auto managers = store.findChildren<QNetworkAccessManager *>(QString(), Qt::FindDirectChildrenOnly);
+            for (auto *manager : managers) {
+                if (manager != primary && manager->proxy().type() == QNetworkProxy::NoProxy) direct = true;
+            }
+            check(done && ready == 1 && textureRequests == before + 3 && primaryHits == (directExpected ? 2 : 3) &&
+                      direct == directExpected && !exposedAuthorization && primary->proxy() == originalProxy,
+                  directExpected ? "T9 用户允许后第三次使用独立直连，前两次和原代理不变"
+                  : route == Route::Revoked ? "T9 重试中撤销授权，后续请求仍走原代理"
+                  : route == Route::TimeoutFirst ? "T9 首次 HTTP 408 后保留原线路重试，不换路"
+                  : route == Route::TimeoutSecond ? "T9 第二次 HTTP 408 后仍能用原代理完成第三次请求"
+                  : route == Route::Local ? "T9 回环地址按应用代理规则完成重试，不创建多余的直连管理器"
+                                          : "T9 默认三次都使用原网络管理器，无直连回退");
+            QFile::remove(PlayerSkinStore::cachePathForUrl(testUrl));
         }
 
         // 排队中的作业跟着对象一起删掉：名额腾出来也不许偷偷发。
@@ -464,6 +613,8 @@ void runPlayerSkinTests(const QString &sandbox) {
         }
 
         PlayerSkinStore::setEndpointOverrides({}, {});
+        SkinApi::setBaseUrlOverride({});
+        QFile::remove(SkinApi::cachedCapesPath(uuid));
         QFile::remove(cached);
     }
 

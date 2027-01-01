@@ -18,6 +18,7 @@ public:
     explicit InstanceUpdateCheckController(MainWindow *owner);
     ~InstanceUpdateCheckController() override;
     void waitForLookup();
+    void invalidateClientCheck(const QString &instanceId);
     void decorateServerMods(const QString &serverId, const QString &folder,
                             QList<InstanceFilesPage::ListedFile> &files);
     /// 服务端的模组更新检查（结果记在 `server:<id>` 键上，和客户端实例完全隔离）。
@@ -59,6 +60,8 @@ private:
     void refreshServerMods();
     struct UpdateCheckRun {
         quint64 serverGeneration = 0;
+        QString gameDirectory;
+        bool obsolete = false;
         /// 这一趟只查选中的那几个文件。空 = 整个 `mods/`。
         QSet<QString> selectedScope;
         /// 反查那一趟读不动的文件数（这几条没有结论可判，收尾时算进「未能检查」）。

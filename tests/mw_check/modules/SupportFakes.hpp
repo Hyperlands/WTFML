@@ -383,6 +383,8 @@ struct FakeResourceApi {
     bool holdSearchReplies = false;
     /// 只扣住 CurseForge 那一发（`/v1/mods/search?`）：用来量"一站在飞、另一站已经回来"的翻页。
     bool holdCurseForgeSearchReplies = false;
+    int curseForgeSearchStatus = 0;  ///< 只覆盖这一站的状态，0 表示沿用 searchStatus。
+    QString holdSearchFragment;      ///< 单独延迟一个查询词，便于验证首屏。
     QList<std::function<void()>> heldSearchReplies;
     int filesStatus = 200;
     /// `GET /v1/mods/{id}/files/{fileId}`（单文件 —— 服务端包走的就是这一发）的答复。
@@ -496,7 +498,9 @@ struct FakeResourceApi {
         } else {
             ++filesHits;
         }
-        const int status = isSearch ? searchStatus : filesStatus;
+        const bool curseForgeSearch = target.startsWith(QLatin1String("/v1/mods/search?"));
+        const int status = curseForgeSearch && curseForgeSearchStatus > 0
+                               ? curseForgeSearchStatus : (isSearch ? searchStatus : filesStatus);
         const QByteArray payload = isSearch ? searchBody : filesBody;
         const auto send = [socket, status, payload] {
             socket->write(QByteArrayLiteral("HTTP/1.1 ") + QByteArray::number(status) + ' ' +
@@ -507,8 +511,8 @@ struct FakeResourceApi {
             socket->flush();
             socket->disconnectFromHost();
         };
-        const bool curseForgeSearch = target.startsWith(QLatin1String("/v1/mods/search?"));
-        if (isSearch && (holdSearchReplies || (curseForgeSearch && holdCurseForgeSearchReplies))) {
+        if (isSearch && (holdSearchReplies || (curseForgeSearch && holdCurseForgeSearchReplies) ||
+                         (!holdSearchFragment.isEmpty() && target.contains(holdSearchFragment)))) {
             heldSearchReplies.append([guard = QPointer<QTcpSocket>(socket), send] {
                 if (guard && guard->state() == QAbstractSocket::ConnectedState) send();
             });

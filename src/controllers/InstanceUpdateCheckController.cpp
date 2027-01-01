@@ -1,7 +1,7 @@
 #include "ActivityCenterController.hpp"
 #include "InstanceUpdateCheckController.hpp"
 #include <QCoreApplication>
-#include "UpdateCenterController.hpp"
+#include "ModUpdateController.hpp"
 #include "MainWindow.hpp"
 #include "MainWindowUI.hpp"
 #include "InlineMessage.hpp"
@@ -33,13 +33,19 @@ void InstanceUpdateCheckController::waitForLookup() {
     if (m_updateCheck.thread != nullptr) m_updateCheck.thread->wait();
 }
 
+void InstanceUpdateCheckController::invalidateClientCheck(const QString &instanceId) {
+    if (m_updateCheck.instanceId == instanceId && m_updateCheck.gameDirectory == AppPaths::minecraftDir())
+        m_updateCheck.obsolete = true;
+}
+
 void InstanceUpdateCheckController::checkInstanceUpdates(const QString &instanceId, InstanceSettingsDialog *dialog,
                                      const QStringList &selectedPaths) {
     if (instanceId.isEmpty()) {
         return;
     }
     if (m_updateCheck.thread != nullptr) {
-        if (m_updateCheck.instanceId == instanceId && dialog != nullptr)
+        if (m_updateCheck.instanceId == instanceId && dialog != nullptr &&
+            !m_updateCheck.obsolete && m_updateCheck.gameDirectory == AppPaths::minecraftDir())
             m_updateCheck.dialog = dialog;
         else if (dialog != nullptr)
             m_pendingChecks.insert(instanceId, dialog);
@@ -165,6 +171,7 @@ void InstanceUpdateCheckController::checkServerUpdates(const QString &serverId) 
     if (entry.dirPath.isEmpty() || ServerContent::modsDir(entry.dirPath) != m_serverMods.folder) return;
     ModDependencies::Target target;
     target.instanceId = QStringLiteral("server:") + serverId;
+    target.server = true;
     target.gameVersion = entry.gameVersion;
     target.loader = ServerInstall::flavorToken(entry.flavor);
     target.source = ResourceCatalog::Source::Modrinth;
@@ -181,6 +188,7 @@ void InstanceUpdateCheckController::beginUpdateCheck(const QString &instanceId,
     m_updateCheck = UpdateCheckRun{};
     m_updateCheck.selectedScope = selectedScope;
     m_updateCheck.instanceId = instanceId;
+    m_updateCheck.gameDirectory = AppPaths::minecraftDir();
     m_updateCheck.target = target;
     // 结果回来时要递给**同一页**（见 UpdateCheckRun::dialog 那段）。弱引用：收页了就不递。
     m_updateCheck.dialog = dialog;
@@ -573,6 +581,8 @@ void InstanceUpdateCheckController::finishUpdateCheck(QString instanceId) {
         QTimer::singleShot(0, this, [this, pending] { checkServerUpdates(pending); });
     }
     if (serverScope && run.serverGeneration != m_serverMods.generation) return;
+    // 回滚、更新或切换游戏目录之后，旧文件的检查结果不能写回当前实例。
+    if (!serverScope && (run.obsolete || run.gameDirectory != AppPaths::minecraftDir())) return;
 
     QList<ModDependencies::UpdateVerdict> outdated;
     QList<ModDependencies::UpdateVerdict> unknown;
@@ -620,9 +630,7 @@ void InstanceUpdateCheckController::finishUpdateCheck(QString instanceId) {
                 sha1ByKey.insert(key, verdict.item.sha1);
             }
         }
-        // Missing keys in a partial scan are not evidence of removed files.
-        if (run.selectedScope.isEmpty() &&
-            UpdatePolicy::dropStalePins(m_owner.m_updateCenter->policy(), instanceId, sha1ByKey) > 0) {
+        if (m_owner.m_modUpdates->dropChangedPins(instanceId, std::move(sha1ByKey))) {
             m_owner.saveUpdatePolicy();
         }
     }

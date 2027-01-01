@@ -25,7 +25,7 @@
 #include "presets/PresetTargetSnapshot.hpp"
 #include "controllers/ResourceSearchController.hpp"
 #include "controllers/InstanceUpdateCheckController.hpp"
-#include "controllers/UpdateCenterController.hpp"
+#include "controllers/ModUpdateController.hpp"
 #include "controllers/ServerSettingsPageController.hpp"
 #include "controllers/InstallPageController.hpp"
 #include "controllers/ServerRunController.hpp"
@@ -57,7 +57,7 @@
 #include "..\ui\AccountSkinDialog.hpp"
 #include "..\ui\ResourceDetailPage.hpp"
 // 轻量回滚点：`updateInstanceFiles()` 动手之前
-// 摆一份、`onUpdateCenterUndoRequested()` 照着它退回去。
+// 摆一份、`undo()` 照着它退回去。
 #include "manage/UpdateRollback.hpp"
 #include "..\ui\GameLogWindow.hpp"
 #include "..\ui\MainWindowUI.hpp"
@@ -333,8 +333,8 @@ MainWindow::MainWindow(QWidget *parent, LauncherUpdaterConfig updates)
       m_javaRuntimeController(new JavaRuntimeController(this)),
       m_groupStore(new InstanceGroupStore(this)),
       m_skinStore(new PlayerSkinStore(this)),
-      m_skinApi(new SkinApi(this)),
-      m_playerSkin(new PlayerSkinController(m_authManager, m_skinStore, m_skinApi, this)) {
+      m_skinApi(m_skinStore->skinApi()),
+      m_playerSkin(new PlayerSkinController(m_authManager, m_skinStore, this)) {
     // 安装页那一层（要装哪个原版、选中哪条加载器、名称框里那份"用户改过没有"）。
     // NOTE: 它的构造里**特意不碰那棵树的界面** —— 第一次重画是进安装页的 `openPage()`；
     // 构造只把「选中」这一位初始化成 `MainWindowUI::modLoaderNoneIndex()`。
@@ -455,9 +455,7 @@ MainWindow::MainWindow(QWidget *parent, LauncherUpdaterConfig updates)
     m_resourceInstall = new ResourceInstallController(this);
     m_downloadFilter = new DownloadFilterController(this);
     m_instanceUpdateCheck = new InstanceUpdateCheckController(this);
-    // 「更新中心」那一页：账 + 页面对象 + 开页时记的实例 id 全在这一层（构造里就建，
-    // 页面仍然懒建 —— 理由同上面 `m_resourcePage` 那段）。
-    m_updateCenter = new UpdateCenterController(this);
+    m_modUpdates = new ModUpdateController(this);
     m_resourceSearch = new ResourceSearchController(this);
     // ---------- 任务账本 ----------
     // **唯一**记录"现在有哪些事在跑、各自跑到哪儿了"的地方。它自己一个网络都不开、一个
@@ -487,19 +485,14 @@ MainWindow::MainWindow(QWidget *parent, LauncherUpdaterConfig updates)
     // 按「每实例覆盖 + 全局」合一份；可用内存读现在这一刻的，和启动检查同一口径。
     m_playAfterInstall->setMemoryProbe([this](const QString &instanceId) {
         PlayAfterInstall::MemoryFacts facts;
-        const QString gameDir = AppPaths::versionDir(instanceId);
-        facts.recommendedMb = ModpackImport::readRecommendedMemoryMb(gameDir);
-        facts.minimumMb = MemoryBudget::modpackMinimumMb(gameDir);
-        if (facts.recommendedMb <= 0 && facts.minimumMb <= 0) return facts;  // 包里没声明：不动
-        // 装完那一发启动走的是 `launchInstance()`：它先把实例选进主页下拉框再启动，所以这次
-        // 启动的内存跟设置页走 —— 生效值按全局那一份算，不看实例自己那份。
-        const JavaSettingsOverride override = withoutMemoryOverride(
-            javaOverrideFromJson(m_versionManager->versionMeta(instanceId)));
-        const EffectiveJavaSettings java =
-            resolveJavaSettings(m_javaSettings->effective(), override);
+        const auto overrides = javaOverrideForLaunch(instanceId);
+        auto java = resolveJavaSettings(m_javaSettings->effective(), overrides);
+        const auto plan = resolveMemoryForLaunch(instanceId, java, overrides);
+        facts.recommendedMb = plan.declaredRecommendedMb;
+        facts.minimumMb = plan.minimumMb;
         facts.autoMemory = java.autoMemory;
         facts.effectiveMb = java.xmx;
-        facts.availableMb = MemoryBudget::availablePhysicalMb();
+        facts.availableMb = plan.availableMb;
         return facts;
     });
     m_playAfterInstall->setLaunchCallback([this](const QString &instanceName) {
@@ -522,23 +515,8 @@ MainWindow::MainWindow(QWidget *parent, LauncherUpdaterConfig updates)
     m_javaSettingsController = new JavaSettingsController(
         m_ui, m_javaSettings, m_javaRuntimeController, this,
         JavaSettingsController::Host{[this](const QString &text) { appendLog(text); }, {},
-                                     [this] { openJavaManage(); },
-                                     [this] {
-                                         const QString id = homeSelectedInstanceId();
-                                         return id.isEmpty() ? QString() : instanceDisplayName(id);
-                                     }},
+                                     [this] { openJavaManage(); }},
         this);
-    // 设置页那句「主页选中「X」时按这里走」写的是**此刻**选中的那个实例。主页换了选中项时
-    // 设置页不一定重画（从 HUD 换实例再展开回来时外层选项卡没变，`onMainTabChanged()` 不响），
-    // 所以这一条线单独接：停在设置页时跟着重画一次。
-    if (QComboBox *combo = m_ui->getInstalledVersionCombo()) {
-        connect(combo, &QComboBox::currentIndexChanged, this, [this] {
-            if (m_ui->getTabWidget() != nullptr &&
-                m_ui->getTabWidget()->currentIndex() == MainWindowUI::settingsTabIndex()) {
-                refreshMemoryUi();
-            }
-        });
-    }
     // 「实例预设」那一页：页面、增删改、提取、计划、备份、落盘
     // 全在 PresetController 里；这儿只把"实例叫什么 / 在不在跑 / 日志往哪儿写"三样递过去，
     // 以及实例页第三档那个宿主（页面由 controller 自己塞进去）。
@@ -598,6 +576,11 @@ MainWindow::MainWindow(QWidget *parent, LauncherUpdaterConfig updates)
     m_crashReports = new CrashReportController(
         m_activityCenter, m_ui->overlay(), this,
         CrashReportController::Host{
+            [this](const QString &id, const QString &page) {
+                runWhenOverlayFree([this, id, page, root = AppPaths::minecraftDir()] {
+                    if (root == AppPaths::minecraftDir()) openInstanceSettings(id, page);
+                });
+            },
             [this](const QString &text) { appendLog(text); },
             [this](const QString &context, const QString &instanceId, const QString &crashKey) {
                 askAgentAboutCrash(context, instanceId, crashKey);
@@ -1367,9 +1350,9 @@ MainWindow::MainWindow(QWidget *parent, LauncherUpdaterConfig updates)
     // 然后用户什么也做不了"轻得多。所以只写日志。
     {
         QString policyProblem;
-        m_updateCenter->policy() = UpdatePolicy::load(UpdatePolicy::storePath(), &policyProblem);
+        m_modUpdates->policy() = UpdatePolicy::load(UpdatePolicy::storePath(), &policyProblem);
         if (!policyProblem.isEmpty()) {
-            appendLog(tr("无法读取「更新中心」的记录：%1").arg(policyProblem));
+            appendLog(tr("无法读取模组更新设置：%1").arg(policyProblem));
         }
     }
     // 本地已安装的先填上（同步扫盘）；在线清单是异步拉的，回来之后由
@@ -1765,8 +1748,8 @@ void MainWindow::installModpackServerPack(const QString &displayTitle,
 // 在 `src/MainWindowResourceDependency.cpp`（同一个类，另一个翻译单元）。
 
 
-// ---------- 实例更新检测与更新中心（检测 / 可更新名单 / 换文件 / 收尾）----------
-// 在 `src/MainWindowUpdateCenter.cpp`（同一个类，另一个翻译单元）。
+// ---------- 模组检查与批量更新（检测 / 可更新名单 / 换文件 / 收尾）----------
+// 在 `src/MainWindowModUpdates.cpp`（同一个类，另一个翻译单元）。
 
 
 // ============================ 资源详情页 ============================

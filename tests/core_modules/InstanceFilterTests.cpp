@@ -113,6 +113,24 @@ void runInstanceFilterTests() {
               deduped.join(QStringLiteral(" | ")));
     }
 
+    {
+        using namespace InstanceFilter;
+        VersionDisplayParts renamed;
+        renamed.id = QStringLiteral("周末联机");
+        renamed.isModpack = true;
+        renamed.modpackName = QStringLiteral("Better MC - BMC4");
+        const auto terms = textsFor(renamed, QStringLiteral("Forge"), {}, {});
+        const Facts pack{terms, true, true, true};
+        const Facts vanillaPack{terms, false, true, true};
+        const Facts ordinary{terms, true, true, false};
+        check(matches({QStringLiteral("bmc4 forge"), Kind::Modpack, true}, pack) &&
+                  matches({{}, Kind::Modpack, false}, vanillaPack) &&
+                  !matches({{}, Kind::Vanilla, false}, vanillaPack) &&
+                  !matches({{}, Kind::Modded, false}, pack) &&
+                  !matches({{}, Kind::Modpack, false}, ordinary) &&
+                  matches({{}, Kind::Modded, false}, ordinary),
+              "ZS1 按来源单列整合包，重命名后仍可搜包名，不按名称猜类型");
+    }
     // ---------- ZS2. 分词 ----------
     check(InstanceFilter::searchTokens(QStringLiteral("  整合包   forge  ")).size() == 2,
           "ZS2 前后空白折掉、中间连着几个空格算一个",

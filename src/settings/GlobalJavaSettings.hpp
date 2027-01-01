@@ -182,7 +182,9 @@ public:
     /// 显式扫描根，供后台任务使用；不在工作线程读取可切换的 AppPaths 根。
     static QMap<int, QString> scanLocalJavaVersions(const QString &javaDir);
     /// 管理页、客户端和服务端共用。包含环境变量与常见安装位置，须在后台调用。
-    static QMap<int, QStringList> scanAvailableJavaPaths(const QString &javaDir, bool refresh = false);
+    /// 同一运行时有多个入口时，优先显示手动指定和登记的路径，不改写原设置。
+    static QMap<int, QStringList> scanAvailableJavaPaths(const QString &javaDir, bool refresh = false,
+                                                       const QString &pinned = {});
     static QStringList addedJavaPaths();
     static bool setJavaRegistered(const QString &absolutePath, bool registered);
     static QString javaDetails(const QString &path);
@@ -253,7 +255,8 @@ public:
     /**
      * @brief 认出一个 java.exe 的主版本：先读 release 文件，读不到才真的跑一次 java -version。
      * @param javaExe java.exe 的完整路径。
-     * @param versionOutput 退回探测时用来接 java -version 的原始输出（可以传 nullptr）。
+     * @param versionOutput 接收 release 或版本输出，不含 Oracle 探针的额外系统属性。
+     * @param oracleHome 仅用于辨别系统 Oracle 转发入口，不作为启动命令。
      * @param verifyTimeoutMs 退回 `java -version` 那一趟的超时。默认 5 s；Program Files 扫描
      *        传 1.5 s —— 一趟要认好几个候选，起不来的 JVM 不值得让界面等它 5 s。
      * @param verify 起进程那一趟（空 = 真的起；验证工程换成自己的函数，见 JavaVersionVerify）。
@@ -268,10 +271,6 @@ public:
      * 目录名是别人起的，改名或者往里放了别的东西，猜出来的版本就是错的 ——
      * 而"静默选错 Java"正是这一层最怕的错。
      *
-     * NOTE: 走 release 那条快路径时**不回填 versionOutput**（那里压根没有版本串可填），
-     * 所以拿到 > 0 的返回值时 versionOutput 可能还是空的。调用方（启动前那个
-     * 「版本对不上」的提醒框）必须兜住"只有主版本号"这一种。
-     *
      * NOTE: 公开它是因为启动路径要用它来判断"实例钉的那个 Java 到底是哪个主版本"
      * （MainWindow::askAboutJavaMismatch()）。那个判断**不能**改用
      * javaMatchesMajor()：后者只回答"是不是这个版本"，而对话框里要写清"他钉的
@@ -279,7 +278,8 @@ public:
      */
     static int probeJavaMajorVersion(const QString &javaExe, QString *versionOutput = nullptr,
                                      int verifyTimeoutMs = 5000,
-                                     const JavaVersionVerify &verify = JavaVersionVerify());
+                                     const JavaVersionVerify &verify = JavaVersionVerify(),
+                                     QString *oracleHome = nullptr);
 
     /**
      * @brief 一次 Program Files 兜底扫描的计数：进日志，也是"慢在遍历还是慢在验版本"的唯一凭据。

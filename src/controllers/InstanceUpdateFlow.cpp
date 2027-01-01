@@ -762,6 +762,8 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
     // 此页选择升级目标及迁移内容，向导负责处理模组、确认和执行。
     auto *upgradePage = new InstanceUpgradePage(page);
     layout->insertWidget(0, upgradePage);
+    if (auto *notice = dialog->makeModpackNotice(page, QStringLiteral("upgrade")))
+        layout->insertWidget(0, notice);
     auto pageState = std::make_shared<UpgradePageState::State>();
     pageState->sourceId = sourceId;
     pageState->sourceGameVersion = source.realVersion;

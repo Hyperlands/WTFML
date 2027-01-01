@@ -99,6 +99,7 @@ QJsonObject VersionManager::downloadContinuation() const {
         intent.insert("archive", QFileInfo(m_modpackInstall.zipPath).absoluteFilePath());
         intent.insert("coverCacheId", m_modpackInstall.pack.coverCacheId);
         intent.insert("packTitle", m_modpackInstall.pack.name);
+        intent.insert("modpack", m_modpackInstall.pack.installationOrigin().toJson());
         intent.insert("archiveSize", QString::number(m_modpackInstall.archiveSize));
         intent.insert("archiveModifiedMs", QString::number(m_modpackInstall.archiveModifiedMs));
         if (m_modpackInstall.phase == ModpackInstall::Phase::DownloadingFiles) {
@@ -2085,7 +2086,7 @@ bool VersionManager::copyInstanceFrom(const QString &sourceDir, const QString &s
 
     // ---------- 第 4 步：改这一份自己的 wtfml.meta ----------
     //
-    // 两件事，缺一不可：
+    // - 新副本没有自己的设置修改记录，不继承来源实例的时间线。
     // - `instanceId`（稳定 id）**必须换一个**：它是"从生到死跟着这个实例"的，两份实例
     // 共用一个 id，分组归属、图标这些认人的地方就会把副本当成源（那正是这个字段存在
     // 要挡的事）。
@@ -2099,7 +2100,8 @@ bool VersionManager::copyInstanceFrom(const QString &sourceDir, const QString &s
         QString metaError;
         if (!InstanceMetaFile::mergeWrite(
                 metaPath,
-                QJsonObject{{kDisplayNameField, name}, {kInstanceIdField, newInstanceId()}},
+                QJsonObject{{kDisplayNameField, name}, {kInstanceIdField, newInstanceId()},
+                            {QLatin1String(InstanceMetaFile::kSettingsHistoryKey), QJsonValue::Null}},
                 &metaError)) {
             // 读不懂就不合并（reason 由 mergeWrite 给：读不懂 / 版本不认识 / 写不进）。
             // 源目录里那份一个字都没动过，用户回去还看得见它。
@@ -2268,7 +2270,7 @@ QStringList VersionManager::versionJvmArgs(const QString &versionId) const {
     return args;
 }
 
-VersionDisplayParts VersionManager::displayParts(const QString &versionId) const {
+VersionDisplayParts VersionManager::displayParts(const QString &versionId, bool includeOrigin) const {
     // id 永远用参数填，不从文件里取：元数据文件是可以被用户手改的，而 id 是真正
     // 进 --version 和文件路径的那个值，必须由调用方（本地扫描 / 在线清单）决定。
     VersionDisplayParts parts;
@@ -2276,6 +2278,12 @@ VersionDisplayParts VersionManager::displayParts(const QString &versionId) const
 
     QString metaPath;
     const QJsonObject meta = readVersionMeta(versionId, &metaPath);
+    if (includeOrigin) {
+        // 旧实例可能只留有成功导入报告，不能等到 meta 非空才查。
+        const auto origin = ModpackInstallReport::installedOrigin(QFileInfo(metaPath).absolutePath(), meta);
+        parts.isModpack = origin.isPack();
+        parts.modpackName = origin.name;
+    }
     if (meta.isEmpty()) {
         return parts;
     }
@@ -2316,7 +2324,7 @@ VersionDisplayParts VersionManager::displayParts(const QString &versionId) const
 }
 
 VersionDisplayParts VersionManager::resolvedDisplayParts(const QString &versionId) const {
-    VersionDisplayParts parts = displayParts(versionId);
+    VersionDisplayParts parts = displayParts(versionId, true);
     if (parts.realVersion.trimmed().isEmpty()) {
         parts.realVersion = instanceDisplayGameVersion(versionId);
     }

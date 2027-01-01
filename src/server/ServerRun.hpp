@@ -67,6 +67,21 @@ namespace ServerRun {
 // 拼那条启动命令
 // ---------------------------------------------------------------------------
 
+struct LaunchHeap {
+    int maximumMb = 0;
+    int initialMb = 0;
+};
+
+/// 脚本的初始堆保留到拼命令时再核对。独立自动、指定上限时，服务端不继承客户端的初始堆。
+inline LaunchHeap launchHeap(const ServerModel::Info &info, const ServerInstall::Plan &plan,
+                             bool globalAuto, int globalMaxMb, int globalMinMb, int suggestedMb) {
+    if (info.memoryMb > 0) return {info.memoryMb, 0};
+    if (info.autoMemory) return {suggestedMb, 0};
+    if (info.usesScriptMemory(plan.maximumHeapBytes)) return {};
+    const int maximum = globalAuto ? suggestedMb : globalMaxMb;
+    return {maximum, plan.initialHeapBytes > 0 || globalAuto ? 0 : qMin(globalMinMb, maximum)};
+}
+
 /**
  * @brief 装好之后真正发给 `QProcess` 的那串参数（**不含**工作目录 —— 那是服务端目录）。
  *
@@ -74,21 +89,26 @@ namespace ServerRun {
  * @param memoryMb 内存上限，MB。**`<= 0` 就一项都不发**（"不限制"是 java 的默认档；
  * 编一个数出来比不发更危险 —— 同实例设置那条规则）。
  * @param extraJvmArgs 别的 JVM 参数（排在内存那几项后面）。空 = 不发。
+ * @param initialMb 跟随全局时建议的初始堆，脚本或额外参数已指定时沿用其值。
  *
  * 返回值**不含** `java` 自己（那是 `QProcess::setProgram()`）；调用方拼的时候别把
  * `plan.launchTokens` 里的东西再抄一遍。
  */
 inline QStringList launchArguments(const ServerInstall::Plan &plan, int memoryMb,
-                                   const QStringList &extraJvmArgs = QStringList()) {
-    QStringList jvmArgs;
-    if (memoryMb > 0) {
-        jvmArgs.append(QStringLiteral("-Xmx%1m").arg(memoryMb));
-    }
-    jvmArgs.append(extraJvmArgs);
+                                   const QStringList &extraJvmArgs = QStringList(), int initialMb = 0) {
     const qint64 customMax = ServerStartScript::detail::heapBytesOf(extraJvmArgs, QLatin1String("-Xmx"));
     const qint64 customMin = ServerStartScript::detail::heapBytesOf(extraJvmArgs, QLatin1String("-Xms"));
     const qint64 maximum = customMax > 0 ? customMax :
         (memoryMb > 0 ? qint64(memoryMb) * 1024 * 1024 : plan.maximumHeapBytes);
+    QStringList jvmArgs;
+    if (memoryMb > 0 && customMax <= 0) {
+        jvmArgs.append(QStringLiteral("-Xmx%1m").arg(memoryMb));
+    }
+    if (initialMb > 0 && customMin <= 0 && plan.initialHeapBytes <= 0) {
+        const qint64 initialBytes = qint64(initialMb) * 1024 * 1024;
+        jvmArgs.append(QStringLiteral("-Xms%1").arg(maximum > 0 ? qMin(initialBytes, maximum) : initialBytes));
+    }
+    jvmArgs.append(extraJvmArgs);
     const qint64 initial = customMin > 0 ? customMin : plan.initialHeapBytes;
     if (maximum > 0 && initial > maximum) {
         jvmArgs.append(QStringLiteral("-Xms%1").arg(maximum));

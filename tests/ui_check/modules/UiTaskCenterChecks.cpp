@@ -410,17 +410,15 @@ int UiTaskCenterChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * &tabs
         check(activatedKey == QStringLiteral("r") && (opened.isNull() || !opened->isVisible()),
               "I2b 点小窗里的进度条也能打开对应任务", activatedKey);
         QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
-        if (opened.isNull()) {
-            pop = new ActivityPopover(anchor, handlers);
-            pop->show();
-            QApplication::processEvents();
-        } else {
-            pop->show();
-        }
-        QKeyEvent esc(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
-        QApplication::sendEvent(pop, &esc);
+        // 每次关闭都可能在派发事件时销毁面板，不能重用前一轮的裸指针。
+        QPointer<ActivityPopover> escPanel = new ActivityPopover(anchor, handlers);
+        escPanel->show();
         QApplication::processEvents();
-        check(!pop->isVisible(), "I2b Esc 收起浮动面板");
+        const bool wasVisible = escPanel && escPanel->isVisible();
+        QKeyEvent esc(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+        if (wasVisible) QApplication::sendEvent(escPanel.data(), &esc);
+        QApplication::processEvents();
+        check(wasVisible && (!escPanel || !escPanel->isVisible()), "I2b Esc 收起浮动面板");
         QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
         pop = new ActivityPopover(anchor, handlers);
         pop->show();

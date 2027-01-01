@@ -280,6 +280,42 @@ void runResourceCatalogTests() {
               QStringLiteral("BMC4"),
           "Z2' 模组不套用整合包别名（反向也不漏）");
 
+    {
+        using namespace ResourceCatalog;
+        const auto packTerms = [](const QString &q) { return interactiveSearchTerms(Kind::Modpack, q); };
+        const auto terms = packTerms(QStringLiteral("AtM"));
+        check(terms == QStringList{QStringLiteral("all the mods"), QStringLiteral("atm")} &&
+                  packTerms(QStringLiteral("a t m")) == terms &&
+                  packTerms(QStringLiteral("AllTheMods")) == terms &&
+                  packTerms(QStringLiteral("Atmosphere+")) == QStringList{QStringLiteral("Atmosphere+")} &&
+                  interactiveSearchTerms(Kind::Mod, QStringLiteral("atm")) == QStringList{QStringLiteral("atm")},
+              "Z2 整合包缩写只匹配完整系列，保留原查询，不误认相近词或其他分类");
+        const auto numbered = packTerms(QStringLiteral("ATM-10"));
+        check(numbered == QStringList{QStringLiteral("all the mods 10"), QStringLiteral("atm10")} &&
+                  numbered == packTerms(QStringLiteral("a T m 10")) &&
+                  numbered == packTerms(QStringLiteral("allthemods10")) &&
+                  packTerms(QStringLiteral("BMC4")) ==
+                      QStringList{QStringLiteral("better-mc-forge-bmc4"), QStringLiteral("bmc4")} &&
+                  packTerms(QStringLiteral("SkyFactory4")) ==
+                      QStringList{QStringLiteral("SkyFactory4"), QStringLiteral("sky factory 4")},
+              "Z2 系列号、精确短名与驼峰拆词，查询最多扩展到两个词");
+        Hit family;
+        family.title = QStringLiteral("All the Mods 10 - ATM10");
+        family.slug = QStringLiteral("all-the-mods-10");
+        Hit noise;
+        noise.downloads = 10000000;
+        noise.title = QStringLiteral("ATM : All Tech Mods");
+        noise.slug = QStringLiteral("atmosphere");
+        check(searchRankForTerms(family, terms, Kind::Modpack) < searchRankForTerms(noise, terms, Kind::Modpack),
+              "Z2 全名系列优先于其他同缩写和相邻词前缀，保留平台上的其他结果");
+        const auto first = packTerms(QStringLiteral("atm1"));
+        Hit firstPack;
+        firstPack.title = QStringLiteral("All the Mods 1 - ATM1");
+        family.downloads = 100000;
+        check(searchRankForTerms(firstPack, first, Kind::Modpack) < searchRankForTerms(family, first, Kind::Modpack),
+              "Z2 ATM1 的数字边界不能误命中 ATM10");
+    }
+
     section("Z3. 读真搜索响应（meta/modrinth-search-mod.json）");
 
     QByteArray searchJson;
@@ -843,6 +879,90 @@ void runResourceCatalogTests() {
                       "★ R7 留下的两条钥匙互不相同（同一把钥匙的第二发会掐掉第一发）");
             }
         }
+    }
+
+    // 实例页「补全前置」按启用状态和所选模组的全部约束合并，选择次序不应决定结果。
+    {
+        using Item = ModDependencies::InstalledItem;
+        ModDependencies::Target target;
+        target.instanceId = QStringLiteral("1.21.1-fabric");
+        target.gameVersion = QStringLiteral("1.21.1");
+        target.loader = QStringLiteral("fabric");
+        const auto libraryId = QStringLiteral("library");
+        const auto pin = QStringLiteral("lib-v1");
+        const auto mod = [&](const QString &id, bool universal, const QString &requiredVersion = {}) {
+            Item item;
+            item.path = QStringLiteral("/mods/%1.jar").arg(id);
+            item.projectId = id;
+            item.currentVersion.id = id + QStringLiteral("-v1");
+            item.currentVersion.projectId = id;
+            item.currentVersion.gameVersions = {target.gameVersion};
+            item.currentVersion.loaders = {target.loader};
+            if (universal) item.currentVersion.loaders.append(QStringLiteral("neoforge"));
+            item.currentVersion.dependencyMetadataKnown = true;
+            item.currentVersion.dependencies.append({libraryId, requiredVersion, QStringLiteral("required")});
+            return item;
+        };
+        const auto missing = [&](const QList<Item> &selected, QList<Item> inventory = {}) {
+            inventory.append(selected);
+            return ModDependencies::missingRequiredDependenciesForSelected(selected, inventory, target);
+        };
+        const Item multi = mod(QStringLiteral("multi"), true);
+        const Item otherMulti = mod(QStringLiteral("other-multi"), true);
+        const Item single = mod(QStringLiteral("single"), false);
+        const Item locked = mod(QStringLiteral("locked"), true, pin);
+        const Item otherLock = mod(QStringLiteral("other-lock"), true, QStringLiteral("lib-v2"));
+
+        Item library;
+        library.path = QStringLiteral("/mods/library.jar");
+        library.projectId = libraryId;
+        library.currentVersion.id = pin;
+        library.currentVersion.projectId = libraryId;
+        library.currentVersion.gameVersions = {target.gameVersion};
+        library.currentVersion.loaders = {target.loader};
+        check(missing({locked}, {library}).isEmpty(), "Z6d 已启用且版本吻合的前置不重复下载");
+        library.path += QStringLiteral(".disabled");
+        const auto disabled = missing({locked}, {library});
+        check(disabled.size() == 1 && disabled.first().dependency.projectId == libraryId &&
+                  disabled.first().dependency.versionId == pin,
+              "Z6d 已禁用的前置即使版本吻合也不能满足依赖");
+        Item inactive = single;
+        inactive.path += QStringLiteral(".disabled");
+        check(missing({inactive}).isEmpty(), "Z6d 禁用的主模组不触发补全前置");
+
+        const auto universal = missing({multi, otherMulti, inactive});
+        check(universal.size() == 1 && universal.first().universalOnly && !universal.first().conflictingPins,
+              "Z6d 启用的引用方全是多加载器且未锁版时，可按目标加载器筛选共享前置");
+        const auto mixed = missing({multi, single});
+        const auto reversed = missing({single, multi});
+        check(mixed.size() == 1 && !mixed.first().universalOnly &&
+                  reversed.size() == 1 && !reversed.first().universalOnly,
+              "Z6d 有单加载器模组依赖同一项目时保留前置，与选择顺序无关");
+
+        const auto exact = [&](const QList<Item> &selected) {
+            const auto result = missing(selected);
+            return result.size() == 1 && result.first().dependency.projectId == libraryId &&
+                   result.first().dependency.versionId == pin && !result.first().conflictingPins &&
+                   !result.first().universalOnly;
+        };
+        check(exact({multi, locked}) && exact({locked, multi}),
+              "Z6d 合并无锁和锁版声明时保留精确版本，不能按多加载器规则筛掉");
+        for (const QStringList &loaders : {QStringList{QStringLiteral("fabric"), QStringLiteral("Fabric")},
+                                          QStringList{QStringLiteral("fabric"), QStringLiteral("unknown")},
+                                          QStringList{QStringLiteral("forge"), QStringLiteral("neoforge")}}) {
+            auto ambiguous = multi;
+            ambiguous.currentVersion.loaders = loaders;
+            const auto outcome = missing({ambiguous});
+            check(outcome.size() == 1 && !outcome.first().universalOnly,
+                  "Z6d 只有包含目标的两个已知不同加载器才视为该目标的通用版");
+        }
+        const auto conflict = missing({locked, otherLock});
+        check(conflict.size() == 1 && conflict.first().dependency.projectId == libraryId &&
+                  conflict.first().conflictingPins && !conflict.first().universalOnly,
+              "Z6d 同一项目要求两个不同的精确版本时标明冲突");
+        const auto plan = ModDependencies::buildPlan(conflict, {});
+        check(plan.downloads.isEmpty() && plan.unresolved.join(QString()).contains(QStringLiteral("固定版本不一致")),
+              "Z6d 冲突锁版不生成任意下载");
     }
 
     // 挑一版：钉了版本必须正好是那条、没钉取最新的一条；挑不出来要**说得出为什么**。

@@ -63,7 +63,7 @@
 #include "Theme.hpp"
 #include "ThemeAdvancedEditor.hpp"
 #include "ToolboxPage.hpp"
-#include "UpdateCenterPage.hpp"
+#include "StoragePage.hpp"
 #include "UpgradeHistoryDialog.hpp"
 #include "UpgradeReportDialog.hpp"
 #include "WorldSettingsPage.hpp"
@@ -997,23 +997,14 @@ int UiSurfaceSweepCheck(QApplication &app) {
                       &page, TaskDetailPage::windowTitle());
     }
     {
-        UpdateCenterPage page;
-        UpdateCenterPage::Report report;
-        report.instanceName = QStringLiteral("1.20.1-Forge");
-        report.summary = QStringLiteral("查了 41 个文件，3 个有新版本。");
-        UpdateCenterPage::Row row;
-        row.path = QStringLiteral("D:/Games/modpack/mods/sodium.jar");
-        row.name = QStringLiteral("Sodium");
-        row.fileName = QStringLiteral("sodium-fabric-0.6.9.jar");
-        row.currentText = QStringLiteral("0.6.9");
-        row.targetText = QStringLiteral("0.6.13");
-        row.state = UpdateCenterPage::State::Outdated;
-        row.targetVersionId = QStringLiteral("abc123");
-        report.rows.append(row);
-        page.setReport(report);
-        overlayDialog(QStringLiteral("update-center"), QStringLiteral("更新中心"),
-                      QStringLiteral("实例管理 → 「检查更新」"), QStringLiteral("ui/UpdateCenterPage.cpp"),
-                      QString(), &page, UpdateCenterPage::windowTitle());
+        StoragePage page(QStringLiteral("D:/Games/.minecraft"));
+        for (int i = 0; i < StoragePage::Count; ++i)
+            page.setUsage(static_cast<StoragePage::Kind>(i), i + 1, QStringLiteral("128 MB"));
+        page.refresh->setEnabled(true);
+        page.status->clear();
+        overlayDialog(QStringLiteral("storage"), QStringLiteral("管理存储空间"),
+                      QStringLiteral("设置 → 游戏 → 启动器数据"), QStringLiteral("ui/StoragePage.hpp"),
+                      QString(), &page, QStringLiteral("管理存储空间"));
     }
     {
         IntegrityReportPage page;
@@ -1402,6 +1393,14 @@ int UiSurfaceSweepCheck(QApplication &app) {
         dialog.setInstanceDir(root);
         dialog.setFileDirs(dirs);
         dialog.setLastLaunch(QDateTime::currentDateTime().addSecs(-3600 * 26));
+        QObject::connect(&dialog, &Dlg::instanceHistoryRequested, &dialog, [&dialog] {
+            const auto now = QDateTime::currentDateTime();
+            dialog.setInstanceHistory({
+                {QStringLiteral("a"), QStringLiteral("失败  ·  游戏异常退出"), QStringLiteral("加载器报告缺少前置模组：fabric-api。请在模组页选择相关模组并补全前置。"), true, now},
+                {QStringLiteral("b"), QStringLiteral("已更改设置 · 内存分配"), QStringLiteral("内存分配"), false, now.addSecs(-400)},
+                {QStringLiteral("c"), QStringLiteral("完成  ·  更新模组"), QStringLiteral("Sodium"), false, now.addSecs(-1600)},
+                {QStringLiteral("d"), QStringLiteral("完成  ·  创建实例快照"), QStringLiteral("1.20.1-Forge"), false, now.addSecs(-1800)}}, true);
+        });
         QStringList keys = Dlg::pinnedPageKeys();
         keys += Dlg::filePageKeys();
         keys += Dlg::lifecyclePageKeys();

@@ -6,6 +6,7 @@
 #include "ServerConsolePage.hpp"
 #include "GameLogWindow.hpp"
 #include "ToggleSwitch.hpp"
+#include <QPlainTextEdit>
 #include <QTextBlock>
 #include <QTextBlockFormat>
 #include <cstdio>
@@ -18,12 +19,16 @@
 #include "manage/VersionManager.hpp"
 #include "util/FileRename.hpp"
 #include <QCryptographicHash>
+#include <QDeadlineTimer>
 #include <QSaveFile>
 #include <QThread>
 #include <QTcpServer>
 #include <QTcpSocket>
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
+#include <io.h>
+#elif defined(Q_OS_LINUX)
+#include <fcntl.h>
 #endif
 
 void runServerSettingsPageTests() {
@@ -157,7 +162,7 @@ void runServerSettingsPageTests() {
     check(jarMoved, "move fixture JAR out of the server launch candidates");
     {
         QFile script(QDir(serverDir).filePath(QStringLiteral("start.bat")));
-        const QByteArray body = QByteArrayLiteral("runtime/bin/java.exe -jar server.jar nogui\r\n");
+        const QByteArray body = QByteArrayLiteral("runtime/bin/java.exe -Xmx3G -jar server.jar nogui\r\n");
         check(script.open(QIODevice::WriteOnly) && script.write(body) == body.size(),
               "T42 写入带独立 Java 路径的服务端脚本");
     }
@@ -337,9 +342,14 @@ void runServerSettingsPageTests() {
             const QString second = QStringLiteral("D:/other/bin/java.exe");
             javaEdit->selectAll();
             javaEdit->insert(custom);
-            page->setJavaRuntimeChoices({{21, {QStringLiteral("D:/first/bin/java.exe"), second}}});
-            check(page->launchSettings().javaPath == custom && javaCombo->count() == 5,
-                  "T42 Java 列表刷新保留手输路径和同版本的多份候选");
+            const QString first = QStringLiteral("D:/first/bin/java.exe");
+            page->setJavaRuntimeChoices({{21, {first, second}}, {8, {"D:/java8/bin/java.exe"}},
+                                         {27, {"D:/java27/bin/java.exe"}}});
+            check(page->launchSettings().javaPath == custom && javaCombo->count() == 7 &&
+                      javaCombo->currentIndex() == 6 && javaCombo->itemText(2) == "Java 27" &&
+                      javaCombo->itemData(3) == first && javaCombo->itemData(4) == second &&
+                      javaCombo->itemText(5) == "Java 8",
+                  "T42 服务端 Java 按数字降序，保留同版本路径顺序和末尾自定义选择");
             javaCombo->setCurrentIndex(javaCombo->findData(second));
             check(page->launchSettings().javaPath == second, "T42 服务端按完整路径选用 Java");
             javaCombo->setCurrentIndex(1);
@@ -359,6 +369,9 @@ void runServerSettingsPageTests() {
         auto *memoryMode = page->findChild<QComboBox *>(QStringLiteral("serverMemoryMode"));
         auto *memory = page->findChild<QSpinBox *>(QStringLiteral("serverSettingsMemory"));
         if (consoleMode && memoryMode && memory && saveLaunch) {
+            check(memoryMode->currentIndex() == 3 && memory->value() == 3072 && !memory->isEnabled() &&
+                      page->launchSettings().scriptMemory && !ServerRegistry::readMeta(serverId).followGlobalMemory,
+                  "T42 旧服务端未指定内存，单独保存 Java 和 JVM 参数仍沿用启动脚本");
             consoleMode->setCurrentIndex(2);
             memoryMode->setCurrentIndex(1);
             saveLaunch->click();
@@ -378,7 +391,13 @@ void runServerSettingsPageTests() {
             saveLaunch->click();
             const auto inherited = ServerRegistry::readMeta(serverId);
             check(inherited.usesNativeConsole(true) && !inherited.usesNativeConsole(false) &&
-                      !inherited.autoMemory && inherited.memoryMb == 0, "T42 恢复控制台和内存默认值");
+                      !inherited.autoMemory && inherited.memoryMb == 0 && inherited.followGlobalMemory &&
+                      !inherited.usesScriptMemory(3LL << 30), "T42 显式跟随全局可覆盖脚本最大内存");
+            memoryMode->setCurrentIndex(3);
+            saveLaunch->click();
+            const auto script = ServerRegistry::readMeta(serverId);
+            check(!script.followGlobalMemory && script.usesScriptMemory(3LL << 30) && memory->value() == 3072 &&
+                      !page->launchSettingsChanged(), "T42 可重新保存为沿用启动脚本");
         } else {
             check(false, "T42 native console preference is available in launch settings");
         }
@@ -1080,8 +1099,8 @@ void runServerSettingsPageTests() {
                     return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray{};
                 };
                 const auto originalBytes = readBytes(jar);
-                // 图标和指纹读取可能短暂占用同一个 JAR。用完整副本替换并读回，避免读到半份文件。
-                // 在确认框的应答回调里也要使用，等待期间不重入 Qt 的事件循环。
+                // 图标读取和 Windows 文件扫描可能短暂占用 JAR。确认夹具已成功换版，
+                // 再核对更新逻辑，避免把夹具写失败当作更新确认已放行。
                 const auto replaceFixture = [&readBytes](const QString &path, const QByteArray &data) {
                     QDeadlineTimer deadline(2000);
                     QString error;
@@ -1117,6 +1136,7 @@ void runServerSettingsPageTests() {
                 const auto digest = QString::fromLatin1(QCryptographicHash::hash(nextBytes, QCryptographicHash::Sha1).toHex());
                 QByteArray served(nextBytes.size(), '!');
                 int downloads = 0;
+                std::function<void()> beforeReply;
                 QTcpServer cdn;
                 check(cdn.listen(QHostAddress::LocalHost, 0), "T42 服务端模组下载使用本地接口");
                 QObject::connect(&cdn, &QTcpServer::newConnection, &cdn, [&] {
@@ -1124,6 +1144,7 @@ void runServerSettingsPageTests() {
                         QObject::connect(socket, &QTcpSocket::readyRead, socket, [&, socket] {
                             socket->readAll();
                             ++downloads;
+                            if (beforeReply) beforeReply();
                             socket->write("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: " +
                                           QByteArray::number(served.size()) + "\r\n\r\n" + served);
                             socket->disconnectFromHost();
@@ -1245,12 +1266,18 @@ void runServerSettingsPageTests() {
                 check(available, "T42 启用后自动查询新版本并激活批量更新", details());
                 if (available) {
                     PromptAnswerer cancel({1});
+                    QString differences;
+                    cancel.prepareFirstAnswer = [&] {
+                        auto *text = currentPrompt()->findChild<QPlainTextEdit *>(QStringLiteral("modUpdateDifferenceText"));
+                        if (text && text->isVisible()) differences = text->toPlainText();
+                        return true;
+                    };
                     cancel.start();
                     click(Action::Update);
                     cancel.stop();
                     check(cancel.answered.size() == 1 && cancel.answered.first().text.contains(id)
-                              && cancel.answered.first().text.contains(QStringLiteral("renamed.jar"))
-                              && cancel.answered.first().text.contains(QStringLiteral("2.0"))
+                              && differences.contains(QStringLiteral("renamed.jar"))
+                              && differences.contains(QStringLiteral("2.0"))
                               && downloads == 0 && readBytes(enabled) == originalBytes,
                           "T42 更新预览列出所选服务端、模组和目标版本，取消不下载");
 
@@ -1284,6 +1311,38 @@ void runServerSettingsPageTests() {
                           "T42 新版大小正确但哈希不符时，服务端原模组保留且没有额外副本", rejectBroken.answered.value(1).text);
                     if (failed) {
                         served = nextBytes;
+#if defined(Q_OS_WIN) || (defined(Q_OS_LINUX) && defined(F_OFD_SETLK))
+                        // 通过预检后才在下载回包前模拟外部开服，确认暂存文件不会覆盖运行中的模组。
+                        if (readyToUpdate()) {
+                            writeFileAt(folder + QStringLiteral("/server.properties"), "level-name=world\n");
+                            QFile lock(folder + QStringLiteral("/world/session.lock"));
+                            writeFileAt(lock.fileName(), QByteArrayLiteral("lock"));
+                            bool locked = false;
+                            beforeReply = [&] {
+                                if (lock.isOpen() || !lock.open(QIODevice::ReadWrite | QIODevice::ExistingOnly)) return;
+#ifdef Q_OS_WIN
+                                OVERLAPPED offset{};
+                                locked = LockFileEx(reinterpret_cast<HANDLE>(_get_osfhandle(lock.handle())),
+                                    LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &offset);
+#else
+                                struct flock range{};
+                                range.l_type = F_WRLCK;
+                                range.l_whence = SEEK_SET;
+                                locked = fcntl(lock.handle(), F_OFD_SETLK, &range) == 0;
+#endif
+                            };
+                            PromptAnswerer busy({0, 0});
+                            busy.start();
+                            click(Action::Update);
+                            const bool stopped = pumpUntil([&] { return busy.answered.size() >= 2; }, 20000);
+                            busy.stop();
+                            beforeReply = {};
+                            lock.close();
+                            check(locked && stopped && busy.answered.last().text.contains(MainWindowUI::serverSettingsRunningNote())
+                                      && readBytes(enabled) == originalBytes && !QFileInfo::exists(upstream),
+                                  "T42 下载过程中外部开服，发布前发现世界锁并保留原模组");
+                        } else check(false, "T42 服务端仍可重试以验证下载过程中外部开服");
+#endif
                         const bool retriable = readyToUpdate();
                         check(retriable, "T42 校验失败后允许重新选择更新", details());
                         if (retriable) {

@@ -34,6 +34,7 @@
 #include <QRadioButton>
 #include <QScrollBar>
 #include <QSharedPointer>
+#include <QSettings>
 #include <QSignalBlocker>
 #include <QTabWidget>
 #include <QTimer>
@@ -69,8 +70,12 @@ constexpr const char kStepperName[] = "wtfmlAnimStepper";
 /// 记在**进度条自己身上**：这一层没有实例、也不该为进度条另立一张表（那张表还得管生灭）。
 constexpr const char kProgressMaxMark[] = "wtfmlAnimProgressMax";
 
-/// 动效开关。默认开（产品里始终开；`setEnabled(false)` 只给测试和验收截图跳终态用）。
 bool g_enabled = true;
+
+Anim::MotionEvents &motionEvents() {
+    static Anim::MotionEvents events;
+    return events;
+}
 
 /**
  * 动效用的那一个 `QGraphicsEffect`：把控件**渲染好的那一张图**贴回来，贴上之前可以
@@ -251,6 +256,9 @@ AnimEffect *ensureEffect(QWidget *widget) {
     auto *effect = new AnimEffect(widget);
     effect->setObjectName(QLatin1String(kEffectName));
     widget->setGraphicsEffect(effect);
+    QObject::connect(&motionEvents(), &Anim::MotionEvents::reduced, effect, [effect] {
+        effect->setScrim(0.0);
+    });
     return effect;
 }
 
@@ -600,6 +608,13 @@ void runProgress(QObject *owner, QWidget *repaintTarget, qreal from, qreal to, i
         old->deleteLater();
     }
 
+    // 前一段排队的完成回调可能在用户关闭动效之后才启动下一段。
+    if (!Anim::enabled()) {
+        const QPointer<QObject> guard(owner);
+        apply(to);
+        if (finish && guard) QTimer::singleShot(0, guard.data(), finish);
+        return;
+    }
     auto *animation = new QVariantAnimation(owner);
     animation->setDuration(qMax(1, ms));
     animation->setStartValue(from);
@@ -627,6 +642,7 @@ void runProgress(QObject *owner, QWidget *repaintTarget, qreal from, qreal to, i
     };
 
     if (stepMs <= 0) {
+        Anim::finishOnDisable(animation);
         if (finish) {
             QObject::connect(animation, &QVariantAnimation::finished, owner,
                              [finishLater]() { finishLater(); });
@@ -652,7 +668,7 @@ void runProgress(QObject *owner, QWidget *repaintTarget, qreal from, qreal to, i
         }
         const qint64 elapsed = g_manualClock ? g_manualNow - state->manualStart : state->clock.elapsed();
         const int duration = animation->duration();
-        const int current = int(qMin(elapsed, qint64(duration)));
+        const int current = Anim::enabled() ? int(qMin(elapsed, qint64(duration))) : duration;
         animation->setCurrentTime(current);
         // valueChanged 可重入；应用这一帧时若页面已销毁，不再访问其定时器。
         if (state->animation.isNull()) return;
@@ -663,6 +679,9 @@ void runProgress(QObject *owner, QWidget *repaintTarget, qreal from, qreal to, i
         animation->deleteLater();
     };
     QObject::connect(stepper, &QTimer::timeout, owner, tick);
+    QObject::connect(&motionEvents(), &Anim::MotionEvents::reduced, stepper, [stepper, tick] {
+        if (stepper->isActive()) tick();
+    });
     state->clock.start();
     if (g_manualClock) {
         // 定时器照样起（被同一 owner 上的下一发停掉时据 isActive 作废），但间隔长到不会自己触发。
@@ -695,7 +714,7 @@ void pressDown(QAbstractButton *button) {
         return;  // 已经暗到那儿了（按住不放的时候会重复发按下事件）
     }
     runProgress(effect, button, effect->scrim(), target, Anim::pressInMs(), /*stepMs=*/0,
-                /*finish=*/nullptr, [effect](qreal value) { effect->setScrim(value); });
+                /*finish=*/nullptr, [effect](qreal value) { effect->setScrim(Anim::enabled() ? value : 0.0); });
 }
 
 /// 松手：弹回原样，然后把这层效果摘掉。
@@ -1569,17 +1588,29 @@ private:
 
 namespace Anim {
 
-bool enabled() {
-    // 产品里始终开（11-20 定：启动器强制动效，不提供关闭）；`setEnabled(false)` 只给测试和
-    // 验收截图跳到终态用。下面那些函数全是 "不 enabled 就原地返回"。
-    //
-    // 不读 Windows 的「动画效果」（`SPI_GETCLIENTAREAANIMATION`）：用户关掉系统动画时，
-    // 整套动效会被静默关掉，界面上就是"动效一个都没有"。
-    return g_enabled;
-}
+bool enabled() { return g_enabled; }
 
 void setEnabled(bool on) {
+    if (g_enabled == on) return;
     g_enabled = on;
+    if (!on) emit motionEvents().reduced();
+}
+
+bool reduceMotionSetting() {
+    return QSettings().value(QStringLiteral("Look/ReduceMotion"), false).toBool();
+}
+
+void setReduceMotionSetting(bool reduced) {
+    QSettings().setValue(QStringLiteral("Look/ReduceMotion"), reduced);
+    setEnabled(!reduced);
+}
+
+void finishOnDisable(QAbstractAnimation *animation) {
+    QObject::connect(&motionEvents(), &MotionEvents::reduced, animation, [animation] {
+        if (animation->state() != QAbstractAnimation::Running || animation->totalDuration() < 0) return;
+        animation->setCurrentTime(animation->direction() == QAbstractAnimation::Forward
+                                      ? animation->totalDuration() : 0);
+    });
 }
 
 void setManualClockForTest(bool on) {
@@ -1752,6 +1783,7 @@ void riseIn(QWidget *widget, int delayMs, int ms, qreal rise, const std::functio
     curtain->setFrame(rise, 0.0);
     // 一条线性时钟走完「等 + 浮」：等的那一段也每帧 setFrame，底板跟着雾重拍。
     auto *run = new QVariantAnimation(curtain);
+    finishOnDisable(run);
     const int total = qMax(1, delayMs + ms);
     run->setDuration(total);
     run->setStartValue(0.0);
@@ -1841,7 +1873,10 @@ private:
 }  // namespace
 
 void fogClose(QWidget *window, int ms, qreal sink, const std::function<void()> &done) {
-    if (window == nullptr) return;
+    if (window == nullptr || !enabled()) {
+        if (done) done();
+        return;
+    }
     QElapsedTimer clock;
     clock.start();
     auto *curtain = new FogCloseCurtain(window);
@@ -1850,6 +1885,7 @@ void fogClose(QWidget *window, int ms, qreal sink, const std::function<void()> &
     curtain->raise();
     qInfo() << "[UI timing] fog close snapshot" << clock.elapsed() << "ms";
     auto *run = new QVariantAnimation(curtain);
+    finishOnDisable(run);
     run->setDuration(qMax(1, ms));
     run->setStartValue(0.0);
     run->setEndValue(1.0);
@@ -2015,6 +2051,7 @@ void slideUp(QWidget *window, const QPoint &target) {
     const QPoint start = target + QPoint(0, panelSlideDistance());
     window->move(start);
     auto *animation = new QPropertyAnimation(window, "pos", window);
+    finishOnDisable(animation);
     animation->setDuration(panelMs());
     animation->setStartValue(start);
     animation->setEndValue(target);
@@ -2046,6 +2083,7 @@ void slideDown(QWidget *window, const QPoint &target) {
     const QPoint start = target - QPoint(0, panelSlideDistance());
     window->move(start);
     auto *animation = new QPropertyAnimation(window, "pos", window);
+    finishOnDisable(animation);
     animation->setDuration(panelMs());
     animation->setStartValue(start);
     animation->setEndValue(target);
@@ -2146,7 +2184,7 @@ void fitWidth(QAbstractButton *button, bool visible, const QString &text) {
             guard->setText(text);
             ++index;
         }
-        if (index >= steps.size()) {
+        if (!enabled() || index >= steps.size()) {
             settle(guard, visible);
             return;
         }
@@ -2196,7 +2234,8 @@ void smoothProgress(QProgressBar *bar, int value) {
     runProgress(bar, bar, qreal(bar->value()), qreal(value), progressMs(), stepMs(),
                 // 收尾再钉一次：`qRound()` 那一串中间值可能停在 value-1 上。
                 [b = QPointer<QProgressBar>(bar), value]() {
-                    if (b != nullptr) {
+                    // 关闭过渡已同步写到终值，排队的收尾不能覆盖新到的进度。
+                    if (b != nullptr && enabled()) {
                         b->setValue(value);
                     }
                 },
@@ -2214,6 +2253,7 @@ class BarSmoothScroller final : public QObject {
 public:
     explicit BarSmoothScroller(QScrollBar *bar) : QObject(bar), m_bar(bar) {
         setObjectName(QStringLiteral("wtfmlSmoothBarScroller"));
+        finishOnDisable(&m_ease);
         m_ease.setEasingCurve(QEasingCurve::OutCubic);
         QObject::connect(&m_ease, &QVariantAnimation::valueChanged, this, [this](const QVariant &value) {
             if (m_bar.isNull()) return;
@@ -2270,6 +2310,7 @@ public:
           m_forceHorizontal(forceHorizontal) {
         setObjectName(QStringLiteral("wtfmlSmoothWheel"));
         m_ease.setDuration(wheelEaseMs());
+        finishOnDisable(&m_ease);
         m_ease.setEasingCurve(QEasingCurve::OutCubic);
         QObject::connect(&m_ease, &QVariantAnimation::valueChanged, this, [this](const QVariant &value) {
             if (m_activeBar.isNull()) return;

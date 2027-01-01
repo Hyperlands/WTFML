@@ -28,11 +28,12 @@
 #include <QStandardPaths>
 #include <QTimer>
 #include <QUuid>
-#include <QRegularExpression>
+#include "JvmMemoryArgs.hpp"
 
 #include "util/StorageAvailability.hpp"
 
 #include <algorithm>
+#include <utility>
 #include <limits>
 
 #if defined(Q_OS_WIN)
@@ -87,29 +88,6 @@ constexpr char kDefaultMainClass[] = "net.minecraft.client.main.Main";
 /// （`-Dminecraft.accessToken=<JWT>`），一处在打日志时把它挡掉（见 startGame()
 /// 里那个 -D 循环，不能把令牌写进日志文件）。
 const QString kAccessTokenProperty = QStringLiteral("-Dminecraft.accessToken=");
-
-/**
- * @brief 把设置页那一格「全局额外参数」拆成一条条 argv。**这是唯一的拆法。**
- *
- * 注意：不能用 `split(' ', Qt::SkipEmptyParts)` —— **只认空格**。
- * 而那一格是 QPlainTextEdit（三四行高，见 MainWindowUI.cpp 里那段），用户从论坛、
- * 记事本抄参数时几乎必然**一行一条**。带换行的一整段会被当成**一条** argv 传给 java，
- * 同机 JDK 的报错是：
- * Unrecognized VM option 'UseG1GC\n-XX:+UseZGC'
- * Error: Could not create the Java Virtual Machine.
- * 退出码 1 —— 而那时 QProcess::waitForStarted(3000) **已经成功了**（java.exe 真的起来过），
- * 于是启动链照常写「已开始启动游戏」、实例树上标「（运行中）」，用户看到的是"启动了，
- * 然后什么都没发生"。所以这不是"参数不生效"的小事，是**一次静默失败**。
- *
- * 按**任意空白**拆（空格、制表符、CR、LF 都算）：写成一行还是每行一条都能用，
- * 而"用空格分隔"那条原意在两种写法下都成立。
- *
- * NOTE: 不做引号解析 —— 参数里带空格的那种写法（`-Dfoo="a b"`）本来就不是这一格支持的
- * 东西，加一套引号规则只会让"用户以为能用"变成"看着像能用但结果不可预期"。
- */
-QStringList splitExtraJvmArgs(const QString &text) {
-    return text.split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
-}
 
 /**
  * @brief 取某个版本解压 natives 的目标目录。
@@ -847,21 +825,11 @@ QStringList LauncherManager::generateJvmArguments(const QString &token, const QS
     const QString username = playerName.isEmpty() ? QString::fromLatin1(kDefaultPlayerName)
                                                    : playerName;
 
-    const QStringList extraArgs = settings.extraJvmArgs.isEmpty()
-                                      ? QStringList{}
-                                      : splitExtraJvmArgs(settings.extraJvmArgs);
-    const auto declaresHeapFlag = [](const QStringList &list, const QString &prefix) {
-        for (const QString &arg : list) {
-            if (arg.startsWith(prefix) && arg.size() > prefix.size()) return true;
-        }
-        return false;
-    };
-    const bool userDeclaresXms = declaresHeapFlag(extraArgs, QStringLiteral("-Xms")) ||
-                                 declaresHeapFlag(versionJvmArgs, QStringLiteral("-Xms"));
-    const bool userDeclaresXmx = declaresHeapFlag(extraArgs, QStringLiteral("-Xmx")) ||
-                                 declaresHeapFlag(versionJvmArgs, QStringLiteral("-Xmx"));
-    if (!userDeclaresXms) args << QStringLiteral("-Xms%1m").arg(settings.xms);
-    if (!userDeclaresXmx) args << QStringLiteral("-Xmx%1m").arg(settings.xmx);
+    const auto userArgs = JvmMemoryArgs::split(settings.extraJvmArgs) + versionJvmArgs + agentJvmArgs;
+    const auto heap = JvmMemoryArgs::parse(userArgs);
+    const int upper = heap.xmxMb > 0 ? heap.xmxMb : settings.xmx;
+    if (!heap.hasXms) args << QStringLiteral("-Xms%1m").arg(qMin(settings.xms, upper));
+    if (!heap.hasXmx) args << QStringLiteral("-Xmx%1m").arg(settings.xmx);
 
     // 垃圾回收器档位排在额外参数前面：额外参数后写可覆盖它，实例的追加参数再排在最后。
     const QStringList gcArgs = javaGarbageCollectorJvmArgs(settings.garbageCollector, javaMajorVersion);
@@ -870,24 +838,16 @@ QStringList LauncherManager::generateJvmArguments(const QString &token, const QS
         args << gcArgs;
     }
 
-    if (!extraArgs.isEmpty()) {
-        qDebug() << "Extra JVM args:" << settings.extraJvmArgs;
-        args << extraArgs;
+    // 后写的堆选项覆盖前项，保留所有其他参数（包括认证代理）的相对顺序。
+    bool seenMax = false;
+    bool seenMin = false;
+    const auto firstUserArg = args.size();
+    for (auto it = userArgs.crbegin(); it != userArgs.crend(); ++it) {
+        if (JvmMemoryArgs::isMaximum(*it) && std::exchange(seenMax, true)) continue;
+        if (JvmMemoryArgs::isInitial(*it) && std::exchange(seenMin, true)) continue;
+        args << *it;
     }
-
-    // 按版本的自定义参数，**排在全局之后**：JVM 对同一条可重复选项取后写的那个，
-    // 所以单个实例能盖掉全局默认那套。
-    if (!versionJvmArgs.isEmpty()) {
-        qDebug() << "Per-version JVM args:" << versionJvmArgs;
-        args << versionJvmArgs;
-    }
-
-    // 只属于这一趟的 JVM 参数（第三方认证的 `-javaagent:`）。放在所有 -D 参数边上就行：
-    // Java Agent 必须在主类之前启动，而主类是下面才追加的。
-    if (!agentJvmArgs.isEmpty()) {
-        qDebug() << "Per-launch JVM args:" << agentJvmArgs;
-        args << agentJvmArgs;
-    }
+    std::reverse(args.begin() + firstUserArg, args.end());
 
     args << QStringLiteral("-Dlog4j2.formatMsgNoLookups=true");
     args << QStringLiteral("-XX:-OmitStackTraceInFastThrow");
@@ -1012,21 +972,14 @@ QStringList LauncherManager::generateJvmArguments(const QString &token, const QS
     // 的 G1）。以前只读 `jvm`，等于把版本自己的推荐整段丢掉：26.x 于是落回启动器默认的
     // G1，而 JDK 25.0.1 的 G1「按时间回收已提交堆」有已知崩溃（g1HeapRegionManager 断言）。
     // 顺序与 Mojang 一致：默认在前，`jvm` 在后（后者覆盖前者）。
-    // 过滤 default-user-jvm 里的 -Xms/-Xmx：启动器或用户自定义参数已明确提供堆大小，
-    // 保留其余推荐参数（如 ZGC、UseCompactObjectHeaders），避免命令行出现重复或覆盖玩家内存设置。
-    QStringList defaultUserJvm =
-        VersionArguments::expand(versionArguments.value(QStringLiteral("default-user-jvm")).toArray(),
-                                 placeholders);
-    defaultUserJvm.erase(
-        std::remove_if(defaultUserJvm.begin(), defaultUserJvm.end(),
-                       [](const QString &arg) {
-                           return (arg.startsWith(QLatin1String("-Xms")) && arg.size() > 4) ||
-                                  (arg.startsWith(QLatin1String("-Xmx")) && arg.size() > 4);
-                       }),
-        defaultUserJvm.end());
-    QStringList declared = defaultUserJvm;
+    // 两组版本默认值都不能覆盖已解析的堆设置，其余参数仍按声明顺序生效。
+    QStringList declared = VersionArguments::expand(
+        versionArguments.value(QStringLiteral("default-user-jvm")).toArray(), placeholders);
     declared += VersionArguments::expand(versionArguments.value(QStringLiteral("jvm")).toArray(),
                                          placeholders);
+    declared.removeIf([](const QString &arg) {
+        return JvmMemoryArgs::isMaximum(arg) || JvmMemoryArgs::isInitial(arg);
+    });
 
     // BootstrapLauncher 构建转换后的 Minecraft 模块时须忽略原版客户端。
     // 继承或改名实例的实际 JAR 不一定叫 <versionId>.jar；只补真实文件名，不改实例身份。

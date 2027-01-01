@@ -84,6 +84,21 @@ struct EffectiveJavaSettings {
     /// 启动包装器：在 java 前面插的命令与参数（一条串，由 `LaunchWrapper::parse()`
     /// 拆）。空 = 没配，命令行与从前逐字一致。
     QString launchWrapper;
+    /// 自动档下的全局路径只是候选缓存。实例独立自动时会清掉全局手动路径。
+    bool autoJava = false;
+};
+
+/// 客户端各入口共用同一次系统内存读数和整合包要求。手写参数只覆盖对应的堆大小。
+struct LaunchMemoryPlan {
+    qint64 availableMb = -1;
+    qint64 totalMb = 0;
+    int minimumMb = 0;
+    int declaredRecommendedMb = 0;
+    int recommendedMb = 0;
+    bool automatic = false;
+    int suggestedMb = 0;
+    bool customMax = false;
+    bool customMin = false;
 };
 
 /**
@@ -118,7 +133,7 @@ QStringList javaGarbageCollectorJvmArgs(const QString &mode, int javaMajorVersio
  * - 实例明确设置 Xmx 时，使用该值并关闭这次启动的自动重算；
  * - 分配方式（`autoMemory`）：覆盖有值就听覆盖的（true = 自动、false = 手动）；没有值
  * 跟随全局，而实例钉了 Xmx 时即使全局是自动档也按手动算（钉了值就不让自动重算）；
- * - **不**做"自动内存"的重算：那需要读系统内存、还可能要把结果写回磁盘，
+ * - **不**做"自动内存"的重算：那需要读取系统内存和整合包声明，
  * 这不是纯函数该干的事（见 MainWindow::resolveMemoryForLaunch()）。
  * 所以这里的结果在 autoMemory 为真时只是"两个占位的数"，别拿它当最终值用。
  * - **不**判"这个版本要多新的 Java"：那是 ensureJavaForVersion() 的事。
@@ -130,15 +145,6 @@ QStringList javaGarbageCollectorJvmArgs(const QString &mode, int javaMajorVersio
  */
 EffectiveJavaSettings resolveJavaSettings(const EffectiveJavaSettings &global,
                                           const JavaSettingsOverride &override);
-
-/**
- * @brief 去掉内存那三项（xmx / xms / autoMemory），其余几项原样。
- *
- * 主页选中的实例用这一份：它的内存分配整块跟设置页走，实例自己的分配方式与最大 /
- * 最小内存都不生效（见 MainWindow::javaOverrideForLaunch()）。Java 路径、额外参数和
- * 包装器不受影响。
- */
-JavaSettingsOverride withoutMemoryOverride(const JavaSettingsOverride &override);
 
 /**
  * @brief 合成一次启动 / 导出要用的 Java 值，并把全局启动包装器接进来。

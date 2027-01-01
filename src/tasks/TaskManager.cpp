@@ -177,6 +177,7 @@ TaskId TaskManager::begin(TaskKind kind, const QString &title, const QString &ta
     task.id = id;
     task.kind = kind;
     task.state = queued ? TaskState::Queued : TaskState::Running;
+    task.gameScope = currentGameScope();
     task.title = title;
     task.targetId = targetId;
     task.steps = steps;
@@ -228,6 +229,7 @@ TaskId TaskManager::beginChild(TaskId parent, TaskKind kind, const QString &titl
     TaskSnapshot task;
     task.id = id;
     task.parentId = parent;
+    task.gameScope = owner->gameScope;
     task.parentStep = parentStep >= 0 && parentStep < owner->steps.size() ? parentStep : -1;
     task.kind = kind;
     task.state = TaskState::Running;
@@ -379,10 +381,12 @@ void TaskManager::dropOtherFinishedUpdateChecks(TaskId keepId, const QString &ta
     if (targetId.isEmpty()) {
         return;
     }
-    m_tasks.removeIf([&keepId, &targetId](const TaskSnapshot &other) {
+    const QString scope = snapshot(keepId).gameScope;
+    m_tasks.removeIf([keepId, targetId, scope](const TaskSnapshot &other) {
         return other.id != keepId &&
                other.parentId == invalidTaskId() &&
                other.kind == TaskKind::UpdateCheck &&
+               other.gameScope == scope &&
                other.targetId == targetId &&
                isTerminalState(other.state);
     });

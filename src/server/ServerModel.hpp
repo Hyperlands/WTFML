@@ -665,7 +665,7 @@ struct Info {
     QString buildId;           ///< 构建号（Paper / Purpur；空 = 最新）
     /// 这个服务端用的 Java（空 = 跟全局那套 / 按版本自动挑）。
     QString javaPath;
-    /// 内存上限 MB（<= 0 = 用启动器默认那档）。
+    /// 指定的最大堆，单位 MB。没有指定值时按下方的分配方式取值。
     int memoryMb = 0;
     QString jvmArguments;
     bool nativeConsole = false;
@@ -681,6 +681,12 @@ struct Info {
     bool autoJava = false;
     bool autoMemory = false;
     bool builtinConsole = false;
+    /// 旧记录没有此键，若启动脚本已有最大堆，继续沿用。显式跟随全局时忽略脚本上限。
+    bool followGlobalMemory = false;
+
+    bool usesScriptMemory(qint64 maximumHeapBytes) const {
+        return memoryMb <= 0 && !autoMemory && !followGlobalMemory && maximumHeapBytes > 0;
+    }
 
     bool usesNativeConsole(bool global) const {
         return nativeConsole || (!builtinConsole && global);
@@ -691,13 +697,14 @@ struct Info {
     }
 
     QString configuredJavaPath(const QString &global) const {
-        return javaPath.isEmpty() ? global : javaPath;
+        if (!javaPath.isEmpty()) return javaPath;
+        return autoJava ? QString() : global;
     }
 
     bool isEmpty() const {
         return serverId.isEmpty() && name.isEmpty() && gameVersion.isEmpty()
                && loaderVersion.isEmpty() && installerVersion.isEmpty() && buildId.isEmpty()
-               && javaPath.isEmpty() && !autoJava && !autoMemory && memoryMb <= 0 && jvmArguments.isEmpty()
+               && javaPath.isEmpty() && !autoJava && !autoMemory && !followGlobalMemory && memoryMb <= 0 && jvmArguments.isEmpty()
                && !nativeConsole && !builtinConsole;
     }
 };
@@ -723,7 +730,7 @@ inline QStringList ownedMetaKeys() {
             QStringLiteral("flavor"),           QStringLiteral("gameVersion"),
             QStringLiteral("loaderVersion"),    QStringLiteral("installerVersion"),
             QStringLiteral("buildId"),          QStringLiteral("javaPath"),
-            QStringLiteral("autoJava"),
+            QStringLiteral("autoJava"),         QStringLiteral("followGlobalMemory"),
             QStringLiteral("autoMemory"),       QStringLiteral("builtinConsole"),
             QStringLiteral("memoryMb"),         QStringLiteral("restartOnCrash"),
             QStringLiteral("jvmArguments"),      QStringLiteral("nativeConsole"),
@@ -764,6 +771,8 @@ inline QByteArray toJson(const Info &info) {
         object.insert(QStringLiteral("memoryMb"), info.memoryMb);
     } else if (info.autoMemory) {
         object.insert(QStringLiteral("autoMemory"), true);
+    } else if (info.followGlobalMemory) {
+        object.insert(QStringLiteral("followGlobalMemory"), true);
     }
     if (!info.jvmArguments.isEmpty()) {
         object.insert(QStringLiteral("jvmArguments"), info.jvmArguments);
@@ -835,6 +844,8 @@ inline Info fromJson(const QByteArray &bytes, bool *ok = nullptr) {
     info.nativeConsole = object.value(QStringLiteral("nativeConsole")).toBool();
     info.memoryMb = object.value(QStringLiteral("memoryMb")).toInt(0);
     info.autoMemory = info.memoryMb <= 0 && object.value(QStringLiteral("autoMemory")).toBool();
+    info.followGlobalMemory = info.memoryMb <= 0 && !info.autoMemory &&
+        object.value(QStringLiteral("followGlobalMemory")).toBool();
     info.builtinConsole = !info.nativeConsole && object.value(QStringLiteral("builtinConsole")).toBool();
     info.jvmArguments = object.value(QStringLiteral("jvmArguments")).toString();
     info.restartOnCrash = object.value(QStringLiteral("restartOnCrash")).toBool(false);

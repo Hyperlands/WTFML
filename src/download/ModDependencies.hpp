@@ -88,6 +88,8 @@ struct Target {
     /// 前置项目自己声明的加载器（可选）。空 = 不知道 ⇒ 一条都不筛，见
     /// `scopeDependenciesForLoader()` 那四条判据。
     ProjectLoaderLookup projectLoaders;
+    bool server = false;
+
 
     /**
      * @brief "这个项目号"在**已经装了什么**那张表里叫什么。
@@ -169,7 +171,7 @@ QList<ResourceCatalog::Dependency> dependenciesForLoader(
 /// 不在这里为了精简 UI 隐藏真实依赖，否则
 /// `missingRequiredDependencies()` 也会看不见它，用户选「全部下载」时反而不会装。
 ///
-/// 同一个项目在清单里出现两次时**只留第一条**（按项目号去重）：两发同钥匙的版本请求
+/// 同一个项目在清单里出现两次时**只查一次，保留锁版约束**：两发同钥匙的版本请求
 /// 在 `ResourceStore` 那边第二发会把第一发掐掉、而且不回调，按条数等回信的一方
 /// `pending` 永远归不了零。展示清单也读这一份，所以同一个名字不会列两遍。
 QList<ResourceCatalog::Dependency> requiredDependenciesOf(
@@ -191,7 +193,13 @@ struct Lookup {
     ResourceCatalog::Dependency dependency;
     QString url;
     QString requestKey;
+    // 合并多个根后，只有所有声明均来自多加载器发行版且未钉版本，才能按项目信息筛除。
+    bool universalOnly = false;
+    bool conflictingPins = false;
 };
+
+/// 项目资料可能在缺项列表生成后才返回。复用报告的筛选条件，不用空版本列表推测适用性。
+bool excludesLookup(const Lookup &lookup, const Target &target);
 
 /**
  * @brief 这个版本声明的必装前置里，目标实例**还缺哪几个**。
@@ -393,6 +401,47 @@ struct UpdateVerdict {
     ResourceCatalog::VersionEntry currentVersion;
 };
 
+/// 最终要启用的文件。替换项目只传新版本，保留项用于检查反向约束。
+struct PlannedMod {
+    ResourceCatalog::Source source;
+    QString projectId;
+    ResourceCatalog::VersionEntry version;
+    bool changed = true;
+};
+
+struct DependencyRequest {
+    ResourceCatalog::Source source;
+    Lookup lookup;
+    QString key;
+};
+
+/// 展示资料只用于把项目号、发行版号翻译成名字。兼容性始终按平台原始 ID 判定。
+struct DependencyNames {
+    QHash<QString, QString> projects;
+    QHash<QString, QHash<QString, QString>> releases;
+    void remember(const QString &projectId, const ResourceCatalog::VersionEntry &version,
+                  const QString &title = {});
+    QString project(const QString &id) const;
+    QString release(const QString &projectId, const QString &id) const;
+};
+using NamesBySource = QHash<ResourceCatalog::Source, DependencyNames>;
+
+struct ChangePlan {
+    QList<DependencyRequest> pending;
+    QList<Resolved> downloads;
+    QStringList conflicts;
+    QStringList notes;
+    QString resolution; ///< 与第一条阻断原因对应的建议。
+};
+
+/// 只拒绝明确声明仅适用于另一端的版本。单端正向标签无法排除另一端。
+bool supportsRuntime(const ResourceCatalog::VersionEntry &version, bool server);
+
+/// 复用下载页选版规则。answers 按 Target::installedKey 区分平台，未查询和无可用版本分开处理。
+ChangePlan reviewChanges(const QList<PlannedMod> &mods, const Target &target,
+                         const QHash<QString, QList<ResourceCatalog::VersionEntry>> &answers = {},
+                         const NamesBySource &names = {});
+
 /// An empty scope replaces the whole result; a partial check preserves unqueried files.
 QList<UpdateVerdict> mergeScopedUpdates(const QList<UpdateVerdict> &previous,
                                       const QList<UpdateVerdict> &checked,
@@ -400,7 +449,7 @@ QList<UpdateVerdict> mergeScopedUpdates(const QList<UpdateVerdict> &previous,
 QString updateDifferenceText(const ResourceCatalog::VersionEntry &current,
                              const ResourceCatalog::VersionEntry &target,
                              const QHash<QString, QString> &plannedVersions = {},
-                             const QHash<QString, QString> &projectNames = {});
+                             const DependencyNames &names = {});
 
 /// 生成单行兼容摘要：加载器与游戏版本均匹配时合写一行，否则分别说明。
 QString updateCompatibilityLine(const ResourceCatalog::VersionEntry &version,

@@ -7,6 +7,7 @@
 #include <QFormLayout>
 #include <QFutureWatcher>
 #include <QPointer>
+#include <QPushButton>
 #include <QScopeGuard>
 #include <QScopedValueRollback>
 #include <QScrollArea>
@@ -138,6 +139,7 @@ struct ResourceInstallController::QueuedDownload {
     QString confirmedName;
     QString projectIconId;
     QString displayTitle;
+    ModpackImport::Origin packOrigin;
     int dependencyCount = 0;
     QString dependencyDir;
     bool dependenciesOnly = false;  // 只补前置：提示换一句
@@ -236,6 +238,12 @@ void ResourceInstallController::install(ResourceCatalog::Kind kind, QString disp
         return;
     }
     const QString &instanceId = destination->instanceId;
+    if (kind == ResourceCatalog::Kind::Mod && !instanceId.isEmpty() &&
+        !ModDependencies::supportsRuntime(version, false)) {
+        InlineMessage::warning(owner.m_ui->overlay(), MainWindow::tr("下载失败"),
+            QCoreApplication::translate("ModDependencies", "%1 仅适用于另一端。").arg(displayTitle));
+        return;
+    }
     // 判据：这一版声明的必装前置里，**目标实例还缺哪几个**（`ModDependencies` 那边算，
     // 纯函数）。一条不缺就走下面那一句 —— 那时候**一个请求都不多发**。
     //
@@ -253,7 +261,9 @@ void ResourceInstallController::install(ResourceCatalog::Kind kind, QString disp
             kind == ResourceCatalog::Kind::Shader && owner.instanceShaderUsable(instanceId);
         if (!shaderAlreadyUsable) {
             const ModDependencies::Target target = owner.dependencyTargetFor(instanceId, source);
-            if (reviewInstalled) {
+            const bool pinned = std::any_of(version.dependencies.cbegin(), version.dependencies.cend(),
+                [](const auto &dep) { return dep.required() && !dep.versionId.isEmpty(); });
+            if (reviewInstalled || (kind == ResourceCatalog::Kind::Mod && pinned)) {
                 const auto required = ModDependencies::missingRequiredDependencies(version, {}, target);
                 const bool hasUnidentified = std::any_of(
                     version.dependencies.cbegin(), version.dependencies.cend(),
@@ -277,7 +287,8 @@ void ResourceInstallController::install(ResourceCatalog::Kind kind, QString disp
         // 设置里关着 / 不知道装进哪个实例 / 光影已经能用 / 没有缺的：交给下面那一句，
         // 它的判断和话术一个字都不变（关掉 = 只下他点的那一版）。
     }
-    installNow(kind, displayTitle, version, {}, *destination, projectIconId);
+    installNow(kind, displayTitle, version, {}, *destination, projectIconId,
+               kind == ResourceCatalog::Kind::Mod && !instanceId.isEmpty());
 }
 
 void ResourceInstallController::completeInstanceDependencies(
@@ -292,49 +303,6 @@ void ResourceInstallController::completeInstanceDependencies(
     // 混选时各平台各有一批请求。复用排队逻辑，以免后发的一批覆盖前一批的回信。
     m_pendingUpdateChecks.append({destination, target, missing, true, true});
     drainPendingUpdateChecks();
-}
-
-void ResourceInstallController::checkMissingDependenciesForUpdates(
-    const QString &instanceId, const QList<SourceModUpdates> &updatesBySource,
-    const QSet<QString> &extraInstalledKeys) {
-    if (instanceId.isEmpty() || updatesBySource.isEmpty()) {
-        return;
-    }
-    const QString instanceDir = AppPaths::versionDir(instanceId);
-    const InstallTarget destination{
-        QDir(instanceDir).filePath(QStringLiteral("mods")),
-        instanceId,
-        instanceDir,
-    };
-    if (!targetStillAvailable(destination)) {
-        return;
-    }
-
-    bool installedKnown = false;
-    QSet<QString> installed = m_owner.installedModKeys(instanceId, &installedKnown);
-    installed.unite(extraInstalledKeys);
-
-    QList<PendingUpdateDepCheck> queued;
-    for (const SourceModUpdates &batch : updatesBySource) {
-        if (batch.pairs.isEmpty()) {
-            continue;
-        }
-        const ModDependencies::Target target = m_owner.dependencyTargetFor(instanceId, batch.source);
-        const QList<ModDependencies::Lookup> missing =
-            ModDependencies::missingNewRequiredDependencies(batch.pairs, installed, target);
-        if (!missing.isEmpty()) {
-            queued.append({destination, target, missing, installedKnown});
-        }
-    }
-    if (queued.isEmpty()) {
-        m_owner.appendLog(MainWindow::tr("本次更新的模组未发现缺失的新增必装前置。"));
-        return;
-    }
-
-    m_pendingUpdateChecks.append(queued);
-    if (!m_installing && !m_check.active) {
-        drainPendingUpdateChecks();
-    }
 }
 
 void ResourceInstallController::onDependencyDownloadFinished() {
@@ -402,6 +370,25 @@ void ResourceInstallController::startDependencyCheck(ResourceCatalog::Kind kind,
     owner.m_resourceStore->fetchProjects(m_check.titleRequestKey, ids, m_check.target.source);
 }
 
+void ResourceInstallController::filterDependencies(ModDependencies::Target &target,
+                                                     QList<ModDependencies::Lookup> &missing,
+                                                     const QList<ResourceCatalog::Hit> &hits) {
+    QHash<QString, QStringList> declared;
+    for (const auto &hit : hits) {
+        if (hit.source != target.source || hit.projectId.isEmpty()) continue;
+        const auto &loaders = hit.explicitLoaders;
+        if (loaders.isEmpty()) continue;
+        declared.insert(hit.projectId, loaders);
+        m_owner.m_resourceStore->rememberDependencyLoaders(hit.source, hit.projectId, {}, loaders);
+    }
+    for (const auto &lookup : std::as_const(missing)) {
+        const auto &id = lookup.dependency.projectId;
+        if (!declared.contains(id)) declared.insert(id, m_owner.m_resourceStore->dependencyLoaders(target.source, id));
+    }
+    target.projectLoaders = [declared](const QString &id) { return declared.value(id); };
+    missing.removeIf([&target](const auto &lookup) { return ModDependencies::excludesLookup(lookup, target); });
+}
+
 void ResourceInstallController::onProjectsFinished(const QString &requestKey,
                                                    const QList<ResourceCatalog::Hit> &hits,
                                                    const QString &problem) {
@@ -421,6 +408,7 @@ void ResourceInstallController::onProjectsFinished(const QString &requestKey,
     // 名字进**会话级**那个缓存（详情页那一行读的是同一份）。取不到名字的那几条**不写**：
     // 写一个空串进去等于把"还没问过"说成"问过了、它没名字"。
     owner.rememberProjectTitles(hits, m_check.target.source);
+    filterDependencies(m_check.target, m_check.missing, hits);
 
     // 逐条去问"它有哪些版本"。**同一批发出去**（一把钥匙一个项目，互相不撞）——
     // 串起来问的话，N 个前置就是 N 个往返，而它们本来就互不相干。
@@ -432,16 +420,17 @@ void ResourceInstallController::onProjectsFinished(const QString &requestKey,
     m_check.answers.clear();
     m_check.pendingKeys.clear();
     for (const ModDependencies::Lookup &lookup : m_check.missing) {
-        if (m_check.pendingKeys.contains(lookup.requestKey)) {
+        if (lookup.conflictingPins || m_check.pendingKeys.contains(lookup.requestKey)) {
             continue;
         }
         m_check.pendingKeys.insert(lookup.requestKey);
         owner.m_resourceStore->fetchVersions(lookup.requestKey, lookup.dependency.projectId,
                                              m_check.target.source, m_check.target.gameVersion,
-                                             m_check.target.loader);
+                                             m_check.target.loader,
+                                             /*allPages=*/!lookup.dependency.versionId.isEmpty());
     }
     if (m_check.pendingKeys.isEmpty()) {
-        finishDependencyCheck(); // 一条都不缺（走不到：missing 非空才进这一趟）
+        finishDependencyCheck(); // 筛掉其他加载器专用前置，或所有声明都存在锁版冲突。
     }
 }
 
@@ -485,6 +474,19 @@ void ResourceInstallController::finishDependencyCheck() {
         return;
     }
 
+    if (check.missing.isEmpty() && std::none_of(check.version.dependencies.cbegin(), check.version.dependencies.cend(),
+            [](const auto &dep) { return dep.required() && dep.projectId.isEmpty(); })) {
+        if (check.dependenciesOnly) {
+            InlineMessage::information(owner.m_ui->overlay(), MainWindow::tr("补全前置"),
+                                       MainWindow::tr("当前加载器没有需要补装的前置。"));
+            drainPendingUpdateChecks();
+        } else {
+            installNow(check.kind, check.title, check.version, {}, check.destination, check.projectIconId,
+                       check.kind == ResourceCatalog::Kind::Mod);
+        }
+        return;
+    }
+
     // 名字从会话缓存里查（详情页那一行读的是同一份）。缺的那几条**退成项目号**——
     // 列出来总比"有 2 个前置没找到"强（见 ModDependencies::buildPlan 那段），
     // 而"为什么没名字"已经写进日志了（见 onProjectsFinished）。
@@ -513,37 +515,6 @@ void ResourceInstallController::finishDependencyCheck() {
     }
 
     const QString note = ModDependencies::unresolvedNoteText(plan.unresolved);
-    if (check.dependenciesOnly) {
-        if (plan.downloads.isEmpty()) {
-            if (!note.isEmpty()) {
-                InlineMessage::information(owner.m_ui->overlay(),
-                                           ModDependencies::dependencyPromptTitle(), note);
-            }
-            QTimer::singleShot(0, this, [this] { drainPendingUpdateChecks(); });
-            return;
-        }
-        QStringList resolvedLabels;
-        resolvedLabels.reserve(plan.downloads.size());
-        for (const ModDependencies::Resolved &resolved : plan.downloads) {
-            const QString ver = resolved.version.versionNumber.isEmpty()
-                                    ? resolved.file.filename
-                                    : resolved.version.versionNumber;
-            resolvedLabels.append(ver.isEmpty() ? resolved.title
-                                                : QStringLiteral("%1 %2").arg(resolved.title, ver));
-        }
-        owner.appendLog(MainWindow::tr("正在自动补全 %1 个新增必装前置：%2。")
-                            .arg(plan.downloads.size())
-                            .arg(resolvedLabels.join(MainWindow::tr("、"))));
-        const bool started = installDependenciesNow(plan.downloads, check.destination);
-        if (!note.isEmpty()) {
-            InlineMessage::information(owner.m_ui->overlay(),
-                                       ModDependencies::dependencyPromptTitle(), note);
-        }
-        if (!started) {
-            QTimer::singleShot(0, this, [this] { drainPendingUpdateChecks(); });
-        }
-        return;
-    }
     presentDependencyPlan(std::move(check), std::move(plan), std::move(names), std::move(note));
 }
 
@@ -590,6 +561,39 @@ void ResourceInstallController::reviewInstanceDependencies(DependencyCheck check
     watcher->setFuture(future);
 }
 
+bool ResourceInstallController::reviewDownloadSelection(
+    const DependencyCheck &check, const QList<ModDependencies::Resolved> &extras,
+    const Presets::InstalledModInventory *inventory) {
+    if (!targetStillAvailable(check.destination)) return false;
+    const auto &target = check.target;
+    QList<ModDependencies::PlannedMod> rows;
+    QSet<QString> selected;
+    if (!check.dependenciesOnly) {
+        rows.append({target.source, check.version.projectId, check.version});
+        selected.insert(check.version.projectId);
+    }
+    for (const auto &extra : extras) {
+        rows.append({target.source, extra.dependency.projectId, extra.version});
+        selected.insert(extra.dependency.projectId);
+    }
+    if (inventory) {
+        const QString prefix = dependencyProjectKey(target.source, {});
+        for (const auto &file : inventory->files) {
+            if (!file.projectKey.startsWith(prefix)) continue;
+            const auto id = file.projectKey.mid(prefix.size());
+            if (selected.contains(id)) continue; // 用户主动另下版本时已在选择框提示保留原件。
+            ResourceCatalog::VersionEntry installed;
+            installed.id = file.versionId;
+            rows.append({target.source, id, installed, false});
+        }
+    }
+    const auto plan = ModDependencies::reviewChanges(rows, target);
+    if (plan.conflicts.isEmpty()) return true;
+    InlineMessage::warning(m_owner.m_ui->overlay(), MainWindow::tr("下载失败"),
+                           plan.conflicts.join(QLatin1Char('\n')));
+    return false;
+}
+
 void ResourceInstallController::presentInstanceDependencies(
     const DependencyCheck &check, const ModDependencies::Plan &plan, const QStringList &names,
     const Presets::InstalledModInventory &inventory) {
@@ -602,8 +606,8 @@ void ResourceInstallController::presentInstanceDependencies(
         m_owner.appendLog(MainWindow::tr("未能确认已安装模组：%1").arg(inventory.problem));
     }
 
-    InlineMessageBox prompt(MessageKind::Question, MainWindow::tr("必需前置"),
-                            MainWindow::tr("请选择此模组的必需前置。"),
+    InlineMessageBox prompt(MessageKind::Question, MainWindow::tr("补全前置"),
+                            MainWindow::tr("这里只列出平台标为必需的前置。可选前置不会自动下载。"),
                             {MainWindow::tr("取消"), MainWindow::tr("按所选下载")}, 1, 0);
     auto *scroll = new QScrollArea(&prompt);
     scroll->setWidgetResizable(true);
@@ -704,6 +708,11 @@ void ResourceInstallController::presentInstanceDependencies(
         const bool addingDuplicate = std::any_of(
             duplicateSelectors.cbegin(), duplicateSelectors.cend(),
             [](const auto *selector) { return selector->currentData().toLongLong() >= 0; });
+        if (check.dependenciesOnly) {
+            const bool selected = std::any_of(selectors.cbegin(), selectors.cend(),
+                [](const auto *selector) { return selector->currentData().toLongLong() >= 0; });
+            prompt.buttonAt(1)->setEnabled(selected);
+        }
         QStringList notes;
         if (!unresolvedNote.isEmpty()) notes.append(unresolvedNote);
         if (addingDuplicate) {
@@ -711,7 +720,7 @@ void ResourceInstallController::presentInstanceDependencies(
         }
         prompt.setNote(notes.join(QLatin1Char('\n')));
     };
-    for (auto *selector : duplicateSelectors) {
+    for (auto *selector : selectors) {
         connect(selector, &QComboBox::currentIndexChanged, &prompt, [updateNote] { updateNote(); });
     }
     updateNote();
@@ -725,6 +734,8 @@ void ResourceInstallController::presentInstanceDependencies(
             extras.append(plan.choices.value(check.missing.at(i).dependency.projectId).at(index));
         }
     }
+    if (check.dependenciesOnly && extras.isEmpty()) return;
+    if (!reviewDownloadSelection(check, extras, &inventory)) return;
     if (check.dependenciesOnly) {
         // 「补全前置」没有主文件。保留原有文件，只提交玩家在选择框中选中的前置。
         installDependenciesNow(extras, check.destination);
@@ -802,7 +813,8 @@ void ResourceInstallController::presentDependencyPlan(DependencyCheck check,
         }
     }
 
-    installNow(check.kind, check.title, check.version, extras, check.destination, check.projectIconId);
+    if (reviewDownloadSelection(check, extras))
+        installNow(check.kind, check.title, check.version, extras, check.destination, check.projectIconId, true);
 }
 
 bool ResourceInstallController::installDependenciesNow(const QList<ModDependencies::Resolved> &extras,
@@ -976,6 +988,39 @@ void ResourceInstallController::installNow(ResourceCatalog::Kind kind, const QSt
     if (!targetStillAvailable(target)) {
         return;
     }
+    // 在已安装模组的详情里再次选择同一份文件时，只补所选前置。
+    // 同名不能证明是同一版本，后台核对内容，始终不覆盖主文件。
+    if (preserveExisting && !extras.isEmpty() && kind == ResourceCatalog::Kind::Mod &&
+        !instanceId.isEmpty()) {
+        const auto path = QDir(destinationDir).filePath(resourceFile.filename);
+        if (occupiedDownloadPath(path)) {
+            m_check = DependencyCheck{};
+            m_check.active = true;
+            auto *watcher = new QFutureWatcher<bool>(this);
+            connect(watcher, &QFutureWatcher<bool>::finished, this,
+                    [this, watcher, target, extras, name = resourceFile.filename] {
+                watcher->deleteLater();
+                if (watcher->result()) {
+                    installDependenciesNow(extras, target);
+                } else if (targetStillAvailable(target)) {
+                    InlineMessage::warning(m_owner.m_ui->overlay(), MainWindow::tr("下载失败"),
+                        MainWindow::tr("目标位置已有文件「%1」，未重复下载。").arg(name));
+                }
+                m_check.active = false;
+                drainPendingUpdateChecks();
+            });
+            watcher->setFuture(QtConcurrent::run([path, sha1 = resourceFile.sha1, size = resourceFile.size] {
+                const QFileInfo info(path);
+                ModpackExport::FileHashes hashes;
+                return sha1.size() == 40 && info.isFile() && !info.isSymLink() && !info.isJunction()
+                    && (size <= 0 || info.size() == size)
+                    && !occupiedDownloadPath(path + QStringLiteral(".disabled"))
+                    && ModpackExport::hashFile(path, false, &hashes, nullptr)
+                    && hashes.sha1.compare(sha1, Qt::CaseInsensitive) == 0;
+            }));
+            return;
+        }
+    }
     const QString dependencyDir =
         extras.isEmpty() ? QString() : QDir(target.instanceDirectory).filePath(QStringLiteral("mods"));
     for (const ModDependencies::Resolved &extra : extras) {
@@ -1069,7 +1114,8 @@ void ResourceInstallController::installNow(ResourceCatalog::Kind kind, const QSt
         // 它在抽取之前根本走不到（那一段牌子还举着），所以照它的原话弹「当前正忙」——
         // 两种都不会冒出一句谁也看不懂的话。
         QString problem;
-        if (installModpackConfirmed(displayTitle, version, confirmedName, projectIconId, &problem)
+        if (installModpackConfirmed(displayTitle, version, confirmedName, projectIconId, &problem,
+                                    owner.m_resourceHits.value(projectIconId))
             == Tasks::invalidTaskId()) {
             const bool importBusy =
                 problem == MainWindow::tr("另一个整合包仍在导入，请待其结束后再试。");
@@ -1096,12 +1142,12 @@ void ResourceInstallController::installNow(ResourceCatalog::Kind kind, const QSt
     // 整合包那一支在上面就交出去了（`installModpackConfirmed()`，问完名字之后）；
     // 走到这里的一定不是整合包。
     request.preserveExisting = preserveExisting;
-    enqueueDownload(Tasks::TaskKind::Download, label, QString(), {}, std::move(request));
+    enqueueDownload(Tasks::TaskKind::Download, label, instanceId, {}, std::move(request));
 }
 
 Tasks::TaskId ResourceInstallController::installModpackConfirmed(
     const QString &displayTitle, const ResourceCatalog::VersionEntry &version,
-    const QString &confirmedName, const QString &iconId, QString *problem) {
+    const QString &confirmedName, const QString &iconId, QString *problem, const ResourceCatalog::Hit &project) {
     // 全程不问、不弹框：完整界面里那些问话（等提示关掉、问实例名、重名就再问一遍）全在
     // installNow() 里，问完才来这里；HUD 那条无界面入口则由模型问完再来。
     MainWindow &owner = m_owner;
@@ -1179,6 +1225,11 @@ Tasks::TaskId ResourceInstallController::installModpackConfirmed(
     request.confirmedName = confirmedName;
     request.projectIconId = iconId;
     request.displayTitle = displayTitle;
+    // 确认时绑定当前选择；下载排队后切换详情页或平台不改变这次安装的来源。
+    if (!project.projectId.isEmpty() && (version.projectId.isEmpty() || version.projectId == project.projectId)) {
+        request.packOrigin = {true, displayTitle, version.versionNumber, ResourceCatalog::sourceKey(project.source),
+                              project.projectId, version.id, project.slug};
+    }
 
     // NOTE: 这里**不**举「导入流程中」那块牌子：`sharedDownloaderIdle()` 会把它算成
     // "别人占着下载器"，于是空闲时也一路报「已加入队列」。抽取之前入队那一刻那块牌子
@@ -1430,10 +1481,10 @@ void ResourceInstallController::startQueuedDownload(Tasks::TaskId task, const Qu
             problem = nameProblem;
         }
     }
-    if (problem.isEmpty() && request.dependenciesOnly) {
+    if (problem.isEmpty() && request.preserveExisting) {
         QSet<QString> reserved;
         for (const auto &file : request.files) {
-            const auto path = QDir(file.dir).filePath(file.filename);
+            const auto path = QDir(file.dir.isEmpty() ? destinationDir : file.dir).filePath(file.filename);
             const auto key = path.toCaseFolded();
             if (reserved.contains(key) || occupiedDownloadPath(path + QStringLiteral(".disabled")) ||
                 (!owner.m_downloadQueue->isResumedRun(task) && occupiedDownloadPath(path))) {
@@ -1483,7 +1534,7 @@ void ResourceInstallController::startQueuedDownload(Tasks::TaskId task, const Qu
         if (hit != owner.m_resourceHits.cend()) owner.m_resourceStore->requestIcon(hit.value());
         owner.m_pendingModpackImports.insert(
             label, {modpackPath, request.confirmedName, task, request.gameRoot, request.projectIconId,
-                    request.displayTitle});
+                    request.displayTitle, request.packOrigin});
     }
     if (!request.serverPackPath.isEmpty()) {
         owner.m_pendingServerPackInstalls.insert(
@@ -1491,20 +1542,6 @@ void ResourceInstallController::startQueuedDownload(Tasks::TaskId task, const Qu
                     request.serverPackTitle});
     }
     auto files = request.files;
-    if (request.preserveExisting && !request.dependenciesOnly) {
-        QSet<QString> paths{QDir(destinationDir).filePath(files.first().filename).toCaseFolded()};
-        for (qsizetype i = 1; i < files.size();) {
-            const QString path = QDir(files.at(i).dir).filePath(files.at(i).filename);
-            const QString key = path.toCaseFolded();
-            if (paths.contains(key) || occupiedDownloadPath(path)) {
-                owner.appendLog(MainWindow::tr("目标文件 %1 已存在，已跳过同名下载。").arg(files.at(i).filename));
-                files.removeAt(i);
-            } else {
-                paths.insert(key);
-                ++i;
-            }
-        }
-    }
     const bool started = owner.m_versionManager->downloadResourceFiles(
         destinationDir, instanceId, label, files, request.preserveExisting);
     if (started) {

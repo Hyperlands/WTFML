@@ -1722,7 +1722,8 @@ void runBottomBarPanelTests() {
         int tokenHits = 0;
         int skinProfileHits = 0;
         int delayMs = 0;
-        bool holdCapeProfile = false;
+        // 切换账号时主页已开始请求，打开账号页应复用同一份档案。
+        bool holdCapeProfile = true;
         std::function<void()> releaseCapeProfile;
         const QString base = QStringLiteral("http://127.0.0.1:%1").arg(mockAuth.serverPort());
         QObject::connect(&mockAuth, &QTcpServer::newConnection, &mockAuth, [&] {
@@ -1789,6 +1790,7 @@ void runBottomBarPanelTests() {
         overrides.minecraftProfileUrl = base + QStringLiteral("/profile");
         overrides.clientId = QStringLiteral("test-client-id");
         AuthManager::setEndpointOverridesForTest(overrides);
+        const QString previousSkinBase = SkinApi::baseUrl();
         SkinApi::setBaseUrlOverride(base);
 
         // 写入一个剩余 1 小时（< 6h，未过期）且有 refresh_token 的账号 Bob，再切去离线账号 Alex
@@ -1825,7 +1827,6 @@ void runBottomBarPanelTests() {
               "AH13 面板切到剩余 < 6h 的 Bob 不发刷新请求",
               QStringLiteral("active=%1 tokenHits=%2").arg(AccountStore::activeUuid()).arg(tokenHits));
 
-        holdCapeProfile = true;
         QMetaObject::invokeMethod(&w, "onAccountSkinButtonClicked", Qt::DirectConnection);
         QApplication::processEvents();
         auto *capeDialog = w.findChild<AccountSkinDialog *>();
@@ -2104,7 +2105,7 @@ void runBottomBarPanelTests() {
             auth->reloadStoredAccount();
         }
 
-        SkinApi::setBaseUrlOverride(QString());
+        SkinApi::setBaseUrlOverride(previousSkinBase);
         AuthManager::setEndpointOverridesForTest({});
     }
 

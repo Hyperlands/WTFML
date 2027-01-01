@@ -16,6 +16,7 @@
 #include <QDir>
 #include <QFile>
 #include <QImage>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QObject>
 #include <QSaveFile>
@@ -378,6 +379,26 @@ bool InstanceSettingsController::apply(const QString &versionId, const Edit &edi
         && InstanceMetaFile::fieldsAlreadyEqual(savedMeta, fields)) {
         return true;
     }
+
+    // 对照实际写入值。分组和置顶另行提交，不在这里提前记成成功。
+    const auto previous = javaOverrideFromJson(savedMeta);
+    const auto next = javaOverrideFromJson(fields);
+    QStringList categories;
+    if (previous.xmx != next.xmx || previous.xms != next.xms || previous.autoMemory != next.autoMemory)
+        categories.append(QStringLiteral("memory"));
+    const auto warning = VersionManager::skipJavaVersionWarningField();
+    if (previous.javaPath != next.javaPath || previous.autoJava != next.autoJava ||
+        savedMeta.value(warning).toBool() != fields.value(warning).toBool())
+        categories.append(QStringLiteral("java"));
+    const auto jvm = VersionManager::jvmArgsField();
+    if (previous.extraJvmArgs != next.extraJvmArgs || previous.launchWrapper != next.launchWrapper ||
+        savedMeta.value(jvm).toArray() != fields.value(jvm).toArray() || fields.contains(InstanceGameArguments::field()))
+        categories.append(QStringLiteral("arguments"));
+    if (gameWindowOverrideToJson(gameWindowOverrideFromJson(savedMeta)) != windowFields)
+        categories.append(QStringLiteral("window"));
+    if (iconBefore != iconValue || savedMeta.value(VersionManager::settingsPagesField()).toObject() != edit.pageChoices)
+        categories.append(QStringLiteral("appearance"));
+    InstanceMetaFile::addSettingsChange(savedMeta, fields, categories);
 
     QString error;
     if (!m_versions->updateVersionMeta(versionId, fields, &error)) {

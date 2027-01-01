@@ -5,6 +5,7 @@
 
 #include "TaskHistory.hpp"
 
+#include <QCryptographicHash>
 #include <QDateTime>
 #include <QDebug>
 #include <QDir>
@@ -145,6 +146,14 @@ TaskState stateFromKey(const QString &key) {
 
 }  // namespace
 
+QString currentGameScope() {
+    QString root = QDir(AppPaths::minecraftDir()).absolutePath();
+#ifdef Q_OS_WIN
+    root = root.toCaseFolded();
+#endif
+    return QString::fromLatin1(QCryptographicHash::hash(root.toUtf8(), QCryptographicHash::Sha256).toHex());
+}
+
 QString defaultHistoryPath() {
     // 任务中心描述的是**这个启动器进程**正在做的事，而不是某一份 .minecraft 的内容。
     // 用户可以在任务仍在执行时切换游戏文件夹；如果路径跟着 minecraftDir() 变化，内存里
@@ -170,6 +179,7 @@ QByteArray toJson(const QList<TaskSnapshot> &tasks) {
         if (task.failureSeen) object.insert(QStringLiteral("failureSeen"), true);
         if (!task.targetId.isEmpty()) {
             object.insert(QStringLiteral("targetId"), task.targetId);
+            if (!task.gameScope.isEmpty()) object.insert(QStringLiteral("gameScope"), task.gameScope);
         }
         if (task.startedAt.isValid()) {
             object.insert(QStringLiteral("startedAt"),
@@ -212,6 +222,7 @@ QList<TaskSnapshot> fromJson(const QByteArray &bytes, bool *ok) {
             task.state = stateFromKey(object.value(QStringLiteral("state")).toString());
             task.title = object.value(QStringLiteral("title")).toString();
             task.targetId = object.value(QStringLiteral("targetId")).toString();
+            task.gameScope = object.value(QStringLiteral("gameScope")).toString();
             task.errorSummary = object.value(QStringLiteral("error")).toString();
             task.attentionAcknowledged = object.value(QStringLiteral("attentionAcknowledged")).toBool(false);
             task.failureSeen = object.value(QStringLiteral("failureSeen")).toBool(false);

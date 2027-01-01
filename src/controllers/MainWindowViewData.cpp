@@ -819,7 +819,7 @@ QSet<QString> knownGroupIdsOf(const InstanceGroupStore *groups) {
 
 /// 一个实例**默认**该归到哪个默认组 —— 只给"用户还从来没给它表过态"的实例用（见调用点）。
 ///
-/// 判据就是那六个组名：
+/// 整合包来源优先于加载器或版本类型。
 /// - 装了模组加载器 → 可装模组（判据见 instanceLoaderName()：**不只** wtfml.meta 那一格，
 /// 版本 json 自己说的也算 —— PCL 那类合并实例 meta 里是空的，只按 meta 判会把装了加载器的
 /// 实例全扔进「原版」，而「可装模组」永远是空的）；
@@ -836,7 +836,8 @@ QString defaultGroupIdFor(const VersionDisplayParts &part, const VersionManager 
         const QString id = InstanceGroupStore::defaultGroupId(kind);
         return known.contains(id) ? id : QString();
     };
-    // 加载器那一条先判：装了加载器的快照版/远古版也算"可装模组"（那才是它现在的样子）。
+    if (part.isModpack) return existing(InstanceGroupStore::DefaultKind::Modpack);
+    // 其余实例先判加载器：装了加载器的快照版/远古版也算「可装模组」。
     //
     // 两条判据都由 `instanceTraits()` 一次答完（共用一次 meta 读）。这里**不能**改回
     // "先问 instanceLoaderName()、再问 versionChannelOf()"：那是每个实例两遍 stat，

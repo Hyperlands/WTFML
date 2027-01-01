@@ -926,8 +926,10 @@ int MwModpackImportChecks(const QDir &versionsDir, MainWindow &window, GlobalJav
                 auto *overlay = window.ui()->overlay();
                 const bool occupied = overlay->openPrompt() != nullptr;
                 dismissNextPrompt();
+                const ModpackImport::Origin selected{true, QStringLiteral("Sodium Plus"), QStringLiteral("2.4.8a"),
+                    QStringLiteral("modrinth"), QStringLiteral("ABC123"), QStringLiteral("DEF456"), {}};
                 imports->importModpackOneClick(mrpackPath, kPackInstanceId, taskId, true, QString(),
-                                               QStringLiteral("Sodium Plus"));
+                                               selected.name, selected);
                 check(occupied && activity->tasks()->snapshot(taskId).state == Tasks::TaskState::WaitingUser,
                       "AA18 一键导入排队时保留资源页传入的项目名");
                 if (occupied) overlay->closeOverlay();
@@ -964,6 +966,10 @@ int MwModpackImportChecks(const QDir &versionsDir, MainWindow &window, GlobalJav
                           !packJson.contains(QStringLiteral("inheritsFrom")) &&
                           !packJson.contains(QStringLiteral("jar")),
                       "AA18 整合包实例 JSON 扁平完整（含 clientVersion，无 inheritsFrom/jar）");
+                const auto installed = ModpackImport::Origin::fromJson(
+                    vm->versionMeta(kPackInstanceId).value(QStringLiteral("modpack")).toObject());
+                check(installed.toJson() == selected.toJson(),
+                      "AA18 一键导入排队后仍按选定项目、版本和发行文件写入整合包标记");
             }
 
             if (OverlayHost *overlay = window.ui()->overlay()) {

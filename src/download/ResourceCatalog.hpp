@@ -256,7 +256,7 @@ struct Hit {
     QString iconCacheId() const;
 };
 
-enum class SearchMatch { Exact, Prefix, Contains, Other };
+enum class SearchMatch { Exact, WordPrefix, Prefix, Contains, Other };
 
 struct SearchRank {
     SearchMatch match;
@@ -267,7 +267,7 @@ struct SearchRank {
 };
 
 SearchRank searchRank(const Hit &hit, QStringView query);
-SearchRank searchRankForTerms(const Hit &hit, const QStringList &terms);
+SearchRank searchRankForTerms(const Hit &hit, const QStringList &terms, Kind kind = Kind::Mod);
 
 struct SearchCursor {
     QString term;
@@ -315,6 +315,7 @@ QString searchUrl(Kind kind, const QString &query, int offset, int limit,
 /// 别名按 `kind` 分表：模组别名不会带到整合包，反之亦然。命不中别名时**原样返回**，
 /// 空串也原样返回。别名字面量是搜词不是界面文案，一律标 `// i18n-ignore`。
 QString canonicalSearchText(Kind kind, const QString &query);
+/// 整合包查询最多提交两个词，完整系列名优先，兼顾缩写或原来的写法。
 QStringList interactiveSearchTerms(Kind kind, const QString &query);
 
 /// 解析 Modrinth 的搜索响应。**读不懂就如实报**（`problem` 里写清缺了什么），不半懂不懂地

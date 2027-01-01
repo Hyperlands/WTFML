@@ -441,13 +441,11 @@ QSet<QString> InstanceIconController::recognizedResourceKeysUnder(const QString 
     if (dir.isEmpty()) {
         return keys;
     }
-    const QString prefix = dir + QLatin1Char('/');
-    for (auto it = m_fileResources.constBegin(); it != m_fileResources.constEnd(); ++it) {
-        // 键是 `路径\n大小\n时间`（见 instanceIconCacheKey）⇒ 前缀比得上就说明这个文件在
-        // 这个目录里。**必须带那个 `/`**：不带的话 `…/mods2/x.jar` 也会算进来。
-        if (it.key().startsWith(prefix)) {
-            keys.insert(it.value().iconCacheId());
-        }
+    // 图标沿用改名前的身份，但只有目前仍启用且大小和时间匹配的 JAR 才能满足前置。
+    const auto files = QDir(dir).entryInfoList({QStringLiteral("*.jar")}, QDir::Files | QDir::NoSymLinks, QDir::NoSort);
+    for (const auto &file : files) {
+        const auto found = m_fileResources.constFind(instanceIconCacheKey(file.absoluteFilePath()));
+        if (found != m_fileResources.cend()) keys.insert(found->iconCacheId());
     }
     return keys;
 }
