@@ -178,6 +178,11 @@ void fillServerRow(QTreeWidgetItem *item, const ServerRegistry::Entry &entry,
         kind = ListRowDelegate::LaunchKind::Busy;
         text = MainWindow::tr("外部运行");
         launchTip = MainWindow::tr("此服务端由外部程序运行，请先在原控制台停服。");
+    } else if (process && process->isManaged() && !running && !process->isConnecting()) {
+        // Java 已停，托管进程还未交还目录。收到退出帧后 onExited 会恢复启动按钮。
+        kind = ListRowDelegate::LaunchKind::Busy;
+        text = MainWindowUI::serverStoppingText();
+        launchTip = text;
     } else if (status == ServerModel::Status::Starting) {
         kind = ListRowDelegate::LaunchKind::Busy;
         text = ServerModel::statusName(status);
@@ -824,7 +829,8 @@ void MainWindow::activateServerRow(const QString &serverId) {
         return;
     }
     const ServerRun::ServerProcess *process = m_serverWorkspace->process(serverId);
-    if (process != nullptr && (process->status() == ServerModel::Status::Stopping ||
+    if (process != nullptr && ((process->isManaged() && !process->isRunning()) ||
+                               process->status() == ServerModel::Status::Stopping ||
                                process->status() == ServerModel::Status::Starting)) {
         return;  // 停止中：第三格是灰的，等它自己退干净
     }
