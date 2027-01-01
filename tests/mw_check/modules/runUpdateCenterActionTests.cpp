@@ -52,6 +52,9 @@ void runUpdateCenterActionTests() {
     makeVersionMeta(versionsDir, idV,
                     QByteArrayLiteral("{\"loaderName\":\"Fabric\",\"loaderVersion\":\"0.15.11\"}"));
     const QString dirV = AppPaths::versionDir(idV);
+    // makeInstalledVersion 只生成占位 jar。两次更新分别模拟自定义和标准入口。
+    writeFileAt(AppPaths::versionJsonPath(idV),
+                QByteArrayLiteral(R"({"id":"1.20.1","mainClass":"net.minecraft.client.main.Main"})"));
 
     const QByteArray originalBytes = QByteArrayLiteral("T38-ORIGINAL-MOD");
     const QString modJar = dirV + QStringLiteral("/mods/更新中心模组.jar");
