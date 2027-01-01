@@ -24377,6 +24377,10 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>清除全部已结束记录？已完成、失败、已取消和已中断的记录都会清除，包括筛选隐藏的记录。进行中的任务和下载文件会保留。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>离线登录</source>
             <translation type="unfinished"></translation>
         </message>
@@ -25024,10 +25028,6 @@ Minecraft 版本：%3
         </message>
         <message>
             <source>无法暂存「%1」，请检查文件是否被占用。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>是否清理已结束的失败记录？</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -42228,7 +42228,7 @@ Minecraft %2 / %3
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>此任务对应 %1，该目录当前不存在。</source>
+            <source>目标目录不存在或无法安全打开。请检查游戏目录和下载目录设置。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>

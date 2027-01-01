@@ -24852,6 +24852,10 @@ Export as a standard instance (Prism / MultiMC) or continue with CurseForge form
             <translation>Step %1 / %2 · %3</translation>
         </message>
         <message>
+            <source>清除全部已结束记录？已完成、失败、已取消和已中断的记录都会清除，包括筛选隐藏的记录。进行中的任务和下载文件会保留。</source>
+            <translation>Clear all finished tasks? This removes completed, failed, canceled and interrupted tasks from the history, including any hidden by filters. Active tasks and downloaded files will be kept.</translation>
+        </message>
+        <message>
             <source>离线登录</source>
             <translation>Offline sign-in</translation>
         </message>
@@ -25518,10 +25522,6 @@ Exit details: %4
         <message>
             <source>无法暂存「%1」，请检查文件是否被占用。</source>
             <translation>Could not back up “%1”. Check if the file is in use.</translation>
-        </message>
-        <message>
-            <source>是否清理已结束的失败记录？</source>
-            <translation>Clear the finished failure records?</translation>
         </message>
         <message>
             <source>清理</source>
@@ -42845,8 +42845,8 @@ Backup source: %2</translation>
             <translation>No logs written since launch.</translation>
         </message>
         <message>
-            <source>此任务对应 %1，该目录当前不存在。</source>
-            <translation>Target folder %1 no longer exists.</translation>
+            <source>目标目录不存在或无法安全打开。请检查游戏目录和下载目录设置。</source>
+            <translation>The target folder is missing or cannot be opened safely. Check your game and download folders.</translation>
         </message>
         <message>
             <source>此任务的摘要已复制到剪贴板。</source>
