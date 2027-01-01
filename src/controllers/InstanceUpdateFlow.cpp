@@ -1088,7 +1088,9 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
                              }
                              state->preflight = UpgradeModPreflight::judge(result.plan, files, info);
                              if (result.cancelled) {
-                                 state->preflight = {false, {}, QObject::tr("前置检查已取消或超时。请重试。")};
+                                 state->preflight = {};
+                                 state->preflight.ok = false;
+                                 state->preflight.problem = QObject::tr("前置检查已取消或超时。请重试。");
                              } else if (!result.planOnly || (!result.ok && state->preflight.ok)) {
                                  state->preflight.ok = false;
                                  state->preflight.problem = result.problem.isEmpty()
