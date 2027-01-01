@@ -381,6 +381,9 @@ void runGameCrashTests() {
             crashController->flushPendingDialogs();
             check(crashController->pendingDialogIds().isEmpty(),
                   "★ T34.13 抑制恢复后队列清空（不会在后面某一节里弹出一张没人点的卡片）");
+            // 这一节把主窗口藏起来了：后面的小节要量界面、摆卡片，藏着的窗口会让它们全落空。
+            w.show();
+            QApplication::processEvents();
         }
 
         // ---------- ⑭ 内存里没有那笔记录了（重启启动器后读回来的那一行）⇒ 账本那几行也够 ----------
@@ -401,6 +404,7 @@ void runGameCrashTests() {
                   "★★ T34.14 内存里没有那笔记录 ⇒ 账本上那一行照样能交给智能体（crashKey 空 = 每次另起会话）",
                   handoff.context.left(80));
         }
+
     }
 
     TokenStore::clear(TokenStore::microsoftKey());
