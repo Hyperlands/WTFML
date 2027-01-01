@@ -15,6 +15,7 @@
 #include "DownloadCheckpoint.hpp"
 #include "DownloadCache.hpp"
 #include "DownloadRetryPolicy.hpp"
+#include "AssetNames.hpp"
 #include "LoaderMeta.hpp"
 #include "ResumableDownload.hpp"
 #include "StreamedFile.hpp"
@@ -1090,7 +1091,28 @@ void DownloadManager::queueNetworkJob(const QString &url, const QString &destina
     const QUrl source(url);
     PendingJob job{url, destinationPath, expectedSha1, expectedSize, officialUrl,
                    source.host(), 0, 0, range, segmented};
-    if (expectedSha1.size() == 40 && !range.active()) {
+    // 同一 BMCLAPI 主机上的资源对象与 Maven 安装器可能落到不同节点。
+    // 前者降级时保留 Maven 退路，用官方坐标重建重试顺序，每一站都校验同一个官方摘要。
+    // 旧的恢复记录把镜像放在首位。只认与官方坐标严格对应的一对地址。
+    const bool mirrorFirst = officialUrl != url && officialUrl.startsWith(LoaderMeta::neoForgeMavenRoot()) &&
+                             url == mirrorUrl(officialUrl);
+    const QUrl origin = mirrorFirst ? QUrl(officialUrl) : source;
+    if (origin.host() == QLatin1String("maven.neoforged.net") && !range.active() &&
+        !RegionPolicy::restricted() && AssetNames::isSha1Hex(expectedSha1) &&
+        !LoaderMeta::officialInstallerFileName(origin).isEmpty() &&
+        (mirrorFirst || officialUrl.isEmpty() || officialUrl == url || officialUrl == mirrorUrl(url))) {
+        const QString canonical = origin.toString();
+        const QString bmcl = mirrorUrl(canonical);
+        const QString direct = QStringLiteral("https://maven.creeperhost.net/") + origin.path().mid(10);
+        QStringList sources = isMirrorDemoted() ? QStringList{direct, bmcl} : QStringList{bmcl, direct};
+        sources.insert(useMirror() ? 1 : 0, canonical);
+        job.url = sources.takeFirst();
+        job.host = QUrl(job.url).host();
+        job.officialUrl.clear();
+        job.resourceRoute = ResourceRoute::create(ResourceDownloadRoute{canonical, sources, {}, true});
+        qInfo() << "Verified NeoForge installer sources:" << job.host
+                << QUrl(sources.at(0)).host() << QUrl(sources.at(1)).host();
+    } else if (expectedSha1.size() == 40 && !range.active()) {
         const QStringList fallbacks = resourceCdnFallbacks(source);
         if (!fallbacks.isEmpty()) {
             // 旧恢复记录把 MCIM 写进了官方备用地址字段。
@@ -2241,7 +2263,8 @@ bool DownloadManager::requeueTransientFailure(QNetworkReply *reply, const QStrin
     const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     const QByteArray retryAfter = reply->rawHeader("Retry-After");
     // 429 走专用退避：通用那条 0.5/1/2 秒比限流窗口还快（见 throttleDelayMs 的注释）。
-    const int retryLimit = route ? int(QUrl(route->originalUrl) == reply->request().url()) : 3;
+    // 安装器按同一摘要切换候选源，不在一个入口连续等待。429 仍要给该来源登记冷却。
+    const int retryLimit = route ? int(!route->installer && QUrl(route->originalUrl) == reply->request().url()) : 3;
     int delay = attempts >= retryLimit ? -1
                               : (status == 429 ? DownloadRetryPolicy::throttleDelayMs(attempts, retryAfter)
                                                : DownloadRetryPolicy::delayMs(attempts, retryAfter));
@@ -2300,6 +2323,14 @@ bool DownloadManager::requeueResourceFailure(QNetworkReply *reply, const QString
     const auto route = m_resourceRoutes.value(reply);
     if (!route || m_batchEmitted) return false;
     route->noteHost(reply->url().host());
+    // BMCLAPI 入口可能分配到无法解析或无响应的节点。先试其他源，再给入口一次重新分配的机会。
+    const QUrl entry = reply->request().url();
+    if (route->installer && entry.host() == QUrl(mirrorMavenRootUrl()).host() &&
+        !reply->url().host().isEmpty() && authorityKey(reply->url()) != authorityKey(entry) &&
+        (reply->error() == QNetworkReply::HostNotFoundError || reply->property("wtfmlResourceTimeoutMs").isValid()) &&
+        route->attemptedHosts.count(entry.host()) == 1) {
+        route->remainingUrls.append(entry.toString());
+    }
     if (requeueTransientFailure(reply, destinationPath)) return true;
     if (route->remainingUrls.isEmpty()) return false;
     const QString url = route->remainingUrls.takeFirst();
@@ -2427,13 +2458,15 @@ void DownloadManager::onDownloadReplyFinished() {
         if (!stale) {
             emit downloadFinished(QFileInfo(destPath).fileName(), true, QString());
         }
+    } else if (!stale && stream && !stream->error.isEmpty() && !oversized) {
+        // 写盘或提交保护失败，换源无助于恢复，也不能覆盖别的进程刚写入的文件。
+        handleDownloadError(reply, errorMessage);
     } else if (!stale && m_resourceRoutes.contains(reply)) {
         // 长度超标会主动 abort，仍按内容校验失败尝试下一来源。写盘错误和用户取消不重试。
-        const bool localError = stream && !stream->error.isEmpty() && !oversized;
         const bool cancelled = reply->error() == QNetworkReply::OperationCanceledError &&
                                !blockedMirror && !oversized && !resourceTimeout.isValid() &&
                                !reply->property("wtfmlResourceSourceSwitch").toBool();
-        retryQueued = !localError && !cancelled && requeueResourceFailure(reply, destPath);
+        retryQueued = !cancelled && requeueResourceFailure(reply, destPath);
         if (!retryQueued) handleDownloadError(reply, errorMessage);
     } else if (!stale && !blockedMirror && !oversized && retryStalledFromMirror(reply, destPath)) {
         // 看门狗 abort 掉的镜像作业（302 转手之后卡住的那一类）：先回**镜像入口**再试
@@ -2535,7 +2568,7 @@ void DownloadManager::onStallWatchdogTick() {
         // 而协调器要等整批收尾才补段 —— 等于整条作业白等一分半。
         if (meter.bytesSeen == 0
             && (m_officialFallbacks.contains(reply) || rangeOf(reply).active() ||
-                (resourceCanSwitch && resourceAtOrigin))
+                (resourceCanSwitch && (resourceAtOrigin || route->installer)))
             && now - meter.lastSignOfLifeMs >
                    (m_metadataReplies.contains(reply)
                         ? qMin(m_noFirstByteGiveUpMs, kMetadataNoFirstByteGiveUpMs)

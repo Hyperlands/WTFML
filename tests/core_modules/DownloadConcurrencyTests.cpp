@@ -177,6 +177,137 @@ void runRegionalRedirects() {
           "保留已有的同源重定向约束");
 }
 
+void runNeoForgeSourceChecks() {
+    const QUrl official(LoaderMeta::neoforgeInstallerUrl(QStringLiteral("21.1.268")));
+    const QUrl direct(QStringLiteral("https://maven.creeperhost.net/net/neoforged/neoforge/21.1.268/"
+                                     "neoforge-21.1.268-installer.jar"));
+    const QUrl mirror(QStringLiteral("https://bmclapi2.bangbang93.com/maven/net/neoforged/neoforge/21.1.268/"
+                                     "neoforge-21.1.268-installer.jar"));
+    const QByteArray body("PK\x03\x04-verified");
+    const QString sha1 = synth::sha1Of(body);
+    const auto run = [&](QStringView country, bool useMirror, bool demoted, const QList<QUrl> &expected,
+                         const QList<QByteArray> &responses, bool oldReceipt = false) {
+        const RegionScope region(country);
+        QTemporaryDir directory;
+        if (!directory.isValid()) return false;
+        ManifestRaceNetwork *network = nullptr;
+        DownloadManager manager(nullptr, [&](QObject *owner) {
+            network = new ManifestRaceNetwork(owner, [&](const QUrl &, int number) {
+                return qMakePair(responses.value(number - 1, QByteArray("wrong")), 1);
+            });
+            return network;
+        });
+        manager.setUseMirror(useMirror);
+        manager.setNoFirstByteGiveUpMs(40);
+        watchStalledReplies(network, manager);
+        if (demoted) manager.demoteMirrorForSlowDownload(mirror.host());
+        const QString path = directory.filePath(official.fileName());
+        QEventLoop loop;
+        bool finished = false;
+        bool success = false;
+        QObject::connect(&manager, &DownloadManager::allDownloadsFinished, &loop, [&](bool ok) {
+            finished = true;
+            success = ok;
+            loop.quit();
+        });
+        manager.downloadFile((oldReceipt ? mirror : official).toString(), path, sha1, -1,
+                             VerifyMode::SizeAndSha1, official.toString());
+        QTimer::singleShot(3000, &loop, &QEventLoop::quit);
+        if (!finished) loop.exec();
+        if (!finished || network->urls != expected || success != responses.contains(body) ||
+            manager.isMirrorDemoted() != demoted)
+            return false;
+        if (success) return readBytesAt(path) == body && manager.stats().failed == 0;
+        const auto jobs = manager.failedJobs();
+        return !QFileInfo::exists(path) && jobs.size() == 1 && jobs.first().url == official.toString() &&
+               jobs.first().expectedSha1 == sha1;
+    };
+    check(run(u"CN", true, true, {direct, official, mirror}, {"wrong", "NO_DATA", body}),
+          "资源镜像降级时，NeoForge 直连镜像摘要不符、官方无首字节，仍尝试 BMCLAPI 同版本安装器");
+    check(run(u"CN", true, false, {mirror, official, direct}, {"REDIRECT_DNS_FAILURE", "NETWORK_FAILURE", body}),
+          "NeoForge 镜像节点解析失败、官方暂不可用后切换 CreeperHost");
+    check(run(u"CN", true, false, {mirror, official, direct, mirror},
+              {"REDIRECT_DNS_FAILURE", "NETWORK_FAILURE", "NOT_FOUND", body}, true),
+          "旧记录的镜像入口重定向到坏节点，其他来源失败后可重新分配节点");
+    check(run(u"CN", true, true, {direct, official, mirror, mirror},
+              {"wrong", "NETWORK_FAILURE", "REDIRECT_DNS_FAILURE", "REDIRECT_DNS_FAILURE"}),
+          "连续落到不可解析节点时只重选一次");
+    check(run(u"CN", false, false, {official, mirror}, {"NETWORK_FAILURE", body}),
+          "NeoForge 官方优先时保留镜像退路");
+    check(run(u"CN", false, true, {official, direct, mirror}, {}),
+          "NeoForge 所有候选均校验失败时不落盘，重试记录保留官方坐标和摘要");
+    check(run(u"US", true, false, {official}, {body}),
+          "受限地区的 NeoForge 安装器只请求官方源");
+}
+
+void runSharedAssetChecks() {
+    QTemporaryDir directory;
+    check(directory.isValid(), "共享资源对象的恢复记录目录可用");
+    if (!directory.isValid()) return;
+    const QByteArray body("same sound, different names");
+    const QString hash = synth::sha1Of(body);
+    const QJsonObject object{{"hash", hash}, {"size", body.size()}};
+    const QJsonObject names{{"random/orb.ogg", object}, {"random/successful_hit.ogg", object}};
+    const auto bytes = QJsonDocument(QJsonObject{{"objects", names}}).toJson(QJsonDocument::Compact);
+    const AssetIndex index{QStringLiteral("shared"), synth::sha1Of(bytes), bytes.size(),
+                           QStringLiteral("https://example.test/shared.json"), body.size()};
+    const QString indexPath = AssetNames::indexPath(AppPaths::assetsDir(),
+                                                   AssetNames::storedIndexId(index.id, index.sha1));
+    const QString path = AppPaths::assetsDir() + QStringLiteral("/objects/") + hash.left(2) + '/' + hash;
+    for (const bool cached : {false, true}) {
+        ManifestRaceNetwork *network = nullptr;
+        DownloadManager manager(nullptr, [&](QObject *owner) {
+            network = new ManifestRaceNetwork(owner, [&](const QUrl &url, int) {
+                return qMakePair(url == QUrl(index.url) ? bytes : body, 1);
+            });
+            return network;
+        });
+        manager.setUseMirror(false);
+        QEventLoop loop;
+        bool finished = false;
+        QObject::connect(&manager, &DownloadManager::allDownloadsFinished, &loop,
+                         [&](bool ok) { finished = ok; loop.quit(); });
+        manager.beginBatch();
+        const QString receipt = cached ? QStringLiteral("warm.receipt") : QStringLiteral("cold.receipt");
+        check(manager.enableCheckpoint(directory.filePath(receipt), {}), "共享资源对象启用下载恢复保护");
+        manager.downloadAssets(index);
+        manager.endBatch();
+        QTimer::singleShot(3000, &loop, &QEventLoop::quit);
+        if (!finished) loop.exec();
+        const auto stats = manager.stats();
+        check(finished && stats.failed == 0 && readBytesAt(indexPath) == bytes && readBytesAt(path) == body &&
+                  (cached ? network->requests == 0 && stats.skipped == 1 && stats.total == 0
+                          : network->requests == 2 && stats.total == 1 && stats.done == 1),
+              cached ? "缓存索引的两个别名只跳过一个对象，无网络请求"
+                     : "保留完整索引，两个别名只请求一次对象，恢复保护不误报");
+    }
+
+    // 登记时目标不存在，文件请求发出时另一方先写入。此时防覆盖仍须生效。
+    const QString target = directory.filePath(QStringLiteral("changed.ogg"));
+    ManifestRaceNetwork *network = nullptr;
+    DownloadManager manager(nullptr, [&](QObject *owner) {
+        network = new ManifestRaceNetwork(owner, [&](const QUrl &, int) {
+            writeFileAt(target, QByteArray("other"));
+            return qMakePair(body, 1);
+        });
+        return network;
+    });
+    QEventLoop loop;
+    bool failed = false;
+    QObject::connect(&manager, &DownloadManager::allDownloadsFinished, &loop,
+                     [&](bool ok) { failed = !ok; loop.quit(); });
+    manager.beginBatch();
+    check(manager.enableCheckpoint(directory.filePath(QStringLiteral("changed.receipt")), {}),
+          "外部变更测试启用恢复保护");
+    manager.downloadFile(QStringLiteral("https://example.test/sound"), target, hash, body.size(),
+                         VerifyMode::SizeAndSha1, QStringLiteral("https://alternate.test/sound"));
+    manager.endBatch();
+    QTimer::singleShot(3000, &loop, &QEventLoop::quit);
+    if (!failed) loop.exec();
+    check(failed && network->requests == 1 && readBytesAt(target) == "other",
+          "目标确实被外部写入时拒绝覆盖，不重复换源");
+}
+
 void runRegionalCacheChecks() {
     const RegionScope region(u"US");
     QTemporaryDir directory;
@@ -531,6 +662,8 @@ void runDownloadConcurrencyTests() {
     runRegionalRedirects();
     runRegionalRedirectFallbacks();
     runRegionalCacheChecks();
+    runSharedAssetChecks();
+    runNeoForgeSourceChecks();
     runOfficialOnlyManifest();
     runRegionalFiles(u"US");
     runRegionalFiles(u"");

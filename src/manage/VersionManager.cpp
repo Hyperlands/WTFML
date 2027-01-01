@@ -683,6 +683,15 @@ bool VersionManager::retryDownload(QString *problem) {
     }
     m_currentVersionDownloading = batch.id;
 
+    // 上次没拿到官方摘要时，失败记录只剩官方地址。用户重试要重新问摘要，恢复镜像和缓存校验。
+    if (batch.modpack.active() && batch.loader.phase == LoaderInstall::Phase::WaitingInstallerJar &&
+        (batch.loader.kind == LoaderKind::NeoForge || batch.loader.kind == LoaderKind::Forge) &&
+        batch.jobs.size() == 1 && batch.jobs.first().expectedSha1.isEmpty() &&
+        batch.jobs.first().destinationPath == batch.loader.installerPath) {
+        startInstallerDownload();
+        return true;
+    }
+
     QHash<QString, QStringList> modpackUrls;
     if (batch.modpack.phase == ModpackInstall::Phase::DownloadingFiles) {
         const QDir instanceDir(AppPaths::versionDir(batch.modpack.instanceId));
@@ -2663,7 +2672,8 @@ void VersionManager::onAllDownloadsFinished(bool success) {
     } else {
         // 失败清单只列前 10 项，剩下的折成一行 —— 5000 个 asset 全列出来没人看。
         QStringList shown = stats.failedPaths.mid(0, 10);
-        if (m_resourceDownload.running || m_modpackInstall.phase == ModpackInstall::Phase::DownloadingFiles) {
+        if (m_resourceDownload.running || m_modpackInstall.phase == ModpackInstall::Phase::DownloadingFiles ||
+            m_loaderInstall.phase == LoaderInstall::Phase::WaitingInstallerJar) {
             for (const auto &job : downloadManager->failedJobs()) {
                 const auto index = shown.indexOf(job.destinationPath);
                 if (index >= 0 && !job.reason.isEmpty()) {

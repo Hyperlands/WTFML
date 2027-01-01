@@ -170,16 +170,7 @@ QJsonObject DownloadManager::parseAssetIndex(const QByteArray &bytes, QString *p
         return {};
     }
 
-    auto objects = json.object().value(QStringLiteral("objects")).toObject();
-    for (auto it = objects.begin(); it != objects.end();) {
-        const auto hash = it.value().toObject().value(QStringLiteral("hash")).toString();
-        if (AssetNames::isSha1Hex(hash)) {
-            ++it;
-        } else {
-            qWarning() << "Invalid hash for asset" << it.key() << ":" << hash;
-            it = objects.erase(it);
-        }
-    }
+    const auto objects = AssetNames::uniqueObjects(json.object().value(QStringLiteral("objects")).toObject());
     if (objects.isEmpty() && problemOut) *problemOut = QStringLiteral("Asset index contains no usable objects");
     return objects;
 }

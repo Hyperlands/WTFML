@@ -881,11 +881,20 @@ void VersionManager::startInstallerDownload() {
             QString sha1;
             if (reply && reply->error() == QNetworkReply::NoError && reply->url() == checksumUrl &&
                 reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 200 &&
+                !reply->property(RequestBudget::kBodyTooLargeProperty).toBool() &&
+                !reply->property(RequestBudget::kDeadlineExpiredProperty).toBool() &&
                 reply->bytesAvailable() <= 1024) {
                 sha1 = LoaderMeta::installerSha1(reply->readAll(), m_loaderInstall.installerFileName);
             }
+            if (sha1.isEmpty()) {
+                qWarning() << "Installer SHA-1 unavailable; official download only:"
+                           << checksumUrl.host() << "http="
+                           << (reply ? reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() : 0)
+                           << "error=" << (reply ? int(reply->error()) : -1)
+                           << "timeout=" << (reply && reply->property(RequestBudget::kDeadlineExpiredProperty).toBool());
+            }
             downloadInstallerJar(sha1);
-        }, 1024));
+        }, 1024, 2));
 }
 
 void VersionManager::downloadInstallerJar(const QString &expectedSha1) {
@@ -901,14 +910,11 @@ void VersionManager::downloadInstallerJar(const QString &expectedSha1) {
         downloadManager->downloadFile(officialUrl, m_loaderInstall.installerPath,
                                       {}, -1, VerifyMode::AlwaysDownload);
     } else {
-        const QString installerUrl = downloadManager->endpoint(officialUrl);
-        QString fallbackUrl = officialUrl;
-        if (!RegionPolicy::restricted() && m_loaderInstall.kind == LoaderKind::NeoForge && installerUrl == officialUrl &&
-            !downloadManager->isMirrorDemoted()) {
-            fallbackUrl = DownloadManager::mirrorUrl(officialUrl);
-        }
+        // NeoForge 用官方坐标登记作业，下载器在实际入队时按镜像状态选源，重试时重新选择。
+        const QString installerUrl = m_loaderInstall.kind == LoaderKind::NeoForge
+                                         ? officialUrl : downloadManager->endpoint(officialUrl);
         downloadManager->downloadFile(installerUrl, m_loaderInstall.installerPath,
-                                      expectedSha1, -1, VerifyMode::SizeAndSha1, fallbackUrl);
+                                      expectedSha1, -1, VerifyMode::SizeAndSha1, officialUrl);
     }
     endOwnBatch();
 }
