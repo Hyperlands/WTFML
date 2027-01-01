@@ -3481,6 +3481,14 @@ Location: %4
             <translation>Only deletes the copy in the transaction workspace; the original instance stays untouched until repair.finish commit, and rolling back discards the workspace.</translation>
         </message>
         <message>
+            <source>正在切换模组状态…</source>
+            <translation>Changing mod status…</translation>
+        </message>
+        <message>
+            <source>会话已变化，未修改模组。</source>
+            <translation>The session changed. No mods were modified.</translation>
+        </message>
+        <message>
             <source>无法选择该 Java 主版本。</source>
             <translation>Can't select this Java major version.</translation>
         </message>
@@ -17281,6 +17289,18 @@ Discard changes?</translation>
         <message>
             <source>批量禁用</source>
             <translation>Batch disable</translation>
+        </message>
+        <message>
+            <source>已是目标状态</source>
+            <translation>Already in target state</translation>
+        </message>
+        <message>
+            <source>文件位置已变化，请刷新后重试。</source>
+            <translation>The file location changed. Refresh and try again.</translation>
+        </message>
+        <message>
+            <source>「%1」：%2</source>
+            <translation>"%1": %2</translation>
         </message>
         <message>
             <source>批量启用</source>
@@ -36147,10 +36167,6 @@ Move Java or the instance to a shallower folder (e.g. D:/MC) and try again.</tra
         <message>
             <source>有 %1 项未完成。</source>
             <translation>%1 items didn't finish.</translation>
-        </message>
-        <message>
-            <source>已是目标状态</source>
-            <translation>Already in target state</translation>
         </message>
         <message>
             <source>无法读取图片：%1

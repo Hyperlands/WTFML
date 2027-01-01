@@ -3447,6 +3447,14 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>正在切换模组状态…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>会话已变化，未修改模组。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>无法选择该 Java 主版本。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -16994,6 +17002,18 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>批量禁用</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已是目标状态</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>文件位置已变化，请刷新后重试。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>「%1」：%2</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -35607,10 +35627,6 @@ SHA-256：%2
         </message>
         <message>
             <source>有 %1 项未完成。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>已是目标状态</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
