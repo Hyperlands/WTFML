@@ -758,16 +758,17 @@ void ResourceStore::fetchCurseForgeVersion(const QString &requestKey, const QStr
 }
 
 void ResourceStore::fetchCurseForgeServerPack(const QString &requestKey, const QString &projectId,
-                                              const QString &fileId) {
+                                              const QString &fileId, const QString &clientFileId) {
     const QString what = QCoreApplication::translate("ResourceStore", "读取服务端包文件");
     const ResourceCatalog::FileEntry noFile;
-    // 两个号都是要拼进地址里的：不是正整数的十进制串就当场回失败，一个字节都不发。
+    // 查询前核对项目号、服务端包和所选客户端文件号。
     const auto isIdentifier = [](const QString &text) {
         bool valid = false;
         const qint64 id = text.toLongLong(&valid);
         return valid && id > 0 && id <= 9007199254740991LL && QString::number(id) == text;
     };
-    if (!isIdentifier(projectId) || !isIdentifier(fileId)) {
+    if (!isIdentifier(projectId) || !isIdentifier(fileId) || !isIdentifier(clientFileId) ||
+        fileId == clientFileId) {
         emit curseForgeServerPackFinished(requestKey, projectId, fileId, noFile,
             QCoreApplication::translate("ResourceStore", "CurseForge 项目或文件 ID 无效。"));
         return;
@@ -784,8 +785,8 @@ void ResourceStore::fetchCurseForgeServerPack(const QString &requestKey, const Q
     const bool onOfficial = ModpackImport::curseForgeBaseIsOfficial(base);
     startResourceGet(
         requestKey, resourceRequest(url, apiKeyHeaders(m_curseForgeApiKey)),
-        [this, requestKey, projectId, fileId, what, requestUrl, noFile, onCommunityMirror,
-         onOfficial, hasKey](QNetworkReply *reply, const QString &jobError) {
+        [this, requestKey, projectId, fileId, clientFileId, what, requestUrl, noFile,
+         onCommunityMirror, onOfficial, hasKey](QNetworkReply *reply, const QString &jobError) {
             logRequestFailure(requestUrl, reply, jobError);
             if (reply == nullptr) {
                 emit curseForgeServerPackFinished(requestKey, projectId, fileId, noFile,
@@ -802,7 +803,8 @@ void ResourceStore::fetchCurseForgeServerPack(const QString &requestKey, const Q
             if (!okStatus(status)) {
                 if (status == 404 && !onOfficial) {
                     // 这一台上没有它（镜像 / 自定义接口）：改问 CurseForge 网站的单文件接口。
-                    fetchCurseForgeWebServerPack(requestKey, projectId, fileId, onCommunityMirror);
+                    fetchCurseForgeWebServerPack(requestKey, projectId, fileId, clientFileId,
+                                                 onCommunityMirror, hasKey);
                     return;
                 }
                 emit curseForgeServerPackFinished(requestKey, projectId, fileId, noFile,
@@ -815,8 +817,9 @@ void ResourceStore::fetchCurseForgeServerPack(const QString &requestKey, const Q
                 emit curseForgeServerPackFinished(requestKey, projectId, fileId, noFile, info.problem);
                 return;
             }
-            // 回信里的身份和问的对不上 ⇒ 当失败（和 fetchCurseForgeVersion 那边同一条规矩）。
-            if (info.projectId != projectId || info.fileId != fileId) {
+            // 官方接口可以只给 isServerPack。给了父文件号时必须和所选客户端一致。
+            if (info.projectId != projectId || info.fileId != fileId || !info.serverPack ||
+                (!info.parentFileId.isEmpty() && info.parentFileId != clientFileId)) {
                 emit curseForgeServerPackFinished(requestKey, projectId, fileId, noFile,
                     QCoreApplication::translate("ResourceStore", "服务端包响应与请求的文件不一致。"));
                 return;
@@ -826,7 +829,8 @@ void ResourceStore::fetchCurseForgeServerPack(const QString &requestKey, const Q
 }
 
 void ResourceStore::fetchCurseForgeWebServerPack(const QString &requestKey, const QString &projectId,
-                                                 const QString &fileId, bool onCommunityMirror) {
+                                                 const QString &fileId, const QString &clientFileId,
+                                                 bool onCommunityMirror, bool hasKey) {
     const ResourceCatalog::FileEntry noFile;
     const QString url = ModpackImport::curseForgeWebFileUrl(
         projectId.toLongLong(), fileId.toLongLong(), m_curseForgeWebApiBaseOverride);
@@ -837,20 +841,20 @@ void ResourceStore::fetchCurseForgeWebServerPack(const QString &requestKey, cons
     delete m_replies.take(requestKey);
     auto *job = RequestBudget::ControlGet::start(
         this, m_net, resourceRequest(url), HttpClient::kDefaultTimeoutMs,
-        [this, requestKey, projectId, fileId, onCommunityMirror, requestUrl,
-         noFile](QNetworkReply *reply, const QString &jobError) {
+        [this, requestKey, projectId, fileId, clientFileId, onCommunityMirror, requestUrl,
+         noFile, hasKey](QNetworkReply *reply, const QString &jobError) {
             m_replies.remove(requestKey);
             logRequestFailure(requestUrl, reply, jobError);
             // 没取到：说清楚两件事 —— 刚才那一台为什么没有、网站那一发又为什么没成。
             const auto fail = [this, requestKey, projectId, fileId, onCommunityMirror,
-                               noFile](const QString &reason) {
+                               noFile, hasKey](const QString &reason) {
                 QString text;
                 if (!onCommunityMirror) {
                     text = QCoreApplication::translate("ResourceStore",
                         "读取服务端包文件失败（HTTP 404）：接口上没有这一版的服务端包，"
                         "改查 CurseForge 网站接口也没取到（%1）。")
                         .arg(reason);
-                } else if (m_curseForgeApiKey.isEmpty()) {
+                } else if (!hasKey) {
                     text = QCoreApplication::translate("ResourceStore",
                         "读取服务端包文件失败（HTTP 404）：社区镜像未同步这一版的服务端包，"
                         "改查 CurseForge 网站接口也没取到（%1）。"
@@ -880,9 +884,14 @@ void ResourceStore::fetchCurseForgeWebServerPack(const QString &requestKey, cons
                 fail(info.problem);
                 return;
             }
-            // 回信里的身份和问的对不上 ⇒ 当失败（和上面那一发同一条规矩）。
-            if (info.projectId != projectId || info.fileId != fileId) {
+            // 网站没有独立的服务端包标记，必须核对配套的客户端文件号。
+            if (info.projectId != projectId || info.fileId != fileId || !info.serverPack ||
+                info.parentFileId != clientFileId) {
                 fail(QCoreApplication::translate("ResourceStore", "服务端包响应与请求的文件不一致。"));
+                return;
+            }
+            if (info.file.url.isEmpty()) {
+                fail(info.file.unavailableNote);
                 return;
             }
             emit curseForgeServerPackFinished(requestKey, projectId, fileId, info.file, QString());

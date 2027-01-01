@@ -9,6 +9,7 @@
 #include <QDateTime>
 #include <cmath>
 
+#include "manage/InstanceFiles.hpp"
 #include "manage/ModpackImport.hpp"  // curseForgeApiBase() —— CurseForge 那张接口根地址的唯一出处
 #include "../../ui/UiLanguage.hpp"  // isEnglish()：下载量按界面语言换单位
 
@@ -347,7 +348,7 @@ FileEntry fileFromCurseForgeObject(const QJsonObject &object, qint64 fileId) {
     FileEntry file;
     const QString fileName = object.value(QStringLiteral("fileName")).toString();
     file.filename = fileName;
-    file.size = static_cast<qint64>(object.value(QStringLiteral("fileLength")).toDouble());
+    file.size = object.value(QStringLiteral("fileLength")).toInteger(0);
     file.sha1 = curseForgeSha1(object);
     file.primary = true;  // 一条就是一个文件，它就是这一版的那个主文件
     const bool explicitlyUnavailable = object.value(QStringLiteral("isAvailable")).isBool() &&
@@ -1965,10 +1966,10 @@ QString versionsRequestKey(const QString &projectId, const QString &gameVersion,
            QLatin1Char('|') + gameVersion + QLatin1Char('|') + loader;
 }
 
-QString serverPackRequestKey(const QString &projectId, const QString &fileId) {
-    // 和上面那几把同一个拼法（`|` 在项目号 / 文件号里都不会出现）。前缀 `serverpack|` 是
-    // 为了和版本列表那几把一眼分得开 —— 它们会进同一张表。
-    return QStringLiteral("serverpack|") + projectId + QLatin1Char('|') + fileId;
+QString serverPackRequestKey(const QString &projectId, const QString &fileId,
+                             const QString &clientFileId) {
+    return QStringLiteral("serverpack|") + projectId + QLatin1Char('|') + fileId +
+           QLatin1Char('|') + clientFileId;
 }
 
 QString projectsRequestKey(const QStringList &projectIds, Source source) {
@@ -2184,6 +2185,12 @@ static QList<VersionEntry> parseCurseForgeEntries(const QJsonArray &array) {
         if (entry.serverPack.fileId.isEmpty()) {
             continue;
         }
+        const QString parentId = parentOf.value(entry.serverPack.fileId);
+        if (entry.id == entry.serverPack.fileId || (!parentId.isEmpty() && parentId != entry.id)) {
+            // 客户端指向自身或别的版本的包。只允许下方按正确父文件号重新关联。
+            entry.serverPack = {};
+            continue;
+        }
         const auto found = serverPacks.constFind(entry.serverPack.fileId);
         if (found != serverPacks.constEnd()) {
             entry.serverPack.file = *found;
@@ -2198,7 +2205,7 @@ static QList<VersionEntry> parseCurseForgeEntries(const QJsonArray &array) {
     }
     for (auto it = parentOf.cbegin(); it != parentOf.cend(); ++it) {
         const auto index = indexById.constFind(it.value());
-        if (index == indexById.constEnd()) {
+        if (index == indexById.constEnd() || it.key() == it.value()) {
             continue;  // 父文件不在这份答复里（翻页 / 被滤掉）：挂不上就照旧只有号
         }
         VersionEntry &entry = out[index.value()];
@@ -2262,7 +2269,9 @@ CurseForgeFileInfo parseCurseForgeFileInfo(const QByteArray &json) {
     const QJsonObject object = data.toObject();
     out.fileId = curseForgePositiveId(object.value(QStringLiteral("id")));
     out.projectId = curseForgePositiveId(object.value(QStringLiteral("modId")));
-    out.serverPack = object.value(QStringLiteral("isServerPack")).toBool();
+    out.parentFileId = curseForgePositiveId(object.value(QStringLiteral("parentProjectFileId")));
+    const QJsonValue flag = object.value(QStringLiteral("isServerPack"));
+    out.serverPack = flag.isUndefined() ? !out.parentFileId.isEmpty() : flag.toBool();
     out.file = fileFromCurseForgeObject(object, out.fileId.toLongLong());
     out.ok = true;
     return out;
@@ -2291,10 +2300,29 @@ CurseForgeFileInfo parseCurseForgeWebFileInfo(const QByteArray &json) {
     out.fileId = curseForgePositiveId(object.value(QStringLiteral("id")));
     // 这份里项目号叫 `projectId`（官方那份叫 `modId`）。
     out.projectId = curseForgePositiveId(object.value(QStringLiteral("projectId")));
-    // 这份没有 `isServerPack`，只有服务端包带 `parentProjectFileId`（客户端文件不带）。
-    out.serverPack = !curseForgePositiveId(object.value(QStringLiteral("parentProjectFileId"))).isEmpty();
-    // 没有 `downloadUrl` / `hashes` / `isAvailable`：地址按文件号 + 文件名拼，sha1 空。
-    out.file = fileFromCurseForgeObject(object, out.fileId.toLongLong());
+    out.parentFileId = curseForgePositiveId(object.value(QStringLiteral("parentProjectFileId")));
+    const QJsonValue flag = object.value(QStringLiteral("isServerPack"));
+    out.serverPack = !out.parentFileId.isEmpty() && (flag.isUndefined() || flag.toBool());
+    // 网站只提供文件名和长度，不能拿额外的 downloadUrl 或 hashes 改变下载来源和校验方式。
+    out.file.primary = true;
+    out.file.filename = object.value(QStringLiteral("fileName")).toString();
+    out.file.size = object.value(QStringLiteral("fileLength")).toInteger(-1);
+    if (!object.value(QStringLiteral("isAvailable")).toBool(true)) {
+        out.file.unavailableNote =
+            QCoreApplication::translate("ResourceCatalog", "文件不可用，请前往项目主页查看。");
+    } else if (out.file.size <= 0) {
+        out.file.unavailableNote =
+            QCoreApplication::translate("ResourceCatalog", "网站未提供有效的服务端包大小，无法核对下载文件。");
+    } else {
+        if (out.serverPack && InstanceFiles::validateFileName(out.file.filename).isEmpty()) {
+            out.file.url = ModpackImport::curseForgeDownloadUrl(out.fileId.toLongLong(),
+                                                               out.file.filename, {});
+        }
+        if (out.file.url.isEmpty()) {
+            out.file.unavailableNote =
+                QCoreApplication::translate("ResourceCatalog", "下载地址未公开，请在项目主页确认或手动补齐。");
+        }
+    }
     out.ok = true;
     return out;
 }

@@ -39580,6 +39580,10 @@ Current file: %2</translation>
             <translation>Updated %1</translation>
         </message>
         <message>
+            <source>网站未提供有效的服务端包大小，无法核对下载文件。</source>
+            <translation>The website did not provide a valid server pack size. The download cannot be verified.</translation>
+        </message>
+        <message>
             <source>文件不可用，请前往项目主页查看。</source>
             <translation>File unavailable. Check the project page.</translation>
         </message>

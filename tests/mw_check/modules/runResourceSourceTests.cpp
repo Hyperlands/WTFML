@@ -1,5 +1,7 @@
 #include "Support.hpp"
 #include "manage/ModpackImport.hpp"
+#include <QJsonDocument>
+#include <QJsonObject>
 void runResourceSourceTests() {
     FakeResourceApi api;
     check(api.start(), "ZH0 本地假接口起来了");
@@ -255,8 +257,9 @@ void runResourceSourceTests() {
                     answer.file = file;
                     answer.problem = problem;
                 });
-            source->fetchCurseForgeServerPack(ResourceCatalog::serverPackRequestKey(projectId, fileId),
-                                              projectId, fileId);
+            const QString clientId = QStringLiteral("10758534");
+            const QString key = ResourceCatalog::serverPackRequestKey(projectId, fileId, clientId);
+            source->fetchCurseForgeServerPack(key, projectId, fileId, clientId);
             pumpUntil([&answer] { return answer.done; }, 10000);
             QObject::disconnect(conn);
             return answer;
@@ -298,6 +301,24 @@ void runResourceSourceTests() {
               "ZH6 文件号不是正整数时当场回失败，一个请求都不发",
               invalid.problem + QStringLiteral(" / 发了几发：") + QString::number(api.requests.size()));
 
+        const auto self = ask(QStringLiteral("490660"), QStringLiteral("10758534"));
+        check(self.done && !self.problem.isEmpty() && api.requests.isEmpty(),
+              "ZH6 服务端文件号等于客户端文件号时不发请求", self.problem);
+        api.singleFileBody = QByteArrayLiteral(
+            R"({"data":{"id":10565893,"modId":490660,"isServerPack":false,
+                "parentProjectFileId":10758534,"fileName":"client.zip","fileLength":1}})");
+        const auto client = ask(QStringLiteral("490660"), QStringLiteral("10565893"));
+        check(client.done && !client.problem.isEmpty() && client.file.url.isEmpty() &&
+                  api.webSingleFileHits == 0,
+              "ZH6 单文件接口明确否认是服务端包时拒收，不回查网站", client.problem);
+        api.singleFileBody = QByteArrayLiteral(
+            R"({"data":{"id":10565893,"modId":490660,"isServerPack":true,
+                "parentProjectFileId":10758535,"fileName":"other.zip","fileLength":1}})");
+        const auto wrongParent = ask(QStringLiteral("490660"), QStringLiteral("10565893"));
+        check(wrongParent.done && !wrongParent.problem.isEmpty() && wrongParent.file.url.isEmpty() &&
+                  api.webSingleFileHits == 0,
+              "ZH6 单文件接口回了另一版的服务端包时拒收，不回查网站", wrongParent.problem);
+
         // 接口上没有这个文件（社区镜像不同步服务端包时就是这一档）：改问网站那套免密钥接口，
         // 拿到文件名后按文件号拼官方 CDN 地址（网站那份不给 downloadUrl / sha1）。
         api.requests.clear();
@@ -324,6 +345,33 @@ void runResourceSourceTests() {
               "ZH6 网站那份只有文件名 / 字节数：地址按文件号拼出来，sha1 空（下载按字节数校验）",
               viaWeb.file.filename + QStringLiteral(" / ") + viaWeb.file.url);
 
+        // 每次只改变一个字段。同项目同文件号也必须核对服务端包归属和下载所需信息。
+        const QJsonObject webFile = QJsonDocument::fromJson(api.webSingleFileBody).object()
+                                        .value(QStringLiteral("data")).toObject();
+        const auto rejectWeb = [&](const QString &field, const QJsonValue &value) {
+            QJsonObject changed = webFile;
+            changed.insert(field, value);  // Undefined 表示移除该字段
+            api.webSingleFileBody = QJsonDocument(QJsonObject{{QStringLiteral("data"), changed}})
+                                        .toJson(QJsonDocument::Compact);
+            const int before = api.webSingleFileHits;
+            const auto result = ask(QStringLiteral("490660"), QStringLiteral("10565893"));
+            check(result.done && !result.problem.isEmpty() && result.file.url.isEmpty() &&
+                      api.webSingleFileHits == before + 1 && api.apiKeys.last().isEmpty(),
+                  "ZH6 网站回信缺少有效配套关系或下载信息时拒收，且只查一次",
+                  field + QStringLiteral(" / ") + value.toVariant().toString() +
+                      QStringLiteral(" / ") + result.problem);
+        };
+        rejectWeb(QStringLiteral("parentProjectFileId"), QJsonValue::Undefined);
+        rejectWeb(QStringLiteral("parentProjectFileId"), 10758535);
+        rejectWeb(QStringLiteral("isServerPack"), false);
+        rejectWeb(QStringLiteral("isAvailable"), false);
+        rejectWeb(QStringLiteral("fileName"), QStringLiteral("../other.zip"));
+        rejectWeb(QStringLiteral("fileLength"), QJsonValue::Undefined);
+        rejectWeb(QStringLiteral("fileLength"), 0);
+        rejectWeb(QStringLiteral("fileLength"), -5);
+        rejectWeb(QStringLiteral("fileLength"), 1.5);
+        rejectWeb(QStringLiteral("fileLength"), 1e30);
+
         // 网站上也查不到（不存在的文件号回 HTTP 200 + `{"data":null}`）：如实报错，不编文件。
         api.requests.clear();
         api.webSingleFileHits = 0;
@@ -338,7 +386,7 @@ void runResourceSourceTests() {
         // 网站回信里的身份和问的对不上：按失败算。
         api.requests.clear();
         api.webSingleFileBody = QByteArrayLiteral(
-            "{\"data\":{\"id\":999,\"projectId\":123,\"fileName\":\"other.zip\","
+            "{\"data\":{\"id\":999,\"projectId\":123,\"parentProjectFileId\":10758534,\"fileName\":\"other.zip\","
             "\"fileLength\":10}}");
         const ServerPackAnswer webMismatch = ask(QStringLiteral("490660"), QStringLiteral("10565893"));
         check(webMismatch.done && !webMismatch.problem.isEmpty() && webMismatch.file.filename.isEmpty(),
@@ -348,7 +396,7 @@ void runResourceSourceTests() {
         // 回信里的身份和问的对不上：按失败算。
         api.singleFileStatus = 200;
         api.singleFileBody = QByteArrayLiteral(
-            "{\"data\":{\"id\":999,\"modId\":123,\"fileName\":\"other.zip\","
+            "{\"data\":{\"id\":999,\"modId\":123,\"isServerPack\":true,\"fileName\":\"other.zip\","
             "\"downloadUrl\":\"https://edge.forgecdn.net/files/0/999/other.zip\"}}");
         const ServerPackAnswer mismatch = ask(QStringLiteral("490660"), QStringLiteral("10565893"));
         check(mismatch.done && !mismatch.problem.isEmpty(),

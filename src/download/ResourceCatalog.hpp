@@ -795,9 +795,9 @@ QString versionsRequestKey(const QString &projectId, const QString &gameVersion,
                            const QString &loader = QString(),
                            Source source = Source::Modrinth);
 
-/// 一次"问某个文件（服务端包）"的钥匙。带上项目号和文件号：两样都决定问出来的是谁
-/// （`curseForgeFileUrl()` 那条地址里两个都有）。
-QString serverPackRequestKey(const QString &projectId, const QString &fileId);
+/// 选择的客户端版本也参与匹配，切换版本后不能接收上一版的服务端包回信。
+QString serverPackRequestKey(const QString &projectId, const QString &fileId,
+                             const QString &clientFileId);
 
 /// 一次"批量问这几个项目叫什么"的钥匙（ 加，前置模组和更新检测都要名字）。
 ///
@@ -849,8 +849,9 @@ struct CurseForgeFileInfo {
     QString problem;      ///< 给用户看的原因（空 = 没问题）
     QString projectId;    ///< `modId`
     QString fileId;       ///< `id`
-    bool serverPack = false; ///< `isServerPack`
+    bool serverPack = false; ///< 服务端包标记，网站接口按父文件号确认
     FileEntry file;
+    QString parentFileId;    ///< 配套客户端文件号，官方接口可能省略
 };
 
 CurseForgeFileInfo parseCurseForgeFileInfo(const QByteArray &json);
@@ -858,10 +859,8 @@ CurseForgeFileInfo parseCurseForgeFileInfo(const QByteArray &json);
 /// CurseForge **网站**单文件接口（`www.curseforge.com/api/v1/mods/{项目}/files/{文件号}`，
 /// 免密钥）的答复 → **那一个文件**。
 ///
-/// 和 `parseCurseForgeFileInfo()` 是同一件事的另一个来源，字段名不一样：项目号在官方那份里
-/// 叫 `modId`、在这份里叫 `projectId`；这份**没有** `downloadUrl`、`hashes` 和 `isAvailable`
-/// —— 地址由 `fileFromCurseForgeObject()` 按文件号 + 文件名拼（和整合包导入那条回查同一套），
-/// sha1 空（下载按字节数校验），平台标记不可用的文件它照样回数据。
+/// 网站按 projectId 和 parentProjectFileId 标明项目与客户端文件。仅用文件号和文件名
+/// 重建官方 CDN 地址，按正整数字节数校验，不采用额外的地址或摘要字段。
 ///
 /// 不存在的文件号回的是 HTTP 200 + `{"data":null}`，按"接口上没有这个文件"处理；
 /// Cloudflare 的拦截页不是 JSON，落到"无法解析"那一档。

@@ -153,6 +153,7 @@ public:
      *
      * @param requestKey 这一发的钥匙（`ResourceCatalog::serverPackRequestKey()` 拼的那把）。
      *        同一把钥匙上还有一发没回来就先掐掉。
+     * @param clientFileId 当前所选的客户端文件号，必须为正整数，且与服务端文件号不同。
      * @param projectId / @param fileId 必须是**正整数**的十进制串（不是就当场回一发失败，
      *        一个字节都不发 —— 那两个号是要拼进地址里的）。
      *
@@ -161,7 +162,7 @@ public:
      * 回信里的项目号 / 文件号和问的对不上时**按失败算**（不拿别人的文件去解压成服务端）。
      */
     void fetchCurseForgeServerPack(const QString &requestKey, const QString &projectId,
-                                   const QString &fileId);
+                                   const QString &fileId, const QString &clientFileId);
     // Exact installed files, not latest updates. At most 100 unique SHA-1s per call.
     void fetchModrinthFiles(const QString &requestKey, const QStringList &sha1s);
     /// @param allPages CurseForge 专用：`/mods/{id}/files` 默认只回第一页 50 条。
@@ -521,11 +522,13 @@ private:
      * sha1 空（下载按字节数校验）、拿不到 `isAvailable`。
      *
      * @param onCommunityMirror 刚才那一发打的是不是社区镜像（决定没取到时那句话怎么说）。
+     * @param hasKey 开始查询时有无配置密钥，仅用于失败提示。
      *
      * 钥匙沿用同一把，结果照样走 `curseForgeServerPackFinished` —— 调用方分不出是问的哪一台。
      */
     void fetchCurseForgeWebServerPack(const QString &requestKey, const QString &projectId,
-                                      const QString &fileId, bool onCommunityMirror);
+                                      const QString &fileId, const QString &clientFileId,
+                                      bool onCommunityMirror, bool hasKey);
 
     /// 发一发图标请求（`requestIcon` 挑完地址之后的那一步，**自己会往 m_iconPending 里记**）。
     ///

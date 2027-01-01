@@ -38975,6 +38975,10 @@ Minecraft %2 / %3
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>网站未提供有效的服务端包大小，无法核对下载文件。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>文件不可用，请前往项目主页查看。</source>
             <translation type="unfinished"></translation>
         </message>

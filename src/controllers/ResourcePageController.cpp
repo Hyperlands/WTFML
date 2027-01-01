@@ -603,7 +603,7 @@ void ResourcePageController::downloadServerPack(const QString &versionId) {
         return;
     }
     const QString requestKey = ResourceCatalog::serverPackRequestKey(
-        m_state.projectId, chosen->serverPack.fileId);
+        m_state.projectId, chosen->serverPack.fileId, chosen->id);
     if (m_state.serverPackRequestKey == requestKey) {
         return;  // 同一发还在飞：用户连点两下不该发两发
     }
@@ -616,7 +616,7 @@ void ResourcePageController::downloadServerPack(const QString &versionId) {
         return;
     }
     m_owner.m_resourceStore->fetchCurseForgeServerPack(requestKey, m_state.projectId,
-                                                       chosen->serverPack.fileId);
+                                                       chosen->serverPack.fileId, chosen->id);
 }
 
 void ResourcePageController::onServerPackFinished(const QString &requestKey,

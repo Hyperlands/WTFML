@@ -2251,6 +2251,21 @@ void runResourceCatalogTests() {
               "Z7i 客户端没带号时按服务端包自己的 `parentProjectFileId` 挂回去",
               byParent.isEmpty() ? QString() : byParent.first().serverPack.fileId);
 
+        const auto conflicting = ResourceCatalog::parseCurseForgeVersions(QByteArrayLiteral(
+            R"({"data":[{"id":11,"serverPackFileId":30},{"id":12},{"id":13,"serverPackFileId":13},
+                {"id":30,"isServerPack":true,"parentProjectFileId":12,"fileName":"server.zip"}]})"));
+        int linked = 0;
+        for (const auto &version : conflicting) {
+            if (version.serverPack.has()) {
+                ++linked;
+                check(version.id == QStringLiteral("12") &&
+                          version.serverPack.fileId == QStringLiteral("30") &&
+                          !version.serverPack.file.url.isEmpty(),
+                      "Z7i 清单只把服务端包挂到正确的父版本上", version.id);
+            }
+        }
+        check(conflicting.size() == 3 && linked == 1, "Z7i 不挂接冲突版本或自身文件");
+
         // 单文件接口（`GET /mods/{id}/files/{fileId}`）：**服务端包也照收**。
         const ResourceCatalog::CurseForgeFileInfo info = ResourceCatalog::parseCurseForgeFileInfo(
             QByteArrayLiteral(R"({"data":{"id":10565893,"modId":490660,"isServerPack":true,
@@ -2284,8 +2299,13 @@ void runResourceCatalogTests() {
         check(!garbage.ok && !garbage.problem.isEmpty() && garbage.file.filename.isEmpty(),
               "Z7i 读不懂的正文回失败，不编一个空文件出来", garbage.problem);
         // 钥匙：和版本列表那几把进同一张表，前缀不能撞。
-        check(ResourceCatalog::serverPackRequestKey(QStringLiteral("490660"),
-                                                   QStringLiteral("10565893")) !=
+        const auto packKey = [](const QString &clientId) {
+            return ResourceCatalog::serverPackRequestKey(QStringLiteral("490660"),
+                                                         QStringLiteral("10565893"), clientId);
+        };
+        check(packKey(QStringLiteral("10565797")) != packKey(QStringLiteral("10758534")),
+              "Z7i 同一个服务端包切换客户端版本时，上一版的请求不能接管新版本");
+        check(packKey(QStringLiteral("10565797")) !=
                   ResourceCatalog::versionsRequestKey(QStringLiteral("490660"), QString(),
                                                       QString(),
                                                       ResourceCatalog::Source::CurseForge),
@@ -2304,6 +2324,7 @@ void runResourceCatalogTests() {
         check(web.ok && web.problem.isEmpty() && web.serverPack &&
                   web.fileId == QStringLiteral("10433928") &&
                   web.projectId == QStringLiteral("925200") &&
+                  web.parentFileId == QStringLiteral("10433859") &&
                   web.file.filename == QStringLiteral("ServerFiles-8.8.zip") &&
                   web.file.size == 1268346344 && web.file.sha1.isEmpty() &&
                   web.file.url == QStringLiteral(
@@ -2311,6 +2332,19 @@ void runResourceCatalogTests() {
                   web.file.unavailableNote.isEmpty(),
               "Z7j 网站单文件接口：文件名 / 字节数读得出，地址按文件号拼，sha1 空",
               web.problem + QStringLiteral(" / ") + web.file.url);
+        const auto extraFields = ResourceCatalog::parseCurseForgeWebFileInfo(QByteArrayLiteral(
+            R"({"data":{"id":10433928,"projectId":925200,"parentProjectFileId":10433859,
+                "fileName":"Server #8%.zip","fileLength":3200000000,
+                "downloadUrl":"https://example.invalid/other.zip","hashes":[{"algo":1,"value":"unused"}]}})"));
+        check(extraFields.ok && extraFields.file.size == 3200000000LL &&
+                  extraFields.file.sha1.isEmpty() && extraFields.file.url == QStringLiteral(
+                      "https://edge.forgecdn.net/files/10433/928/Server%20%238%25.zip"),
+              "Z7j 网站额外地址和摘要不采信，保留大文件长度并编码文件名", extraFields.file.url);
+        const auto disabled = ResourceCatalog::parseCurseForgeWebFileInfo(QByteArrayLiteral(
+            R"({"data":{"id":10433928,"projectId":925200,"parentProjectFileId":10433859,
+                "isAvailable":false,"fileName":"pack.zip","fileLength":512}})"));
+        check(disabled.ok && disabled.file.url.isEmpty() && !disabled.file.unavailableNote.isEmpty(),
+              "Z7j 网站明确标为不可用时不拼下载地址", disabled.file.unavailableNote);
         // 不存在的文件号回 HTTP 200 + `{"data":null}`（实测），不是 404。
         const ResourceCatalog::CurseForgeFileInfo none =
             ResourceCatalog::parseCurseForgeWebFileInfo(QByteArrayLiteral(R"({"data":null})"));
@@ -2325,7 +2359,7 @@ void runResourceCatalogTests() {
         // 文件名不能用（带路径分隔符）时不拼地址：那句“下载地址未公开”给用户看。
         const ResourceCatalog::CurseForgeFileInfo unsafe =
             ResourceCatalog::parseCurseForgeWebFileInfo(QByteArrayLiteral(
-                R"({"data":{"id":7,"projectId":8,"fileName":"../evil.zip","fileLength":1}})"));
+                R"({"data":{"id":7,"projectId":8,"parentProjectFileId":6,"fileName":"../evil.zip","fileLength":1}})"));
         check(unsafe.ok && unsafe.file.url.isEmpty() && !unsafe.file.unavailableNote.isEmpty(),
               "Z7j 文件名带路径分隔符时不拼下载地址", unsafe.file.unavailableNote);
     }
