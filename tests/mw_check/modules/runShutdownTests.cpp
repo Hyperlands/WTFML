@@ -24,56 +24,6 @@
 #include <QThread>
 #include <atomic>
 
-#ifdef Q_OS_UNIX
-#include <signal.h>
-#endif
-
-namespace {
-
-/// 按 PID 问操作系统要一次「这个进程还在吗」。
-///
-/// 判据只能**从外面看**：我们自己手上那份 `QProcess` 在 `detachRunningGame()` 之后就
-/// **故意不管它了**（那一段写得很清楚 —— 释放那些壳子等于执行析构、等于把游戏强杀），
-/// 所以"它还活着"这件事没有别的问法。
-inline bool processAlive(qint64 pid) {
-    if (pid <= 0) {
-        return false;
-    }
-#ifdef Q_OS_WIN
-    HANDLE handle =
-        OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, static_cast<DWORD>(pid));
-    if (handle == nullptr) {
-        return false;
-    }
-    DWORD code = 0;
-    const bool alive = GetExitCodeProcess(handle, &code) != 0 && code == STILL_ACTIVE;
-    CloseHandle(handle);
-    return alive;
-#else
-    return ::kill(static_cast<pid_t>(pid), 0) == 0;
-#endif
-}
-
-/// 收拾干净：这一节起的那个替身进程**必须**在节尾走掉 —— 它攥着 `mw_check.exe` 这个文件
-/// （真机上就是"残留 exe 占住文件、重新链接 Permission denied"那条）。
-inline void killProcess(qint64 pid) {
-    if (pid <= 0) {
-        return;
-    }
-#ifdef Q_OS_WIN
-    HANDLE handle = OpenProcess(PROCESS_TERMINATE, FALSE, static_cast<DWORD>(pid));
-    if (handle == nullptr) {
-        return;
-    }
-    TerminateProcess(handle, 0);
-    CloseHandle(handle);
-#else
-    ::kill(static_cast<pid_t>(pid), SIGKILL);
-#endif
-}
-
-}  // namespace
-
 namespace {
 /// 第二份进程那一头：阻塞地请对方把界面摆出来（见 T43.2c）。
 class ShowRequestThread final : public QThread {

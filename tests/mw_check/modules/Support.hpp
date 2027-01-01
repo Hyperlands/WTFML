@@ -34,6 +34,11 @@
 #include "SupportFakes.hpp"
 #include "controllers/InstanceIconController.hpp"
 
+#include <utility>
+#ifdef Q_OS_UNIX
+#include <signal.h>
+#endif
+
 // ---------- 模态窗：登录成功/失败都要弹窗，而模态窗会卡住 exec() ----------
 // 产品约定是"挡住操作的错误必须弹窗"（不能只写日志），所以登录失败会弹，成功也会弹。
 // 弹出来的那一刻 exec() 就在等用户点 —— 测试里不安排人把它点掉就会永远卡在那儿。
@@ -1068,6 +1073,48 @@ void runServerSettingsPageTests();
 // 自己的线程里）—— 不然那一趟一秒内就跑完，"关窗时它还在跑"这个现场根本摆不出来。
 // =========================================================================
 
+
+/// 按 PID 问操作系统要一次「这个进程还在吗」。
+///
+/// 判据只能**从外面看**：我们自己手上那份 `QProcess` 在 `detachRunningGame()` 之后就
+/// **故意不管它了**（那一段写得很清楚 —— 释放那些壳子等于执行析构、等于把游戏强杀），
+/// 所以"它还活着"这件事没有别的问法。
+inline bool processAlive(qint64 pid) {
+    if (pid <= 1 || !std::in_range<quint32>(pid)) {
+        return false;
+    }
+#ifdef Q_OS_WIN
+    HANDLE handle =
+        OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, static_cast<DWORD>(pid));
+    if (handle == nullptr) {
+        return false;
+    }
+    DWORD code = 0;
+    const bool alive = GetExitCodeProcess(handle, &code) != 0 && code == STILL_ACTIVE;
+    CloseHandle(handle);
+    return alive;
+#else
+    return std::in_range<pid_t>(pid) && ::kill(static_cast<pid_t>(pid), 0) == 0;
+#endif
+}
+
+/// 收拾干净：这一节起的那个替身进程**必须**在节尾走掉 —— 它攥着 `mw_check.exe` 这个文件
+/// （真机上就是"残留 exe 占住文件、重新链接 Permission denied"那条）。
+inline void killProcess(qint64 pid) {
+    if (pid <= 1 || !std::in_range<quint32>(pid)) {
+        return;
+    }
+#ifdef Q_OS_WIN
+    HANDLE handle = OpenProcess(PROCESS_TERMINATE, FALSE, static_cast<DWORD>(pid));
+    if (handle == nullptr) {
+        return;
+    }
+    TerminateProcess(handle, 0);
+    CloseHandle(handle);
+#else
+    if (std::in_range<pid_t>(pid)) ::kill(static_cast<pid_t>(pid), SIGKILL);
+#endif
+}
 
 void runShutdownTests();
 void runLauncherUpdateTests();
