@@ -2999,10 +2999,6 @@ This server runs with your Windows user privileges and can access local files an
             <translation>Maintenance backups: %1</translation>
         </message>
         <message>
-            <source>升级目标「%1」不在候选中；省略 targetId 可查看全部候选。</source>
-            <translation>Upgrade target "%1" isn't among the candidates; drop targetId to see all candidates.</translation>
-        </message>
-        <message>
             <source>向 Modrinth / CurseForge 发送模组文件的 SHA-1 与目标版本，不发送文件名；不下载、不写入文件。</source>
             <translation>Sends mod file SHA-1 hashes and the target version to Modrinth / CurseForge without file names; no downloads, nothing written to disk.</translation>
         </message>
@@ -3241,10 +3237,6 @@ This server runs with your Windows user privileges and can access local files an
         <message>
             <source>写实例 json 失败：%1</source>
             <translation>Couldn't write the instance JSON: %1</translation>
-        </message>
-        <message>
-            <source>升级检查：%1 个候选目标</source>
-            <translation>Upgrade check: %1 candidate targets</translation>
         </message>
         <message>
             <source>预检升级到 %1：算出每个模组的替换发行版与依赖闭包</source>
@@ -23612,6 +23604,18 @@ The rollback point is kept so you can retry.</translation>
             <translation>Server is already stopped.</translation>
         </message>
         <message>
+            <source>%1 的停止命令未发送。</source>
+            <translation>The stop command for %1 wasn't sent.</translation>
+        </message>
+        <message>
+            <source>%1 的控制台正在重连，连接后再停止服务端。</source>
+            <translation>The console for %1 is reconnecting. Wait for it to reconnect before stopping the server.</translation>
+        </message>
+        <message>
+            <source>强制结束服务端「%1」可能丢失未保存的存档数据。确认强制结束？</source>
+            <translation>Forcing server “%1” to stop may cause the loss of unsaved world data. Force stop?</translation>
+        </message>
+        <message>
             <source>%1：正在停止服务并等待存档保存，宽限期内暂不强制结束。</source>
             <translation>%1 is shutting down and saving. Force stop is unavailable during the grace period.</translation>
         </message>
@@ -24358,10 +24362,6 @@ The game can still launch and will download missing assets on first run.</transl
         <message>
             <source>未能获取 %1 的版本信息：%2</source>
             <translation>Couldn't fetch version info for %1: %2</translation>
-        </message>
-        <message>
-            <source>未能解析 %1 的版本信息。</source>
-            <translation>Couldn't parse version info for %1.</translation>
         </message>
         <message>
             <source>暂不支持此选项</source>
@@ -25518,18 +25518,6 @@ Exit details: %4
         <message>
             <source>无法暂存「%1」，请检查文件是否被占用。</source>
             <translation>Could not back up “%1”. Check if the file is in use.</translation>
-        </message>
-        <message>
-            <source>%1 的停止命令未发送。</source>
-            <translation>The stop command for %1 wasn't sent.</translation>
-        </message>
-        <message>
-            <source>%1 的控制台正在重连，连接后再停止服务端。</source>
-            <translation>The console for %1 is reconnecting. Wait for it to reconnect before stopping the server.</translation>
-        </message>
-        <message>
-            <source>强制结束服务端「%1」可能丢失未保存的存档数据。确认强制结束？</source>
-            <translation>Forcing server “%1” to stop may cause the loss of unsaved world data. Force stop?</translation>
         </message>
     </context>
     <context>
@@ -36255,10 +36243,6 @@ Select the target game and loader versions. Existing mods will be checked next; 
             <translation>Stop platform queries and use current results</translation>
         </message>
         <message>
-            <source>执行前的文件变更（模组适配替换）：</source>
-            <translation>Planned file changes (mod replacements):</translation>
-        </message>
-        <message>
             <source>在独立向导中选择目标、检查模组并确认更新。更新当前实例前会创建完整快照。</source>
             <translation>Choose target versions, check mods, and confirm in the update wizard. A full snapshot is created before updating the current instance.</translation>
         </message>
@@ -36301,10 +36285,6 @@ Back up the instance first. Continue?</translation>
         <message>
             <source>创建更新副本：%1，原实例保持不变。</source>
             <translation>Create updated copy: %1, leaving the original instance unchanged.</translation>
-        </message>
-        <message>
-            <source>兼容声明不是运行保证。未知项必须明确选择处理方式，不会自动禁用；只有平台明确给出目标发行版的模组才提供「替换为平台适配版」，必要前置会自动补齐，替换失败时整个更新流程回滚。</source>
-            <translation>Compatibility declarations don't guarantee runtime behavior. Unknown items must be chosen manually and won't be disabled automatically; only mods with a confirmed platform release offer "Replace with adapted release". Required dependencies are added automatically, and any replacement failure rolls back the entire update.</translation>
         </message>
         <message>
             <source>%1（%2）：%3</source>
@@ -36417,10 +36397,6 @@ Back up the instance first. Continue?</translation>
         <message>
             <source>前置预检通过：所选 %1 个模组的必要前置都能在目标版本上解出来。</source>
             <translation>Dependency preflight passed: every required dependency of the selected mods can be resolved for the target version (mods: %1).</translation>
-        </message>
-        <message>
-            <source>有 %1 个模组的必要前置在目标版本上解不开，原方案必然失败。%2</source>
-            <translation>Mods with required dependencies that can't be resolved for the target version: %1. The current plan will fail. %2</translation>
         </message>
         <message>
             <source>禁用，保留文件</source>
@@ -36791,10 +36767,6 @@ Mods to download and replace: %1. The replacement rolls back automatically on fa
         <message>
             <source>已取消准备核心，原实例没有改变。</source>
             <translation>Canceled core preparation; original instance is unchanged.</translation>
-        </message>
-        <message>
-            <source>核心已准备。模组检查完成后，点击开始更新继续。</source>
-            <translation>Core ready. Click "Start update" after mod checks finish to continue.</translation>
         </message>
         <message>
             <source>下载整合包文件</source>
@@ -43363,6 +43335,14 @@ Backup source: %2</translation>
             <translation>Close</translation>
         </message>
         <message>
+            <source>还原</source>
+            <translation>Restore</translation>
+        </message>
+        <message>
+            <source>最大化</source>
+            <translation>Maximize</translation>
+        </message>
+        <message>
             <source>收起导航</source>
             <translation>Collapse navigation</translation>
         </message>
@@ -45071,10 +45051,6 @@ Back up the instance first. Continue anyway?</translation>
     <context>
         <name>UpgradeReport</name>
         <message>
-            <source>正常兼容</source>
-            <translation>Compatible</translation>
-        </message>
-        <message>
             <source>无法确认</source>
             <translation>Unconfirmed</translation>
         </message>
@@ -45190,24 +45166,12 @@ Back up the instance first. Continue anyway?</translation>
             <translation>Compatibility report</translation>
         </message>
         <message>
-            <source>搜索模组名或依据</source>
-            <translation>Search mod name or reason…</translation>
-        </message>
-        <message>
             <source>全部</source>
             <translation>All</translation>
         </message>
         <message>
-            <source>显示正常兼容项</source>
-            <translation>Show compatible items</translation>
-        </message>
-        <message>
             <source>项目</source>
             <translation>Item</translation>
-        </message>
-        <message>
-            <source>依据</source>
-            <translation>Reason</translation>
         </message>
         <message>
             <source>关闭</source>

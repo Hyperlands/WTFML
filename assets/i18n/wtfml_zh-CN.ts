@@ -2970,10 +2970,6 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>升级目标「%1」不在候选中；省略 targetId 可查看全部候选。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>向 Modrinth / CurseForge 发送模组文件的 SHA-1 与目标版本，不发送文件名；不下载、不写入文件。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -3211,10 +3207,6 @@
         </message>
         <message>
             <source>写实例 json 失败：%1</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>升级检查：%1 个候选目标</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -23189,6 +23181,18 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>%1 的停止命令未发送。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 的控制台正在重连，连接后再停止服务端。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>强制结束服务端「%1」可能丢失未保存的存档数据。确认强制结束？</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>%1：正在停止服务并等待存档保存，宽限期内暂不强制结束。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -23906,10 +23910,6 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>未能获取 %1 的版本信息：%2</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>未能解析 %1 的版本信息。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -25024,18 +25024,6 @@ Minecraft 版本：%3
         </message>
         <message>
             <source>无法暂存「%1」，请检查文件是否被占用。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>%1 的停止命令未发送。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>%1 的控制台正在重连，连接后再停止服务端。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>强制结束服务端「%1」可能丢失未保存的存档数据。确认强制结束？</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -35711,10 +35699,6 @@ Minecraft %2 / %3
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>执行前的文件变更（模组适配替换）：</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>在独立向导中选择目标、检查模组并确认更新。更新当前实例前会创建完整快照。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -35754,10 +35738,6 @@ Minecraft %2 / %3
         </message>
         <message>
             <source>创建更新副本：%1，原实例保持不变。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>兼容声明不是运行保证。未知项必须明确选择处理方式，不会自动禁用；只有平台明确给出目标发行版的模组才提供「替换为平台适配版」，必要前置会自动补齐，替换失败时整个更新流程回滚。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -35870,10 +35850,6 @@ Minecraft %2 / %3
         </message>
         <message>
             <source>前置预检通过：所选 %1 个模组的必要前置都能在目标版本上解出来。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>有 %1 个模组的必要前置在目标版本上解不开，原方案必然失败。%2</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -36213,10 +36189,6 @@ Minecraft %2 / %3
         </message>
         <message>
             <source>已取消准备核心，原实例没有改变。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>核心已准备。模组检查完成后，点击开始更新继续。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -42731,6 +42703,14 @@ Minecraft %2 / %3
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>还原</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>最大化</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>收起导航</source>
             <translation type="unfinished"></translation>
         </message>
@@ -44405,10 +44385,6 @@ Minecraft %2 / %3
     <context>
         <name>UpgradeReport</name>
         <message>
-            <source>正常兼容</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>无法确认</source>
             <translation type="unfinished"></translation>
         </message>
@@ -44524,23 +44500,11 @@ Minecraft %2 / %3
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>搜索模组名或依据</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>全部</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>显示正常兼容项</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>项目</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>依据</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
