@@ -23785,6 +23785,10 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>模组清单、游戏版本或加载器已变化，请重新检查更新。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>目标实例已移除，未开始更新。</source>
             <translation type="unfinished"></translation>
         </message>
