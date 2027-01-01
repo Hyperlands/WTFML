@@ -8,8 +8,7 @@
  *
  * 【档案来源】
  *
- * 有有效 Minecraft 令牌时可以直接查账户档案，回复的 UUID 必须与请求一致。
- * 账户档案不可用时使用公开的 sessionserver 查询。两条外观路径都不续期令牌。
+ * 有有效 Minecraft 令牌时优先复用账号档案。不可用时再按 UUID 查询公开档案。
  *
  * `https://sessionserver.mojang.com/session/minecraft/profile/<uuid>` 是**免鉴权**的：
  * 知道 uuid 就能问。走它就不必碰 AuthManager 那条同步登录链 —— 那条链在 token 过期时会
@@ -38,13 +37,19 @@
 
 #include <QByteArray>
 #include <QDateTime>
-#include <QList>
+#include <QDeadlineTimer>
+#include <QHash>
 #include <QObject>
-#include <QSet>
+#include <QTimer>
 #include <QString>
 #include <QUrl>
+#include <functional>
+#include <utility>
 
 class QNetworkAccessManager;
+class QNetworkReply;
+class SkinApi;
+namespace RequestBudget { class ControlGet; }
 
 /// 一份解出来的档案。空字符串 = 这个人没有那一样。
 struct PlayerSkinProfile {
@@ -104,9 +109,11 @@ public:
     static PlayerSkinProfile parseProfileJson(const QByteArray &body, QString *errorOut = nullptr);
 
     /// 一次响应属于哪种结果（判据见 ProfileFetchOutcome）。
-    static ProfileFetchOutcome classifyProfileResponse(int httpStatus, const QByteArray &body);
+    static ProfileFetchOutcome classifyProfileResponse(int httpStatus, const QByteArray &body,
+                                                       PlayerSkinProfile *parsed = nullptr,
+                                                       QString *errorOut = nullptr);
 
-    /// 被限流（429）之后，这段时间里**一个请求都不再发**（毫秒）。
+    /// 公开档案被限流（429）后暂停查询的时间（毫秒）。
     ///
     /// NOTE: 不按这个退避，被挡那一下之后**每次刷新照样再去问一遍**，于是每问一次被挡
     /// 一次、日志里再添一行 —— 看着像启动器坏了，其实是自己在往限流窗口里撞。
@@ -118,7 +125,7 @@ public:
     static bool withinThrottleBackoff(const QDateTime &throttledUntil, const QDateTime &now);
 
     /// 某个贴图 URL 在本地缓存里的路径：`<skinsDir>/<sha1(url)>.png`（见文件头）。
-    /// NOTE: 静态而不是成员：它只依赖 AppPaths（当前游戏目录），不依赖这个对象的任何状态。
+    /// NOTE: 静态而不是成员：它只依赖 AppPaths（启动器数据目录），不依赖这个对象的任何状态。
     static QString cachePathForUrl(const QString &url);
 
     /// 把档案里那个贴图地址变成**真去取**时用的 QUrl。无效 QUrl = 这个地址不能取。
@@ -150,10 +157,6 @@ public:
     /// 把免鉴权档案端点和贴图根地址指到本机假服务器（**只有验证工程会调**）。
     /// 空串 = 官方地址。必须在发出任何请求之前设置；之后只读。
     static void setEndpointOverrides(const QString &profileBase, const QString &textureBase);
-
-    /// 测试用：贴图网络失败后的自动重试间隔（毫秒）。空 = 恢复默认的两次（3000 / 10000）。
-    /// 只给验证工程缩短等待时间，产品路径永远读默认值。
-    static void setTextureRetryDelaysForTest(const QList<int> &delaysMs);
 
     /// 档案缓存的文件名用的键：去掉横线、转小写（32 位十六进制）。
     ///
@@ -196,19 +199,19 @@ public:
     // 拿不到回复（排队到点 / 被掐 / 管理器先没）仍然发 failed()：调用方要靠它把
     // "正在获取"那一格落回去（和以前"超时 = 网络错误"的收场一致）。
 
-    /**
-     * @brief 异步要一次档案，回来发 profileReady()。
-     *
-     * 查不到（204）和被限流（429）都**不发信号**，只记一行日志：前者多半是限流或者一个
-     * 已经注销的账号，后者明确就是限流 —— 两种情况下手上那份缓存（或者默认外观）都比
-     * "清空"更接近用户想看到的。429 还会顺带**退避**（见 kThrottleBackoffMs），
-     * 退避窗口里连着调用这个方法也不会再发请求。其余失败发 failed()。
-     *
-     * @param uuid 带不带横线都行（见 uuidKey()）。认不出来直接不发请求。
-     */
-    /// 同时用于独立档案请求与账号管理的披风列表响应。
-    bool applyAuthenticatedProfile(const QString &uuid, const QByteArray &body);
-    void refreshForUuid(const QString &uuid, const QString &accessToken = {});
+    /// 主页和账号页共用的账号档案接口，随本对象销毁。
+    SkinApi *skinApi() const { return m_skinApi; }
+    /// 切换身份或启动器根目录时取消上一轮预览，空 UUID 表示离线、第三方或已登出。
+    bool selectAccount(const QString &uuid);
+    bool isCurrentAccount(const QString &key) const;
+    void cancelProfileRefresh();
+    /// 仅使用现有令牌。账号档案不可用时按 UUID 查询公开档案。
+    void refreshForUuid(const QString &uuid, const QString &accessToken = {}, bool reuseFresh = false);
+    bool fetching(const QString &skinUrl) const;
+
+    /// Core 只看 PNG 文件头。界面可额外验证图片确实能解码，损坏的缓存按缺图处理。
+    using TextureValidator = std::function<bool(const QByteArray &)>;
+    void setTextureValidator(TextureValidator validator) { m_textureValidator = std::move(validator); }
 
     /**
      * @brief 异步要一张贴图，回来发 textureReady()。
@@ -219,6 +222,11 @@ public:
      * @param url 贴图地址。空串直接返回（"这个人没有披风"是常态，不是错误）。
      */
     void fetchTexture(const QString &url);
+    /// 只有官方内容寻址的公开贴图允许在连续失败后改用直连。
+    static bool isPublicTexture(const QUrl &target);
+    static bool retryableTextureFailure(int networkError, int status);
+    void setAllowDirectTextures(bool enabled);
+    bool allowDirectTextures() const { return m_allowDirectTextures; }
 
 signals:
     /// 拿到一份档案。@param uuid 这份是**谁的**（和 refreshForUuid() 收到的是同一个，
@@ -236,19 +244,34 @@ signals:
     void profileReady(const QString &uuid, const PlayerSkinProfile &profile);
     /// 一张贴图在本地就绪了。@param path 本地文件路径 —— 界面自己去读成 QImage。
     void textureReady(const QString &url, const QString &path);
+    /// 204 / 429 等没有新档案的结果也要结束加载提示。
+    void profileUnavailable();
     /// 出错了。**调用方只记日志**（见文件头）。
     void failed(const QString &message);
 
 private:
-    /// 发一次贴图下载；网络类瞬时失败按重试间隔再试（最多两次），还不行才发 failed()。
-    void startTextureAttempt(const QString &url, const QUrl &target, const QString &cached,
-                             int attempt);
-    /// 正在下载或等着重试的贴图地址：同一地址不重复发。
-    QSet<QString> m_textureRequests;
     /// 自己的管理器，不和 DownloadManager 共用：那个的超时是 30 s（下载大文件用的），
     /// 而这一个请求是可选的外观请求，不该拖着用户的东西。见 kTransferTimeoutMs。
     /// NOTE: 管理器 ≠ 名额。两发请求都走 `RequestBudget::ControlGet`，排队/截止在那边管。
     QNetworkAccessManager *m_network;
+    SkinApi *m_skinApi;
+    QString m_accountKey;
+    QString m_skinsDir;
+    RequestBudget::ControlGet *m_publicJob = nullptr;
+    // 每张图的作业同时拥有请求与退避定时器，切换账号时一并取消。
+    QHash<QString, QObject *> m_textureJobs;
+    QNetworkAccessManager *m_directTextures = nullptr;
+    bool m_allowDirectTextures = false;
+    QTimer m_publicRetry;
+    TextureValidator m_textureValidator;
+
+    void requestPublicProfile(bool mayRetry);
+    bool applyAccountProfile();
+    bool usableTexture(const QByteArray &bytes) const;
+    void requestTexture(const QString &url, const QString &cached, const QUrl &target,
+                        QDeadlineTimer deadline, int attempt, bool allowFallback);
+    void finishTexture(const QString &url, const QString &cached, QNetworkReply *reply,
+                       const QString &jobError);
 
     /// 被限流之后"什么时候可以再问"。从没被限流过就是无效值（见 withinThrottleBackoff：
     /// 判据是"无效 = 没被限流过"，所以不需要再加一个布尔量）。

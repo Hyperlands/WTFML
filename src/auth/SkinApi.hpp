@@ -1,11 +1,7 @@
 /**
  * @file SkinApi.hpp
  * @brief 换皮肤、换披风：`api.minecraftservices.com` 上那几条要**令牌**的接口。
- * @note 和 PlayerSkinStore 的分工写清楚，这两个类名看起来很像但是两回事：
- * - `PlayerSkinStore`：**免鉴权**地"看" —— 知道 uuid 就能问，用来画 3D 预览。
- * - `SkinApi`（这里）：**要令牌**地"改" —— 换皮肤、换披风、取消披风。
- * 所以这里每个方法都要一个 Minecraft access_token（调用方从
- * `AuthManager::loadSavedToken()` 拿），而 PlayerSkinStore 一个令牌都不要。
+ * @note 主页与账号页共用账号档案请求。PlayerSkinStore 负责公开档案回退和贴图缓存。
  *
  * 【这几条接口的形状】
  *
@@ -156,7 +152,11 @@ public:
     /// 读到的列表。内存里没有时读一次硬盘（读上来的算「已过新鲜期」，令牌有效时仍会后台更新）。
     const QList<OwnedCape> *cachedCapes(const QString &uuid, bool freshOnly = false) const;
     /// 登录或续期拿到的档案响应写入某账号的披风列表（含硬盘缓存）；不认识的响应不写。
-    void storeCapesFromProfile(const QString &uuid, const QByteArray &profileBody);
+    bool storeCapesFromProfile(const QString &uuid, const QByteArray &profileBody);
+    SkinSummary cachedSkin(const QString &uuid) const;
+    void clearCapeCache();
+    void cancelCapeRequest(const QString &uuid);
+    bool capeRequestPending(const QString &uuid) const { return m_capeRequests.contains(uuid); }
     void discardCapes(const QString &uuid);
     /// 删除某账号的披风列表内存缓存和硬盘文件（删除账号时用）。
     void deleteCachedCapes(const QString &uuid);
@@ -199,12 +199,13 @@ public:
     static QString profilePath() { return QStringLiteral("/minecraft/profile"); }
 
 signals:
-    void authenticatedProfileReceived(const QString &uuid, const QByteArray &profile);
+    /// 账号页用列表，主页同时取同一份响应里的皮肤和启用的披风。
     void ownedCapesFinished(const QString &uuid, const QString &error);
 
 private:
     struct CapeCacheEntry {
         QList<OwnedCape> capes;
+        SkinSummary skin;
         QDeadlineTimer freshness;
         /// 这一份是从硬盘读上来的：不算新鲜，令牌有效时仍会后台更新一次。
         bool fromDisk = false;

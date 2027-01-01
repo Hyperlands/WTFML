@@ -44,6 +44,7 @@
 
 #include <QByteArray>
 #include <QCache>
+#include <QDeadlineTimer>
 #include <QHash>
 #include <QJsonArray>
 #include <QList>
@@ -73,6 +74,15 @@ public:
     /// 主窗口收进 HUD / 托盘时释放运行期图标副本。盘上缓存不动，重新打开时可直接恢复。
     void releaseMemoryCache();
 
+    /// 会话内只复用已核对的名字和加载器声明。项目支持范围和某一发行版的范围分开存。
+    QString dependencyLabel(ResourceCatalog::Source source, const QString &project, const QString &version) const;
+    void rememberDependencyLabel(ResourceCatalog::Source source, const QString &project,
+                                 const QString &version, const QString &label);
+    QStringList dependencyLoaders(ResourceCatalog::Source source, const QString &project,
+                                  const QString &version = {}) const;
+    void rememberDependencyLoaders(ResourceCatalog::Source source, const QString &project,
+                                   const QString &version, const QStringList &loaders);
+
     /// CurseForge 那两发请求要用的设置（**和 VersionManager 那一对是同一件事、同一个来源**：
     /// 都是 MainWindow 从 LauncherSettings 推过来，判断和取舍都在
     /// `ModpackImport::curseForgeApiBase()` 上面，这里只负责存）。
@@ -85,6 +95,11 @@ public:
     /// 是一致的）。
     void setCurseForgeApiKey(const QString &apiKey);
     void setCurseForgeApiBaseOverride(const QString &base);
+
+    /// CurseForge **网站**那套免密钥接口的根（`…/api/v1`，见
+    /// `ModpackImport::curseForgeWebFileUrl()`）。**只有验证工程会写**（把服务端包回退那一发
+    /// 指到本机的假服务器上）；产品自己从不写它，空 = 官方那个网站根。
+    void setCurseForgeWebApiBaseOverride(const QString &base);
 
     /// Modrinth 那一侧的**同一个口子**（`Launcher/ModrinthApiBase`，同样**只有验证工程会写**）。
     void setModrinthApiBaseOverride(const QString &base);
@@ -138,6 +153,7 @@ public:
      *
      * @param requestKey 这一发的钥匙（`ResourceCatalog::serverPackRequestKey()` 拼的那把）。
      *        同一把钥匙上还有一发没回来就先掐掉。
+     * @param clientFileId 当前所选的客户端文件号，必须为正整数，且与服务端文件号不同。
      * @param projectId / @param fileId 必须是**正整数**的十进制串（不是就当场回一发失败，
      *        一个字节都不发 —— 那两个号是要拼进地址里的）。
      *
@@ -146,7 +162,7 @@ public:
      * 回信里的项目号 / 文件号和问的对不上时**按失败算**（不拿别人的文件去解压成服务端）。
      */
     void fetchCurseForgeServerPack(const QString &requestKey, const QString &projectId,
-                                   const QString &fileId);
+                                   const QString &fileId, const QString &clientFileId);
     // Exact installed files, not latest updates. At most 100 unique SHA-1s per call.
     void fetchModrinthFiles(const QString &requestKey, const QStringList &sha1s);
     /// @param allPages CurseForge 专用：`/mods/{id}/files` 默认只回第一页 50 条。
@@ -155,7 +171,12 @@ public:
     void fetchVersions(const QString &requestKey, const QString &projectId,
                        ResourceCatalog::Source source, const QString &gameVersion,
                        const QString &loader = QString(), bool allPages = false);
-    /// 关闭详情或切换平台时停止该清单的请求，并释放尚未合并的分页。
+    /// 仅供下载树和详情浏览整合包。共用完整清单，行的筛选在本地完成。
+    void fetchModpackVersions(const QString &requestKey, const QString &projectId,
+                              ResourceCatalog::Source source);
+    /// 已缓存完整清单的标识，失效或仅有首批时为空。树行用它判断是否需要刷新。
+    QString modpackVersionsRevision(const QString &projectId, ResourceCatalog::Source source) const;
+    /// 关闭详情时只撤下该读者，最后一个读者离开时才取消传输。
     void cancelVersions(const QString &requestKey);
 
     /**
@@ -405,6 +426,8 @@ public:
     static constexpr int kVersionListBodyLimit = 16 * 1024 * 1024;
 
 signals:
+    /// 整合包全名首屏先到先显示，缩写仍在查。最终状态和分页仍只由 searchFinished 提交一次。
+    void searchPreview(const QString &requestKey, const ResourceCatalog::SearchResult &result);
     /// 搜索回来了（成功和失败都发）。
     void searchFinished(const QString &requestKey, const ResourceCatalog::SearchResult &result);
 
@@ -420,6 +443,8 @@ signals:
     void modrinthFilesFinished(const QString &requestKey, const QHash<QString, QString> &projects,
                               const QHash<QString, ResourceCatalog::VersionEntry> &versions,
                               const QString &problem);
+    /// 整合包首批结果，后续仍会收到一次 versionsFinished。后页失败时保留已取得的版本并带上错误。
+    void modpackVersionsPreview(const QString &requestKey, const QList<ResourceCatalog::VersionEntry> &versions);
     void versionsFinished(const QString &requestKey,
                           const QList<ResourceCatalog::VersionEntry> &versions,
                           const QString &problem, int httpStatus = 0);
@@ -458,17 +483,17 @@ private:
         QNetworkRequest request;
         ResourceCatalog::SearchCursor cursor;
     };
-    void searchNext(const QString &requestKey, ResourceCatalog::Source source,
+    void searchNext(const QString &requestKey, ResourceCatalog::Kind kind, ResourceCatalog::Source source,
                     QList<SearchRequest> requests, ResourceCatalog::SearchResult result);
     /// CurseForge 版本列表的下一页（见 `fetchVersions(..., allPages=true)`）。状态在
     /// `m_versionsPages` 里，取消时整格摘掉即可，不靠 lambda 自持。
     void requestVersionsPage(const QString &requestKey, const QString &projectId,
                              ResourceCatalog::Source source, const QString &gameVersion,
                              const QString &loader, const QString &apiBase);
-    /// 解析一发版本列表回复；失败时**已经发过** versionsFinished，调用方直接 return。
-    bool parseVersionsReply(const QString &requestKey, ResourceCatalog::Source source,
-                            QNetworkReply *reply, const QString &jobError,
-                            QJsonDocument *out);
+    QString parseVersionsReply(ResourceCatalog::Source source, QNetworkReply *reply,
+                               const QString &jobError, QJsonDocument *out);
+    void finishVersions(const QString &key, const QList<ResourceCatalog::VersionEntry> &versions,
+                        const QString &problem, int status = 0, qint64 bodyBytes = 0);
 
     /// 失败话术（**不是** 429：那条有自己唯一的一句话，见 HttpClient::throttledText）。
     /// 正文里带着接口自己那句 `description` 时把它带上 —— 实测接口报错就是这个形状，
@@ -489,6 +514,23 @@ private:
     /// `ModpackImport::curseForgeApiBase()`** —— 这里只把手上那两条设置递进去，
     /// 不自己拼域名、也不判 key 空不空（那个判断在那边一处）。
     QString curseForgeApiBase() const;
+
+    /**
+     * @brief 接口上没有这个服务端包时，改问 CurseForge 网站的**单文件**接口（免密钥）。
+     *
+     * 社区镜像不同步多数服务端包（清单里一条都没有、单文件接口一律 404），所以镜像上的 404
+     * 不等于"这个文件没了"—— 文件本身在官方 CDN 上好得很，缺的只是文件名。网站那一发给
+     * `fileName` + `fileLength`，地址按文件号 + 文件名拼（和整合包导入那条回查同一套规矩），
+     * sha1 空（下载按字节数校验）、拿不到 `isAvailable`。
+     *
+     * @param onCommunityMirror 刚才那一发打的是不是社区镜像（决定没取到时那句话怎么说）。
+     * @param hasKey 开始查询时有无配置密钥，仅用于失败提示。
+     *
+     * 钥匙沿用同一把，结果照样走 `curseForgeServerPackFinished` —— 调用方分不出是问的哪一台。
+     */
+    void fetchCurseForgeWebServerPack(const QString &requestKey, const QString &projectId,
+                                      const QString &fileId, const QString &clientFileId,
+                                      bool onCommunityMirror, bool hasKey);
 
     /// 发一发图标请求（`requestIcon` 挑完地址之后的那一步，**自己会往 m_iconPending 里记**）。
     ///
@@ -546,11 +588,35 @@ private:
     /// 随 `m_replies` 一起摘掉。
     struct VersionsPageRun {
         QJsonArray files;  ///< 含服务端包，跨页的父子文件等取完后一起匹配。
+        QSet<qint64> fileIds;
         qint64 bodyBytes = 0;
         int total = -1;
         int pages = 0;
+        int requestSize = 50;
+        bool retriedTimeout = false;
+        QList<ResourceCatalog::VersionEntry> versions() const;
     };
     QHash<QString, VersionsPageRun> m_versionsPages;
+
+    // 同一个项目的树行和详情页各有自己的请求键。内部传输键每轮唯一，回调里重试也能区分新旧请求。
+    struct PackRun {
+        QString identity;
+        QList<ResourceCatalog::VersionEntry> preview;
+    };
+    quint64 m_packSerial = 0;
+    quint64 m_packConfig = 0;
+    QHash<QString, PackRun> m_packRuns;
+    QHash<QString, QString> m_packReaders;
+    QString modpackIdentity(const QString &projectId, ResourceCatalog::Source source, const QString &base) const;
+    struct PackCache {
+        QDeadlineTimer expiry{120000};
+        QString revision;
+        QList<ResourceCatalog::VersionEntry> versions;
+        VersionsPageRun checkpoint;  ///< 有分页时仅可用于续取，不能作为完整清单返回。
+    };
+    QCache<QString, PackCache> m_packCache{4096};  ///< 按文件数和原始字节数计费，每项至少 64。
+    void savePackCheckpoint(const QString &key, const VersionsPageRun &pages);
+    void previewPack(const QString &key, const VersionsPageRun &pages);
 
     /// 「这一串文件各自该换成哪一版」那一批（见 fetchLatestVersions）。**和上面那张表
     /// 不是一个形状**：那一批是"分几发出去、合并着回**一发**信号"，所以要存的是"这一批
@@ -578,6 +644,8 @@ private:
     /// 这一趟运行的副本，命中它连盘都不用读。按估算的像素字节数限制，避免翻页或反复搜索
     /// 后把所有图标一直留在私有内存里。盘上缓存仍然保留，淘汰后再次显示只需读盘。
     QCache<QString, QPixmap> m_icons{16 * 1024 * 1024};
+    struct DependencyMetadata { QString label; QStringList loaders; };
+    QCache<QString, DependencyMetadata> m_dependencyLabels{1024};
     /// 正在问的图标（同一格别问两遍）。
     QSet<QString> m_iconPending;
     /// 明确没有图标的（HTTP 404）。注意这和"这次没取到"**不是一回事**：网络失败不进这里，
@@ -612,6 +680,8 @@ private:
     QString m_curseForgeApiKey;
     /// **只有验证工程会写它**（`Launcher/CurseForgeApiBase`，把接口指到本机的假服务器上）。
     QString m_curseForgeApiBaseOverride;
+    /// 同上，CurseForge **网站**那一侧（见 setCurseForgeWebApiBaseOverride）。
+    QString m_curseForgeWebApiBaseOverride;
     /// 同上，Modrinth 那一侧（`Launcher/ModrinthApiBase`）。见 setModrinthApiBaseOverride。
     QString m_modrinthApiBaseOverride;
 };

@@ -1,4 +1,5 @@
 #include "Support.hpp"
+#include "ConfigFileText.hpp"
 #include "support/DirectoryLink.hpp"
 #include "manage/ManualRecovery.hpp"
 #include "manage/RecoveryReview.hpp"
@@ -996,6 +997,18 @@ void runBackupTests() {
         const QString slotB = QFileInfo(QFileInfo(latestB).absolutePath()).absolutePath();
         const int gensB = QDir(slotB).entryList(QDir::Dirs | QDir::NoDotAndDotDot).size();
         check(gensB == 1, "ZQ9 乙那一格按 keep=1 收成了一代", QString::number(gensB));
+        if (!latestB.isEmpty() && slotB.startsWith(AppPaths::worldBackupDir() + '/')) {
+            const auto linked = slotB + QStringLiteral("/20991231-235959");
+            const bool made = createTestDirectoryLink(linked, worldA);
+            check(made, "ZQ9 在世界备份里放一代指向其它世界的目录链接");
+            if (made) {
+                check(InstanceMaintenanceController::backupWorldLevelData(worldB, 1, &why) &&
+                          readAll(InstanceMaintenanceController::latestWorldBackup(worldB)) == "LEVEL-B" &&
+                          readAll(worldA + "/level.dat") == "LEVEL-A",
+                      "ZQ9 世界备份读取和清理均跳过链接代", why);
+                check(removeTestDirectoryLink(linked), "ZQ9 仅移除世界备份夹具链接");
+            }
+        }
 
         const QString instanceSmp = temp.path() + QStringLiteral("/versions/SMP");
         const QString instanceSmp2024 = temp.path() + QStringLiteral("/versions/SMP__2024");
@@ -1020,6 +1033,58 @@ void runBackupTests() {
               "★★ ZQ9 两格里的 level.dat 各是各的",
               QString::fromLatin1(readAll(latestSmpOld)) + QStringLiteral(" / ")
                   + QString::fromLatin1(readAll(latestSmp2024)));
+    }
+
+    {
+        using Maintenance = InstanceMaintenanceController;
+        const QString root = AppPaths::configBackupDir();
+        const QString slot = QStringLiteral("zq9-ordinary");
+        const QString dir = AppPaths::versionDir(slot) + QStringLiteral("/config");
+        const QString path = dir + QStringLiteral("/nested/settings.toml");
+        const QString generation = QStringLiteral("20261013-101530");
+        check(ConfigFileText::backupFolderName(at, {generation + "-021"}) == generation + "-022" &&
+                  ConfigFileText::backupFolderName(at, {generation + "-999"}).isEmpty(),
+              "ZQ9 同秒已清理掉开头几代也不回填旧序号，序号用尽时不覆盖");
+        check(!ConfigFileText::isBackupFolderName(QStringLiteral("20260231-101530")) &&
+                  !ConfigFileText::isBackupFolderName(generation + "-+2") &&
+                  ConfigFileText::isBackupFolderName(generation + "-2"),
+              "ZQ9 清理排除无效日期和带符号的序号，兼容早期不补零的序号");
+        check(ConfigFileText::backupPathFor(root, slot, dir, "sub/../../outside.toml", generation) ==
+                  root + '/' + slot + '/' + generation + "/outside.toml" &&
+                  ConfigFileText::backupPathFor(root, slot, dir, "..", generation).isEmpty(),
+              "ZQ9 相对输入只保留有效文件名，不把父目录拼入备份");
+        const auto target = Maintenance::reserveConfigBackup(slot, dir, path);
+        check(!target.isEmpty() && target.endsWith("/nested/settings.toml") &&
+                  QFileInfo(target).dir().exists(), "ZQ9 普通备份保留配置文件的子目录");
+        if (!target.isEmpty()) writeFileAt(target, "normal");
+        check(Maintenance::reserveConfigBackup(QStringLiteral("../other"), dir, path).isEmpty(),
+              "ZQ9 拒绝越界的配置备份实例名");
+
+        const QString outside = work + QStringLiteral("/zq9-outside");
+        const QString marker = outside + QStringLiteral("/20230101-000000/nested/settings.toml");
+        writeFileAt(marker, "keep");
+        writeFileAt(outside + QStringLiteral("/20240101-000000/nested/settings.toml"), "keep-newer");
+        const QString alias = root + QStringLiteral("/zq9-linked");
+        const bool linked = createTestDirectoryLink(alias, outside);
+        check(linked, "ZQ9 配置备份位置使用真实目录链接");
+        if (linked) {
+            const QString id = QStringLiteral("zq9-linked");
+            check(Maintenance::reserveConfigBackup(id, dir, path).isEmpty() &&
+                      Maintenance::configBackups(id, dir, path).isEmpty(),
+                  "ZQ9 链接格子不能创建或读取备份");
+            Maintenance::pruneConfigBackups(id, 1);
+            check(readAll(marker) == "keep", "ZQ9 清理不会沿链接删除其它目录里的旧代");
+            check(removeTestDirectoryLink(alias), "ZQ9 仅移除夹具链接");
+        }
+        const QString linkedGeneration = root + '/' + slot + QStringLiteral("/20991231-235959");
+        const bool linkedNewer = createTestDirectoryLink(linkedGeneration, outside);
+        check(linkedNewer, "ZQ9 创建较新的目录链接作为备份代");
+        if (linkedNewer) {
+            Maintenance::pruneConfigBackups(slot, 1);
+            check(readAll(target) == "normal" && Maintenance::latestConfigBackup(slot, dir, path) == target &&
+                      readAll(marker) == "keep", "ZQ9 目录链接不挤占真实备份保留数量");
+            check(removeTestDirectoryLink(linkedGeneration), "ZQ9 移除伪备份代的链接本体");
+        }
     }
 
     section("ZQ10. 还原事务中断恢复：归位、冲突、锁与路径边界");

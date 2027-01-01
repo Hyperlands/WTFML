@@ -106,12 +106,6 @@ public:
         setAttribute(Qt::WA_Hover);
     }
 
-    /// 真正点下去：延迟到事件派发完，回调里关闭面板不会把当前行析构在半路。
-    void activateNow() {
-        if (!m_onClick) return;
-        QTimer::singleShot(0, this, [fn = m_onClick] { fn(); });
-    }
-
     /// 这一行摆完子控件之后调：文字 / 进度条保持自己的光标，但按下事件统一
     /// 转成整行点击；按钮（以及按钮内部的标签）保留自己的点击。
     void prepareChildren() {
@@ -129,9 +123,7 @@ protected:
     void mousePressEvent(QMouseEvent *event) override {
         if (m_onClick && event->button() == Qt::LeftButton) {
             event->accept();
-            // 按下就排进下一轮；回调会关掉/删掉整块浮动面板，不能在这一下事件
-            // 还没派发完的时候析构自己。
-            QTimer::singleShot(0, this, [fn = m_onClick] { fn(); });
+            m_onClick();
             return;
         }
         QWidget::mousePressEvent(event);
@@ -151,7 +143,7 @@ protected:
             auto *mouse = static_cast<QMouseEvent *>(event);
             if (mouse->button() == Qt::LeftButton) {
                 mouse->accept();
-                QTimer::singleShot(0, this, [fn = m_onClick] { fn(); });
+                m_onClick();
                 return true;
             }
         }
@@ -255,9 +247,13 @@ void ActivityPopover::rebuild() {
     const auto activate = [this](const QString &key) -> std::function<void()> {
         if (!m_handlers.rowActivated) return {};
         return [this, key] {
-            const auto fn = m_handlers.rowActivated;
-            close();
-            fn(key);
+            // 等按下事件派发完再关浮层。下载进度随时会重建任务行，回调要跟着浮层存活。
+            QTimer::singleShot(0, this, [this, key] {
+                if (!isVisible()) return;
+                const auto fn = m_handlers.rowActivated;
+                close();
+                fn(key);
+            });
         };
     };
     const auto act = [this](const QString &key, TaskCenter::RowAction action) {

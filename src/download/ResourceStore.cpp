@@ -20,6 +20,7 @@
 #include <QPair>
 #include <QUrl>
 #include <QRegularExpression>
+#include <QUrlQuery>
 
 #include <algorithm>
 #include <climits>
@@ -167,14 +168,22 @@ void logRequestFailure(const QUrl &url, QNetworkReply *reply, const QString &job
     const QUrl safe = url.adjusted(QUrl::RemoveUserInfo | QUrl::RemoveFragment);
     const int status = reply != nullptr ? statusOf(reply) : 0;
     const int errorCode = reply != nullptr ? int(reply->error()) : 0;
+    const bool expired = reply && reply->property(RequestBudget::kDeadlineExpiredProperty).toBool();
     const QString error = reply != nullptr
-                              ? DownloadRetryPolicy::displayError(reply->error(), reply->errorString())
+                              ? DownloadRetryPolicy::displayError(expired ? QNetworkReply::TimeoutError : reply->error(),
+                                                                  reply->errorString())
                               : jobError;
+    // 日志导出会去掉查询串，单独记下公开的分页下标和最后一次发出请求前的耗时。
+    const int offset = QUrlQuery(url).queryItemValue(QStringLiteral("index")).toInt();
+    const auto dispatchMs = reply ? reply->property("wtfmlControlQueuedMs").toLongLong() : -1;
     qWarning().noquote()
-        << QStringLiteral("resource request failed: url=%1 http=%2 errorCode=%3 error=%4")
-               .arg(QString::fromUtf8(safe.toEncoded()))
+        << QStringLiteral("resource request failed: url=%1 http=%2 errorCode=%3 index=%4 dispatchMs=%5 deadline=%6 error=%7")
+               .arg(QString::fromUtf8(safe.adjusted(QUrl::RemoveQuery).toEncoded()))
                .arg(status)
                .arg(errorCode)
+               .arg(offset)
+               .arg(dispatchMs)
+               .arg(expired)
                .arg(error);
 }
 
@@ -198,15 +207,67 @@ ResourceStore::~ResourceStore() { abortAll(); }
 
 void ResourceStore::releaseMemoryCache() {
     m_icons.clear();
+    m_dependencyLabels.clear();
+    m_packCache.clear();
 }
 
-void ResourceStore::setCurseForgeApiKey(const QString &apiKey) { m_curseForgeApiKey = apiKey.trimmed(); }
+static QString dependencyLabelKey(ResourceCatalog::Source source, const QString &project, const QString &version) {
+    return ResourceCatalog::sourceKey(source) + QLatin1Char('|') + project + QLatin1Char('|') + version;
+}
+
+QString ResourceStore::dependencyLabel(ResourceCatalog::Source source, const QString &project,
+                                       const QString &version) const {
+    const auto *label = m_dependencyLabels.object(dependencyLabelKey(source, project, version));
+    return label ? label->label : QString();
+}
+
+void ResourceStore::rememberDependencyLabel(ResourceCatalog::Source source, const QString &project,
+                                           const QString &version, const QString &label) {
+    if (label.isEmpty() || label.size() > 512 || project.isEmpty() || project.contains(QLatin1Char('|')) ||
+        version.contains(QLatin1Char('|'))) return;
+    const auto key = dependencyLabelKey(source, project, version);
+    if (auto *entry = m_dependencyLabels.object(key)) entry->label = label;
+    else m_dependencyLabels.insert(key, new DependencyMetadata{label, {}});
+}
+
+QStringList ResourceStore::dependencyLoaders(ResourceCatalog::Source source, const QString &project,
+                                              const QString &version) const {
+    if (project.contains(QLatin1Char('|')) || version.contains(QLatin1Char('|'))) return {};
+    const auto *entry = m_dependencyLabels.object(dependencyLabelKey(source, project, version));
+    return entry ? entry->loaders : QStringList();
+}
+
+void ResourceStore::rememberDependencyLoaders(ResourceCatalog::Source source, const QString &project,
+                                               const QString &version, const QStringList &loaders) {
+    if (loaders.isEmpty() || loaders.size() > 64 || project.isEmpty() || project.contains(QLatin1Char('|')) ||
+        version.contains(QLatin1Char('|'))) return;
+    const auto key = dependencyLabelKey(source, project, version);
+    if (auto *entry = m_dependencyLabels.object(key)) entry->loaders = loaders;
+    else m_dependencyLabels.insert(key, new DependencyMetadata{{}, loaders});
+}
+
+void ResourceStore::setCurseForgeApiKey(const QString &apiKey) {
+    if (m_curseForgeApiKey != apiKey.trimmed()) ++m_packConfig;
+    m_curseForgeApiKey = apiKey.trimmed();
+}
 
 void ResourceStore::setCurseForgeApiBaseOverride(const QString &base) {
+    if (m_curseForgeApiBaseOverride != base.trimmed()) {
+        ++m_packConfig;
+        m_dependencyLabels.clear();
+    }
     m_curseForgeApiBaseOverride = base.trimmed();
 }
 
+void ResourceStore::setCurseForgeWebApiBaseOverride(const QString &base) {
+    m_curseForgeWebApiBaseOverride = base.trimmed();
+}
+
 void ResourceStore::setModrinthApiBaseOverride(const QString &base) {
+    if (m_modrinthApiBaseOverride != base.trimmed()) {
+        ++m_packConfig;
+        m_dependencyLabels.clear();
+    }
     m_modrinthApiBaseOverride = base.trimmed();
 }
 
@@ -322,6 +383,8 @@ void ResourceStore::abortAll() {
     const QList<RequestBudget::ControlGet *> replies = m_replies.values();
     m_replies.clear();
     m_versionsPages.clear();
+    m_packReaders.clear();
+    m_packRuns.clear();
     // 批次那几发也要掐（它们是**独立**的一张表，见 m_latestRuns 那段）—— 少掐这一处的
     // 症状是"窗口关了之后那几个回调还会回来"，而那时候 `this` 已经被析构了。
     const QList<LatestRun> latestRuns = m_latestRuns.values();
@@ -349,15 +412,20 @@ QString ResourceStore::failureText(QNetworkReply *reply, const QByteArray &body,
     /// 措辞和 VersionManager::resolveCurseForgeFiles 那条路对齐（同一个来源、同一个出口）。
     QString hint;
     const bool gatewayDown = status == 552 || status == 530 || (status >= 520 && status <= 527);
-    if (source == ResourceCatalog::Source::CurseForge && gatewayDown) {
-        // 记住这一台端点刚抽过（见 ModpackImport::noteCurseForgeEndpointFailure）：
-        // 带 key 的用户下一步会自动改走镜像，不必每发都等满重试。
-        ModpackImport::noteCurseForgeEndpointFailure(hasKey);
-    }
-    if (source == ResourceCatalog::Source::CurseForge &&
-        ((!hasKey && (status == 0 || status == 401 || status == 403 || status == 429 || gatewayDown)) ||
-         (hasKey && (status == 401 || status == 403 || gatewayDown)))) {
-        hint = QStringLiteral("\n\n") + ModpackImport::curseForgeKeyHint(hasKey);
+    if (source == ResourceCatalog::Source::CurseForge) {
+        // 官方冷却时即使配置过密钥，请求也会匿名发往镜像。只记录本次访问的端点。
+        const auto request = reply->request();
+        const bool official = CurseForgeAuth::allowsKey(request.url());
+        const bool mirror = ModpackImport::curseForgeBaseIsCommunityMirror(request.url().toString());
+        if (gatewayDown && (official || mirror)) {
+            ModpackImport::noteCurseForgeEndpointFailure(official);
+        }
+        const bool denied = status == 401 || status == 403;
+        if (official && denied && request.hasRawHeader(QByteArrayLiteral("x-api-key"))) {
+            hint = QStringLiteral("\n\n") + ModpackImport::curseForgeKeyHint(true);
+        } else if (mirror && !hasKey && (status == 0 || denied || status == 429 || gatewayDown)) {
+            hint = QStringLiteral("\n\n") + ModpackImport::curseForgeKeyHint(false);
+        }
     }
 
     if (status > 0 && !okStatus(status) &&
@@ -395,8 +463,11 @@ void ResourceStore::startResourceGet(const QString &requestKey, const QNetworkRe
     // Modrinth 本来就有 MCIM 备用入口：官方那条只试一次就切，备用那条也不重试，
     // 保持“切换一次”的旧行为；CurseForge 默认已在镜像上、没有第二发可退，才用重试。
     const int attempts = (!fallback.isEmpty() || fallbackAttempt) ? 1 : kMetadataAttempts;
+    // MCIM 网关可能在第 13～14 秒才回 522。给同页的断线重试留出时间，避免刚重发就被总截止中止。
+    const int timeout = m_packRuns.contains(requestKey) && url.host() == QLatin1String("mod.mcimirror.top")
+                            ? 22000 : HttpClient::kDefaultTimeoutMs;
     auto *job = RequestBudget::ControlGet::start(
-        this, m_net, request, HttpClient::kDefaultTimeoutMs,
+        this, m_net, request, timeout,
         [this, requestKey, url, fallback, finished = std::move(finished), maxBodyBytes](QNetworkReply *reply,
                                                                                          const QString &jobError) mutable {
             m_replies.remove(requestKey);
@@ -457,15 +528,23 @@ void ResourceStore::search(const QString &requestKey, ResourceCatalog::Kind kind
             kind, cursor.term, cursor.offset, limit, searchVersion, loader, source, category, base);
         requests.append({resourceRequest(url, headers), cursor});
     }
-    searchNext(requestKey, source, std::move(requests), std::move(result));
+    searchNext(requestKey, kind, source, std::move(requests), std::move(result));
 }
 
-void ResourceStore::searchNext(const QString &requestKey, ResourceCatalog::Source source,
+static void sortSearchHits(ResourceCatalog::SearchResult &result, ResourceCatalog::Kind kind) {
+    if (result.searchTerms.isEmpty() || result.searchTerms.first().isEmpty()) return;
+    std::stable_sort(result.hits.begin(), result.hits.end(), [&result, kind](const auto &left, const auto &right) {
+        return ResourceCatalog::searchRankForTerms(left, result.searchTerms, kind) <
+               ResourceCatalog::searchRankForTerms(right, result.searchTerms, kind);
+    });
+}
+
+void ResourceStore::searchNext(const QString &requestKey, ResourceCatalog::Kind kind, ResourceCatalog::Source source,
                                QList<SearchRequest> requests, ResourceCatalog::SearchResult result) {
     // Keep one active request per site under the original key, including cancellation and mirror fallback.
     const SearchRequest current = requests.takeFirst();
     startResourceGet(requestKey, current.request,
-        [this, requestKey, source, cursor = current.cursor,
+        [this, requestKey, kind, source, cursor = current.cursor,
          requests = std::move(requests), result = std::move(result)]
         (QNetworkReply *reply, const QString &jobError) mutable {
             const QString action = QCoreApplication::translate("ResourceStore", "搜索");
@@ -497,7 +576,14 @@ void ResourceStore::searchNext(const QString &requestKey, ResourceCatalog::Sourc
             }
 
             if (result.problem.isEmpty() && !requests.isEmpty()) {
-                searchNext(requestKey, source, std::move(requests), std::move(result));
+                if (kind == ResourceCatalog::Kind::Modpack && cursor.offset == 0 && !result.hits.isEmpty()) {
+                    sortSearchHits(result, kind);
+                    // 先接续请求再通知界面。预览出现后切换查询，取消键已能取消后一个词。
+                    searchNext(requestKey, kind, source, std::move(requests), result);
+                    emit searchPreview(requestKey, result);
+                } else {
+                    searchNext(requestKey, kind, source, std::move(requests), std::move(result));
+                }
                 return;
             }
             if (!result.problem.isEmpty()) {
@@ -513,12 +599,7 @@ void ResourceStore::searchNext(const QString &requestKey, ResourceCatalog::Sourc
                 });
                 result.totalHits = static_cast<int>(result.hits.size());
             }
-            if (!result.searchTerms.first().isEmpty()) {
-                std::stable_sort(result.hits.begin(), result.hits.end(), [&result](const auto &left, const auto &right) {
-                    return ResourceCatalog::searchRankForTerms(left, result.searchTerms) <
-                           ResourceCatalog::searchRankForTerms(right, result.searchTerms);
-                });
-            }
+            sortSearchHits(result, kind);
             emit searchFinished(requestKey, result);
         });
 }
@@ -677,27 +758,35 @@ void ResourceStore::fetchCurseForgeVersion(const QString &requestKey, const QStr
 }
 
 void ResourceStore::fetchCurseForgeServerPack(const QString &requestKey, const QString &projectId,
-                                              const QString &fileId) {
+                                              const QString &fileId, const QString &clientFileId) {
     const QString what = QCoreApplication::translate("ResourceStore", "读取服务端包文件");
     const ResourceCatalog::FileEntry noFile;
-    // 两个号都是要拼进地址里的：不是正整数的十进制串就当场回失败，一个字节都不发。
+    // 查询前核对项目号、服务端包和所选客户端文件号。
     const auto isIdentifier = [](const QString &text) {
         bool valid = false;
         const qint64 id = text.toLongLong(&valid);
         return valid && id > 0 && id <= 9007199254740991LL && QString::number(id) == text;
     };
-    if (!isIdentifier(projectId) || !isIdentifier(fileId)) {
+    if (!isIdentifier(projectId) || !isIdentifier(fileId) || !isIdentifier(clientFileId) ||
+        fileId == clientFileId) {
         emit curseForgeServerPackFinished(requestKey, projectId, fileId, noFile,
             QCoreApplication::translate("ResourceStore", "CurseForge 项目或文件 ID 无效。"));
         return;
     }
     delete m_replies.take(requestKey);
-    const QString url = ResourceCatalog::curseForgeFileUrl(projectId, fileId, curseForgeApiBase());
+    const QString base = curseForgeApiBase();
+    const QString url = ResourceCatalog::curseForgeFileUrl(projectId, fileId, base);
     const QUrl requestUrl(url);
+    // 社区镜像**不同步多数服务端包**（实测：清单里一条都没有、单文件接口一律 404），
+    // 所以镜像上的 404 和官方上的 404 说的不是一回事：前者只说明"这台机器上没有"，
+    // 得再去网站那套免密钥接口问一次；官方说没有就是没有，不回退。
+    const bool onCommunityMirror = ModpackImport::curseForgeBaseIsCommunityMirror(base);
+    const bool hasKey = !m_curseForgeApiKey.isEmpty();
+    const bool onOfficial = ModpackImport::curseForgeBaseIsOfficial(base);
     startResourceGet(
         requestKey, resourceRequest(url, apiKeyHeaders(m_curseForgeApiKey)),
-        [this, requestKey, projectId, fileId, what, requestUrl, noFile](QNetworkReply *reply,
-                                                                       const QString &jobError) {
+        [this, requestKey, projectId, fileId, clientFileId, what, requestUrl, noFile,
+         onCommunityMirror, onOfficial, hasKey](QNetworkReply *reply, const QString &jobError) {
             logRequestFailure(requestUrl, reply, jobError);
             if (reply == nullptr) {
                 emit curseForgeServerPackFinished(requestKey, projectId, fileId, noFile,
@@ -712,9 +801,14 @@ void ResourceStore::fetchCurseForgeServerPack(const QString &requestKey, const Q
                 return;
             }
             if (!okStatus(status)) {
+                if (status == 404 && !onOfficial) {
+                    // 这一台上没有它（镜像 / 自定义接口）：改问 CurseForge 网站的单文件接口。
+                    fetchCurseForgeWebServerPack(requestKey, projectId, fileId, clientFileId,
+                                                 onCommunityMirror, hasKey);
+                    return;
+                }
                 emit curseForgeServerPackFinished(requestKey, projectId, fileId, noFile,
-                    failureText(reply, body, what, ResourceCatalog::Source::CurseForge,
-                                !m_curseForgeApiKey.isEmpty()));
+                    failureText(reply, body, what, ResourceCatalog::Source::CurseForge, hasKey));
                 return;
             }
             const ResourceCatalog::CurseForgeFileInfo info =
@@ -723,8 +817,9 @@ void ResourceStore::fetchCurseForgeServerPack(const QString &requestKey, const Q
                 emit curseForgeServerPackFinished(requestKey, projectId, fileId, noFile, info.problem);
                 return;
             }
-            // 回信里的身份和问的对不上 ⇒ 当失败（和 fetchCurseForgeVersion 那边同一条规矩）。
-            if (info.projectId != projectId || info.fileId != fileId) {
+            // 官方接口可以只给 isServerPack。给了父文件号时必须和所选客户端一致。
+            if (info.projectId != projectId || info.fileId != fileId || !info.serverPack ||
+                (!info.parentFileId.isEmpty() && info.parentFileId != clientFileId)) {
                 emit curseForgeServerPackFinished(requestKey, projectId, fileId, noFile,
                     QCoreApplication::translate("ResourceStore", "服务端包响应与请求的文件不一致。"));
                 return;
@@ -733,29 +828,92 @@ void ResourceStore::fetchCurseForgeServerPack(const QString &requestKey, const Q
         });
 }
 
-bool ResourceStore::parseVersionsReply(const QString &requestKey, ResourceCatalog::Source source,
-                                       QNetworkReply *reply, const QString &jobError,
-                                       QJsonDocument *out) {
+void ResourceStore::fetchCurseForgeWebServerPack(const QString &requestKey, const QString &projectId,
+                                                 const QString &fileId, const QString &clientFileId,
+                                                 bool onCommunityMirror, bool hasKey) {
+    const ResourceCatalog::FileEntry noFile;
+    const QString url = ModpackImport::curseForgeWebFileUrl(
+        projectId.toLongLong(), fileId.toLongLong(), m_curseForgeWebApiBaseOverride);
+    const QUrl requestUrl(url);
+    // 网站那一发**不带 x-api-key**：key 只发给官方那一台（这里压根不传，
+    // `resourceRequest()` 自己还会按 `CurseForgeAuth::allowsKey()` 再拦一道）。
+    // 只发一次：被 Cloudflare 拦下时重试多少次都是同一页。
+    delete m_replies.take(requestKey);
+    auto *job = RequestBudget::ControlGet::start(
+        this, m_net, resourceRequest(url), HttpClient::kDefaultTimeoutMs,
+        [this, requestKey, projectId, fileId, clientFileId, onCommunityMirror, requestUrl,
+         noFile, hasKey](QNetworkReply *reply, const QString &jobError) {
+            m_replies.remove(requestKey);
+            logRequestFailure(requestUrl, reply, jobError);
+            // 没取到：说清楚两件事 —— 刚才那一台为什么没有、网站那一发又为什么没成。
+            const auto fail = [this, requestKey, projectId, fileId, onCommunityMirror,
+                               noFile, hasKey](const QString &reason) {
+                QString text;
+                if (!onCommunityMirror) {
+                    text = QCoreApplication::translate("ResourceStore",
+                        "读取服务端包文件失败（HTTP 404）：接口上没有这一版的服务端包，"
+                        "改查 CurseForge 网站接口也没取到（%1）。")
+                        .arg(reason);
+                } else if (!hasKey) {
+                    text = QCoreApplication::translate("ResourceStore",
+                        "读取服务端包文件失败（HTTP 404）：社区镜像未同步这一版的服务端包，"
+                        "改查 CurseForge 网站接口也没取到（%1）。"
+                        "在「设置 → 下载」中填写 CurseForge API 密钥后重试。")
+                        .arg(reason);
+                } else {
+                    text = QCoreApplication::translate("ResourceStore",
+                        "读取服务端包文件失败（HTTP 404）：官方接口暂时不可用，已改走社区镜像，"
+                        "镜像未同步这一版的服务端包，改查 CurseForge 网站接口也没取到（%1）。稍后重试。")
+                        .arg(reason);
+                }
+                emit curseForgeServerPackFinished(requestKey, projectId, fileId, noFile, text);
+            };
+            if (reply == nullptr) {
+                fail(jobError);
+                return;
+            }
+            const int status = statusOf(reply);
+            const QByteArray body = reply->readAll();
+            if (!okStatus(status)) {
+                fail(QCoreApplication::translate("ResourceStore", "HTTP %1").arg(status));
+                return;
+            }
+            const ResourceCatalog::CurseForgeFileInfo info =
+                ResourceCatalog::parseCurseForgeWebFileInfo(body);
+            if (!info.ok) {
+                fail(info.problem);
+                return;
+            }
+            // 网站没有独立的服务端包标记，必须核对配套的客户端文件号。
+            if (info.projectId != projectId || info.fileId != fileId || !info.serverPack ||
+                info.parentFileId != clientFileId) {
+                fail(QCoreApplication::translate("ResourceStore", "服务端包响应与请求的文件不一致。"));
+                return;
+            }
+            if (info.file.url.isEmpty()) {
+                fail(info.file.unavailableNote);
+                return;
+            }
+            emit curseForgeServerPackFinished(requestKey, projectId, fileId, info.file, QString());
+        }, RequestBudget::kDefaultBodyLimit, 1);
+    m_replies.insert(requestKey, job);
+}
+
+QString ResourceStore::parseVersionsReply(ResourceCatalog::Source source, QNetworkReply *reply,
+                                          const QString &jobError, QJsonDocument *out) {
     const QString what = QCoreApplication::translate("ResourceStore", "读取版本列表");
     if (reply == nullptr) {
-        emit versionsFinished(requestKey, QList<ResourceCatalog::VersionEntry>(),
-                              unansweredText(what, jobError));
-        return false;
+        return unansweredText(what, jobError);
     }
 
     const int status = statusOf(reply);
     const QByteArray body = reply->readAll();
 
     if (status == HttpClient::kStatusTooManyRequests) {
-        emit versionsFinished(requestKey, QList<ResourceCatalog::VersionEntry>(),
-                              HttpClient::throttledText(what));
-        return false;
+        return HttpClient::throttledText(what);
     }
     if (!okStatus(status) || reply->error() != QNetworkReply::NoError) {
-        emit versionsFinished(requestKey, QList<ResourceCatalog::VersionEntry>(),
-                              failureText(reply, body, what, source,
-                                          !m_curseForgeApiKey.isEmpty()), status);
-        return false;
+        return failureText(reply, body, what, source, !m_curseForgeApiKey.isEmpty());
     }
     // 200 也分两种情况：真给了一份版本清单（哪怕是空的 = 这个版本下确实没有），
     // 还是给了个别的东西（网关的拦截页之类）。
@@ -773,17 +931,127 @@ bool ResourceStore::parseVersionsReply(const QString &requestKey, ResourceCatalo
                document.object().value(QStringLiteral("data")).isArray())
             : document.isArray();
     if (!looksLikeList) {
-        emit versionsFinished(requestKey, QList<ResourceCatalog::VersionEntry>(),
-                              QCoreApplication::translate("ResourceStore", "版本列表无法解析（接口返回的内容不是版本清单）"));
-        return false;
+        return QCoreApplication::translate("ResourceStore", "版本列表无法解析（接口返回的内容不是版本清单）");
     }
     *out = document;
-    return true;
+    return {};
+}
+
+QList<ResourceCatalog::VersionEntry> ResourceStore::VersionsPageRun::versions() const {
+    return ResourceCatalog::parseVersionDocument(QJsonDocument(QJsonObject{{QStringLiteral("data"), files}}));
+}
+
+QString ResourceStore::modpackIdentity(const QString &projectId, ResourceCatalog::Source source,
+                                         const QString &base) const {
+    return ResourceCatalog::versionsRequestKey(projectId, {}, {}, source) +
+           QString::number(m_packConfig) + QLatin1Char('|') + base;
+}
+
+QString ResourceStore::modpackVersionsRevision(const QString &projectId, ResourceCatalog::Source source) const {
+    const QString base = source == ResourceCatalog::Source::CurseForge ? curseForgeApiBase() : m_modrinthApiBaseOverride;
+    const auto *cached = m_packCache.object(modpackIdentity(projectId, source, base));
+    return cached && !cached->expiry.hasExpired() ? cached->revision : QString();
+}
+
+void ResourceStore::fetchModpackVersions(const QString &requestKey, const QString &projectId,
+                                         ResourceCatalog::Source source) {
+    const QString base = source == ResourceCatalog::Source::CurseForge ? curseForgeApiBase() : m_modrinthApiBaseOverride;
+    const QString identity = modpackIdentity(projectId, source, base);
+    // 搜索重绘可能重新订阅同一行。先找已在传输的清单，避免撤掉最后一个读者再从头请求。
+    for (auto it = m_packRuns.cbegin(); it != m_packRuns.cend(); ++it) {
+        if (it->identity != identity) continue;
+        const QString key = it.key();
+        const auto preview = it->preview;
+        if (m_packReaders.value(requestKey) != key) {
+            cancelVersions(requestKey);
+            m_packReaders.insert(requestKey, key);
+        }
+        if (!preview.isEmpty()) emit modpackVersionsPreview(requestKey, preview);
+        return;
+    }
+
+    cancelVersions(requestKey);
+    VersionsPageRun resume;
+    if (const auto *cached = m_packCache.object(identity); cached && !cached->expiry.hasExpired()) {
+        if (cached->checkpoint.pages == 0) {
+            const auto versions = cached->versions;
+            emit versionsFinished(requestKey, versions, {});
+            return;
+        }
+        resume = cached->checkpoint;
+    }
+    m_packCache.remove(identity);
+    const QString key = QStringLiteral("pack-list|") + QString::number(++m_packSerial);
+    m_packReaders.insert(requestKey, key);
+    m_packRuns.insert(key, PackRun{identity, {}});
+    if (resume.pages > 0) {
+        m_versionsPages.insert(key, resume);
+        requestVersionsPage(key, projectId, source, {}, {}, base);
+        previewPack(key, resume);
+        return;
+    }
+    fetchVersions(key, projectId, source, {}, {}, true);
+}
+
+void ResourceStore::savePackCheckpoint(const QString &key, const VersionsPageRun &pages) {
+    const auto run = m_packRuns.constFind(key);
+    if (run == m_packRuns.cend() || pages.files.isEmpty()) return;
+    auto *cache = new PackCache;
+    cache->checkpoint = pages;
+    cache->checkpoint.retriedTimeout = false;
+    const auto cost = qMax<qsizetype>(64, qMax<qsizetype>(pages.files.size(), pages.bodyBytes / 2048));
+    m_packCache.insert(run->identity, cache, cost);
+}
+
+void ResourceStore::previewPack(const QString &key, const VersionsPageRun &pages) {
+    auto run = m_packRuns.find(key);
+    if (run == m_packRuns.end() || !run->preview.isEmpty()) return;
+    const auto versions = pages.versions();
+    if (versions.isEmpty()) return;
+    run->preview = versions;
+    const auto readers = m_packReaders.keys(key);
+    const QPointer<ResourceStore> alive(this);
+    for (const auto &reader : readers) {
+        if (!alive) return;
+        if (m_packReaders.value(reader) == key) emit modpackVersionsPreview(reader, versions);
+    }
+}
+
+void ResourceStore::finishVersions(const QString &key, const QList<ResourceCatalog::VersionEntry> &versions,
+                                   const QString &problem, int status, qint64 bodyBytes) {
+    if (!m_packRuns.contains(key)) {
+        emit versionsFinished(key, versions, problem, status);
+        return;
+    }
+    const auto run = m_packRuns.take(key);
+    if (problem.isEmpty()) {
+        auto *cache = new PackCache;
+        cache->revision = key;
+        cache->versions = versions;
+        const auto cost = qMax<qsizetype>(64, qMax<qsizetype>(versions.size(), bodyBytes / 2048));
+        m_packCache.insert(run.identity, cache, cost);
+    }
+    const auto readers = m_packReaders.keys(key);
+    const QPointer<ResourceStore> alive(this);
+    for (const auto &reader : readers) {
+        if (!alive) return;
+        if (m_packReaders.value(reader) != key) continue;
+        m_packReaders.remove(reader);
+        emit versionsFinished(reader, versions, problem, status);
+    }
 }
 
 void ResourceStore::cancelVersions(const QString &requestKey) {
-    delete m_replies.take(requestKey);
-    m_versionsPages.remove(requestKey);
+    QString key = m_packReaders.take(requestKey);
+    if (key.isEmpty()) {
+        key = requestKey;
+    } else {
+        if (!m_packReaders.key(key).isEmpty()) return;
+        savePackCheckpoint(key, m_versionsPages.value(key));
+        m_packRuns.remove(key);
+    }
+    delete m_replies.take(key);
+    m_versionsPages.remove(key);
 }
 
 void ResourceStore::fetchVersions(const QString &requestKey, const QString &projectId,
@@ -803,16 +1071,20 @@ void ResourceStore::fetchVersions(const QString &requestKey, const QString &proj
         startResourceGet(requestKey, resourceRequest(url, headers),
                          [this, requestKey, source](QNetworkReply *reply, const QString &jobError) {
             QJsonDocument page;
-            if (parseVersionsReply(requestKey, source, reply, jobError, &page)) {
-                emit versionsFinished(requestKey, ResourceCatalog::parseVersionDocument(page), QString());
-            }
+            const qint64 bytes = reply ? reply->bytesAvailable() : 0;
+            const QString problem = parseVersionsReply(source, reply, jobError, &page);
+            finishVersions(requestKey, ResourceCatalog::parseVersionDocument(page), problem,
+                           !problem.isEmpty() && reply ? statusOf(reply) : 0, bytes);
                          }, false, kVersionListBodyLimit);
         return;
     }
 
-    // CurseForge 的 /files 默认只回 50 条。详情页和下载树展开的版本行要取完各自的清单。
-    // 一页一页问，全部回来才发一次 versionsFinished —— 别让调用方看到半份列表。
-    m_versionsPages.insert(requestKey, VersionsPageRun());
+    // CurseForge 的 /files 默认只回 50 条。整合包浏览可以先显示首批，其他调用方只收最终结果。
+    VersionsPageRun pages;
+    // MCIM 支持一次返回 200 条。限定于内置镜像的整合包浏览，官方和自定义接口保留每页 50 条。
+    if (m_packRuns.contains(requestKey) && apiBase == QLatin1String("https://mod.mcimirror.top/curseforge/v1"))
+        pages.requestSize = 200;
+    m_versionsPages.insert(requestKey, pages);
     requestVersionsPage(requestKey, projectId, source, gameVersion, loader, apiBase);
 }
 
@@ -820,7 +1092,7 @@ void ResourceStore::requestVersionsPage(const QString &requestKey, const QString
                                         ResourceCatalog::Source source,
                                         const QString &gameVersion, const QString &loader,
                                         const QString &apiBase) {
-    constexpr int kPageSize = 50;
+    constexpr int kDefaultPageSize = 50;
     // 有些镜像会缩短每页长度。能核对总数时允许多取几页，仍限制总请求数和累计正文。
     constexpr int kMaxPagesWithTotal = 100;
     constexpr int kMaxPagesWithoutTotal = 40;
@@ -833,7 +1105,7 @@ void ResourceStore::requestVersionsPage(const QString &requestKey, const QString
         isCurseForge ? apiKeyHeaders(m_curseForgeApiKey)
                      : QList<QPair<QByteArray, QByteArray>>();
     const QString url = ResourceCatalog::versionsUrl(projectId, gameVersion, loader, source,
-                                                     apiBase, int(run->files.size()), kPageSize);
+                                                     apiBase, int(run->files.size()), run->requestSize);
     startResourceGet(
         requestKey, resourceRequest(url, headers),
         [this, requestKey, projectId, source, gameVersion, loader, apiBase](QNetworkReply *reply,
@@ -847,36 +1119,70 @@ void ResourceStore::requestVersionsPage(const QString &requestKey, const QString
             // 钥匙上开新的一发；那时候这一格已经被清掉，不能再去动旧迭代器。
             VersionsPageRun current = std::move(run.value());
             m_versionsPages.erase(run);
-            if (reply) current.bodyBytes += reply->bytesAvailable();
-            if (!parseVersionsReply(requestKey, source, reply, jobError, &page)) {
+            const bool pack = m_packRuns.contains(requestKey);
+            // ControlGet 的断线重试共用一个截止。整份整合包清单额外允许一次超时后重试原页。
+            const int status = reply ? statusOf(reply) : 0;
+            const bool timedOut = reply && status == 0 && (reply->property(RequestBudget::kDeadlineExpiredProperty).toBool()
+                                                          || reply->error() == QNetworkReply::TimeoutError);
+            const bool rejectedSize = current.requestSize > kDefaultPageSize &&
+                                      (status == 400 || status == 413 || status == 422 ||
+                                       (reply && reply->property(RequestBudget::kBodyTooLargeProperty).toBool()));
+            if (pack && (rejectedSize || (timedOut && !current.retriedTimeout))) {
+                if (timedOut) current.retriedTimeout = true;
+                current.requestSize = kDefaultPageSize;
+                m_versionsPages.insert(requestKey, std::move(current));
+                requestVersionsPage(requestKey, projectId, source, gameVersion, loader, apiBase);
                 return;
             }
+            const qint64 pageBytes = reply ? reply->bytesAvailable() : 0;
+            const QString problem = parseVersionsReply(source, reply, jobError, &page);
+            if (!problem.isEmpty()) {
+                savePackCheckpoint(requestKey, current);
+                finishVersions(requestKey, pack ? current.versions() : QList<ResourceCatalog::VersionEntry>{},
+                               problem, status);
+                return;
+            }
+            current.bodyBytes += pageBytes;
             // 接口按原始文件计数。先过滤服务端包会把满页误判为末页，还会拆散跨页的父子文件。
             const auto data = page.object().value(QStringLiteral("data")).toArray();
             const auto pagination = page.object().value(QStringLiteral("pagination")).toObject();
             const int offset = int(current.files.size());
             const int index = pagination.value(QStringLiteral("index")).toInt(offset);
-            current.total = pagination.value(QStringLiteral("totalCount")).toInt(current.total);
-            const int pageSize = pagination.value(QStringLiteral("pageSize")).toInt(kPageSize);
+            const int total = pagination.value(QStringLiteral("totalCount")).toInt(current.total);
+            // 续取期间可能有新发布，偏移仍正确但分界处的文件已重复。丢弃断点，重试时从头取。
+            bool shifted = pack && current.total >= 0 && total != current.total;
+            current.total = total;
+            if (pack) {
+                for (const auto &file : data) {
+                    const auto id = file.toObject().value(QStringLiteral("id")).toInteger();
+                    if (id <= 0) continue;
+                    if (current.fileIds.contains(id)) shifted = true;
+                    current.fileIds.insert(id);
+                }
+            }
+            const int pageSize = pagination.value(QStringLiteral("pageSize")).toInt(kDefaultPageSize);
+            if (current.requestSize > kDefaultPageSize && pageSize <= kDefaultPageSize)
+                current.requestSize = kDefaultPageSize;
             const bool knownTotal = current.total >= offset + data.size();
             const bool hasMore = knownTotal ? offset + data.size() < current.total
-                                            : data.size() >= (pageSize > 0 ? pageSize : kPageSize);
+                                            : data.size() >= (pageSize > 0 ? pageSize : kDefaultPageSize);
             const int maxPages = knownTotal ? kMaxPagesWithTotal : kMaxPagesWithoutTotal;
             ++current.pages;
-            if (index != offset || current.bodyBytes > kVersionListBodyLimit ||
+            if (shifted || index != offset || current.bodyBytes > kVersionListBodyLimit ||
                 (hasMore && (data.isEmpty() || current.pages >= maxPages))) {
-                emit versionsFinished(requestKey, {}, QCoreApplication::translate(
+                finishVersions(requestKey, pack ? current.versions() : QList<ResourceCatalog::VersionEntry>{},
+                               QCoreApplication::translate(
                     "ResourceStore", "未能获取完整的版本列表，请重试或切换来源。"));
                 return;
             }
             for (const auto &file : data) current.files.append(file);
             if (hasMore) {
-                m_versionsPages.insert(requestKey, std::move(current));
+                m_versionsPages.insert(requestKey, current);
                 requestVersionsPage(requestKey, projectId, source, gameVersion, loader, apiBase);
+                if (pack) previewPack(requestKey, current);
                 return;
             }
-            const QJsonDocument merged(QJsonObject{{QStringLiteral("data"), current.files}});
-            emit versionsFinished(requestKey, ResourceCatalog::parseVersionDocument(merged), QString());
+            finishVersions(requestKey, current.versions(), {}, 0, current.bodyBytes);
         });
 }
 

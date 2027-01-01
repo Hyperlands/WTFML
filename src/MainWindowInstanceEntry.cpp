@@ -135,33 +135,22 @@ StartupDiagnosis::Inputs MainWindow::startupDiagnosisInputs(const QString &versi
     QString loaderVersion;
     inputs.loaderName = InstancePagesController::loaderName(parts, m_versionManager, &loaderVersion);
     inputs.loaderVersion = loaderVersion;
-    inputs.requiredJavaMajor = m_versionManager->getVersionJson(versionId)
-                                  .value(QStringLiteral("javaVersion"))
-                                  .toObject()
-                                  .value(QStringLiteral("majorVersion"))
-                                  .toInt(-1);
-
-    const JavaSettingsOverride override = javaOverrideForLaunch(versionId);
-    const EffectiveJavaSettings java = resolveJavaSettings(m_javaSettings->effective(), override);
-    inputs.configuredJavaPath = java.javaPath;
-    inputs.autoSelectJava = override.usesAutomaticJava(m_javaSettings->autoSelectJava());
+    inputs.runtimeVersionJson = m_versionManager->runtimeVersionJson(versionId);
+    inputs.requiredJavaMajor = requiredJavaMajor(versionId, inputs.runtimeVersionJson);
+    const auto overrides = javaOverrideForLaunch(versionId);
+    auto java = resolveJavaSettings(m_javaSettings->effective(), overrides);
+    const auto plan = resolveMemoryForLaunch(versionId, java, overrides);
+    inputs.configuredJavaPath = java.autoJava ? QString() : java.javaPath;
+    inputs.autoSelectJava = java.autoJava;
     inputs.autoMemory = java.autoMemory;
-    const SystemMemory::Usage usage = SystemMemory::read();
-    inputs.systemTotalMb = usage.totalMb;
-    inputs.systemAvailableMb = usage.availableMb;
-    if (java.autoMemory) {
-        inputs.xmxMb = GlobalJavaSettings::suggestXmxMb(usage.totalMb, usage.availableMb,
-                                                       instanceModCount(versionId));
-        inputs.xmsMb = GlobalJavaSettings::suggestXmsMb(inputs.xmxMb);
-    } else {
-        inputs.xmxMb = java.xmx;
-        inputs.xmsMb = java.xms;
-    }
+    inputs.systemTotalMb = plan.totalMb;
+    inputs.systemAvailableMb = plan.availableMb;
+    inputs.xmxMb = java.xmx;
+    inputs.xmsMb = java.xms;
 
     inputs.modsDir = InstancePagesController::fileDirs(versionId).value(QStringLiteral("mod"));
     inputs.versionDir = AppPaths::versionDir(versionId);
     inputs.librariesDir = AppPaths::libraryDir();
-    inputs.runtimeVersionJson = m_versionManager->runtimeVersionJson(versionId);
     inputs.logPath = AppPaths::launcherLogPath();
     // 游戏以 `--gameDir versions/<id>` 启动，崩溃报告在实例目录里；数据根那一份是兜底。
     const QString instanceCrash = AppPaths::versionDir(versionId) + QStringLiteral("/crash-reports");

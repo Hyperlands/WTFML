@@ -180,13 +180,15 @@ agent/
 
 首次实例工具调用锁定当前实例并先落盘；锁定后不接受模型传入的实例 id；换游戏文件夹/实例删除返回 `InstanceUnavailable`；显式切换需确认。
 
+Linux 从 0.8.4 起按原始大小写区分游戏根目录。旧版保存的目录标识丢失了大小写，无法确认原来选的是哪个目录。打开旧对话时，请在「实例」菜单重新选择一次。服务端列表可沿用旧版的最近启动时间排序，该时间不参与实例身份判断。
+
 「锁定实例还在不在」按**当前游戏目录扫盘**那份清单判（与 `play.instances` 同一口径），不读主页那个「已安装版本」下拉框：下拉框按 `installingVersionIds()` 滤掉了正在安装 / 导入 / 补全的实例，而智能体自己发起的 `instance.repairCore` 正好把锁定实例放进那一份。实例清单变化时右上角胶囊跟着重画；锁不可用时错误里写明是换了游戏目录还是实例不在了，并允许在胶囊里重选同一个实例把锁重写一次。
 
 ### 6.6 导出、备份、删除
 
 删除会话删正文（含损坏隔离的 `.corrupt-*`）、快照、附件、缓存（`cache/<id>/`）、artifacts、关联事务与暂存（`transactions/<tx-id>*`、`loader-*`、`installs/install-*`、`staging/<tx-id>-*` / `bisect-<tx-id>-*`）、关联工作区（`workspaces/<ws-id>*` 及当前游戏目录下对应的物理副本）、元数据、处置状态与该会话的日志（`logs/<id>.log` 与轮转旧档 `.log.1`），不删备份；关联事务处于 `committing` 或 `rolling_back` 时拒绝删除；活动会话先取消/等待，文件提交阶段拒绝强行中断；启动时清理已删除会话留下的孤立残留（及旧版共享 `cache/nested/`），保留活动事务、损坏会话与现存会话引用的数据；`owner=launcher/user/shared` 只删引用；来源会话删除后备份仍可恢复。
 
-智能体备份（#129）写进当前游戏目录的 `versions/.wtfml/cache/backups/files/<id>/`：`wtfml-backup.json`（`kind=files`，记来源实例、`trigger`、会话 id 与标题、逐文件大小与 sha1）+ `files/<相对路径>`，不加密，目录先写暂存再改名发布。这些备份由缓存清理接手（#519）：设置「启动器数据 → 游戏目录缓存 → 清理缓存…」里单独问一次后删除；「自动清理旧备份」开着时，`fs.write` / `before-restore` / `repair.commit` / `resources.install` 这四种程序顺手做的备份落盘超过 7 天在启动时自动删，每个实例最新 5 份与活动会话的备份不动，`backup.create` 那份不自动删。
+智能体备份（#129）写进当前游戏目录的 `versions/.wtfml/cache/backups/files/<id>/`：`wtfml-backup.json`（`kind=files`，记来源实例、`trigger`、会话 id 与标题、逐文件大小与 sha1）+ `files/<相对路径>`，不加密，目录先写暂存再改名发布。在「设置 → 游戏 → 启动器数据 → 管理存储空间… → 恢复数据」中可单独确认清理智能体文件备份。「自动清理旧备份」开着时，`fs.write` / `before-restore` / `repair.commit` / `resources.install` 这四种程序顺手做的备份落盘超过 7 天在启动时自动删，每个实例最新 5 份与活动会话的备份不动，`backup.create` 那份不自动删。
 
 - 列表：实例设置「备份与操作」页的「从快照恢复…」把这个实例的智能体备份与 zip 快照按时间混排，行内写明来源与范围；`fs.write` 的写前备份按会话归一行，选中即撤销这次会话的修改（每个文件取会话里最早那份原文）。会话里先新建、后改写的文件按新增算：整组还原时删掉，不放回。
 - 还原前的安全快照默认上限为 512 MiB。修复事务记录的实例和备份目录都匹配时，沿用原事务预算。备份页按当前文件大小估算占用，超出预算时可由用户单次提高上限，最高 32 GiB。智能体工具不自行扩容。流式备份按实际写入字节检查，超限不发布。实例和备份各自检查所在卷的剩余空间。
@@ -442,7 +444,7 @@ MCP、联网、诊断命令是异步的：引擎先返回 `Status::Pending`，�
 
 ### 9.2.1 游戏目录只有读权限时向 Windows 要一次授权
 
-游戏目录落在 `Users:(RX)` 这类 ACL 下时（例如 `D:\WTFtest2`，Windows 对盘根的默认授权就是这样），`versions/`、`libraries/`、`assets/` 全都写不进去。这个失败以前在下游被当成“下载失败”，工具回 `network_error`，模型只能猜“磁盘满 / 只读 / 杀软”。
+游戏目录落在 `Users:(RX)` 这类 ACL 下时，`versions/`、`libraries/`、`assets/` 全都写不进去。这个失败以前在下游被当成“下载失败”，工具回 `network_error`，模型只能猜“磁盘满 / 只读 / 杀软”。
 
 - **判据**：`util/Elevation::probeWrite()` 在目标路径（或它最近已存在的上级）真建一个 `.wtfml-write-probe-*` 目录再删掉，只看 `CreateDirectoryW` 的返回与 `GetLastError()`，分 `Writable` / `Denied` / `Missing` / `Unknown`，不缓存。
 - **审批卡先说明**：写游戏目录的工具（`instance.repairCore`、`loader.install` / `attach`、`play.install`）生成审批卡时探一次权限，写不进去就在卡上加一行警示（`elevation` 字段），写明点「允许」后还要过一次 Windows 管理员确认。
@@ -497,7 +499,7 @@ MCP、联网、诊断命令是异步的：引擎先返回 `Status::Pending`，�
 | `instance.integrity` | 8 秒预算，超时回部分结果并带 `truncated: true`（`checked` 只数真正核对过的那些，摘要写明「超过时间预算，只核对了前 N 个文件」）；只给分组计数；额外返回 `profile {ok, unknown, issues[]}`，摘要写出缺声明/缺文件数量；`profile.unknown=true` 且 `ok=true`（这一趟推不出可核对的坐标）时额外给 `profileNote`，说明 `ok` 只表示没发现问题、不表示核对过 |
 | `instance.classpath` | 只读：检查这个实例启动时真正会放进 classpath 的条目（客户端 jar / 库 / 兄弟 jar），给 `missing`（不在盘上的相对路径）、`missingCount`、`checked` 与按类别汇总的 `kindCounts`；默认 `detail=summary` 在 `missingCount == 0` 时省略 `entries` 并置 `entriesOmitted: true`，有缺失或显式传 `detail=full` 时返回逐条 `entries`（`kind` / `label` / `exists`）。判据与启动同源（`LauncherManager::classpathEntries()`，库走 `LibraryRules::libraryAllowed` + `artifactFor().hasPath()`，含只有 `name`、没有下载地址的那一类）；路径一律相对游戏根，不给盘符。宿主不支持时回 `unsupported_operation` |
 | `mods.list` | 默认给启用/停用数；`detail=full` 列文件名并逐次确认，≤2000 |
-| `settings.get` | 白名单键的非路径字段（`java.path` 只写不读） |
+| `settings.get` | 读取全局设置白名单中的非路径字段（`java.path` 只写不读）。查看锁定实例的实际分配用 `instance.context` |
 | `java.list` / `memory.suggest` | 主版本列表（不接收任何参数，结果 `details: [{major, available, autoSelected}]`）/ 推荐 Xmx、Xms |
 | `backup.list` | 智能体备份（新格式 + 旧库）+ 启动器 zip（zip 只列，`restorable=false`），带 `instanceId`，zip ≤200 条 |
 | `upgrade.inspect` | 候选目标 + 兼容性结论，≤40 个目标。默认每个目标只回 `id` / `gameVersion` / `loaderName` / `compatibility`（代码）；`detail=full` 或点名 `targetId` 时才给 `compatibilityText`（`targetId` 只回那一个目标，找不到回 `not_found`）；`compatibilityText` 用的是向导的默认说法（每个在平台上有目标发行版的模组默认替换为平台适配版），`executionPath` 指向 `upgrade.preflight` |
@@ -535,13 +537,15 @@ MCP、联网、诊断命令是异步的：引擎先返回 `Status::Pending`，�
 
 `diagnostics.startup`、`diagnostics.crash`、`instance.integrity` 自动执行，但结果先经 `AgentDiagnosticProjection`：只留实例名/版本/加载器、Java 主版本、Xmx/Xms、模组数、退出码、崩溃分类、OOM/缺前置等布尔事实、发现的 severity/code/title/hint 与证据 id；Java 路径、数据根、日志/崩溃报告绝对路径、账户、环境变量、原始 stack trace 一律剔除。空结果不报成功。
 
+`instance.context` 和启动诊断按锁定实例解析 Java 与内存，与主页选中项无关。独立自动选择 Java 时，上次缓存或全局指定的路径不代表本次使用的版本。自动分配按当前可用内存和整合包建议重新计算，[手写堆参数](JAVA_MANAGEMENT.md#手写堆参数)对最大堆和初始堆分别生效。修改全局默认值时，实例已有的独立选择仍会生效。
+
 #### 9.4.2 测试启动（Stage 5.1，`AgentLaunchHost`）
 
 `instance.testLaunch` 是异步工具：每次独立调用先审批，批准后由 `AgentTestLaunchRunner` 在隔离工作区启动一次游戏，等里程碑、崩溃或超时。
 
 | 项 | 行为 |
 | --- | --- |
-| 工作区 | 默认 `<当前游戏目录>/versions/.wtfml/cache/agent-workspaces/<id>/`；用 `VersionManager::copyInstanceFrom()` 复制实例，登记与日志在 `%LOCALAPPDATA%/WTFML/agent/workspaces/`；原实例在启动期间不被写。复制完清掉副本里上一次运行留下的痕迹（实例根的 `*.log`、`logs/`、`crash-reports/`；修复事务播种时同一份规则），这些路径不在事务范围里，不进差异。物理副本在事务结束 7 天后由启动时那趟保守回收删掉，也可在设置「启动器数据 → 游戏目录缓存」里手动清（`LauncherCacheJanitor`）；登记与 `logsDir` 下的运行日志一律留着 |
+| 工作区 | 默认 `<当前游戏目录>/versions/.wtfml/cache/agent-workspaces/<id>/`；用 `VersionManager::copyInstanceFrom()` 复制实例，登记与日志在 `%LOCALAPPDATA%/WTFML/agent/workspaces/`；原实例在启动期间不被写。复制完清掉副本里上一次运行留下的痕迹（实例根的 `*.log`、`logs/`、`crash-reports/`；修复事务播种时同一份规则），这些路径不在事务范围里，不进差异。物理副本在事务结束 7 天后由启动时那趟保守回收删掉，也可在「设置 → 游戏 → 启动器数据 → 管理存储空间… → 缓存和临时文件」中手动清理（`LauncherCacheJanitor`）；登记与 `logsDir` 下的运行日志一律留着 |
 | 启动参数 | 复用 `LauncherManager::generateJvmArguments()` 与启动器的资产/库路径；离线、固定测试身份 `WTFML-Test`、不刷新令牌、不连服务器、不下载 Java |
 | 里程碑 | `process_started` / `main_menu` / `world_loaded`；标记在 `assets/agent/knowledge/launch_milestones.json`（读不到时判定一律 false，宁可超时）；另看进程退出码、新崩溃报告与 `hs_err_pid` |
 | 崩溃判据 | 每轮开始前给工作区版本目录的 `hs_err_pid*.log` 与 `crash-reports/*` 拍基线（文件名 + 大小 + 修改时间）；只有基线之外的**新增或变更**文件才判本次崩溃，基线内未变的记进 `preExistingCrashFiles`。一轮算达标要同时满足：里程碑达成、无新增崩溃、未超时、退出码 0 或由本程序正常停机 |
@@ -572,7 +576,7 @@ MCP、联网、诊断命令是异步的：引擎先返回 `Status::Pending`，�
 - 工作区登记读不出来（登记与 id 不匹配、登记被删、路径不在登记目录下）时，`repair.diff` 与模组工具的错误结果带 `suggestedAction: repair.status`、`suggestedThen: repair.recover` 与 `workspaceRegistrationInvalid: true`；后者让计划步把它归到「原地重试」那一类（见 §8.0）。
 - 事务内写工具（`fs.write`、`mods.setEnabled`、`settings.set`）带 `workspaceId` 只改工作区；不带 `workspaceId` 的直接写和 `backup.restore` 在事务活动期间拒绝。
 - `settings.set` 在事务内只记旧值/新值，`repair.finish(commit)` 时才通过启动器设置写回；旧值不一致、记录缺 `old` 或 `new`、写入失败都拒绝提交，并把这次已经应用的设置写回旧值。
-- `repair.verify` 的测试启动按事务里暂存的新值启动：暂存的 `memory.auto` / `memory.xmx` / `memory.xms` / `java.path` / `java.autoSelect` / `args.extraJvm` 盖在全局那一层上，再走与真启动相同的合成与内存重算，验证结果等于提交后真启动的那一套。
+- `repair.verify` 测试启动先将事务暂存的 `memory.auto`、`memory.xmx`、`memory.xms`、`java.path`、`java.autoSelect` 和 `args.extraJvm` 应用到全局默认值的副本，再按正式启动的规则叠加实例设置、计算内存并处理追加 JVM 参数。测试启动仍遵循隔离工作区的安全限制。
 - 提交前逐个核对源文件 SHA-256 等于基线；源文件被外部修改就拒绝并列出文件。
 - 提交先把「会被覆盖或删除的原文件」写成一份启动器 Files 备份（`versions/.wtfml/cache/backups/files/<id>`，`trigger=repair.commit`），这次新增的文件和改过的启动设置一起记进清单；备份发布成功之前不碰原实例。没有文件差异也没有设置改动的提交按成功的空操作处理，不写备份，`backupIds` 为空。要备份的原文件超过本次事务的预算（不低于 512 MB）、或备份卷空间不够时整次不提交，原实例一个字节不动。
 - 这份备份在实例设置「备份与操作」页的「从快照恢复…」里每次修复一行（「智能体修复前备份：…」）。还原会放回原文件、删掉修复新增的文件（只删内容没变过的，修复后又被改过的保留并在结果里列出）、把设置改回旧值（修复后被玩家改过的那几项列进跳过），还原前先给当前文件做安全备份。`repair.finish` 结果里的 `backupIds` 就是这份备份的 id，`backup.restore` 直接可用。
@@ -728,7 +732,7 @@ MCP、联网、诊断命令是异步的：引擎先返回 `Status::Pending`，�
 - **批准后**：`vanilla` / `loader` 走 `InstallPageController::enqueueInstall()`，`modpack` 走 `ResourceInstallController::installModpackConfirmed()` 并带上搜到的那条 hit 的图标身份（`ResourceCatalog::Hit::iconCacheId()`），实例图标用项目 logo；随后把 `(taskId, instanceName)` 交给 `PlayAfterInstall`，任务成功就正式启动，失败与取消都不启动。装 Fabric 时与安装页默认一致，带上 Fabric API。模型不在这条链上等结果，但结果会**回到这条对话**（见下一节）。
 - **装完的结果回到对话**：`PlayAfterInstall` 在终态时往批准那张卡所属的会话追加一条本地助手消息——「X 已启动。」「X 已装好，但没有启动：原因」「X 安装失败：原因」「X 的安装已取消。」「X 已装好，登录后自动启动。」。消息落盘，下一轮随历史发给模型；失败原因原样带出（Java 自动下载失败中止整条安装时，那一条原因也在里面）。用户中途换了会话时只写盘，不动屏上那一段。这一条链上的导入既弹出「整合包已安装」完成提示，也不弹「导入失败」：原因只在 HUD 浮层和对话里说一遍，任务中心的记录照旧；手工导入的两种提示都不变。
 - **没登录不启动**：装好那一刻账号没就绪（没有离线账号、没登录，或需要重新登录）就不启动，只记下这一个实例：HUD 浮层的登录行写「尚未登录账号」和一个「登录」按钮，登录成功或选中离线账号之后自动启动，只触发一次；待启动记录只在内存里。
-- **内存不够只提醒**：要求值只认一个数——实例里 Memory Settings 的 `minimumClient`，没有才用 CurseForge 清单的 `recommendedRam`。装完那一发启动走主页选中的实例，内存跟设置页走，所以不改实例设置：手动档下生效值低于要求值、且要求值放得进本机**当前**可用内存（不超过可用内存的 80%）时，对话里说一句「整合包需要 6 GB 内存，设置页当前最多分配 4 GB，启动时可能卡顿。」；放不下就只说「整合包需要 6 GB 内存，本机当前可用内存不足，启动时可能卡顿。」。自动档、包里没写要求值、生效值已经够时什么都不说。
+- **安装后的内存提醒**按新安装实例本次生效的堆上限判断。手动上限低于包声明的要求时，在对话里提示一次并保留原设置。判断顺序见[整合包内存](MODPACK_IMPORT.md#整合包内存)。
 - **取消**：会话停止或取消时，引擎把在飞的调用逐个回 `Cancelled`。
 
 限制：安装完成后自动启动只在本次运行内有效，重启后续装完成不自动启动；等登录的那一个实例也只记在内存里。搜索结果与图标身份的缓存只放内存，重启启动器后同一组参数会重新请求。
@@ -829,7 +833,7 @@ MCP、联网、诊断命令是异步的：引擎先返回 `Status::Pending`，�
 
 **通信只在本机回环**：启动器只监听 `127.0.0.1` 随机端口，每次启动发一条 32 字节十六进制令牌（环境变量 `WTFML_BRIDGE_PORT` / `WTFML_BRIDGE_TOKEN`，不进命令行），会话结束令牌作废并断开；模组主动来连，令牌不对就断开。
 
-**Windows 重开启动器之后**：启动器关掉时游戏还在跑的，重开之后由 `LauncherManager::adoptRecordedSessions()` 接回来（见 `docs/FEATURES.md`「重开启动器后接回游戏」）。那一局当初的环境变量表跟着会话账走：`startGame()` 收到的 `extraEnvironment` 用 `TokenStore::protect()`（DPAPI，当前 Windows 用户及设备）加密后存进 `SessionRecord.environment` 一栏（明文令牌不进账文件、日志与报错；加密失败就不存这一栏，游戏照常启动）。接回时 `LauncherManager` 把它解到会话上（`adoptedEnvironment()`），发 `adoptedSessionRestored`，`MainWindow::restoreGameAsk()` 调 `GameBridge::restoreSession()`：端口与现在听的一样就直接加一个已绑定的槽位，不一样且一个槽位都没有就关掉当前监听改听记录的那个端口（听不上就退回随机端口），已经别的槽位在用就不动现有的 —— 所以一次只监听一个端口，接回之后新启动的游戏也用这一个。恢复成功的会话走和启动时同一条路（`GameAskController::gameStarted()`），小方、步骤卡片、翻页与 `/wtf` 照常；开关关着（`AgentSettings::gameAskEnabled()`）时不恢复，恢复不了也不弹提示，只写一行不带令牌的日志。那一局上次用的对话也在账上（`agentConversation` 一栏，明文，缺了这一栏的旧账照读）：`MainWindow::restoreGameAsk()` 恢复成功之后把它交回 `AgentController::rememberGameSession()`，所以接着问落在同一条对话里；那条对话已经删了、归档了、打不开时照旧另起一条并把新 id 记回账上。接回的那一局退出时走 `adoptedSessionFinished`，`MainWindow::onAdoptedSessionFinished()` 一样结束桥上的会话，`GameSessionController::onAdoptedSessionFinished()` 另外按**当初的启动时刻**（随信号带过来，那时会话已经从会话表里摘掉）往「上一次启动」那本账上写这一趟的结局与时长：用户从运行面板停掉的按正常退出记，非 0 的退出码都算异常（`GameExitDiagnosis::isAbnormal()`，负数 -1 / -2 与 0xC0000005 这类 NTSTATUS 也算 —— 那正是 Minecraft 崩溃时会出现的退出码）。累计游玩时长仍不给接回来的会话计（那一段启动器不在场），运行面板那一行照旧写「已运行」。
+**Windows 重开启动器之后**：启动器关掉时游戏还在跑的，重开之后由 `LauncherManager::adoptRecordedSessions()` 接回来（见 `docs/FEATURES.md`「重开启动器后接回游戏」）。那一局当初的环境变量表跟着会话账走：`startGame()` 收到的 `extraEnvironment` 用 `TokenStore::protect()`（DPAPI，当前 Windows 用户及设备）加密后存进 `SessionRecord.environment` 一栏（明文令牌不进账文件、日志与报错；加密失败就不存这一栏，游戏照常启动）。接回时 `LauncherManager` 把它解到会话上（`adoptedEnvironment()`），发 `adoptedSessionRestored`，`MainWindow::restoreGameAsk()` 调 `GameBridge::restoreSession()`：端口与现在听的一样就直接加一个已绑定的槽位，不一样且一个槽位都没有就关掉当前监听改听记录的那个端口（听不上就退回随机端口），已经别的槽位在用就不动现有的 —— 所以一次只监听一个端口，接回之后新启动的游戏也用这一个。恢复成功的会话走和启动时同一条路（`GameAskController::gameStarted()`），小方、步骤卡片、翻页与 `/wtf` 照常；开关关着（`AgentSettings::gameAskEnabled()`）时不恢复，恢复不了也不弹提示，只写一行不带令牌的日志。那一局上次用的对话也在账上（`agentConversation` 一栏，明文，缺了这一栏的旧账照读）：`MainWindow::restoreGameAsk()` 恢复成功之后把它交回 `AgentController::rememberGameSession()`，所以接着问落在同一条对话里；那条对话已经删了、归档了、打不开时照旧另起一条并把新 id 记回账上。接回的进程退出时，`adoptedSessionFinished` 会带回启动目录和账号名。按启动时间更新历史，玩家主动停止按正常结束记。非零退出码视为异常。判断零退出码时，只取本次运行期间写入的实例日志末尾 4 MiB 和实例崩溃报告。已切换目录、发现链接或同一实例有重叠运行的记录时，跳过无法确认归属的文件。累计游玩时长仍不给接回来的会话计（那一段启动器不在场），运行面板那一行照旧写「已运行」。
 
 **多人游戏**：Forge 1.20.1 及更早会把模组名单报给服务器（Fabric、Quilt 与 NeoForge 不报），可在设置里关闭「游戏内提问」；关闭后启动器一条参数、一个环境变量都不加，也不下发 `game.*`。
 
@@ -906,7 +910,8 @@ JSON-RPC 2.0、stdio、换行分隔。`initialize`（提议 `2024-11-05`，以�
 - **崩溃急救**：`diagnostics.crashSnapshot` 拿环境、阶段、异常链与命中规则（需要行号时再 `logs.search`，原文走 `crash.readFull`）→ 按 `matchedRules`、嫌疑的 role/置信度与证据决定下一步（类型清单在知识库，不写进提示词，也不猜具体模组）→ 计划 → `repair.begin` 建事务 → 逐步执行（事务内写工作区、失败即停）→ `repair.verify` 在隔离工作区验证 → `repair.finish(commit/rollback)` → 报告写回退方式与未解决项。结构化字段（`rootCause`、`status`、`evidenceIds`）随 `workflow.finish` 或受阻时的 `workflow.reportBlocked`（`status` 为 `needs_user`）参数提交；给用户的最终回复用自然语言简短总结，不输出 JSON。权限档为「自动审批」或「完全访问」时，隔离副本里的写步骤与测试启动自动放行、验证失败自动回滚；世界问题只在副本世界验证，不打开源存档。
 - **选择关联目标**：页眉菜单搜索当前游戏目录的客户端和服务端，最多显示八行，长列表可滚动。最近启动的目标在前。同名客户端与服务端按类型分别锁定，服务端关联随会话保存。
 - **服务端崩溃转发**：点击「询问智能体」后，按本次崩溃开启或复用会话，关联服务端并直接发送摘要。服务端使用日志和崩溃快照诊断工具。
-- **崩溃卡片转发**：游戏异常退出卡片上的「使用智能体询问」与任务中心详情页底条的「询问智能体」走同一入口（`CrashReportController::agentHandoff()`）：另起一条会话（或按 `(instanceId, crashKey)` 切回已有会话）、锁住这次崩的实例（不在当前游戏目录就不锁，留给首次实例工具调用按主页锁定）、在首条用户消息自动附上 `crash-rescue` + `repair-plan` 并直接开工。
+- **崩溃卡片转发**和任务详情共用 `CrashReportController::requestAgentHandoff()`。选对话前及实际发送前检查启动目录和实例，缺少目录标识的历史仅供查看。重启后取任务摘要，同一次崩溃在本次运行内可按实例与 `crashKey` 找回对话。交接失败保留重试入口。
+- **使用已有对话或新建对话**仅列出未绑定或已绑定相同客户端实例的对话，取消后返回上一级。接收前再次核对实例锁，成功后附上 `crash-rescue` 和 `repair-plan`。智能体忙碌、目标不存在或锁定失败时停止交接。
 - **文件缺失提示转发**：启动前校验失败的「无法启动」提示、补全失败的「文件未补齐」提示与完整性报告页都有一颗「询问智能体」（`AgentController::askAboutMissingFiles()`）：另起一条会话、锁住出问题的实例、首条用户消息附上 `mod-maintenance` + `repair-plan` 并直接开工。转发的是**全部**缺失文件信息（`MissingFilesContext::build()`：完整性结论与逐条问题、这一批补全失败的全部作业与原因），界面上那句提示只列前 8 条问题、前 10 条失败路径；下载地址不转发。正文超过输入预算的四分之一时整份存成模型可读 artifact，用户消息里留摘要与 id，模型用 `artifact.read` 分页读。
 
 ### 11.2.1 修复协议（模型侧契约，写在 `assets/agent/skills/repair-plan.md`）

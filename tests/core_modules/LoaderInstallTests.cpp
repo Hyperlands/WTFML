@@ -1,4 +1,5 @@
 #include "Support.hpp"
+#include "download/NeoForgeInstall.hpp"
 #include "manage/ModpackImport.hpp"
 #include "manage/VersionManagerInternals.hpp"
 #include "support/RegionScope.hpp"
@@ -11,6 +12,73 @@ void runLoaderInstallTests() {
     check(!loaderProfile.isEmpty(), "V 真 profile fixture 读到了");
     if (loaderProfile.isEmpty()) {
         return;
+    }
+
+    // NeoForge 的离线输入来自安装器两表和当前原版清单，不依赖原版目录或 Java 联网。
+    {
+        const QString game = QStringLiteral("1.21.1");
+        const QString id = QStringLiteral("neoforge-21.1.215");
+        const QString sha(40, u'a');
+        const QString path = QStringLiteral("net/neoforged/loader/1.0/loader-1.0.jar");
+        const auto library = [&](const QString &name, const QString &root, const QString &digest) {
+            const QJsonObject file{{"path", name}, {"url", root + name}, {"size", 45}, {"sha1", digest}};
+            const QString coordinate = name == path ? QStringLiteral("net.neoforged:loader:1.0")
+                                                    : QStringLiteral("com.example:lib:1");
+            return QJsonObject{{"name", coordinate}, {"downloads", QJsonObject{{"artifact", file}}}};
+        };
+        const auto dep = library(path, LoaderMeta::neoForgeMavenRoot(), sha);
+        const auto moj = library(QStringLiteral("com/example/lib/1/lib-1.jar"),
+                                 QStringLiteral("https://libraries.minecraft.net/"), sha);
+        QJsonObject install{{"minecraft", game}, {"libraries", QJsonArray{dep, moj}},
+                            {"data", QJsonObject{{"PATCHED", QJsonObject{
+                                 {"client", "[net.neoforged:neoforge:21.1.215:client]"}}}}},
+                            {"processors", QJsonArray{QJsonObject{
+                                 {"args", QJsonArray{"--task", "DOWNLOAD_MOJMAPS"}}}}}};
+        QJsonObject launch{{"id", id}, {"inheritsFrom", game}, {"libraries", QJsonArray{dep}}};
+        const QString mapping = QStringLiteral("https://piston-data.mojang.com/v1/objects/") +
+                                sha + QStringLiteral("/client.txt");
+        const QJsonObject vanilla{{"downloads", QJsonObject{{"client_mappings", QJsonObject{
+                                {"sha1", sha}, {"size", 99}, {"url", mapping}}}}}};
+        const auto inputs = [&](const QJsonObject &parent) {
+            return NeoForgeInstall::inputs(install, launch, parent, game, id);
+        };
+        const auto plan = inputs(vanilla);
+        check(plan.valid && plan.libraries.size() == 2 && plan.mappings.url == mapping &&
+                  plan.mappings.path == QStringLiteral("maven/minecraft/1.21.1/client_mappings.txt") &&
+                  plan.patched.endsWith(QStringLiteral("/neoforge-21.1.215-client.jar")),
+              "V6n 两表中同一路径只取一次，补齐 Mojang 与 NeoForge 库、客户端映射和补丁坐标");
+        check(!inputs({}).valid, "V6n 缺少必需映射时不交给 Java 联网补");
+        install["processors"] = QJsonArray{QJsonObject{{"sides", QJsonArray{"server"}},
+                                                       {"args", QJsonArray{"DOWNLOAD_MOJMAPS"}}},
+                                           QJsonObject{{"args", QJsonArray{"PROCESS_MINECRAFT_JAR"}}}};
+        check(inputs({}).valid && !inputs({}).mappings.valid(),
+              "V6n 服务端专用处理器及无需映射的新版客户端不要求 client_mappings");
+        launch["libraries"] = QJsonArray{library(path, LoaderMeta::neoForgeMavenRoot(), QString(40, u'b'))};
+        check(!inputs(vanilla).valid, "V6n 同路径的两份摘要冲突时停止");
+        launch["libraries"] = QJsonArray{library(path, QStringLiteral("https://untrusted.invalid/"), sha)};
+        check(!inputs(vanilla).valid, "V6n 不下载未知仓库的安装依赖");
+        launch["libraries"] = QJsonArray{library(QStringLiteral("../outside.jar"), LoaderMeta::neoForgeMavenRoot(), sha)};
+        check(!inputs(vanilla).valid, "V6n 安装库路径不能越界");
+        launch["libraries"] = QJsonArray{library(path, LoaderMeta::neoForgeMavenRoot(), QString())};
+        check(!inputs(vanilla).valid, "V6n 不接受缺少摘要的下载项");
+        auto wrong = dep;
+        wrong["name"] = QStringLiteral("net.neoforged:other:1.0");
+        launch["libraries"] = QJsonArray{wrong};
+        check(!inputs(vanilla).valid && NeoForgeInstall::artifactPath(QStringLiteral(".x:x:1")).isEmpty() &&
+                  NeoForgeInstall::artifactPath(QStringLiteral("x:x:1:c:extra")).isEmpty(),
+              "V6n Maven 坐标必须匹配落点，拒绝绝对路径及多余字段");
+        launch["libraries"] = QJsonArray{dep};
+        launch["inheritsFrom"] = QStringLiteral("1.21");
+        check(!inputs(vanilla).valid, "V6n 不接受目标游戏版本不匹配的安装清单");
+        const QString base = LoaderMeta::neoforgeInstallerUrl(QStringLiteral("21.1.215"));
+        check(NeoForgeInstall::cdnUrl(QUrl(base)) ==
+                  QStringLiteral("https://neoforged.forgecdn.net/releases/net/neoforged/neoforge/"
+                                 "21.1.215/neoforge-21.1.215-installer.jar") &&
+              NeoForgeInstall::cdnUrl(QUrl(base + QStringLiteral("?bad=1"))).isEmpty() &&
+              NeoForgeInstall::cdnUrl(QUrl(QStringLiteral("https://maven.neoforged.net/releases/../x"))).isEmpty() &&
+              NeoForgeInstall::cdnUrl(QUrl(QStringLiteral("https://maven.neoforged.net.evil.invalid/releases/x"))).isEmpty() &&
+              NeoForgeInstall::cdnUrl(QUrl(QStringLiteral("https://maven.neoforged.net/snapshots/x"))).isEmpty(),
+              "V6n 仅替换 NeoForge releases 的规范坐标");
     }
 
     // --- V1. 地址怎么拼 ---------------------------------------------------------
@@ -692,6 +760,9 @@ void runLoaderInstallTests() {
         if (!modernHelp.isEmpty()) {
             const VersionManager::InstallerOptions modern =
                 VersionManager::parseInstallerHelp(modernHelp);
+            check(modern.supportsOffline && !VersionManager::parseInstallerHelp(
+                      QStringLiteral("--fat-offline --offline-test")).supportsOffline,
+                  "V6g 只有独立的 --offline 才表示支持离线安装");
             check(modern.supportsInstallClient && modern.supportsMirror,
                   "V6g 现代安装器两个开关都认 -> 这条路一行都没变（26.2 那次真装就是这么跑的）");
         }
@@ -2370,6 +2441,64 @@ void runLoaderInstallTests() {
                   "V10 大小不同的坏库被新产物原子覆盖");
             check(readBytesAt(sharedLibs + QStringLiteral("/com/unrelated/keep.jar")) == QByteArray("keep-me"),
                   "V10 共享 libraries/ 中无关的已有文件绝不被删除");
+
+            // 所有链接和目标都在临时根内。Windows 的 QFile::link 生成快捷方式，改用真实目录联接。
+            const auto linkDir = [](const QString &link, const QString &target) {
+                if (!QDir().mkpath(QFileInfo(link).absolutePath())) return false;
+#ifdef Q_OS_WIN
+                return QProcess::execute(QStringLiteral("cmd"),
+                           {QStringLiteral("/d"), QStringLiteral("/c"), QStringLiteral("mklink"),
+                            QStringLiteral("/J"), QDir::toNativeSeparators(link),
+                            QDir::toNativeSeparators(target)}) == 0;
+#else
+                return QFile::link(target, link);
+#endif
+            };
+            const QString patch = NeoForgeInstall::artifactPath(
+                QStringLiteral("net.neoforged:neoforge:21.1.215:client"));
+            const QString work = tempRoot.filePath(QStringLiteral("patch-work"));
+            const QString store = tempRoot.filePath(QStringLiteral("store"));
+            const QString alias = tempRoot.filePath(QStringLiteral("libraries"));
+            const QString patchFile = QDir(store).filePath(patch);
+            writeFileAt(QDir(work).filePath(patch), QByteArray("patch"));
+            check(safeLibraryDestination(resolvedLibraryRoot(store), patch) &&
+                      syncLibrariesInto(work, store) && readBytesAt(patchFile) == QByteArray("patch"),
+                  "V10 首次安装允许 libraries 根和补丁各级目录尚未创建");
+            writeFileAt(QDir(work).filePath(patch), QByteArray("fresh"));
+            check(linkDir(alias, store) && resolvedLibraryRoot(alias) == InstanceFiles::canonicalPath(store) &&
+                      safeLibraryDestination(resolvedLibraryRoot(alias), patch) &&
+                      syncLibrariesInto(work, alias) && readBytesAt(patchFile) == QByteArray("fresh"),
+                  "V10 整个 libraries 可迁移，预取与同步均使用链接指向的真实根");
+            check(resolvedLibraryRoot(QDir(alias).filePath(QStringLiteral("libraries"))) ==
+                      QDir(InstanceFiles::canonicalPath(store)).filePath(QStringLiteral("libraries")) &&
+                      syncLibrariesInto(workLibs, QDir(alias).filePath(QStringLiteral("libraries"))),
+                  "V10 游戏目录是链接且 libraries 尚未创建时也能连续同步多个文件");
+
+            const QString leaf = patch.section(QLatin1Char('/'), 2);
+            const QString outside = tempRoot.filePath(QStringLiteral("other"));
+            const QString nested = tempRoot.filePath(QStringLiteral("nested"));
+            check(QDir().mkpath(outside) && linkDir(nested + QStringLiteral("/net/neoforged"), outside) &&
+                      !safeLibraryDestination(resolvedLibraryRoot(nested), patch) &&
+                      !syncLibrariesInto(work, nested) && !QFileInfo::exists(QDir(outside).filePath(leaf)),
+                  "V10 补丁尚不存在时预取和同步也拒绝经过库内链接写到外部");
+            const QString internal = tempRoot.filePath(QStringLiteral("internal"));
+            const QString otherLib = internal + QStringLiteral("/other");
+            check(QDir().mkpath(otherLib) && linkDir(internal + QStringLiteral("/net/neoforged"), otherLib) &&
+                      !safeLibraryDestination(resolvedLibraryRoot(internal), patch) &&
+                      !syncLibrariesInto(work, internal) && !QFileInfo::exists(QDir(otherLib).filePath(leaf)),
+                  "V10 库内链接仍指向本库时也不能在递归时重新认作可信入口");
+            const QString missing = tempRoot.filePath(QStringLiteral("missing"));
+            const QString broken = tempRoot.filePath(QStringLiteral("broken"));
+            const QString dangling = tempRoot.filePath(QStringLiteral("dangling"));
+            check(linkDir(broken, missing) && resolvedLibraryRoot(broken).isEmpty() &&
+                      !syncLibrariesInto(work, broken) && !QFileInfo::exists(missing),
+                  "V10 悬空的 libraries 根不能按首次创建处理");
+            check(linkDir(QDir(dangling).filePath(patch), missing) &&
+                      !safeLibraryDestination(resolvedLibraryRoot(dangling), patch) &&
+                      !syncLibrariesInto(work, dangling) && !QFileInfo::exists(missing),
+                  "V10 文件末段为悬空链接时拒绝预取和覆盖");
+            check(linkDir(work + QStringLiteral("/linked"), outside) && !syncLibrariesInto(work, store),
+                  "V10 工作区产生的链接不能同步到共享库");
 
             // 客户端 JAR 复用：按 SHA-1 复制一份（不用硬链接）
             const QString prevRoot = AppPaths::minecraftDir();

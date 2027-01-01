@@ -12,6 +12,7 @@
 #include "agent/AgentRepairTransaction.hpp"
 
 #include "MainWindow.hpp"
+#include "JvmMemoryArgs.hpp"
 
 #include "agent/AgentPaths.hpp"
 #include "auth/AccountStore.hpp"
@@ -75,13 +76,6 @@ QString assetIndexFor(const QJsonObject &json) {
                         .value(QStringLiteral("id")).toString();
     if (index.isEmpty()) index = QStringLiteral("29");
     return index;
-}
-
-int javaMajorFor(const QJsonObject &json) {
-    int major = json.value(QStringLiteral("javaVersion")).toObject()
-                    .value(QStringLiteral("majorVersion")).toInt();
-    if (major <= 0) major = 21;
-    return major;
 }
 
 QStringList unsafeJvmOptions(const QString &text) {
@@ -683,7 +677,7 @@ bool AgentTestLaunchRunner::start(const QString &instanceId, const QString &work
     m_launchId = newLaunchId();
     m_cancelFlag = std::make_shared<std::atomic_bool>(false);
 
-    m_versionJson = m_owner->m_versionManager->getVersionJson(instanceId);
+    m_versionJson = m_owner->m_versionManager->runtimeVersionJson(instanceId);
     if (m_versionJson.isEmpty()) {
         finishAll(QCoreApplication::translate("AgentTestLaunchRunner", "无法读取实例的 version.json。"));
         return true;
@@ -702,9 +696,15 @@ bool AgentTestLaunchRunner::start(const QString &instanceId, const QString &work
             applyStagedJavaSettings(transaction.settings, &globalJava, &allowAutoSelect);
         }
     }
+    globalJava.autoJava = allowAutoSelect;
     m_javaSettings = resolveJavaSettings(globalJava, override);
-    allowAutoSelect = override.usesAutomaticJava(allowAutoSelect);
+    allowAutoSelect = m_javaSettings.autoJava;
     m_owner->resolveMemoryForLaunch(instanceId, m_javaSettings, override);
+    const auto conflict = JvmMemoryArgs::conflictReason(m_javaSettings.xms, m_javaSettings.xmx);
+    if (!conflict.isEmpty()) {
+        finishAll(conflict);
+        return true;
+    }
     m_versionJvmArgs = m_owner->m_versionManager->versionJvmArgs(instanceId);
     if (unsafeJvmArgs()) {
         finishAll(QCoreApplication::translate("AgentTestLaunchRunner", "实例的 JVM 参数包含能加载本地代码的选项（-javaagent/-agentlib 等），"
@@ -754,7 +754,8 @@ bool AgentTestLaunchRunner::start(const QString &instanceId, const QString &work
     const QString workspaceRoot = m_workspaceRoot;
     const QString versionId = m_versionId;
     const bool copyNeeded = m_ephemeral;
-    const int javaMajor = javaMajorFor(versionJson);
+    m_requiredJavaMajor = MainWindow::requiredJavaMajor(instanceId, versionJson);
+    const int javaMajor = m_requiredJavaMajor;
     const QString component = versionJson.value(QStringLiteral("javaVersion"))
                                   .toObject()
                                   .value(QStringLiteral("component"))
@@ -870,7 +871,7 @@ void AgentTestLaunchRunner::onPrepared(const Prepared &prepared) {
     }
     m_args = m_owner->m_launcherManager->generateJvmArguments(
         QStringLiteral("0"), m_instanceId, assetIndexFor(m_versionJson), m_versionJson,
-        m_javaSettings, true, javaMajorFor(m_versionJson), m_versionJvmArgs,
+        m_javaSettings, true, m_requiredJavaMajor, m_versionJvmArgs,
         QStringLiteral("WTFML-Test"), QString(), window, screen, quickPlay, &roots);
     if (m_args.isEmpty()) {
         finishAll(QCoreApplication::translate("AgentTestLaunchRunner", "未能生成启动参数。"));

@@ -1,4 +1,6 @@
 #include "controllers/ResourceInstallController.hpp"
+#include "controllers/DependencyPreview.hpp"
+#include "controllers/ModUpdateController.hpp"
 #include "controllers/PresetController.hpp"
 #include "MainWindowPageLayout.hpp"
 #include "presets/PresetModInstaller.hpp"
@@ -14,6 +16,8 @@
 
 #include "MainWindow.hpp"
 #include "manage/BackupFiles.hpp"
+#include "manage/ModpackInstallReport.hpp"
+#include "manage/InstanceMetaFile.hpp"
 #include "ConfigFileEditorPage.hpp"
 #include "ResourcePackPage.hpp"
 #include "InlineMessage.hpp"
@@ -62,6 +66,7 @@
 #include "controllers/InstanceEditorController.hpp"
 #include "controllers/InstanceFileController.hpp"
 #include "controllers/InstanceIconController.hpp"
+#include "controllers/JavaSettingsController.hpp"
 #include "controllers/LaunchController.hpp"
 #include "controllers/LaunchHistoryController.hpp"
 #include "launcher/InstanceGameArguments.hpp"
@@ -226,6 +231,8 @@ void showSchematicDetails(OverlayHost *overlay, QWidget *parent, const QString &
 #include "operations/TransferPlanner.hpp"
 #include "download/DependencyInspection.hpp"
 #include "manage/InstanceIconLookup.hpp"
+#include "manage/UpdateRollback.hpp"
+#include "tasks/TaskHistory.hpp"
 #include "tools/FileHash.hpp"
 #include "util/SystemMemory.hpp"
 #include "util/AppPaths.hpp"
@@ -339,6 +346,7 @@ QString defaultGroupIdFor(const VersionDisplayParts &part, const VersionManager 
         const QString id = InstanceGroupStore::defaultGroupId(kind);
         return known.contains(id) ? id : QString();
     };
+    if (part.isModpack) return existing(InstanceGroupStore::DefaultKind::Modpack);
     if (!InstancePagesController::loaderName(part, versions).isEmpty())
         return existing(InstanceGroupStore::DefaultKind::Moddable);
     switch (versionChannelOf(versions, part.id)) {
@@ -392,6 +400,7 @@ QString homeGroupIdOf(const InstanceGroupStore *groups, const QString &key,
  */
 struct InstanceSettingsSession : QObject {
     QString targetId;
+    bool deferFileIcons = false;
     std::function<void(const QString &)> refreshInstanceDirs;
     ServerListController *serverEdits = nullptr;
     ~InstanceSettingsSession() override { delete serverEdits; }
@@ -1072,18 +1081,13 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
     // 不在这儿另读一次系统内存，是为了两页**逐字同一个数**：用户刚在设置页看见"最多 16256"，
     // 切到实例页又是另一个上限的话，两页各说各的。
     global.memoryCapMb = m_owner->m_ui->getMemoryMaxSpin()->maximum();
-    // 和全局设置页一样只取系统读数，启动时才扫描模组并计算实例的真实需求。
-    const auto usage = SystemMemory::read();
-    global.suggestedMemoryMb = GlobalJavaSettings::suggestXmxMb(usage.totalMb, usage.availableMb);
-    // 主页正选中这个实例时，它的内存跟设置页走 —— 那一页上要说清这一点（见
-    // `GlobalValues::memoryFollowsGlobal`）。
-    global.memoryFollowsGlobal = m_owner->memoryFollowsSettings(versionId);
     // 这一页**不阻塞开**（`showPage()` 摆上就返回），而整页几十条接线都按引用捕获下面
     // 这几个局部量 —— 它们得活到收页之后，所以放在堆上的会话里（见
     // `InstanceSettingsSession` 那段）。会话的父对象是对话框：这一页被 `deleteLater()`
     // 收掉时它跟着一起没，一个字节都不用另找时机释放。
     auto *session = new InstanceSettingsSession;
     session->targetId = versionId;
+    session->deferFileIcons = pageKey == QStringLiteral("timeline");
     QElapsedTimer settingsClock;
     settingsClock.start();
     auto launchOverrides = toDialogOverride(current, gameWindowOverrideFromJson(instanceMeta));
@@ -1097,6 +1101,18 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
     qInfo() << "[UI timing] settings dialog ctor" << settingsClock.elapsed() << "ms";
     session->setParent(dialogPtr);
     InstanceSettingsDialog &dialog = *dialogPtr;
+    connect(m_owner->m_javaSettingsController, &JavaSettingsController::memoryDefaultsChanged,
+            dialogPtr, &InstanceSettingsDialog::setGlobalMemory);
+    connect(m_owner->m_javaSettingsController, &JavaSettingsController::javaDefaultChanged,
+            dialogPtr, &InstanceSettingsDialog::setGlobalJava);
+    connect(dialogPtr, &InstanceSettingsDialog::memoryPreviewRequested, m_owner, [this, dialogPtr, session] {
+        auto inherited = m_owner->m_javaSettings->effective();
+        const bool globalAuto = inherited.autoMemory;
+        const auto memory = m_owner->resolveMemoryForLaunch(session->targetId, inherited, {});
+        // 未改动的出厂值可随整合包调整。启动计划的自动档不代表全局选择也改成了自动。
+        dialogPtr->setMemoryPreview(memory.suggestedMb, memory.declaredRecommendedMb,
+                                    !globalAuto && memory.automatic);
+    });
     connect(dialogPtr, &InstanceSettingsDialog::javaRuntimeChoicesRequested, dialogPtr, [dialogPtr] {
         const QString javaDir = AppPaths::javaDir();
         auto *watcher = new QFutureWatcher<QMap<int, QStringList>>(dialogPtr);
@@ -1109,6 +1125,15 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
         }));
     });
     dialog.setLastLaunch(LaunchHistory::lastStartedAt(m_owner->m_launchHistory->records(), versionId));
+    const auto packOrigin = ModpackInstallReport::installedOrigin(AppPaths::versionDir(versionId), instanceMeta);
+    if (packOrigin.isPack()) {
+        const auto url = packOrigin.versionsUrl();
+        dialog.setModpackOrigin(packOrigin.name, packOrigin.version, packOrigin.platform, !url.isEmpty());
+        if (!url.isEmpty()) connect(dialogPtr, &InstanceSettingsDialog::modpackVersionsRequested, this, [this, url] {
+            if (!QDesktopServices::openUrl(QUrl(url)))
+                InlineMessage::warning(m_owner->m_ui->overlay(), tr("项目网页"), tr("无法在浏览器中打开整合包版本列表。"));
+        });
+    }
     const auto playTime = m_owner->m_launchHistory->completedPlayTime(
         m_owner->m_versionManager->instanceId(versionId));
     dialog.setPlayTime(LaunchHistory::playTimeText(playTime.totalMs),
@@ -1142,7 +1167,7 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
     // 三张图标**由这里解好递进去**：ui/ 不做"这个实例默认该长什么样"那个判断（它要读版本
     // json 的 type 和加载器名，是业务层的事），也够不着实例目录下那份 icon.png 的名字
     // （AppPaths 在 src/ 里）。这一层解好、那一层只管画。
-    const VersionDisplayParts parts = m_owner->m_versionManager->displayParts(versionId);
+    const VersionDisplayParts parts = m_owner->m_versionManager->displayParts(versionId, true);
     const int previewSize = InstanceSettingsDialog::iconPreviewSize();
     QPixmap localIcon;
     if (parts.icon == InstanceSettingsDialog::localIconValue()) {
@@ -1220,7 +1245,7 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
                                : QString(),
                            InstanceFilesPage::joinTip());
     };
-    session->refreshInstanceDirs = [this, &dialog, &targetId, updateWorldJoin](const QString &id) {
+    session->refreshInstanceDirs = [this, &dialog, &targetId, updateWorldJoin, session](const QString &id) {
         // 实例可能在设置页开着的时候被删掉（管理页的行尾删除、另一个入口的删除）。
         // 这时别再拿旧 id 去算目录并 set 回对话框 —— 更不能让后面的「打开目录」用
         // `mkpath()` 把它重新建出来。直接把这一页收掉。
@@ -1289,7 +1314,7 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
         // 按文件内容反查，**在后台线程上跑**，回来了一个一个换上去（见那一支）。
         // 摆在这儿而不是摆在开窗那一刻：改名会让整个实例换一个目录，那批路径跟着全换，
         // 图标也得按新路径重认一遍（旧的那一页那时还画着老目录那些条的图）。
-        m_owner->requestInstanceFileIcons(&dialog, id);
+        if (!session->deferFileIcons) m_owner->requestInstanceFileIcons(&dialog, id);
         m_owner->pushInstanceFileUpdates(&dialog, id);
     };
     // 下面那条改名接线**按引用**收它（改名之后要整份重算）—— 所以引用的是会话里那一份，
@@ -1441,6 +1466,76 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
                                      InstanceFiles::jarPath(targetId), targetVersion);
             });
 
+    const auto showHistory = [this, &dialog, &targetId] {
+        const QString scope = Tasks::currentGameScope();
+        QList<InstanceSettingsDialog::HistoryEntry> entries;
+        QHash<Tasks::TaskId, QDateTime> downloadStarts;
+        for (const auto &task : m_owner->m_activityCenter->tasks()->finished()) {
+            if (task.targetId != targetId || task.gameScope != scope ||
+                task.kind == Tasks::TaskKind::ServerLaunch || task.kind == Tasks::TaskKind::Java) continue;
+            if (task.kind == Tasks::TaskKind::Download && task.finishedAt.isValid())
+                downloadStarts.insert(task.id, task.startedAt);
+            const QString state = MainWindowUI::taskDetailStateText(
+                ActivityCenterController::presentationState(task.state));
+            const QString title = state + QStringLiteral("  ·  ") + task.title.simplified();
+            QStringList detail{title};
+            if (!task.errorSummary.isEmpty()) detail.append(task.errorSummary.left(3000));
+            if (!task.detail.isEmpty() && task.detail != task.errorSummary) detail.append(task.detail.left(1000));
+            for (const auto &step : task.steps) {
+                if (detail.size() >= 24) break;
+                detail.append(step.name.left(200));
+            }
+            entries.append({QString::number(task.id), title, detail.join(QLatin1Char('\n')),
+                            task.state == Tasks::TaskState::Failed || task.state == Tasks::TaskState::Interrupted,
+                            task.finishedAt.isValid() ? task.finishedAt : task.startedAt});
+        }
+        const QHash<QString, QString> names{{QStringLiteral("memory"), tr("内存分配")},
+                                            {QStringLiteral("java"), tr("Java 选择")},
+                                            {QStringLiteral("arguments"), tr("启动参数")},
+                                            {QStringLiteral("window"), tr("窗口模式")},
+                                            {QStringLiteral("appearance"), tr("图标和页面")}};
+        const auto meta = m_owner->m_versionManager->versionMeta(targetId);
+        for (const auto &change : InstanceMetaFile::recentSettingsChanges(meta)) {
+            QStringList labels;
+            for (const auto &category : change.categories)
+                if (names.contains(category)) labels.append(names.value(category));
+            if (labels.isEmpty()) continue;
+            const auto title = tr("已更改设置 · %1").arg(labels.join(QStringLiteral(" / ")));
+            entries.append({QStringLiteral("settings-") + change.at.toString(Qt::ISODateWithMs),
+                            title, title, false, change.at});
+        }
+        const auto points = UpdateRollback::history(targetId);
+        for (qsizetype i = 0; i < points.size(); ++i) {
+            const auto &point = points.at(i);
+            const auto status = i == 0 ? tr("可撤销") : tr("先撤销之后的 %1 次更新").arg(i);
+            QStringList lines{tr("还原点 · %1 · %2").arg(status, InstanceFilesPage::formatSize(point.totalBytes()))};
+            for (const auto &entry : point.entries) {
+                if (lines.size() > 20) { lines << QStringLiteral("…"); break; }
+                lines << entry.relativePath;
+            }
+            const auto detail = lines.join(QLatin1Char('\n'));
+            // 任务历史清空后重启可能复用编号。只有创建还原点时正在运行的下载才能关联。
+            const auto started = downloadStarts.value(point.taskId);
+            auto row = std::find_if(entries.begin(), entries.end(), [&](const auto &e) {
+                return point.taskId && started.isValid() && point.createdAt.isValid() &&
+                    started <= point.createdAt && point.createdAt <= e.time && e.key == QString::number(point.taskId);
+            });
+            if (row != entries.end()) {
+                downloadStarts.remove(point.taskId);
+                row->title += QStringLiteral(" · ") + status;
+                row->detail = detail + QLatin1Char('\n') + row->detail;
+            } else {
+                // 旧格式或任务历史已被轮换，仍展示可用的还原点。
+                entries.append({QStringLiteral("point-%1").arg(i), lines.first(), detail, false, point.createdAt});
+            }
+        }
+        dialog.setInstanceHistory(entries, !points.isEmpty());
+    };
+    connect(&dialog, &InstanceSettingsDialog::instanceHistoryRequested, &dialog, showHistory);
+    connect(m_owner->m_activityCenter->tasks(), &Tasks::TaskManager::historyChanged, &dialog,
+            [&dialog, showHistory] {
+                if (dialog.currentPageKey() == QStringLiteral("timeline")) showHistory();
+            }, Qt::QueuedConnection);
     connect(&dialog, &InstanceSettingsDialog::diagnosisRequested, &dialog,
             [this, &dialog, &targetId] {
                 const StartupDiagnosis::Inputs inputs =
@@ -2161,12 +2256,19 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
     connect(&dialog, &InstanceSettingsDialog::resourcePackPageEntered, m_owner,            [this, &dialog, &targetId] {
                 m_owner->m_instanceEditorController->refreshResourcePacks(&dialog, targetId);
             });
-    connect(&dialog, &InstanceSettingsDialog::filePagesRefreshed, m_owner,
-            [this, &dialog, &targetId] {
+    // 从历史记录直接撤销只需本地清单。等第一次查看资源文件时再查图标和来源。
+    connect(&dialog, &InstanceSettingsDialog::filePageBuilt, &dialog,
+            [this, session, &dialog, &targetId](const QString &key, InstanceFilesPage *) {
+                if (!session->deferFileIcons || key == QStringLiteral("save") || key == QStringLiteral("config")) return;
+                session->deferFileIcons = false;
+                m_owner->requestInstanceFileIcons(&dialog, targetId);
+            });
+    connect(&dialog, &InstanceSettingsDialog::filePagesRefreshed, &dialog,
+            [this, &dialog, &targetId, session] {
                 // 安装、删除或启停模组后，目录行会先刷新；随后只补查新增或内容变化的
                 // 文件。InstanceIconController 自己按路径、大小和修改时间复用缓存，
                 // 因此普通刷新不会重复请求平台接口。
-                m_owner->requestInstanceFileIcons(&dialog, targetId);
+                if (!session->deferFileIcons) m_owner->requestInstanceFileIcons(&dialog, targetId);
             });
     const auto wireResourcePacks = [this, &dialog, &targetId] {
         connect(dialog.resourcePackPage(), &ResourcePackPage::selectionRequested, m_owner,
@@ -2250,10 +2352,14 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
                         item.title = found->hit.title; item.sha1 = found->sha1;
                         item.currentVersion = found->currentVersion;
                         const auto previous = checked.constFind(path);
-                        if (!item.currentVersion.dependencyMetadataKnown && !item.sha1.isEmpty() &&
-                            previous != checked.cend() && previous->item.sha1 == item.sha1 &&
-                            previous->item.source == item.source && previous->item.projectId == item.projectId)
-                            item.currentVersion = previous->currentVersion;
+                        if (!item.sha1.isEmpty() && previous != checked.cend() && previous->item.sha1 == item.sha1 &&
+                            previous->item.source == item.source && previous->item.projectId == item.projectId) {
+                            const auto &known = previous->currentVersion;
+                            if (!item.currentVersion.dependencyMetadataKnown && known.dependencyMetadataKnown)
+                                item.currentVersion = known;
+                            if (item.currentVersion.loaders.isEmpty() && !known.id.isEmpty() && known.id == item.currentVersion.id)
+                                item.currentVersion.loaders = known.loaders;
+                        }
                     }
                     inventory.append(item);
                     if (paths.contains(path)) selected.append(item);
@@ -2262,44 +2368,94 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
                     InlineMessage::information(m_owner->m_ui->overlay(), tr("选择已变化"),
                         tr("选中的文件已不存在，请刷新列表后重试。")); return;
                 }
-                // 缺失的必装前置按**离线资料**算（清单 + 本地 jar 声明），只有用户按
-                // 「补全前置」时才联网 —— 弹窗本身仍然是一眼看完的只读报告。
-                QList<QPair<ResourceCatalog::Source, QList<ModDependencies::Lookup>>> bySource;
+                // 先用已启用文件找出候选项。补齐旧缓存缺失的加载器资料后，报告与下载共用最终清单。
+                QHash<ResourceCatalog::Source, ModDependencies::Target> scopes;
+                QHash<ResourceCatalog::Source, QSet<QString>> candidates;
                 for (const auto source : ResourceCatalog::allSources()) {
                     const auto target = m_owner->dependencyTargetFor(targetId, source);
-                    const auto missing = ModDependencies::missingRequiredDependenciesForSelected(
-                        selected, inventory, target);
-                    if (!missing.isEmpty()) bySource.append({source, missing});
+                    scopes.insert(source, target);
+                    const auto missing = ModDependencies::missingRequiredDependenciesForSelected(selected, inventory, target);
+                    for (const auto &entry : missing) candidates[source].insert(entry.dependency.projectId);
                 }
-                const bool canComplete = !bySource.isEmpty() && m_owner->m_resourceInstall != nullptr;
+                const bool canComplete = !candidates.isEmpty() && m_owner->m_resourceInstall != nullptr;
                 InlineMessageBox box(MessageKind::Information, tr("前置与冲突"),
-                    canComplete ? tr("只读检查当前启用文件及有效缓存；缺失的前置可在这里直接补装。")
-                                : tr("只读检查当前启用文件及有效缓存。"),
+                    tr("只补装已启用模组缺少的必需前置。可选前置仅供参考。"),
                     canComplete ? QStringList{tr("关闭"), tr("补全前置")}
                                 : QStringList{tr("关闭")},
                     0, -1);
-                auto *report = new QPlainTextEdit;
-                report->setObjectName(QStringLiteral("modDependencyInspectionText")); report->setReadOnly(true);
-                report->setPlainText(ModDependencies::inspectInstalledDependencies(selected, inventory));
-                report->setMinimumHeight(220); report->setMaximumHeight(420); box.setContent(report);
+                box.setResponsiveSize(0.82, 0.84, 580, 1080, 440, 850);
+                auto *report = new DependencyPreview(m_owner->m_resourceStore, QStringLiteral("modDependencyInspectionText"));
+                box.setContent(report);
+                // 同一个文件的备用平台身份也可以解释另一平台的项目号，但不加入已安装清单。
+                for (const auto &found : cached.found)
+                    report->names[found.hit.source].remember(found.hit.projectId, found.currentVersion, found.hit.title);
+                const auto targets = m_owner->m_instanceUpdateTargets.value(targetId);
+                for (const auto &entry : std::as_const(checked)) {
+                    auto &names = report->names[entry.item.source];
+                    names.remember(entry.item.projectId, entry.item.currentVersion);
+                    names.remember(entry.item.projectId, entry.currentVersion, entry.item.title);
+                    if (!entry.latestVersionId.isEmpty() && !entry.latestVersionNumber.isEmpty()) {
+                        ResourceCatalog::VersionEntry latest;
+                        latest.id = entry.latestVersionId;
+                        latest.versionNumber = entry.latestVersionNumber;
+                        names.remember(entry.item.projectId, latest);
+                    }
+                    names.remember(entry.item.projectId, targets.value(entry.item.path));
+                }
+                for (const auto &item : std::as_const(selected)) {
+                    if (item.currentVersion.dependencyMetadataKnown) report->observe(item.source, item.currentVersion);
+                    report->observeCurrent(item.source, item.projectId, item.currentVersion);
+                    if (!scopes.value(item.source).loader.isEmpty())
+                        report->observeScope(item, candidates.value(item.source));
+                }
+                for (const auto &item : std::as_const(inventory))
+                    report->observeInstalled(item.source, item.projectId, item.currentVersion);
+                QList<QPair<ResourceCatalog::Source, QList<ModDependencies::Lookup>>> bySource;
+                const auto display = [report, &box, &bySource, &selected, &inventory, &scopes] {
+                    report->applyScope(selected, scopes);
+                    bySource.clear();
+                    for (const auto source : ResourceCatalog::allSources()) {
+                        const auto missing = ModDependencies::missingRequiredDependenciesForSelected(
+                            selected, inventory, scopes.value(source));
+                        if (!missing.isEmpty()) bySource.append({source, missing});
+                    }
+                    if (auto *button = box.buttonAt(1)) {
+                        button->setVisible(!bySource.isEmpty());
+                        button->setEnabled(!report->checkingScope() && !bySource.isEmpty());
+                    }
+                    report->showReport(ModDependencies::inspectInstalledDependencies(selected, inventory, report->names, scopes));
+                };
+                report->prepare(m_owner->m_resourceHits, m_owner->m_resourceVersions, display, m_owner->m_projectTitles);
+                display();
                 m_owner->m_ui->overlay()->execPrompt(&box);
-                if (canComplete && box.clickedIndex() == 1) {
+                const bool complete = canComplete && box.clickedIndex() == 1 && !report->checkingScope();
+                report->cancelLookups();
+                if (complete) {
                     for (const auto &[source, missing] : bySource)
                         m_owner->m_resourceInstall->completeInstanceDependencies(targetId, missing, source);
                 }
             });
-    // 「更新中心」：紧挨着「检查更新」的那一颗。
-    //
-    // **和上面那一条相反，这一颗不收页**：它开的那一页（更新中心）自己就是盖在内容区上
-    // 的一整页，而这一颗要先把当前这一页**收掉**才开得进去（`m_owner->runWhenOverlayFree()` 会
-    // 静默收掉占着的那一层 —— 用户 定的方向）。
-    // 这一颗**一个网络都不发**（它读的是上一次检测留下来的那份结论）：所以断网的时候
-    // 「撤销上一次更新」也按得动 —— 那正是它存在的意义（见 InstanceSettingsDialog 里
-    // 那个信号的说明）。
-    connect(&dialog, &InstanceSettingsDialog::updateCenterRequested, m_owner,
-            [this, &targetId]() {
+    connect(&dialog, &InstanceSettingsDialog::undoUpdateRequested, &dialog,
+            [this, &targetId, &dialog, showHistory] {
                 const QString id = targetId;
-                m_owner->runWhenOverlayFree([this, id] { m_owner->openUpdateCenter(id); });
+                QPointer<InstanceSettingsDialog> guard(&dialog);
+                const bool changed = m_owner->m_modUpdates->undo(id, guard);
+                if (!guard || targetId != id) return;
+                if (changed) {
+                    if (auto *mods = dialog.existingFilesPage(QStringLiteral("mod"))) mods->refresh();
+                    m_owner->pushInstanceFileUpdates(&dialog, id);
+                }
+                showHistory();
+            });
+    connect(&dialog, &InstanceSettingsDialog::ignoreUpdateRequested, &dialog,
+            [this, &targetId, &dialog](const QString &path, bool ignored) {
+                m_owner->m_modUpdates->setIgnored(targetId, path, ignored);
+                m_owner->pushInstanceFileUpdates(&dialog, targetId);
+            });
+    connect(&dialog, &InstanceSettingsDialog::pinUpdateRequested, &dialog,
+            [this, &targetId, &dialog](const QString &path, bool pinned) {
+                m_owner->m_modUpdates->setPinned(targetId, path, pinned);
+                m_owner->pushInstanceFileUpdates(&dialog, targetId);
             });
 
     // 「检查并修复」：概览栏那颗按钮。**和「检查更新」不是
@@ -2411,109 +2567,10 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
             [this, &targetId](const QString &pageKey, const QStringList &paths) {
                 const QString contextId = targetId;
                 if (pageKey == QStringLiteral("mod")) {
-                    QStringList names;
-                    const auto targets = m_owner->m_instanceUpdateTargets.value(contextId);
-                    QStringList executable;
-                    QHash<QString, FileHash::Stamp> previewStamps;
-                    for (const auto &path : paths) {
-                        const auto version = targets.value(path);
-                        const auto *file = version.primaryFile();
-                        if (!file || file->url.isEmpty() || !QFileInfo(path).isFile()) continue;
-                        executable.append(path);
-                        previewStamps.insert(path, FileHash::stampOf(path));
-                    }
-                    if (executable.isEmpty()) {
-                        InlineMessage::information(m_owner->m_ui->overlay(), tr("无可用更新"),
-                                                   tr("所选项无可安装的更新，请先检查更新。")); return;
-                    }
-                    const auto results = m_owner->m_instanceUpdateResults.value(contextId).verdicts;
-                    QHash<QString, ModDependencies::UpdateVerdict> byPath;
-                    for (const auto &entry : results) byPath.insert(entry.item.path, entry);
-                    QList<ResourceCatalog::Hit> recognizedActive;
-                    const QDir modDir(m_owner->instanceFileDirs(contextId).value(QStringLiteral("mod")));
-                    for (const auto &info : modDir.entryInfoList(QDir::Files | QDir::NoSymLinks)) {
-                        if (info.fileName().endsWith(InstanceFilesPage::disabledSuffix(), Qt::CaseInsensitive)) continue;
-                        QString key;
-                        if (m_owner->m_instanceIconController->fileResourceIconKey(info.absoluteFilePath(), &key)) {
-                            const auto hit = m_owner->m_resourceHits.value(key);
-                            if (!hit.projectId.isEmpty()) recognizedActive.append(hit);
-                        }
-                    }
-                    const ModDependencies::Target instanceTarget =
-                        m_owner->dependencyTargetFor(contextId, ResourceCatalog::Source::Modrinth);
-                    const QString instanceLoaderDisplay = MainWindowViewData::instanceLoaderName(
-                        m_owner->m_versionManager->displayParts(contextId),
-                        m_owner->m_versionManager, nullptr);
-                    const QString instanceLoader =
-                        instanceLoaderDisplay.isEmpty() ? instanceTarget.loader : instanceLoaderDisplay;
-                    for (const auto &path : executable) {
-                        const auto entry = byPath.value(path);
-                        QHash<QString, QString> plannedVersions, projectNames;
-                        for (const auto &hit : recognizedActive) if (hit.source == entry.item.source) {
-                            plannedVersions.insert(hit.projectId, QString());
-                            projectNames.insert(hit.projectId, hit.title.isEmpty() ? hit.projectId : hit.title);
-                        }
-                        for (const auto &known : results) {
-                            if (known.item.source != entry.item.source || known.item.projectId.isEmpty()) continue;
-                            if (!QFileInfo(known.item.path).isFile() || known.item.path.endsWith(
-                                InstanceFilesPage::disabledSuffix(), Qt::CaseInsensitive)) continue;
-                            plannedVersions.insert(known.item.projectId, known.currentVersion.id);
-                            projectNames.insert(known.item.projectId, known.item.title.isEmpty() ? known.item.projectId : known.item.title);
-                        }
-                        for (const auto &plannedPath : executable) {
-                            const auto planned = byPath.value(plannedPath);
-                            if (planned.item.source == entry.item.source && !planned.item.projectId.isEmpty())
-                                plannedVersions.insert(planned.item.projectId, targets.value(plannedPath).id);
-                        }
-                        const auto version = targets.value(path);
-                        names.append(tr("%1\n%2\n目标文件：%3\n%4")
-                            .arg(QFileInfo(path).fileName(), ModDependencies::updateDifferenceText(
-                                entry.currentVersion, version, plannedVersions, projectNames),
-                                version.primaryFile()->filename,
-                                ModDependencies::updateCompatibilityLine(
-                                    version, instanceLoader, instanceTarget.gameVersion)));
-                    }
-                    const QString uncheckedLeadText =
-                        tr("将更新 %1 项。下方列出依赖变化与需确认项，更新不会自动补装或删除模组。本预览不代表完整的兼容性检查，也不保证游戏能正常启动。")
-                            .arg(executable.size());
-                    const QString checkedLeadText =
-                        tr("将更新 %1 项。更新完成后将检查并补装缺失的必装前置，不会删除现有模组。本预览不代表完整的兼容性检查，也不保证游戏能正常启动。")
-                            .arg(executable.size());
-                    InlineMessageBox preview(MessageKind::Question, tr("模组更新差异"),
-                        uncheckedLeadText, {tr("确认更新"), tr("取消")}, 0, -1);
-                    preview.setResponsiveSize(0.74, 0.80, 580, 960, 440, 760);
-                    auto *text = new QPlainTextEdit;
-                    text->setObjectName(QStringLiteral("modUpdateDifferenceText"));
-                    text->setReadOnly(true);
-                    text->setLineWrapMode(QPlainTextEdit::WidgetWidth);
-                    text->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-                    text->setPlainText(names.join(QStringLiteral("\n\n────────────────\n\n")));
-                    text->setMinimumHeight(180);
-                    preview.setContent(text);
-                    if (QCheckBox *checkNewDeps = preview.setCheckBox(tr("检查新增前置并补全"))) {
-                        connect(checkNewDeps, &QCheckBox::toggled, &preview,
-                                [&preview, uncheckedLeadText, checkedLeadText](bool checked) {
-                                    preview.setBodyText(checked ? checkedLeadText : uncheckedLeadText);
-                                });
-                    }
-                    m_owner->m_ui->overlay()->execPrompt(&preview);
-                    if (preview.clickedIndex() != 0) return;
-                    const bool checkNewDependencies = preview.checkBoxChecked();
-                    if (targetId != contextId) return;
-                    if (m_owner->installingVersionIds().contains(contextId) ||
-                        (m_owner->m_launcherManager && m_owner->m_launcherManager->isVersionRunning(contextId))) {
-                        InlineMessage::warning(m_owner->m_ui->overlay(), tr("暂时无法更新"),
-                                               tr("请关闭游戏，并等待实例安装完成。")); return;
-                    }
-                    const auto current = m_owner->m_instanceUpdateTargets.value(contextId);
-                    for (const auto &path : executable) {
-                        if (current.value(path).id != targets.value(path).id ||
-                            !FileHash::sameStamp(previewStamps.value(path), FileHash::stampOf(path))) {
-                            InlineMessage::information(m_owner->m_ui->overlay(), tr("更新清单已变化"),
-                                tr("检测结果或本地文件在确认期间发生变化，请重新查看清单。")); return;
-                        }
-                    }
-                    m_owner->updateInstanceFiles(contextId, pageKey, executable, checkNewDependencies);
+                    QStringList selected = paths;
+                    MainWindow::ModUpdateReview review;
+                    if (m_owner->reviewModUpdates(contextId, selected, review) && targetId == contextId)
+                        m_owner->updateInstanceFiles(contextId, pageKey, selected, review);
                     return;
                 }
                 // `targetId` **按引用**（和上面那批 lambda 同一个理由，见 refreshInstanceDirs

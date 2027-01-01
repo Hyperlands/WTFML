@@ -491,6 +491,7 @@ Backdrop::Backdrop(QWidget *parent) : QWidget(parent) {
     activeBackdrop() = this;
     // 主页风景淡入 / 淡出：只动风景那一层的不透明度，磨砂和着色层不动（导航轨也不动）。
     m_heroFade = new QVariantAnimation(this);
+    Anim::finishOnDisable(m_heroFade);
     m_heroFade->setObjectName(QStringLiteral("glassHeroFade"));
     m_heroFade->setEasingCurve(QEasingCurve::InOutQuad);
     connect(m_heroFade, &QVariantAnimation::valueChanged, this, [this](const QVariant &value) {
@@ -971,6 +972,10 @@ void Backdrop::paintEvent(QPaintEvent *) {
         // 首帧已经画了（磨砂 + 没有风景）：下一轮事件循环起雾散，不占首帧。
         QTimer::singleShot(0, this, [this]() {
             if (!heroShown()) return;
+            if (!Anim::enabled()) {
+                snapHeroToTarget();
+                return;
+            }
             m_heroFade->stop();
             m_heroFade->setEasingCurve(QEasingCurve::OutQuad);
             m_heroFade->setStartValue(0.0);

@@ -64,6 +64,7 @@
 #include <QListWidget>
 #include <QStackedWidget>
 #include <QPlainTextEdit>
+#include <QPointer>
 #include <QProgressBar>
 #include <QScrollArea>  // S2：量覆盖层那一层整页滚动区还滚不滚得动（用户报的"左边也跟着滚"）
 #include <QScrollBar>
@@ -147,11 +148,7 @@
 #include "VersionTreeDelegate.hpp"
 // T27.7：那一格世界设置本身（页面上摆了什么值、那几条规则各是第几行）。
 #include "WorldSettingsPage.hpp"
-// T28 / T32：那一趟「检查更新」的结论**开成一整页**（「更新中心」）—— 按页眉
-// 认它（`PageCloser::setOnlyTitle()`）。
-#include "UpdateCenterPage.hpp"
-// T38：那一页上「忽略这一版 / 固定这一版」记的那本账、以及更新前那一份回滚点。
-// 这一节**从盘上把它们读回来**核对（读内存里那份等于让产品自己证明自己）。
+// T38：核对模组页保存的忽略、固定策略和历史记录使用的回滚点。
 #include "manage/UpdatePolicy.hpp"
 #include "manage/UpdateRollback.hpp"
 #include "auth/AccountStore.hpp"

@@ -95,6 +95,7 @@ private:
     AgentLaunchHost::Completion m_done;
     QList<AgentTestLaunchRunResult> m_runs;
     QJsonObject m_versionJson;
+    int m_requiredJavaMajor = 0;
     EffectiveJavaSettings m_javaSettings;
     QStringList m_versionJvmArgs;
     QStringList m_args;

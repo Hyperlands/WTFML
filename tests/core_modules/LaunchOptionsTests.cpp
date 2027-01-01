@@ -514,6 +514,23 @@ void runLaunchOptionsTests(const QString &sandbox) {
                       flagsStartingWith(versionHeapArgs, QStringLiteral("-Xmx")) ==
                       QStringList{QStringLiteral("-Xmx5G")},
                   "PR3：versionJvmArgs 自定义堆参数时跳过启动器默认 -Xms/-Xmx");
+            QJsonObject conflict = real;
+            QJsonObject declared = conflict.value("arguments").toObject();
+            declared["jvm"] = QJsonArray{"-Xmx9G", "-XX:InitialHeapSize=2G", "-Dkeep=yes"};
+            conflict["arguments"] = declared;
+            heapJvm.extraJvmArgs = QStringLiteral("-Xmx6G -Dtext=-Xmx8G");
+            const auto maxOnly = launcher.generateJvmArguments(
+                {}, "26.2", "1", conflict, heapJvm, true, 25, {"-XX:MaxHeapSize=512m"});
+            check(flagsStartingWith(maxOnly, "-Xmx").isEmpty() &&
+                      maxOnly.contains("-XX:MaxHeapSize=512m") && maxOnly.contains("-Xms512m") &&
+                      !maxOnly.contains("-XX:InitialHeapSize=2G") && maxOnly.contains("-Dkeep=yes") &&
+                      maxOnly.contains("-Dtext=-Xmx8G"),
+                  "PR3 两组版本声明均不覆盖手写上限，自动初始值不超过上限");
+            heapJvm.extraJvmArgs = QStringLiteral("-XX:InitialHeapSize=640m");
+            const auto minOnly = launcher.generateJvmArguments({}, "26.2", "1", conflict, heapJvm, true, 25);
+            check(flagsStartingWith(minOnly, "-Xms").isEmpty() && minOnly.contains("-XX:InitialHeapSize=640m") &&
+                      flagsStartingWith(minOnly, "-Xmx") == QStringList{"-Xmx6144m"},
+                  "PR3 只写初始值时最大内存仍由设置提供");
         }
 
         // ---- (h) Java 25 的 G1 兜底：默认档位仍是 g1，但在 25 上关掉那个会崩的特性 ----

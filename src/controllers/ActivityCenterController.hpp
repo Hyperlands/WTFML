@@ -45,7 +45,8 @@ public:
 
     Tasks::TaskId begin(Tasks::TaskKind kind, const QString &title,
                         const QString &targetId = QString(),
-                        const QList<Tasks::TaskStep> &steps = {});
+                        const QList<Tasks::TaskStep> &steps = {}, const QString &gameScope = {});
+    static bool canAskAboutCrash(const Tasks::TaskSnapshot &task);
     void finish(Tasks::TaskId id, bool success, const QString &errorSummary,
                 bool retryPayloadAvailable);
     bool bindSession(Tasks::TaskId id, int sessionId);

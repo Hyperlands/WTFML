@@ -1,9 +1,165 @@
 #include "Support.hpp"
 #include "controllers/PlayerSkinController.hpp"
+#include "auth/SkinApi.hpp"
+
+namespace {
+
+// 复用 X5 的合成微软身份和已接好信号的主窗口。只切换启动器数据目录，游戏目录不动。
+void checkMovedAppearance(MainWindow &window, PlayerSkinController &controller, SkinViewer &viewer,
+                          QLabel &avatar, const QString &uuid, AuthManager &auth, QJsonObject account) {
+    auto *store = window.findChild<PlayerSkinStore *>();
+    QTemporaryDir roots(QDir::current().filePath(QStringLiteral("WTFML-skins-XXXXXX")));
+    QTcpServer server;
+    const bool ready = store && roots.isValid() && server.listen(QHostAddress::LocalHost);
+    check(ready, "X7 外观测试使用独立目录和本机端点");
+    if (!ready) return;
+
+    const QString originalRoot = AppPaths::launcherDataRootOverride();
+    const QString originalApi = SkinApi::baseUrl();
+    const QString originalSession = PlayerSkinStore::profileRequestUrl({}).toString();
+    const QString originalTexture = QSettings().value(QStringLiteral("Launcher/TextureBase")).toString();
+    const QString base = QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort());
+    SkinApi::setBaseUrlOverride(base);
+    PlayerSkinStore::setEndpointOverrides(base + "/session", base);
+    const QString skin = base + "/skin", cape = base + "/cape";
+    const auto png = [](QSize size, QColor color) {
+        QImage image(size, QImage::Format_ARGB32);
+        image.fill(color);
+        QBuffer data;
+        data.open(QIODevice::WriteOnly);
+        image.save(&data, "PNG");
+        return data.data();
+    };
+    const QColor newColor(44, 96, 232);
+    const QByteArray skinBytes = png({64, 64}, newColor);
+    const QByteArray capeBytes = png({64, 32}, QColor(180, 66, 10));
+    const auto profile = [&](const QString &skinUrl, const QString &capeUrl) {
+        return QStringLiteral(R"({"id":"%1","skins":[{"state":"ACTIVE","url":"%2","variant":"SLIM"}],)"
+                              R"("capes":[{"id":"test","state":"ACTIVE","url":"%3"}]})")
+            .arg(uuid, skinUrl, capeUrl).toUtf8();
+    };
+    const auto respond = [](QTcpSocket *peer, const QByteArray &body, bool success = true) {
+        if (!peer || peer->state() != QAbstractSocket::ConnectedState) return;
+        const QByteArray status = success ? "200 OK" : "503 Service Unavailable";
+        peer->write("HTTP/1.1 " + status + "\r\nContent-Length: " + QByteArray::number(body.size()) +
+                    "\r\nConnection: close\r\n\r\n" + body);
+        peer->disconnectFromHost();
+    };
+    int profiles = 0, sessions = 0, skins = 0, capes = 0, unexpected = 0;
+    bool authorized = false, leaked = false;
+    QPointer<QTcpSocket> held;
+    QObject::connect(&server, &QTcpServer::newConnection, &server, [&] {
+        while (auto *peer = server.nextPendingConnection()) {
+            QObject::connect(peer, &QTcpSocket::disconnected, peer, &QObject::deleteLater);
+            QObject::connect(peer, &QTcpSocket::readyRead, peer, [&, peer] {
+                const QByteArray request = peer->property("data").toByteArray() + peer->readAll();
+                peer->setProperty("data", request);
+                if (!request.contains("\r\n\r\n") || peer->property("answered").toBool()) return;
+                peer->setProperty("answered", true);
+                if (request.startsWith("GET /minecraft/profile ")) {
+                    ++profiles;
+                    authorized = request.toLower().contains("authorization: bearer at-x5");
+                    if (profiles == 1) held = peer;
+                    else respond(peer, profile(skin, cape));
+                    return;
+                }
+                leaked |= request.toLower().contains("authorization:");
+                if (request.startsWith("GET /session/" + uuid.toUtf8() + " ")) {
+                    ++sessions;
+                    const auto inner = QStringLiteral(R"({"textures":{"SKIN":{"url":"%1"}}})").arg(skin);
+                    const auto body = QStringLiteral(R"({"id":"%1","properties":[{"name":"textures","value":"%2"}]})")
+                        .arg(uuid, QString::fromLatin1(inner.toUtf8().toBase64()));
+                    respond(peer, body.toUtf8());
+                } else if (request.startsWith("GET /skin ")) {
+                    ++skins;
+                    if (skins <= 2) {
+                        // 已收到 200 和一部分正文后断开，模拟用户日志里的 Connection closed。
+                        peer->write("HTTP/1.1 200 OK\r\nContent-Length: " + QByteArray::number(skinBytes.size()) +
+                                    "\r\nConnection: close\r\n\r\n" + skinBytes.left(32));
+                        peer->disconnectFromHost();
+                    } else {
+                        respond(peer, skinBytes);
+                    }
+                } else if (request.startsWith("GET /cape ")) {
+                    ++capes;
+                    respond(peer, capeBytes, capes != 1);
+                } else {
+                    ++unexpected;
+                    respond(peer, {});
+                }
+            });
+        }
+    });
+
+    AppPaths::setLauncherDataRootOverride(roots.filePath("before"));
+    const PlayerSkinProfile old{base + "/old", {}, QStringLiteral("classic")};
+    QImage oldImage(64, 64, QImage::Format_ARGB32);
+    oldImage.fill(Qt::green);
+    check(PlayerSkinStore::saveProfile(uuid, old) &&
+              oldImage.save(PlayerSkinStore::cachePathForUrl(old.skinUrl)), "X7 在旧目录放入过期外观");
+    controller.reload({});
+    const QImage oldAvatar = avatar.pixmap().toImage();
+    check(viewer.skin().pixelColor(0, 0) == QColor(Qt::green) && profiles == 0,
+          "X7 缓存先同步画出，开窗不等网络");
+    check(pumpUntil([&] { return !held.isNull(); }, 5000), "X7 旧目录已在后台刷新");
+
+    AppPaths::setLauncherDataRootOverride(roots.filePath("after"));
+    controller.reload({});
+    controller.reload({});
+    check(controller.hintFacts().fetching && viewer.skin() == SkinModel::defaultSteveSkin(),
+          "X7 换到空目录后重新拉取，不复用旧目录的图");
+    const auto complete = [&] {
+        return !viewer.skin().isNull() && viewer.skin().pixelColor(0, 0) == newColor &&
+               !viewer.cape().isNull() && viewer.isSlim() && !controller.hintFacts().fetching;
+    };
+    check(pumpUntil(complete, 8000) && authorized && !leaked && profiles == 2 && skins == 3 &&
+              capes == 2 && sessions == 0 && unexpected == 0 && avatar.pixmap().toImage() != oldAvatar,
+          "X7 皮肤下载中断两次、披风返回一次 503 后自动恢复，主页头像同步更新");
+    respond(held.data(), profile(old.skinUrl, cape));
+    QApplication::processEvents();
+    PlayerSkinProfile saved;
+    check(complete() && PlayerSkinStore::loadCachedProfile(uuid, &saved) && saved.skinUrl == skin &&
+              saved.capeUrl == cape && !QFile::exists(PlayerSkinStore::cachePathForUrl(old.skinUrl)),
+          "X7 旧目录同账号的迟到响应不改新目录的档案和贴图");
+
+    QFile broken(PlayerSkinStore::cachePathForUrl(cape));
+    check(broken.open(QIODevice::WriteOnly) && broken.write(capeBytes.left(24)) == 24,
+          "X7 模拟只有 PNG 文件头的披风");
+    broken.close();
+    controller.reload({});
+    check(pumpUntil([&] { return capes == 3 && complete() && !QImage(broken.fileName()).isNull(); }, 5000)
+              && profiles == 2 && skins == 3,
+          "X7 档案未过期也会修复损坏披风，不重复下载皮肤");
+    // 同一身份的本地令牌已过期。沿用缓存开窗，公开档案确认摘下披风后只更新外观。
+    AppPaths::setLauncherDataRootOverride(roots.filePath("expired"));
+    account.insert(QStringLiteral("expires_at"), QStringLiteral("2001-01-01T00:00:00Z"));
+    const PlayerSkinProfile stale{old.skinUrl, cape, QStringLiteral("slim")};
+    check(TokenStore::writeJson(TokenStore::minecraftKey(), account) &&
+              PlayerSkinStore::saveProfile(uuid, stale) &&
+              oldImage.save(PlayerSkinStore::cachePathForUrl(old.skinUrl)) &&
+              QImage::fromData(capeBytes).save(PlayerSkinStore::cachePathForUrl(cape)),
+          "X7 准备已过期的合成身份和有披风的旧档案");
+    auth.reloadStoredAccount();
+    controller.reload({});
+    check(!viewer.cape().isNull() && viewer.skin().pixelColor(0, 0) == QColor(Qt::green),
+          "X7 令牌过期也先显示已有外观");
+    check(pumpUntil([&] {
+              return viewer.skin().pixelColor(0, 0) == newColor && !controller.hintFacts().fetching;
+          }, 5000) && viewer.cape().isNull() && !viewer.isSlim() && profiles == 2 && sessions == 1 &&
+              !leaked && unexpected == 0 && PlayerSkinStore::loadCachedProfile(uuid, &saved) &&
+              saved.skinUrl == skin && saved.capeUrl.isEmpty(),
+          "X7 使用公开档案更新旧皮肤并摘掉披风，没有发送过期凭据");
+    store->skinApi()->discardCapes(uuid);
+    store->selectAccount({});
+    AppPaths::setLauncherDataRootOverride(originalRoot);
+    SkinApi::setBaseUrlOverride(originalApi);
+    PlayerSkinStore::setEndpointOverrides(originalSession, originalTexture);
+}
+
+} // namespace
+
 int MwPlayerSkinChecks(MainWindow &window) {
-    // 全程离线：贴图是测试自己写进沙盒的两张 PNG，走 applyPlayerSkin() 直接喂进去
-    // （**不经过** PlayerSkinStore，所以既不联网也不依赖任何人的账号）。这一段是"界面
-    // 接线"的断言，网络那一半在 verify 的 T 段（纯函数）和真机验证里。
+    // X1 至 X6 手动投递外观，X7 用本机 HTTP 夹具验证真实的异步请求和目录切换。
     {
         SkinViewer *viewer = byObjectName<SkinViewer>(&window, MainWindowUI::skinViewerName());
         QLabel *hint = byObjectName<QLabel>(&window, MainWindowUI::skinHintLabelName());
@@ -210,6 +366,9 @@ int MwPlayerSkinChecks(MainWindow &window) {
                       "X6b setCapeUrl 立即把主页披风换成新地址那张",
                       viewer->cape().isNull() ? QStringLiteral("<无披风>")
                                               : viewer->cape().pixelColor(0, 0).name());
+                if (controller && x5Auth && x5Auth->loggedIn()) {
+                    checkMovedAppearance(window, *controller, *viewer, *avatar, x5Uuid, *x5Auth, x5Minecraft);
+                }
                 QFile::remove(newCapeCached);
                 QFile::remove(skinCached);
                 QFile::remove(capeCached);

@@ -959,27 +959,17 @@ AgentDiagnosticProjection::InstanceFacts AgentLauncherHostImpl::factsFor(
     facts.loaderName = InstancePagesController::loaderName(parts, m_owner->m_versionManager,
                                                           &loaderVersion);
     facts.loaderVersion = loaderVersion;
-    facts.requiredJavaMajor = m_owner->m_versionManager->getVersionJson(instanceId)
-                                  .value(QStringLiteral("javaVersion"))
-                                  .toObject()
-                                  .value(QStringLiteral("majorVersion"))
-                                  .toInt(-1);
-    const JavaSettingsOverride override = m_owner->javaOverrideForLaunch(instanceId);
-    const EffectiveJavaSettings java =
-        resolveJavaSettings(m_owner->m_javaSettings->effective(), override);
-    // 自动选择会等启动时按游戏要求解析。上一次手动指定的路径不能代表实际运行版本。
-    facts.usedJavaMajor = override.usesAutomaticJava(m_owner->m_javaSettings->autoSelectJava())
-        ? -1 : javaMajorForPath(java.javaPath);
-    const SystemMemory::Usage usage = SystemMemory::read();
-    if (java.autoMemory) {
-        const int modCount = m_owner->instanceModCount(instanceId);
-        facts.xmxMb = GlobalJavaSettings::suggestXmxMb(usage.totalMb, usage.availableMb, modCount);
-        facts.xmsMb = GlobalJavaSettings::suggestXmsMb(facts.xmxMb);
-    } else {
-        facts.xmxMb = java.xmx;
-        facts.xmsMb = java.xms;
-    }
+    facts.requiredJavaMajor = MainWindow::requiredJavaMajor(
+        instanceId, m_owner->m_versionManager->runtimeVersionJson(instanceId));
+    const auto overrides = m_owner->javaOverrideForLaunch(instanceId);
+    auto java = resolveJavaSettings(m_owner->m_javaSettings->effective(), overrides);
+    const auto plan = m_owner->resolveMemoryForLaunch(instanceId, java, overrides);
+    facts.usedJavaMajor = java.autoJava ? -1 : javaMajorForPath(java.javaPath);
+    facts.xmxMb = java.xmx;
+    facts.xmsMb = java.xms;
     facts.autoMemory = java.autoMemory;
+    facts.suggestedXmxMb = plan.suggestedMb;
+
     const QDir mods(modsDir(instanceId));
     if (mods.exists()) {
         const QStringList names =

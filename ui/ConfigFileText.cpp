@@ -172,52 +172,31 @@ namespace {
 /// NOTE: 这个名字**按字典序排就是按时间排**（定长的数字段），挑最新一份和清理旧备份
 /// 都靠它 —— 别改成"好看"的那种格式。
 bool looksLikeBackupName(const QString &name) {
-    // 先剥掉可能挂着的 `-N` 那一截。
-    QString core = name;
-    const int dash = core.lastIndexOf(QLatin1Char('-'));
-    if (dash > 0 && dash > core.indexOf(QLatin1Char('-'))) {
-        bool ok = false;
-        core.mid(dash + 1).toInt(&ok);
-        if (ok) {
-            core = core.left(dash);
-        }
-    }
-    if (core.size() != 15 || core.at(8) != QLatin1Char('-')) {
-        return false;
-    }
-    for (int i = 0; i < core.size(); ++i) {
-        if (i == 8) {
-            continue;
-        }
-        if (!core.at(i).isDigit()) {
-            return false;
-        }
-    }
-    return true;
+    // 只有合法时间和启动器生成的序号能参与自动清理，兼容旧版不补零的序号。
+    if (name.size() < 15 || name.at(8) != '-' ||
+        !QDate::fromString(name.left(8), QStringLiteral("yyyyMMdd")).isValid() ||
+        !QTime::fromString(name.mid(9, 6), QStringLiteral("HHmmss")).isValid()) return false;
+    if (name.size() == 15) return true;
+    if (name.at(15) != '-') return false;
+    const auto suffix = name.mid(16);
+    const int n = suffix.toInt();
+    return n >= 2 && (suffix == QString::number(n) || suffix == QString::number(n).rightJustified(3, '0'));
 }
 
 }  // namespace
 
 QString ConfigFileText::backupFolderName(const QDateTime &when, const QStringList &existing) {
     const QString base = when.toString(QStringLiteral("yyyyMMdd-HHmmss"));
-    if (!existing.contains(base)) {
-        return base;
+    // 旧代清理后不能复用同秒靠前的序号，否则本次新备份又会被当成最老的一代。
+    const QString prefix = base + QLatin1Char('-');
+    int last = existing.contains(base) ? 1 : 0;
+    for (const auto &name : existing) {
+        if (name.startsWith(prefix) && looksLikeBackupName(name))
+            last = qMax(last, name.mid(prefix.size()).toInt());
     }
-    // 同一秒里存了两次（连着按两下「保存」就是这个情形）：挂一个序号，**不覆盖**上一次
-    // 那一份 —— 覆盖的话，"上一步"就悄悄变成了"这一步"。
-    //
-    // 序号**补零到三位**（`-002`）：名字排序 == 时间排序这条约定（见 .hpp）靠的是定长，
-    // 而 "…-2" 和 "…-10" 按字典序是 `-10` 在前 —— 挤到两位数之后，"最新的那一份"就会
-    // 认错（清理那一趟删的就不是最老的那一份了）。补零是让这条约定在这一秒里也成立。
-    // （上限 999 次/秒：到了那儿超出的是"同一秒里的先后"，跨秒的顺序不受影响。）
-    for (int i = 2; i < 1000; ++i) {
-        const QString candidate =
-            base + QLatin1Char('-') + QStringLiteral("%1").arg(i, 3, 10, QLatin1Char('0'));
-        if (!existing.contains(candidate)) {
-            return candidate;
-        }
-    }
-    return base + QLatin1Char('-') + QString::number(existing.size());
+    if (!last) return base;
+    if (last >= 999) return {};
+    return prefix + QStringLiteral("%1").arg(last + 1, 3, 10, QLatin1Char('0'));
 }
 
 bool ConfigFileText::isBackupFolderName(const QString &name) {
@@ -242,12 +221,19 @@ QStringList ConfigFileText::backupFoldersToRemove(const QStringList &names, int 
 QString ConfigFileText::backupPathFor(const QString &backupRoot, const QString &instanceId,
                                       const QString &configDir, const QString &filePath,
                                       const QString &folderName) {
-    QString relative = QDir(configDir).relativeFilePath(filePath);
-    // 不在 config/ 底下（理论上不会走到这儿）：退化成文件名。**绝不允许**把 `../..` 拼进去
-    // —— 那会把备份写到备份根外面，而清理那一趟只认备份根底下的东西，于是那些文件
-    // 永远不会被回收。
-    if (relative.isEmpty() || relative.startsWith(QStringLiteral(".."))) {
-        relative = QFileInfo(filePath).fileName();
+    const auto segment = [](const QString &value) {
+        return !value.isEmpty() && value != QStringLiteral(".") && value != QStringLiteral("..") &&
+               !value.contains('/') && !value.contains('\\') && !value.contains(QChar::Null);
+    };
+    const QString leaf = QFileInfo(filePath).fileName();
+    if (backupRoot.isEmpty() || !segment(instanceId) || !segment(folderName) || !segment(leaf)) return {};
+    // Qt 在跨卷时返回绝对路径，传入相对路径时可能原样返回。两种情况都只保留文件名。
+    QString relative = leaf;
+    if (QDir::isAbsolutePath(configDir) && QDir::isAbsolutePath(filePath)) {
+        const auto child = QDir(configDir).relativeFilePath(filePath);
+        const auto parts = child.split('/');
+        if (QDir::isRelativePath(child) && std::all_of(parts.cbegin(), parts.cend(), segment))
+            relative = child;
     }
     return backupRoot + QLatin1Char('/') + instanceId + QLatin1Char('/') + folderName +
            QLatin1Char('/') + relative;

@@ -6,6 +6,8 @@
 #include "NewServerPage.hpp"
 #include "InputSizing.hpp"
 #include "LoadingState.hpp"
+#include "MemoryControls.hpp"
+#include "WheelSafeComboBox.hpp"
 
 #include <QFont>
 #include <QFrame>
@@ -230,14 +232,21 @@ NewServerPage::NewServerPage(QWidget *parent) : QDialog(parent) {
     InputSizing::shortValue(m_buildEdit, 12);  // 构建号是几位数字
     serverCardLayout->addWidget(m_buildRow);
     {
-        m_memorySpin = new QSpinBox(serverCard);
+        m_memoryMode = new WheelSafeComboBox(serverCard);
+        m_memoryMode->setObjectName(QStringLiteral("newServerMemoryMode"));
+        m_memoryMode->setAccessibleName(tr("内存分配"));
+        m_memoryMode->addItems({tr("跟随全局"), tr("自动分配"), tr("手动分配")});
+        serverCardLayout->addWidget(makeControlRow(serverCard, tr("内存分配"), m_memoryMode, false));
+        auto *controls = new QWidget(serverCard);
+        auto *row = new QHBoxLayout(controls);
+        row->setContentsMargins(0, 0, 0, 0);
+        m_memorySlider = new MemorySlider(controls);
+        m_memorySlider->setObjectName(QStringLiteral("newServerMemorySlider"));
+        m_memorySpin = new QSpinBox(controls);
         m_memorySpin->setObjectName(MainWindowUI::newServerMemorySpinName());
-        m_memorySpin->setRange(512, 65536);
-        m_memorySpin->setSingleStep(512);
-        m_memorySpin->setValue(2048);
-        m_memorySpin->setSuffix(QStringLiteral(" MB"));
-        serverCardLayout->addWidget(
-            makeControlRow(serverCard, tr("内存上限"), m_memorySpin, false));
+        MemoryControls::addTo(row, m_memorySlider, m_memorySpin, MainWindowUI::memoryLimitMaxMb(), tr("最大内存"));
+        serverCardLayout->addWidget(makeControlRow(serverCard, tr("最大内存"), controls, true));
+        refreshMemory();
     }
     bodyLayout->addWidget(serverCard);
     // 标签列同宽：下限 96，译文更长时按最宽的那条。
@@ -288,7 +297,22 @@ NewServerPage::NewServerPage(QWidget *parent) : QDialog(parent) {
     connect(m_loaderEdit, &QLineEdit::textChanged, this, emitChanged);
     connect(m_installerEdit, &QLineEdit::textChanged, this, emitChanged);
     connect(m_buildEdit, &QLineEdit::textChanged, this, emitChanged);
-    connect(m_memorySpin, &QSpinBox::valueChanged, this, emitChanged);
+    connect(m_memoryMode, &QComboBox::currentIndexChanged, this, [this] {
+        refreshMemory();
+        emit fieldsChanged();
+    });
+    connect(m_memorySpin, &QSpinBox::valueChanged, this, [this](int mb) {
+        if (m_memoryMode->currentIndex() != 2) return;
+        m_manualMemoryMb = mb;
+        refreshMemory();
+        emit fieldsChanged();
+    });
+    connect(m_memorySlider, &QSlider::valueChanged, this, [this] {
+        if (m_memoryMode->currentIndex() != 2) return;
+        m_manualMemoryMb = m_memorySlider->valueMb();
+        refreshMemory();
+        emit fieldsChanged();
+    });
     connect(m_flavorList, &QListWidget::currentRowChanged, this, [this](int) {
         applyFlavorVisibility();
         emit fieldsChanged();
@@ -327,6 +351,26 @@ void NewServerPage::setDefaults(const QString &name, const QString &gameVersion)
     m_nameEdit->setCursorPosition(0);
     m_gameVersionEdit->setText(gameVersion);
     m_gameVersionEdit->setCursorPosition(0);
+}
+
+void NewServerPage::setMemoryDefaults(int globalMb, bool globalAuto, int suggestedMb, int capMb) {
+    const QSignalBlocker blockMode(m_memoryMode);
+    const QSignalBlocker blockSlider(m_memorySlider);
+    m_memoryMode->setCurrentIndex(0);
+    const int minimum = MainWindowUI::memoryMaxMinMb();
+    m_memorySlider->setRangeMb(minimum, qMax(minimum, capMb));
+    m_suggestedMemoryMb = suggestedMb;
+    m_defaultMemoryMb = globalAuto ? suggestedMb : globalMb;
+    m_defaultMemoryAuto = globalAuto;
+    m_manualMemoryMb = qBound(minimum, m_defaultMemoryMb, m_memorySlider->maximumMb());
+    refreshMemory();
+}
+
+void NewServerPage::refreshMemory() {
+    const int mode = m_memoryMode->currentIndex();
+    const int shownMb = mode == 2 ? m_manualMemoryMb : mode == 1 ? m_suggestedMemoryMb : m_defaultMemoryMb;
+    const bool automatic = mode == 1 || (mode == 0 && m_defaultMemoryAuto);
+    MemoryControls::display(m_memorySlider, m_memorySpin, shownMb, automatic, mode == 2);
 }
 
 void NewServerPage::setTargetDir(const QString &dir) {
@@ -448,4 +492,6 @@ QString NewServerPage::buildId() const {
     return !m_buildRow->isHidden() ? m_buildEdit->text().trimmed() : QString();
 }
 
-int NewServerPage::memoryMb() const { return m_memorySpin->value(); }
+int NewServerPage::memoryMb() const { return m_memoryMode->currentIndex() == 2 ? m_manualMemoryMb : 0; }
+
+bool NewServerPage::autoMemory() const { return m_memoryMode->currentIndex() == 1; }

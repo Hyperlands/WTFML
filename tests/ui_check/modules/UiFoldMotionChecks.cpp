@@ -391,7 +391,7 @@ int UiFoldMotionChecks(QApplication &app) {
         const QStringList keys = MainWindowUI::settingsCategoryKeys();
         const QList<QPair<QString, QStringList>> alwaysVisible{
             {QStringLiteral("launch"), {MainWindowUI::gameLogWindowModeComboName(), MainWindowUI::javaWarnMismatchCheckName(),
-                                        QStringLiteral("clearLauncherCacheButton")}},
+                                        QStringLiteral("manageStorageButton")}},
             {QStringLiteral("look"), {MainWindowUI::homeFavoriteCountSpinName()}},
             {QStringLiteral("download"), {MainWindowUI::warnMissingDependenciesCheckName()}},
         };
@@ -601,12 +601,16 @@ int UiFoldMotionChecks(QApplication &app) {
         };
 
         const auto grabViewport = [](QWidget &win, QWidget *vp) {
-            const QImage shot = win.grab().toImage();
-            const qreal dpr = qMax(qreal(1.0), shot.devicePixelRatio());
-            const QPoint topLeft = vp->mapTo(&win, QPoint(0, 0));
-            const QRect devRect(qRound(topLeft.x() * dpr), qRound(topLeft.y() * dpr),
-                                qRound(vp->width() * dpr), qRound(vp->height() * dpr));
-            return shot.copy(devRect.intersected(shot.rect()));
+            // 只采样视口，避免整窗抓图和二次拷贝占掉动画的事件循环。
+            const QRect area(vp->mapTo(&win, QPoint()), vp->size());
+            return win.grab(area.intersected(win.rect())).toImage();
+        };
+        const auto curtainFinished = [](QWidget *vp) {
+            // 最后一张图可能跨过采样截止时间。先派发到期帧，再派发收幕的零时定时器。
+            QApplication::processEvents();
+            QApplication::processEvents();
+            auto *curtain = vp->findChild<QWidget *>(QStringLiteral("wtfmlTreeExpandCurtain"));
+            return !curtain || !curtain->isVisible();
         };
 
         QMainWindow win;
@@ -684,7 +688,6 @@ int UiFoldMotionChecks(QApplication &app) {
                             break;
                         }
                     }
-                    auto *afterCurtain = list->viewport()->findChild<QWidget *>(QStringLiteral("wtfmlTreeExpandCurtain"));
                     const QString dir = open ? QStringLiteral("展开") : QStringLiteral("收起");
                     check(curtainFrames >= 2,
                           QStringLiteral("资源详情页版本树 %1：存在平滑过渡中间帧").arg(dir),
@@ -692,7 +695,7 @@ int UiFoldMotionChecks(QApplication &app) {
                     check(whiteFrames == 0,
                           QStringLiteral("资源详情页版本树 %1：深色主题过渡帧内不出现大块近白底").arg(dir),
                           QStringLiteral("白块帧 %1").arg(whiteFrames));
-                    check(group0->isExpanded() == open && (afterCurtain == nullptr || !afterCurtain->isVisible()),
+                    check(curtainFinished(list->viewport()) && group0->isExpanded() == open,
                           QStringLiteral("资源详情页版本树 %1：终态正确且展开幕布收起").arg(dir));
                 }
                 Anim::setEnabled(false);
@@ -743,11 +746,10 @@ int UiFoldMotionChecks(QApplication &app) {
                         break;
                     }
                 }
-                auto *afterCurtain = list->viewport()->findChild<QWidget *>(QStringLiteral("wtfmlTreeExpandCurtain"));
                 check(curtainFrames >= 2 && !firstShot.isNull() && firstShot != lastShot,
                       QStringLiteral("资源详情页只有一个版本组：展开时幕布出现并按进度揭开，不一步到位"),
                       QStringLiteral("幕布帧 %1，首末帧%2").arg(curtainFrames).arg(firstShot != lastShot ? "不同" : "相同"));
-                check(only->isExpanded() && (afterCurtain == nullptr || !afterCurtain->isVisible()),
+                check(curtainFinished(list->viewport()) && only->isExpanded(),
                       QStringLiteral("资源详情页只有一个版本组：展开终态正确且幕布收起"));
                 Anim::setEnabled(false);
             }

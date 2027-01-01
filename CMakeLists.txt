@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(WTFMinecraftLauncher VERSION 0.8.3 LANGUAGES CXX)
+project(WTFMinecraftLauncher VERSION 0.8.4 LANGUAGES CXX)
 include(${CMAKE_CURRENT_SOURCE_DIR}/ui/MainWindowPages.cmake)
 
 set(CMAKE_CXX_STANDARD 23)
@@ -168,6 +168,8 @@ set(HEADER_FILES
     src/controllers/PresetController.hpp
     src/controllers/LauncherPreferencesController.hpp
     src/controllers/CrashReportController.hpp
+    # 「使用智能体询问」的二级弹窗：使用已有对话或新建对话。
+    src/controllers/AgentHandoffPicker.hpp
     src/controllers/IntegrityController.hpp
     src/controllers/BackupController.hpp
     src/controllers/ServerPingController.hpp
@@ -451,6 +453,7 @@ set(HEADER_FILES
     src/download/DownloadSpeedLimit.hpp
     src/download/DownloadProxy.hpp
     src/download/LoaderMeta.hpp
+    src/download/NeoForgeInstall.hpp
     src/download/ServerInstall.hpp
     src/download/ResourceCatalog.hpp
     src/download/ModDependencies.hpp
@@ -554,6 +557,9 @@ set(HEADER_FILES
     # 「服务端设置」那一整页。
     ui/ServerSettingsPage.hpp
     ui/JavaManageDialog.hpp
+    ui/JavaPathRules.hpp
+    ui/JvmMemoryArgs.hpp
+    ui/JvmMemoryHint.hpp
     # 实例预设管理页：
     # 左侧列表 + 右侧摘要 / 提取 / 应用计划，全部在覆盖层里，不另开窗。
     ui/PresetManagePage.hpp
@@ -594,7 +600,7 @@ set(SOURCE_FILES
     src/MainWindowOverlayGate.cpp
     src/MainWindowSessionEvents.cpp
     src/MainWindowDropImport.cpp
-    src/MainWindowUpdateCenter.cpp
+    src/MainWindowModUpdates.cpp
     src/MainWindowBottomBar.cpp
     src/MainWindowHud.cpp
     src/MainWindowEventFilter.cpp
@@ -606,6 +612,7 @@ set(SOURCE_FILES
     src/controllers/PresetController.cpp
     src/controllers/LauncherPreferencesController.cpp
     src/controllers/CrashReportController.cpp
+    src/controllers/AgentHandoffPicker.cpp
     src/controllers/IntegrityController.cpp
     src/controllers/ToolboxController.cpp
     src/controllers/DirectDownloadController.cpp
@@ -654,7 +661,7 @@ set(SOURCE_FILES
     src/controllers/MainWindowViewData.cpp
     src/controllers/ResourceSearchController.cpp
     src/controllers/InstanceUpdateCheckController.cpp
-    src/controllers/UpdateCenterController.cpp
+    src/controllers/ModUpdateController.cpp
     src/controllers/DownloadFilterController.cpp
     src/controllers/ResourcePageController.cpp
     src/controllers/InstancePagesController.cpp
@@ -1022,7 +1029,6 @@ set(SOURCE_FILES
     ui/TaskDetailPage.cpp
     ui/TaskProgressBar.cpp
     ui/IntegrityReportPage.cpp
-    ui/UpdateCenterPage.cpp
     ui/InstanceUpgradePage.cpp
     ui/UpgradeReportDialog.cpp
     ui/UpgradeHistoryDialog.cpp

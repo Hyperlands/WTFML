@@ -52,8 +52,8 @@ void MainWindow::importModpackFromFile(const QString &zipPath, const QString &na
 void MainWindow::importModpackOneClick(const QString &zipPath,
                                        const QString &confirmedInstanceName,
                                        Tasks::TaskId taskId, const QString &coverCacheId,
-                                       const QString &packTitle) {
-    m_importController->importModpackOneClick(zipPath, confirmedInstanceName, taskId, true, coverCacheId, packTitle);
+                                       const QString &packTitle, const ModpackImport::Origin &origin) {
+    m_importController->importModpackOneClick(zipPath, confirmedInstanceName, taskId, true, coverCacheId, packTitle, origin);
 }
 
 bool MainWindow::applyModpackImport(const QString &zipPath, const QString &instanceName,

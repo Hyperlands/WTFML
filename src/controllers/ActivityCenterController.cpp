@@ -1,4 +1,5 @@
 #include "ActivityCenterController.hpp"
+#include "tasks/TaskHistory.hpp"
 #include <QTimer>
 #include <algorithm>
 
@@ -210,8 +211,16 @@ void ActivityCenterController::dispatch() {
 
 Tasks::TaskId ActivityCenterController::begin(Tasks::TaskKind kind, const QString &title,
                                                const QString &targetId,
-                                               const QList<Tasks::TaskStep> &steps) {
-    return m_tasks.begin(kind, title, targetId, steps, defaultCapabilities(kind));
+                                               const QList<Tasks::TaskStep> &steps,
+                                               const QString &gameScope) {
+    return m_tasks.begin(kind, title, targetId, steps, defaultCapabilities(kind), false, gameScope);
+}
+
+bool ActivityCenterController::canAskAboutCrash(const Tasks::TaskSnapshot &task) {
+    // 老账缺少来源时只能查看摘要，不允许按同名实例猜测。
+    return task.kind == Tasks::TaskKind::Crash && !task.targetId.isEmpty()
+           && InstanceFiles::validatePathSegment(task.targetId).isEmpty()
+           && !task.gameScope.isEmpty() && task.gameScope == Tasks::currentGameScope();
 }
 
 bool ActivityCenterController::bindSession(Tasks::TaskId id, int sessionId) {
@@ -400,8 +409,7 @@ TaskCenter::Item ActivityCenterController::item(const Tasks::TaskSnapshot &task,
                                        && crashRecordAvailable;
     result.capabilities.openCrashDir = task.capabilities.canOpenCrashDir ||
         (task.fromHistory && task.kind == Tasks::TaskKind::Crash);
-    // 「询问智能体」要的是同一份东西：有那笔崩溃记录才拿得到实例与退出码。
-    result.capabilities.askAgent = result.capabilities.exportReport;
+    result.capabilities.askAgent = canAskAboutCrash(task);
     result.capabilities.openAgentSession = task.capabilities.canOpenAgentSession;
     // 「为什么没有取消」：账本那边明写的优先；「这一类本来允许取消、只是这一段停不得」
     // （加载器安装器在跑、整合包解压…）由这里补一句通用说法 —— 那是执行器的临时状态，

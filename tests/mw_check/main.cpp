@@ -409,6 +409,9 @@ int main(int argc, char *argv[]) {
         return g_fail == 0 ? 0 : 1;
     }
     if (app.arguments().contains(QStringLiteral("resource-detail-check"))) {
+        FakeNetwork network;
+        if (!network.start()) return 2;
+        installFakeNetworkSettings(network);
         runResourceDetailPageTests();
         runInstanceFileResourceTests();
         runDownloadFromInstanceTests();
@@ -3627,7 +3630,7 @@ int main(int argc, char *argv[]) {
 
     // 同样排在**最后**：这一节造真 MainWindow、换数据根目录（节尾逐字还原），还从那一页
     // 上真按那几颗 chip（忽略 / 固定 / 更新 / 撤销），并且**真读盘**核那本账和那份回滚点。
-    header("T38. 更新中心上那几颗动作：忽略 / 固定 / 逐条更新 / 撤销回滚点（离线，假接口）");
+    header("T38. 模组页忽略、固定和批量更新，历史记录撤销更新（离线，假接口）");
     runUpdateCenterActionTests();
 
     // 同样排在**最后**：这一节也要造 MainWindow、也要换数据根目录（节尾逐字还原），

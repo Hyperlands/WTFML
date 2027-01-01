@@ -9,6 +9,7 @@
 #include <QDateTime>
 #include <cmath>
 
+#include "manage/InstanceFiles.hpp"
 #include "manage/ModpackImport.hpp"  // curseForgeApiBase() —— CurseForge 那张接口根地址的唯一出处
 #include "../../ui/UiLanguage.hpp"  // isEnglish()：下载量按界面语言换单位
 
@@ -55,9 +56,27 @@ SearchRank searchRank(const Hit &hit, QStringView query) {
     return {SearchMatch::Other, hit.downloads, hit.source};
 }
 
-SearchRank searchRankForTerms(const Hit &hit, const QStringList &terms) {
+static QString packWords(QString text) {
+    // 标题和 slug 的空格、连字符、数字边界统一，避免把 ATM1 当作 ATM10 的整词前缀。
+    static const QRegularExpression boundary(QStringLiteral(
+        R"((?<=[a-z])(?=[A-Z])|(?<=[A-Za-z])(?=[0-9])|(?<=[0-9])(?=[A-Za-z])|[\s_\-\[\]():]+)"));
+    return text.replace(boundary, QStringLiteral(" ")).simplified().toLower();
+}
+
+SearchRank searchRankForTerms(const Hit &hit, const QStringList &terms, Kind kind) {
     SearchRank best{SearchMatch::Other, hit.downloads, hit.source};
     for (const auto &term : terms) best = std::min(best, searchRank(hit, term));
+    if (kind == Kind::Modpack && !terms.isEmpty() && best.match != SearchMatch::Exact) {
+        // 系列全名是首词。缩写也参选，但不能靠「ATM : All Tech Mods」等同前缀抢走系列的名次。
+        const QString primary = packWords(terms.first());
+        if (!primary.isEmpty()) {
+            const auto title = packWords(hit.title);
+            const auto slug = packWords(hit.slug);
+            if (title == primary || slug == primary) best.match = SearchMatch::Exact;
+            else if (title.startsWith(primary + QLatin1Char(' ')) || slug.startsWith(primary + QLatin1Char(' ')))
+                best.match = SearchMatch::WordPrefix;
+        }
+    }
     return best;
 }
 
@@ -329,7 +348,7 @@ FileEntry fileFromCurseForgeObject(const QJsonObject &object, qint64 fileId) {
     FileEntry file;
     const QString fileName = object.value(QStringLiteral("fileName")).toString();
     file.filename = fileName;
-    file.size = static_cast<qint64>(object.value(QStringLiteral("fileLength")).toDouble());
+    file.size = object.value(QStringLiteral("fileLength")).toInteger(0);
     file.sha1 = curseForgeSha1(object);
     file.primary = true;  // 一条就是一个文件，它就是这一版的那个主文件
     const bool explicitlyUnavailable = object.value(QStringLiteral("isAvailable")).isBool() &&
@@ -808,6 +827,23 @@ static bool containsHan(const QString &query) {
     return han.match(query).hasMatch();
 }
 
+static QStringList packSearchTerms(const QString &query) {
+    // 只在整串符合系列写法时扩词，不能把 Atmosphere、BMCraft 等误认为缩写。
+    static const QRegularExpression family(QStringLiteral(
+        R"(\A(a[\s_-]*t[\s_-]*m|all[\s_-]*the[\s_-]*mods|b[\s_-]*m[\s_-]*c|better[\s_-]*mc)(?:[\s_-]*(\d+))?\z)"),
+        QRegularExpression::CaseInsensitiveOption);
+    const auto match = family.match(query.trimmed());
+    if (match.hasMatch()) {
+        const bool atm = match.captured(1).startsWith(QLatin1Char('a'), Qt::CaseInsensitive);
+        const QString number = match.captured(2);
+        QString name = atm ? QStringLiteral("all the mods") : QStringLiteral("better mc");
+        if (!number.isEmpty()) name += QLatin1Char(' ') + number;
+        if (!atm && number == QStringLiteral("4")) name = QStringLiteral("better-mc-forge-bmc4");
+        return {name, (atm ? QStringLiteral("atm") : QStringLiteral("bmc")) + number};
+    }
+    return {};
+}
+
 QString canonicalSearchText(Kind kind, const QString &query) {
     // 只替换「整串相等」的已确认别名（issue #255），其余原样返回。中文名是搜词、
     // 不是界面文案，行尾标 i18n-ignore。
@@ -830,15 +866,22 @@ QString canonicalSearchText(Kind kind, const QString &query) {
         // better-mc-forge-bmc4。评审在两站实测过：这个短名在 Modrinth 和 CurseForge
         // 都能精确命中 Better MC [FORGE] - BMC4，比裸「BMC4」更稳（后者在 CurseForge
         // 会带进噪声）。
-        if (query.compare(QStringLiteral("BMC4"), Qt::CaseInsensitive) == 0) {
-            return QStringLiteral("better-mc-forge-bmc4");
-        }
+        const auto terms = packSearchTerms(query);
+        if (!terms.isEmpty()) return terms.first();
     }
     // 其余分类没有别名；按 kind 分表，模组/整合包别名绝不互相漏。
     return query;
 }
 
 QStringList interactiveSearchTerms(Kind kind, const QString &query) {
+    if (kind == Kind::Modpack) {
+        const auto terms = packSearchTerms(query);
+        if (!terms.isEmpty()) return terms;
+        const QString split = packWords(query);
+        if (split.contains(QLatin1Char(' ')) && split.compare(query.simplified(), Qt::CaseInsensitive) != 0)
+            return {query, split};
+        return {query};
+    }
     const QString canonical = canonicalSearchText(kind, query);
     if (kind == Kind::Mod && canonical == query && containsHan(query)) {
         const QStringList partialNames = ModNameIndex::local().partialSearchNames(query);
@@ -1923,10 +1966,10 @@ QString versionsRequestKey(const QString &projectId, const QString &gameVersion,
            QLatin1Char('|') + gameVersion + QLatin1Char('|') + loader;
 }
 
-QString serverPackRequestKey(const QString &projectId, const QString &fileId) {
-    // 和上面那几把同一个拼法（`|` 在项目号 / 文件号里都不会出现）。前缀 `serverpack|` 是
-    // 为了和版本列表那几把一眼分得开 —— 它们会进同一张表。
-    return QStringLiteral("serverpack|") + projectId + QLatin1Char('|') + fileId;
+QString serverPackRequestKey(const QString &projectId, const QString &fileId,
+                             const QString &clientFileId) {
+    return QStringLiteral("serverpack|") + projectId + QLatin1Char('|') + fileId +
+           QLatin1Char('|') + clientFileId;
 }
 
 QString projectsRequestKey(const QStringList &projectIds, Source source) {
@@ -2123,7 +2166,11 @@ static QList<VersionEntry> parseCurseForgeEntries(const QJsonArray &array) {
             if (packId.isEmpty()) {
                 continue;  // 没有可认的文件号：挂不上去，也下不了
             }
-            serverPacks.insert(packId, fileFromCurseForgeObject(object, packId.toLongLong()));
+            // 清单有时只有文件号，缺字段可向单文件接口补查。平台明确禁用时保留原始原因。
+            const FileEntry file = fileFromCurseForgeObject(object, packId.toLongLong());
+            if (!file.url.isEmpty() || !object.value(QStringLiteral("isAvailable")).toBool(true)) {
+                serverPacks.insert(packId, file);
+            }
             const QString parent = curseForgePositiveId(object.value(QStringLiteral("parentProjectFileId")));
             if (!parent.isEmpty()) {
                 parentOf.insert(packId, parent);
@@ -2136,6 +2183,12 @@ static QList<VersionEntry> parseCurseForgeEntries(const QJsonArray &array) {
     // ① 客户端自己声明了 `serverPackFileId`、而服务端包正好也在这份答复里 ⇒ 把文件填上。
     for (VersionEntry &entry : out) {
         if (entry.serverPack.fileId.isEmpty()) {
+            continue;
+        }
+        const QString parentId = parentOf.value(entry.serverPack.fileId);
+        if (entry.id == entry.serverPack.fileId || (!parentId.isEmpty() && parentId != entry.id)) {
+            // 客户端指向自身或别的版本的包。只允许下方按正确父文件号重新关联。
+            entry.serverPack = {};
             continue;
         }
         const auto found = serverPacks.constFind(entry.serverPack.fileId);
@@ -2152,7 +2205,7 @@ static QList<VersionEntry> parseCurseForgeEntries(const QJsonArray &array) {
     }
     for (auto it = parentOf.cbegin(); it != parentOf.cend(); ++it) {
         const auto index = indexById.constFind(it.value());
-        if (index == indexById.constEnd()) {
+        if (index == indexById.constEnd() || it.key() == it.value()) {
             continue;  // 父文件不在这份答复里（翻页 / 被滤掉）：挂不上就照旧只有号
         }
         VersionEntry &entry = out[index.value()];
@@ -2216,8 +2269,60 @@ CurseForgeFileInfo parseCurseForgeFileInfo(const QByteArray &json) {
     const QJsonObject object = data.toObject();
     out.fileId = curseForgePositiveId(object.value(QStringLiteral("id")));
     out.projectId = curseForgePositiveId(object.value(QStringLiteral("modId")));
-    out.serverPack = object.value(QStringLiteral("isServerPack")).toBool();
+    out.parentFileId = curseForgePositiveId(object.value(QStringLiteral("parentProjectFileId")));
+    const QJsonValue flag = object.value(QStringLiteral("isServerPack"));
+    out.serverPack = flag.isUndefined() ? !out.parentFileId.isEmpty() : flag.toBool();
     out.file = fileFromCurseForgeObject(object, out.fileId.toLongLong());
+    out.ok = true;
+    return out;
+}
+
+CurseForgeFileInfo parseCurseForgeWebFileInfo(const QByteArray &json) {
+    CurseForgeFileInfo out;
+    QJsonParseError error{};
+    const QJsonDocument document = QJsonDocument::fromJson(json, &error);
+    if (error.error != QJsonParseError::NoError) {
+        // Cloudflare 的拦截页也落这一档（它不是 JSON）。
+        out.problem = unreadableText(error);
+        return out;
+    }
+    if (!document.isObject()) {
+        out.problem = QCoreApplication::translate("ResourceCatalog", "返回内容不是文件信息");
+        return out;
+    }
+    const QJsonValue data = document.object().value(QStringLiteral("data"));
+    if (!data.isObject()) {
+        // 不存在的文件号回的是 HTTP 200 + `{"data":null}`（实测），和"没给这一栏"是同一档。
+        out.problem = QCoreApplication::translate("ResourceCatalog", "接口上没有这个文件");
+        return out;
+    }
+    const QJsonObject object = data.toObject();
+    out.fileId = curseForgePositiveId(object.value(QStringLiteral("id")));
+    // 这份里项目号叫 `projectId`（官方那份叫 `modId`）。
+    out.projectId = curseForgePositiveId(object.value(QStringLiteral("projectId")));
+    out.parentFileId = curseForgePositiveId(object.value(QStringLiteral("parentProjectFileId")));
+    const QJsonValue flag = object.value(QStringLiteral("isServerPack"));
+    out.serverPack = !out.parentFileId.isEmpty() && (flag.isUndefined() || flag.toBool());
+    // 网站只提供文件名和长度，不能拿额外的 downloadUrl 或 hashes 改变下载来源和校验方式。
+    out.file.primary = true;
+    out.file.filename = object.value(QStringLiteral("fileName")).toString();
+    out.file.size = object.value(QStringLiteral("fileLength")).toInteger(-1);
+    if (!object.value(QStringLiteral("isAvailable")).toBool(true)) {
+        out.file.unavailableNote =
+            QCoreApplication::translate("ResourceCatalog", "文件不可用，请前往项目主页查看。");
+    } else if (out.file.size <= 0) {
+        out.file.unavailableNote =
+            QCoreApplication::translate("ResourceCatalog", "网站未提供有效的服务端包大小，无法核对下载文件。");
+    } else {
+        if (out.serverPack && InstanceFiles::validateFileName(out.file.filename).isEmpty()) {
+            out.file.url = ModpackImport::curseForgeDownloadUrl(out.fileId.toLongLong(),
+                                                               out.file.filename, {});
+        }
+        if (out.file.url.isEmpty()) {
+            out.file.unavailableNote =
+                QCoreApplication::translate("ResourceCatalog", "下载地址未公开，请在项目主页确认或手动补齐。");
+        }
+    }
     out.ok = true;
     return out;
 }

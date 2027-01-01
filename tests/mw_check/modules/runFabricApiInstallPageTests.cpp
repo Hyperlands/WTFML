@@ -47,6 +47,7 @@
 #include <QMouseEvent>
 #include <QPointer>
 #include <QPushButton>
+#include <QSignalBlocker>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
@@ -740,10 +741,12 @@ void runFabricApiInstallPageTests() {
         auto *activity = window.findChild<ActivityCenterController *>();
         auto *queue = childOf<DownloadQueueController>(window);
         auto *installPage = childOf<InstallPageController>(window);
+        auto *versions = window.findChild<VersionManager *>();
         auto *store = window.findChild<ResourceStore *>();
         QTreeWidget *tree = window.ui()->getLoaderTree();
         QLineEdit *nameEdit = window.ui()->getInstallNameEdit();
-        const bool wired = activity != nullptr && queue != nullptr && installPage != nullptr && store != nullptr &&
+        const bool wired = activity != nullptr && queue != nullptr && installPage != nullptr &&
+                           versions != nullptr && store != nullptr &&
                            tree != nullptr && nameEdit != nullptr;
         check(wired, "T46.0 任务中心、下载队列、安装页、资源仓库、加载器树、名称框都找得到");
         if (wired) {
@@ -802,15 +805,27 @@ void runFabricApiInstallPageTests() {
                 QApplication::sendEvent(viewport, &release);
                 QApplication::processEvents();
             };
+            const QString listPath = QStringLiteral("/project/%1/version").arg(FabricApi::modrinthProjectId());
             const auto openWith = [&](FabricApiFixtureServer::Mode mode) {
                 server.setMode(mode);
+                const int before = server.hits(listPath);
                 installPage->openPage(gameVersion);
-                QApplication::processEvents();
-                if (mode == FabricApiFixtureServer::Mode::Hold) return installPage->fabricApiState() == State::Fetching;
-                const State want = mode == FabricApiFixtureServer::Mode::Serve
-                                       ? State::Ready
-                                       : (mode == FabricApiFixtureServer::Mode::Error ? State::Failed : State::Empty);
-                return pumpUntil([&] { return installPage->fabricApiState() == want; }, 8000);
+                // 本节只验 Fabric API。开页还会排入各加载器的外网查询，可能占满四个控制请求名额。
+                // 在事件循环首次派发前用空版本取消同类作业，隔离空版本的错误信号。
+                {
+                    const QSignalBlocker block(versions);
+                    for (int i = 0; i < MainWindowUI::modLoaderOptionTexts().size(); ++i) {
+                        VersionManager::LoaderKind kind;
+                        if (VersionManager::loaderKindFromIndex(i, &kind))
+                            versions->requestLoaderVersions({}, kind);
+                    }
+                }
+                const State want = mode == FabricApiFixtureServer::Mode::Hold ? State::Fetching
+                    : mode == FabricApiFixtureServer::Mode::Serve ? State::Ready
+                    : mode == FabricApiFixtureServer::Mode::Error ? State::Failed : State::Empty;
+                return pumpUntil([&] {
+                    return server.hits(listPath) > before && installPage->fabricApiState() == want;
+                }, 8000);
             };
             const auto taskTargeting = [tasks](const QString &target) {
                 for (const Tasks::TaskSnapshot &task : tasks->active())

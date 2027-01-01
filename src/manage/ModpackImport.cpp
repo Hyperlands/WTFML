@@ -29,6 +29,68 @@
 
 namespace ModpackImport {
 
+namespace {
+QString displayText(const QString &value) {
+    static const QRegularExpression controls(QStringLiteral("[\\p{Cc}\\p{Cf}]"));
+    return value.left(160).replace(controls, QStringLiteral(" ")).simplified();
+}
+
+bool validPackSlug(const QString &slug) {
+    static const QRegularExpression slugPattern(QStringLiteral("\\A[A-Za-z0-9_-]{1,128}\\z"));
+    return slugPattern.match(slug).hasMatch();
+}
+} // namespace
+
+bool Origin::hasProject() const {
+    static const QRegularExpression mrId(QStringLiteral("\\A[A-Za-z0-9]{1,32}\\z"));
+    static const QRegularExpression cfId(QStringLiteral("\\A[1-9][0-9]{0,18}\\z"));
+    if (!imported) return false;
+    if (platform == QLatin1String("modrinth"))
+        return mrId.match(projectId).hasMatch() && mrId.match(releaseId).hasMatch();
+    return platform == QLatin1String("curseforge") &&
+           cfId.match(projectId).hasMatch() && cfId.match(releaseId).hasMatch();
+}
+
+QString Origin::versionsUrl() const {
+    // wtfml.meta 可以手写。只拼接白名单路径段，不从元数据、报告或包内取网址。
+    if (!hasProject()) return {};
+    if (platform == QLatin1String("modrinth"))
+        return QStringLiteral("https://modrinth.com/modpack/%1/versions").arg(projectId);
+    if (!validPackSlug(slug)) return {};
+    return QStringLiteral("https://www.curseforge.com/minecraft/modpacks/%1/files/all").arg(slug);
+}
+
+QJsonObject Origin::toJson() const {
+    if (!imported) return {};
+    QJsonObject result{{"schemaVersion", 1}, {"name", displayText(name)}, {"version", displayText(version)}};
+    if (hasProject()) {
+        result.insert("platform", platform);
+        result.insert("projectId", projectId);
+        result.insert("releaseId", releaseId);
+        if (validPackSlug(slug)) result.insert("slug", slug);
+    }
+    return result;
+}
+
+Origin Origin::fromJson(const QJsonObject &value) {
+    if (value.value("schemaVersion") != QJsonValue(1) || !value.value("name").isString() ||
+        !value.value("version").isString()) return {};
+    Origin origin{true, displayText(value.value("name").toString()), displayText(value.value("version").toString()),
+                  value.value("platform").toString(), value.value("projectId").toString(),
+                  value.value("releaseId").toString(), value.value("slug").toString()};
+    if (!origin.hasProject()) return {true, origin.name, origin.version, {}, {}, {}, {}};
+    if (!validPackSlug(origin.slug)) origin.slug.clear();
+    return origin;
+}
+
+Origin Pack::installationOrigin() const {
+    Origin result = origin;
+    result.imported = true;
+    result.name = name;
+    if (result.version.isEmpty()) result.version = version;
+    return result;
+}
+
 QString modrinthIndexName() { return QStringLiteral("modrinth.index.json"); }
 
 QString curseForgeManifestName() { return QStringLiteral("manifest.json"); }
@@ -1607,14 +1669,40 @@ void fillKnownCurseForgeIssue(FileIssue &issue) {
     issue.size = file.size;
 }
 
+namespace {
+
+/// CurseForge **网站**那套免密钥接口的根（`www.curseforge.com/api/v1`）。导入那条回查
+/// （`curseForgeWebFilesUrl()`）和服务端包那条回退（`curseForgeWebFileUrl()`）共用这一份 ——
+/// 主机和路径只写一处。
+QString curseForgeWebApiRoot() { return QStringLiteral("https://www.curseforge.com/api/v1"); }
+
+}  // namespace
+
 QString curseForgeWebFilesUrl(int projectId, int pageIndex, int pageSize) {
     if (projectId <= 0 || pageIndex < 0 || pageSize <= 0 || pageSize > 50) {
         return {};
     }
-    return QStringLiteral("https://www.curseforge.com/api/v1/mods/%1/files?pageIndex=%2&pageSize=%3")
-        .arg(projectId)
-        .arg(pageIndex)
-        .arg(pageSize);
+    return curseForgeWebApiRoot() +
+           QStringLiteral("/mods/%1/files?pageIndex=%2&pageSize=%3")
+               .arg(projectId)
+               .arg(pageIndex)
+               .arg(pageSize);
+}
+
+QString curseForgeWebFileUrl(qint64 projectId, qint64 fileId, const QString &webBase) {
+    if (projectId <= 0 || fileId <= 0) {
+        return {};
+    }
+    QString base = webBase.trimmed();
+    if (base.isEmpty()) {
+        base = curseForgeWebApiRoot();
+    }
+    // 结尾那个 `/` 去掉：两种写法都收下（和 curseForgeApiBase() 同一条规矩）。
+    while (base.endsWith(QLatin1Char('/'))) {
+        base.chop(1);
+    }
+    return base + QStringLiteral("/mods/") + QString::number(projectId) +
+           QStringLiteral("/files/") + QString::number(fileId);
 }
 
 CurseForgeWebFilePage parseCurseForgeWebFilePage(const QByteArray &json) {
@@ -1994,7 +2082,8 @@ QString curseForgeApiBase(const QString &apiKey, const QString &override) {
         // 没填 key 时走 `mod.mcimirror.top/curseforge/v1`：它是**照着官方那份做的镜像**
         // （`{"data":[…]}`、`pagination`、`downloadUrl`、`hashes`、
         // `latestFilesIndexes` 一层不差），所以上层一个字都不用改。这条路用到的每一发
-        // （搜索、版本列表、单文件、两个批量 POST、分类表）都通。
+        // （搜索、版本列表、单文件、两个批量 POST、分类表）都通 —— **服务端包那一发除外**
+        // （镜像不同步多数服务端包，单文件接口 404，见 curseForgeBaseIsCommunityMirror）。
         // · ★ **结尾那个 `/v1` 一个字符都不能少**。这个函数的约定是"返回到 `/v1` 为止的
         // 那一段"，调用点只往后接 `/mods/search` / `/mods/files` / `/mods/{id}/files` ——
         // 少这一段就变成 `/curseforge/mods/search`，**每一发都是 404**。
@@ -2017,6 +2106,20 @@ QString curseForgeApiBase(const QString &apiKey, const QString &override) {
         base.chop(1);
     }
     return base;
+}
+
+bool curseForgeBaseIsCommunityMirror(const QString &apiBase) {
+    // 只认**主机 + 那条路径前缀**：用户在设置里手填的地址（override）只要不是这一台就不算
+    // 镜像。主机不区分大小写，路径区分（Modrinth 的备用入口也在这个主机上，不能算）。
+    const QUrl url(apiBase.trimmed());
+    const QString path = url.path(QUrl::FullyEncoded);
+    return url.host().compare(QLatin1String("mod.mcimirror.top"), Qt::CaseInsensitive) == 0 &&
+           (path == QLatin1String("/curseforge") || path.startsWith(QLatin1String("/curseforge/")));
+}
+
+bool curseForgeBaseIsOfficial(const QString &apiBase) {
+    const QUrl url(apiBase.trimmed());
+    return url.host().compare(QLatin1String("api.curseforge.com"), Qt::CaseInsensitive) == 0;
 }
 
 QString curseForgeKeyHint(bool hasKey) {

@@ -850,8 +850,6 @@ std::function<void()> TaskCenterPanel::rowActivate(const QString &key) {
         const bool ring = focus && focus->property("wtfmlKeyboardFocus").toBool();
         selectTask(m_selectedKey == key ? QString() : key);
         if (m_embedded && m_compact) {
-            m_compactDetailOpen = !m_selectedKey.isEmpty();
-            applyWorkspaceMode();
             // 单栏：列表藏起来了，焦点进详情的第一处（#539）。
             if (auto *back = m_detailContent->findChild<QPushButton *>(QStringLiteral("taskCenterCompactBack"));
                 back && m_compactDetailOpen)
@@ -1306,6 +1304,11 @@ void TaskCenterPanel::selectTask(const QString &key) {
     syncSelection();
     revealBuiltChildren(m_detailContent);
     revealBuiltChildren(m_detailFooter);
+    // 浮层跳转和列表点击都在这里选中任务。单栏要同时切到详情，否则只选中了隐藏的那一栏。
+    if (m_embedded && m_compact) {
+        m_compactDetailOpen = !m_selectedKey.isEmpty();
+        applyWorkspaceMode();
+    }
     restoreFocus();
 }
 

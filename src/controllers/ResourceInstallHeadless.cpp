@@ -698,7 +698,7 @@ void ResourceInstallController::startHeadlessDependencyCheck(quint64 id) {
     QStringList unnamed;
     for (const ModDependencies::Lookup &lookup : job->missing) {
         const QString projectId = lookup.dependency.projectId;
-        if (m_owner.m_projectTitles.contains(m_owner.projectTitleKey(source, projectId))) continue;
+        if (!lookup.universalOnly && m_owner.m_projectTitles.contains(m_owner.projectTitleKey(source, projectId))) continue;
         if (!unnamed.contains(projectId)) unnamed.append(projectId);
     }
     if (unnamed.isEmpty()) return;
@@ -846,6 +846,7 @@ bool ResourceInstallController::onHeadlessProjectsFinished(
         }
         // 名字进**会话级**那个缓存（详情页和界面那一趟读的是同一份）。
         m_owner.rememberProjectTitles(hits, job.request.source);
+        filterDependencies(job.dependencyTarget, job.missing, hits);
         maybeStartHeadlessDependencyPlan(id);
         return true;
     }

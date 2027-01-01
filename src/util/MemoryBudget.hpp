@@ -45,14 +45,13 @@ inline int remainingHeapMb(int xmxMb, qint64 residentMb) {
 }
 
 /// 当前可用物理内存（MB）；问不到返回 -1。
-inline qint64 availablePhysicalMb() {
+inline qint64 availablePhysicalMb(const SystemMemory::Usage &usage = SystemMemory::read()) {
     // 测试缝：验证工程要在"这台机器刚好内存紧张"时也能稳定跑，不能因为宿主机负载
     // 突然多弹一个确认框就红。产品运行时不设这个变量。
     const int overridden = qEnvironmentVariableIntValue("WTFML_AVAILABLE_MB");
     if (overridden > 0) {
         return overridden;
     }
-    const auto usage = SystemMemory::read();
     return usage.totalMb > 0 ? usage.availableMb : -1;
 }
 

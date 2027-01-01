@@ -66,6 +66,7 @@
 #include <QResizeEvent>
 #include <QShowEvent>
 #include <QTextBlock>
+#include <QTextLayout>
 #include <QWheelEvent>
 #include <QtMath>
 #include <memory>
@@ -101,6 +102,27 @@ QStringList lifecycleBatchSuffixes(const QString &key) {
 bool lifecycleBatchAnyFile(const QString &key) {
     return key == QStringLiteral("logs") || key == QStringLiteral("crash");
 }
+
+// 默认给历史详情留六行。列表吸收剩余高度，小窗口仍可压缩详情并在框内滚动。
+class HistoryDetails final : public QPlainTextEdit {
+public:
+    using QPlainTextEdit::QPlainTextEdit;
+
+    QSize sizeHint() const override {
+        auto size = QPlainTextEdit::sizeHint();
+        const auto margins = contentsMargins();
+        const int frame = margins.top() + margins.bottom();
+        // 按正文的中西文混排和行距量一次，避免逐行舍入。Qt 还会从可见高度扣去 1 像素。
+        QTextLayout sample(QStringLiteral("历史 Ag"), document()->defaultFont(), viewport()); // i18n-ignore
+        sample.beginLayout();
+        auto line = sample.createLine();
+        line.setLeadingIncluded(true);
+        line.setNumColumns(sample.text().size());
+        sample.endLayout();
+        size.setHeight(qCeil(6 * line.height() + 2 * document()->documentMargin()) + frame + 1);
+        return size;
+    }
+};
 
 /// 随文本内容自动撑高、关掉内部竖滑条的只读文本框（实例迁移计划用，避免与外层表单双滑条）。
 class AutoHeightPlainTextEdit final : public QPlainTextEdit {
@@ -411,6 +433,62 @@ void InstanceSettingsDialog::buildLifecyclePage(const QString &key) {
             }
             if (line) line->addStretch(1);
         };
+        if (key == QStringLiteral("timeline")) {
+            layout->setContentsMargins(0, 0, 0, 14);
+            auto *filters = new QWidget(page);
+            auto *row = new QHBoxLayout(filters);
+            row->setContentsMargins(0, 0, 0, 0);
+            auto *search = new QLineEdit(filters);
+            search->setObjectName(QStringLiteral("instanceHistorySearch"));
+            search->setPlaceholderText(tr("搜索本实例的任务和错误"));
+            search->setClearButtonEnabled(true);
+            auto *problems = new QCheckBox(tr("仅异常"), filters);
+            problems->setObjectName(QStringLiteral("instanceHistoryProblems"));
+            Theme::markSwitch(problems);
+            row->addWidget(search, 1);
+            auto *problemLabel = new QLabel(problems->text(), filters);
+            problemLabel->setBuddy(problems);
+            row->addWidget(problemLabel);
+            row->addWidget(problems);
+            addStaticWidget(filters);
+            auto *empty = new QLabel(tr("暂无匹配记录。这里只显示任务中心仍保留、可确认属于本实例的任务。"), page);
+            empty->setObjectName(QStringLiteral("instanceHistoryEmpty"));
+            empty->setWordWrap(true);
+            empty->setAlignment(Qt::AlignCenter);
+            layout->addWidget(empty, 1);
+            auto *list = new QListWidget(page);
+            list->setObjectName(QStringLiteral("instanceHistoryList"));
+            m_lifecycleLists.insert(key, list);
+            list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+            list->setTextElideMode(Qt::ElideRight);
+            Theme::applyViewportScrollGutter(list);
+            layout->addWidget(list, 2);
+            auto *detail = new HistoryDetails(page);
+            detail->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+            detail->setReadOnly(true);
+            detail->setObjectName(QStringLiteral("instanceHistoryDetail"));
+            connect(list, &QListWidget::currentItemChanged, detail, [detail](QListWidgetItem *item) {
+                detail->setPlainText(item ? item->data(Qt::UserRole + 1).toString() : QString());
+            });
+            connect(search, &QLineEdit::textChanged, this, &InstanceSettingsDialog::filterInstanceHistory);
+            connect(problems, &QCheckBox::toggled, this, &InstanceSettingsDialog::filterInstanceHistory);
+            auto *undo = new QPushButton(tr("撤销上一次更新…"), page);
+            undo->setObjectName(undoUpdateButtonName());
+            connect(undo, &QPushButton::clicked, this, [this] {
+                if (!leaveBlockedByUnsavedEdits()) emit undoUpdateRequested();
+            });
+            auto *logs = new QPushButton(tr("查看日志"), page);
+            auto *diagnose = new QPushButton(tr("检查与诊断"), page);
+            connect(logs, &QPushButton::clicked, this, [this] { showPage(QStringLiteral("logs")); });
+            connect(diagnose, &QPushButton::clicked, this, [this] { showPage(QStringLiteral("diagnosis")); });
+            // 历史页只有三项短操作。换行布局的 heightForWidth 会把列表与详情的
+            // 首选高度一起传到外层滚动区，导致小窗口连实例标题都被滚走。
+            buttonRow({logs, diagnose, undo}, true);
+            layout->addWidget(detail);
+            undo->hide();
+            filterInstanceHistory();
+            return;
+        }
         if (key == QStringLiteral("operationsmenu")) {
             bool firstSection = true;
             const auto section = [page, layout, &firstSection](const QString &text) {
@@ -429,6 +507,8 @@ void InstanceSettingsDialog::buildLifecyclePage(const QString &key) {
             connect(openSnapshots, &QPushButton::clicked, this,
                     &InstanceSettingsDialog::openSnapshotFolderRequested);
             buttonRow({openSnapshots});
+            section(tr("复制与导出"));
+            buttonRow({findChild<QPushButton *>(copyButtonName()), findChild<QPushButton *>(exportButtonName())});
             section(tr("自定义键位与选项"));
             const auto defaultButton = [this, page](const QString &text, const QString &name, GameDefaultsAction operation) {
                 auto *button = new QPushButton(text, page);
@@ -441,9 +521,8 @@ void InstanceSettingsDialog::buildLifecyclePage(const QString &key) {
                        defaultButton(tr("存为自定义选项"), QStringLiteral("instanceSaveDefaultOptions"), GameDefaultsAction::SaveOptions),
                        defaultButton(tr("使用自定义选项"), QStringLiteral("instanceUseDefaultOptions"), GameDefaultsAction::UseOptions)},
                       /*singleLine=*/true);
-            section(tr("复制与导出"));
-            buttonRow({findChild<QPushButton *>(copyButtonName()), findChild<QPushButton *>(exportButtonName())});
             section(tr("删除实例"));
+            hint(deleteHint());
             buttonRow({findChild<QPushButton *>(deleteButtonName())});
             layout->addStretch(1);
             return;
@@ -647,6 +726,39 @@ void InstanceSettingsDialog::buildLifecyclePage(const QString &key) {
             setDiagnosisText(m_diagnosisText);
         }
     }
+}
+
+void InstanceSettingsDialog::setInstanceHistory(const QList<HistoryEntry> &entries, bool canUndoUpdate) {
+    m_historyEntries = entries;
+    std::stable_sort(m_historyEntries.begin(), m_historyEntries.end(),
+                     [](const HistoryEntry &a, const HistoryEntry &b) { return a.time > b.time; });
+    if (auto *undo = findChild<QPushButton *>(undoUpdateButtonName()))
+        undo->setVisible(canUndoUpdate);
+    filterInstanceHistory();
+}
+
+void InstanceSettingsDialog::filterInstanceHistory() {
+    auto *list = m_lifecycleLists.value(QStringLiteral("timeline"));
+    if (!list) return;
+    const QString needle = findChild<QLineEdit *>(QStringLiteral("instanceHistorySearch"))->text().trimmed();
+    const bool problems = findChild<QCheckBox *>(QStringLiteral("instanceHistoryProblems"))->isChecked();
+    const QString previous = list->currentItem() ? list->currentItem()->data(Qt::UserRole).toString() : QString();
+    list->clear();
+    for (const HistoryEntry &entry : std::as_const(m_historyEntries)) {
+        if (problems && !entry.problem) continue;
+        if (!needle.isEmpty() && !entry.title.contains(needle, Qt::CaseInsensitive)
+            && !entry.detail.contains(needle, Qt::CaseInsensitive)) continue;
+        const QString time = entry.time.toLocalTime().toString(QStringLiteral("yyyy-MM-dd HH:mm"));
+        auto *item = new QListWidgetItem(time + QStringLiteral("   ·   ") + entry.title, list);
+        item->setData(Qt::UserRole, entry.key);
+        item->setData(Qt::UserRole + 1, entry.detail);
+        if (entry.key == previous) list->setCurrentItem(item);
+    }
+    if (!list->currentItem() && list->count()) list->setCurrentRow(0);
+    const bool any = list->count() > 0;
+    list->setVisible(any);
+    findChild<QPlainTextEdit *>(QStringLiteral("instanceHistoryDetail"))->setVisible(any);
+    findChild<QLabel *>(QStringLiteral("instanceHistoryEmpty"))->setVisible(!any);
 }
 
 void InstanceSettingsDialog::refreshLifecycleFiles(const QString &key) {

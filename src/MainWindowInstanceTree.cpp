@@ -181,6 +181,9 @@ void MainWindow::applyInstalledVersions(const QStringList &installed,
     // **不能**改成"有任何一批下载在跑，启动按钮就整片灰掉+下拉框禁用"：那既拦不住真正
     // 危险的那一种，又把完全无关的另一种一起堵死了。
     const QSet<QString> installing = installingVersionIds();
+    const QString writing = m_versionManager->busyVersionId();
+    m_instanceFilteredByResourceDownload = !writing.isEmpty() && installed.contains(writing)
+        && !m_versionManager->activeResourceDownloadPaths().isEmpty();
     QStringList launchable;
     launchable.reserve(installed.size());
     for (const QString &id : installed) {
@@ -219,16 +222,16 @@ void MainWindow::applyInstalledVersions(const QStringList &installed,
             managementParts.append(part);
         }
     }
-    // 第一次用这一份 .minecraft：把六个默认组（置顶 / 可装模组 / 原版 / 快照版 /
+    // 第一次用这一份 .minecraft：把默认组（收藏 / 可装模组 / 整合包 / 原版 / 快照版 /
     // 远古版 / 愚人节版）种进去。
     //
-    // 时机就选在这里：**有实例可摆**的时候才种（一个实例都没有时种下去，树里就是六个
+    // 时机就选在这里：**有实例可摆**的时候才种（一个实例都没有时种下去，树里就是七个
     // 空组头加一个「未分组」，纯噪声）。这个函数每次刷实例都走一遍，但种只在文件还不
     // 存在的那一次真的发生（见 seedDefaultGroups()），代价是一次 QFile::exists。
     //
     // NOTE: 挡住信号。这一趟本来就要把树重画一遍（下面那一段），而 groupsChanged 接的
     // 正是本函数 —— 不挡的话会把自己再叫一遍，白扫一次盘。
-    // NOTE: 只在文件不存在时种，所以这是**一次**的事：用户把那六个删光之后不会再长回来
+    // NOTE: 只在文件不存在时种，所以这是**一次**的事：用户把默认组删光之后不会再长回来
     // （"默认可以删"就体现在 seedDefaultGroups() 里）。
     // NOTE: 种不下去（盘写不了）只说一句日志 —— 默认组是锦上添花，"没分过组就
     // 平铺"的样子照样能用，为它弹一个框反而吓人。
@@ -399,18 +402,16 @@ InstanceFilter::Query MainWindow::instanceFilterQuery() const {
     if (const QLineEdit *search = m_ui->getInstanceSearchEdit()) {
         query.text = search->text();
     }
-    // 原版 / 模组是**一对互斥**的档：两颗都亮着时按"后点的那颗说了算"判不出来，所以
-    // 干脆按一颗读（两颗同时亮着只可能是代码里摆错了，那时候按「原版」算 —— 界面上
-    // 两颗都亮着的样子本身就是错的，不必为它编一套语义）。
+    // 类型按钮互斥，最近运行单独读取。
     const auto checked = [this](MainWindowUI::InstanceFilterButton which) {
         const QPushButton *button = m_ui->getInstanceFilterButton(which);
         return button != nullptr && button->isChecked();
     };
-    const bool vanilla = checked(MainWindowUI::InstanceFilterButton::Vanilla);
-    const bool modded = checked(MainWindowUI::InstanceFilterButton::Modded);
-    if (vanilla && !modded) {
+    if (checked(MainWindowUI::InstanceFilterButton::Modpack)) {
+        query.kind = InstanceFilter::Kind::Modpack;
+    } else if (checked(MainWindowUI::InstanceFilterButton::Vanilla)) {
         query.kind = InstanceFilter::Kind::Vanilla;
-    } else if (modded && !vanilla) {
+    } else if (checked(MainWindowUI::InstanceFilterButton::Modded)) {
         query.kind = InstanceFilter::Kind::Modded;
     }
     query.recentOnly = checked(MainWindowUI::InstanceFilterButton::Recent);
@@ -431,6 +432,7 @@ InstanceFilter::Facts MainWindow::instanceFilterFacts(const VersionDisplayParts 
                       : InstanceFilter::textsFor(part, loaderName, loaderVersion,
                                                  m_versionManager->instanceDisplayGameVersion(part.id));
     facts.hasLoader = !loaderName.isEmpty();
+    facts.isModpack = part.isModpack;
     // 「最近运行」认的是启动账本（`wtfml.history`，跨游戏文件夹共用）。账本只留最近
     // 二十来条 ⇒ 很久没玩过的实例会从这一档里掉出去，口径写在那一颗的 tooltip 里。
     for (const LaunchHistory::Record &record : m_launchHistory->records()) {

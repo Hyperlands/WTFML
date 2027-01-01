@@ -566,7 +566,7 @@ void runCopyInstanceAndWorldTests() {
     AppPaths::setMinecraftDir(sourceRoot.path());
     const QString srcId = QStringLiteral("源实例");
     const QString srcDir = makeInstanceDir(sourceRoot.path() + QStringLiteral("/versions"), srcId,
-                                           R"({"name":"源实例","instanceId":"source-uuid-1111","loaderName":"Fabric"})");
+                                           R"({"name":"源实例","instanceId":"source-uuid-1111","loaderName":"Fabric","settingsHistory":[{"at":"2026-03-01T00:00:00.000Z","categories":["memory"]}]})");
     const QString destRootPath = destRoot.path();
     check(WriteDirectoryGuard::rootFor(sourceRoot.path() + QStringLiteral("/versions/Servers/saves/world"))
               == InstanceFiles::canonicalPath(sourceRoot.path()),
@@ -630,7 +630,10 @@ void runCopyInstanceAndWorldTests() {
         check(!newId.isEmpty() && newId != QStringLiteral("source-uuid-1111"),
               "ZJ5 副本拿到一个**全新的**稳定 id（沿用源的话分组/图标会把两份认成一份）", newId);
         check(meta.value(QStringLiteral("loaderName")).toString() == QStringLiteral("Fabric"),
-              "ZJ5 别的字段原样留着（只动 name 和 instanceId）");
+              "ZJ5 加载器设置原样留着");
+        check(!meta.contains(QStringLiteral("settingsHistory")) &&
+                  readMetaAt(srcDir).value(QStringLiteral("settingsHistory")).toArray().size() == 1,
+              "ZJ5 副本不继承源实例的设置历史，来源记录仍保留");
         check(readMetaAt(srcDir).value(QStringLiteral("instanceId")).toString() ==
                   QStringLiteral("source-uuid-1111"),
               "ZJ5 源那份 meta 也没被动过");

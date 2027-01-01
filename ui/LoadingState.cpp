@@ -514,7 +514,8 @@ protected:
         if (mouse->button() != Qt::LeftButton) return false;
         for (const RowEntry &e : rows()) {
             if (e.view != m_view || !e.retry || !e.index.isValid() ||
-                !e.retryRect.contains(mouse->position().toPoint()))
+                !e.retryRect.contains(mouse->position().toPoint()) ||
+                m_view->indexAt(mouse->position().toPoint()) != e.index)
                 continue;
             if (type == QEvent::MouseButtonRelease) {
                 // 先拷一份再调：retry 会删掉这一行、往登记表里加新行（e 随之失效）。调完立刻返回。

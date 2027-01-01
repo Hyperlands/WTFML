@@ -6,8 +6,7 @@
  *
  * 这一片的主语是"这一次启动的 Java 与内存"：`askAboutJavaMismatch()` 在实例要求的版本
  * 与手头那个 Java 对不上时问一句（用哪颗、还是取消），`resolveMemoryForLaunch()` 决定
- * xms/xmx 从哪儿来，`instanceModCount()` 只给自动档数模组用（见 .hpp 那条 NOTE：只在
- * 那一支数）。从主窗里分出来，"自动档到底写了什么"只在一个文件里翻。
+ * xms/xmx 从哪儿来，实例设置、预检和脚本也使用相同的估算。
  *
  * 【两条纪律（原来就在注释里，原样跟着搬）】
  *
@@ -26,7 +25,8 @@
 #include "../ui/JavaMismatchDialog.hpp"
 #include "../ui/MainWindowUI.hpp"
 #include "../ui/OverlayHost.hpp"
-#include "controllers/MainWindowViewData.hpp"
+#include "JvmMemoryArgs.hpp"
+#include "manage/InstanceFiles.hpp"
 #include "manage/ModpackImport.hpp"
 #include "manage/VersionManager.hpp"
 #include "settings/GlobalJavaSettings.hpp"
@@ -122,30 +122,34 @@ MainWindow::JavaMismatchAnswer MainWindow::askAboutJavaMismatch(
                : JavaMismatchAnswer::KeepInstanceJava;
 }
 
+int MainWindow::requiredJavaMajor(const QString &versionId, const QJsonObject &versionJson) {
+    if (versionJson.isEmpty()) return -1;
+    const int declared = versionJson.value(QStringLiteral("javaVersion")).toObject()
+                             .value(QStringLiteral("majorVersion")).toInt();
+    if (declared <= 0) return 21;
+    // 有些旧包仍声明 Java 8，但替换过的主类要求更高。只在旧版本读取 class 头。
+    if (declared > 8) return declared;
+    return qMax(declared, InstanceFiles::mainClassJavaMajor(
+        versionId, versionJson.value(QStringLiteral("mainClass")).toString()));
+}
+
 int MainWindow::instanceModCount(const QString &versionId) const {
     const QString modsDir = instanceFileDirs(versionId).value(QStringLiteral("mod"));
     if (modsDir.isEmpty()) {
         return 0;
     }
-    return QDir(modsDir).entryList({QStringLiteral("*.jar")}, QDir::Files).size();
-}
-
-QString MainWindow::homeSelectedInstanceId() const {
-    return m_ui == nullptr ? QString()
-                          : MainWindowViewData::selectedVersionId(m_ui->getInstalledVersionCombo());
-}
-
-bool MainWindow::memoryFollowsSettings(const QString &versionId) const {
-    return !versionId.isEmpty() && versionId == homeSelectedInstanceId();
+    return QDir(modsDir).entryList({QStringLiteral("*.jar")}, QDir::Files, QDir::NoSort).size();
 }
 
 JavaSettingsOverride MainWindow::javaOverrideForLaunch(const QString &versionId) const {
-    const JavaSettingsOverride stored =
-        javaOverrideFromJson(m_versionManager->versionMeta(versionId));
-    return memoryFollowsSettings(versionId) ? withoutMemoryOverride(stored) : stored;
+    return javaOverrideFromJson(m_versionManager->versionMeta(versionId));
 }
 
-void MainWindow::openMemorySettings() {
+void MainWindow::openMemorySettings(const QString &versionId, bool independent) {
+    if (independent) {
+        openInstanceSettings(versionId, QStringLiteral("launch"));
+        return;
+    }
     if (QTabWidget *tabs = m_ui->getTabWidget()) {
         tabs->setCurrentIndex(MainWindowUI::settingsTabIndex());
     }
@@ -157,27 +161,45 @@ void MainWindow::openMemorySettings() {
     refreshMemoryUi();
 }
 
-int MainWindow::resolveMemoryForLaunch(const QString &versionId, EffectiveJavaSettings &io,
-                                     const JavaSettingsOverride &override, qint64 availableMb) {
-    const SystemMemory::Usage usage = SystemMemory::read();
-    const bool defaultMemory = !override.xmx && !override.xms && m_javaSettings->usesDefaultMemory();
-    const int modCount = io.autoMemory || defaultMemory ? instanceModCount(versionId) : 0;
+LaunchMemoryPlan MainWindow::resolveMemoryForLaunch(const QString &versionId, EffectiveJavaSettings &io,
+                                                     const JavaSettingsOverride &override) const {
+    LaunchMemoryPlan plan;
+    const auto usage = SystemMemory::read();
+    plan.totalMb = usage.totalMb;
+    plan.availableMb = MemoryBudget::availablePhysicalMb(usage);
+    const auto flags = JvmMemoryArgs::parse(JvmMemoryArgs::split(io.extraJvmArgs)
+                                            + m_versionManager->versionJvmArgs(versionId));
+    plan.customMax = flags.hasXmx;
+    plan.customMin = flags.hasXms;
     const QString gameDir = AppPaths::versionDir(versionId);
-    auto hints = MemoryBudget::modpackHints(gameDir, usage.totalMb);
+    auto hints = MemoryBudget::modpackHints(gameDir, plan.totalMb);
     if (hints.recommendedMb <= 0) {
         const int imported = ModpackImport::readRecommendedMemoryMb(gameDir);
         if (imported <= MemoryBudget::maximumDeclaredPackHeapMb) hints.recommendedMb = imported;
     }
-    const int recommendedMb = GlobalJavaSettings::recommendedPackXmxMb(
-        usage.totalMb, modCount, hints.recommendedMb, hints.minimumMb);
-    if (io.autoMemory || (defaultMemory && recommendedMb > 0)) {
+    plan.minimumMb = hints.minimumMb;
+    plan.declaredRecommendedMb = hints.recommendedMb;
+    const int mods = instanceModCount(versionId);
+    plan.recommendedMb = GlobalJavaSettings::recommendedPackXmxMb(
+        plan.totalMb, mods, hints.recommendedMb, hints.minimumMb);
+    plan.suggestedMb = GlobalJavaSettings::suggestXmxMb(
+        plan.totalMb, plan.availableMb, mods, hints.recommendedMb, hints.minimumMb);
+
+    // 只有从未配置过的出厂值可以按整合包建议自动调整。显式手动档始终保留。
+    const bool untouched = !override.autoMemory && !override.xmx && !override.xms
+                           && io.xmx == m_javaSettings->xmx() && io.xms == m_javaSettings->xms()
+                           && m_javaSettings->usesDefaultMemory();
+    if (io.autoMemory || (untouched && plan.recommendedMb > 0)) {
         io.autoMemory = true;
-        io.xmx = GlobalJavaSettings::suggestXmxMb(
-            usage.totalMb, availableMb >= 0 ? availableMb : (usage.totalMb > 0 ? usage.availableMb : -1),
-            modCount, hints.recommendedMb, hints.minimumMb);
+        io.xmx = plan.suggestedMb;
         io.xms = GlobalJavaSettings::suggestXmsMb(io.xmx);
-        return recommendedMb;
     }
-    // 手动档的最低值确认保留原有行为。高于最低值但低于作者推荐时，允许临时选用推荐堆。
-    return hints.recommendedMb > 0 && io.xmx >= hints.minimumMb ? recommendedMb : 0;
+    plan.automatic = io.autoMemory;
+    if (flags.hasXmx) {
+        io.autoMemory = false;
+        if (flags.xmxMb > 0) io.xmx = flags.xmxMb;
+    }
+    if (flags.xmsMb > 0) io.xms = flags.xmsMb;
+    else if (!flags.hasXms) io.xms = qMin(io.xms, io.xmx);
+    return plan;
 }

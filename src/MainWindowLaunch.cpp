@@ -100,9 +100,9 @@ bool MainWindow::confirmLaunchWhileRunning(const QString &versionId) {
 QStringList MainWindow::launchArguments(const QString &versionId, const QJsonObject &versionJson,
                                         const EffectiveJavaSettings &javaSettings,
                                         const QString &token, bool offlineMode,
-                                        const QuickPlay::Target &quickPlay) const {
+                                        const QuickPlay::Target &quickPlay, int javaMajorVersion) const {
     return m_launchController->launchArguments(versionId, versionJson, javaSettings, token,
-                                               offlineMode, quickPlay);
+                                               offlineMode, quickPlay, javaMajorVersion);
 }
 
 void MainWindow::onStartButtonClicked() {

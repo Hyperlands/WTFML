@@ -1,5 +1,8 @@
 #include "Support.hpp"
 #include "controllers/ResourceInstallController.hpp"
+#include "controllers/DependencyPreview.hpp"
+#include "download/DependencyInspection.hpp"
+#include "manage/InstanceIconLookup.hpp"
 #include "ui_check/modules/UiInstanceFilesTestHelpers.hpp"
 
 #include <algorithm>
@@ -19,6 +22,159 @@ void runDependencyAndBatchTests() {
 
     FakeLookupApi api;
     check(api.start(), "T31.0 假接口服务器起来了");
+
+    {
+        FakeLookupApi labels;
+        check(labels.start(), "T31.0 前置名称使用独立本地接口");
+        labels.modrinthProjectsReply = R"([{"id":"Library","title":"Friendly Library","slug":"library"}])";
+        labels.extraGetReplies.insert(QStringLiteral("/v2/version/Pin42"),
+            R"({"id":"Pin42","project_id":"Library","version_number":"4.2"})");
+        labels.extraGetReplies.insert(QStringLiteral("/v2/version/Pin43"),
+            R"({"id":"Pin43","project_id":"Other","version_number":"4.3"})");
+        ResourceStore store;
+        store.setModrinthApiBaseOverride(labels.modrinthBase());
+        const auto source = ResourceCatalog::Source::Modrinth;
+        ResourceCatalog::VersionEntry entry;
+        entry.dependencies = {{QStringLiteral("Library"), QStringLiteral("Pin42"), QStringLiteral("required")},
+                              {QStringLiteral("Library"), QStringLiteral("Pin43"), QStringLiteral("optional")}};
+        DependencyPreview report(&store, QStringLiteral("modDependencyInspectionText"));
+        report.observe(source, entry);
+        report.observe(source, entry);
+        int updates = 0;
+        report.prepare({}, {}, [&] { ++updates; });
+        auto *status = report.findChild<QLabel *>(QStringLiteral("modDependencyLookupStatus"));
+        check(!report.findChild<QPushButton *>(QStringLiteral("modDependencyLookupNames")) &&
+                  status && !status->isHidden() && labels.requests.isEmpty() && !updates,
+              "T31.0 未知名称自动在后台补充，打开报告时直接显示已有内容");
+        const bool received = pumpUntil([&] { return updates > 0 && status && status->isHidden(); }, 5000);
+        const auto names = report.names.value(source);
+        check(received && labels.requests.size() == 3 && labels.count(QStringLiteral("modrinth-projects")) == 1 &&
+                  names.project(QStringLiteral("Library")) == QStringLiteral("Friendly Library") &&
+                  names.release(QStringLiteral("Library"), QStringLiteral("Pin42")) == QStringLiteral("4.2") &&
+                  names.release(QStringLiteral("Library"), QStringLiteral("Pin43")).contains(QStringLiteral("版本号未知")),
+              "T31.0 按需异步补名，重复请求去重，发行版所属项目不符时保留编号");
+        const auto completed = updates;
+        const auto before = labels.requests.size();
+        DependencyPreview cached(&store, QStringLiteral("modDependencyInspectionText"));
+        cached.observe(source, entry.dependencies.first());
+        cached.prepare({}, {}, [&] { ++updates; });
+        QApplication::processEvents();
+        check(cached.names.value(source).project(QStringLiteral("Library")) == QStringLiteral("Friendly Library") &&
+                  cached.names.value(source).release(QStringLiteral("Library"), QStringLiteral("Pin42")) ==
+                      QStringLiteral("4.2") &&
+                  store.dependencyLabel(ResourceCatalog::Source::CurseForge, QStringLiteral("Library"), {}).isEmpty() &&
+                  store.dependencyLabel(source, QStringLiteral("Other"), QStringLiteral("Pin42")).isEmpty() &&
+                  labels.requests.size() == before && updates == completed,
+              "T31.0 再开报告直接命中成功缓存，项目、来源和版本分别隔离");
+        DependencyPreview known(&store, QStringLiteral("modDependencyInspectionText"));
+        ResourceCatalog::VersionEntry version;
+        version.id = QStringLiteral("LocalVersion");
+        version.projectId = QStringLiteral("LocalProject");
+        version.versionNumber = QStringLiteral("9.9");
+        ResourceCatalog::Hit item;
+        item.source = source;
+        item.projectId = version.projectId;
+        const auto versionKey = ResourceCatalog::versionsRequestKey(item.projectId, {}, {}, source);
+        known.observeCurrent(source, item.projectId, version);
+        known.prepare({}, {{versionKey, {version}}}, [&] { ++updates; },
+                      {{item.iconCacheId(), QStringLiteral("From details")}});
+        QApplication::processEvents();
+        check(known.names.value(source).project(item.projectId) == QStringLiteral("From details") &&
+                  known.names.value(source).release(item.projectId, version.id) == version.versionNumber &&
+                  labels.requests.size() == before && updates == completed,
+              "T31.0 复用详情标题和已见版本，资料齐全不发请求");
+        ModDependencies::InstalledItem unnamed;
+        unnamed.source = source;
+        unnamed.path = QStringLiteral("renamed.jar");
+        unnamed.projectId = item.projectId;
+        unnamed.currentVersion.id = version.id;
+        const auto details = ModDependencies::inspectInstalledDependencies({unnamed}, {unnamed}, known.names);
+        check(details.contains(QStringLiteral("From details")) && details.contains(version.versionNumber),
+              "T31.0 来源只给编号时报告标题和当前版本使用已有名称");
+        DependencyPreview indexed(&store, QStringLiteral("modDependencyInspectionText"));
+        const QString sodium = QStringLiteral("AANobbMI");
+        indexed.observe(source, ResourceCatalog::Dependency{sodium, {}, QStringLiteral("required")});
+        bool indexedReady = false;
+        indexed.prepare({}, {}, [&] { indexedReady = true; });
+        check(pumpUntil([&] { return indexedReady; }, 5000) &&
+                  indexed.names.value(source).projects.contains(sodium) && labels.requests.size() == before,
+              "T31.0 本地已核实的项目编号可直接补名，不联网");
+        DependencyPreview dismissed(&store, QStringLiteral("modDependencyInspectionText"));
+        dismissed.observe(source, entry);
+        dismissed.prepare({}, {}, [&] { ++updates; });
+        dismissed.cancelLookups();
+        QApplication::processEvents();
+        check(updates == completed && labels.requests.size() == before,
+              "T31.0 关闭报告后不再启动排队中的查询或接收补名回调");
+    }
+
+    // Zoomify 的同一发行版包含两个加载器的前置。旧身份缓存已能显示名字，却没有加载器。
+    {
+        FakeLookupApi scopeApi;
+        check(scopeApi.start(), "T31.0 跨加载器前置使用单独的本地接口");
+        scopeApi.modrinthProjectsReply = R"([{"id":"1vrSzlao","title":"KotlinLangForge","loaders":["forge","neoforge"]}])";
+        scopeApi.extraGetReplies.insert(QStringLiteral("/v2/version/2G1MPaaj"),
+            R"({"id":"2G1MPaaj","project_id":"w7ThoJFB","version_number":"2.17.2","loaders":["fabric","neoforge"]})");
+        ResourceStore store;
+        store.setModrinthApiBaseOverride(scopeApi.modrinthBase());
+        const auto source = ResourceCatalog::Source::Modrinth;
+        const auto forge = QStringLiteral("1vrSzlao");
+        const auto optional = QStringLiteral("mOgUt4GM");
+        ModDependencies::InstalledItem zoom;
+        zoom.path = QStringLiteral("/mods/renamed.jar");
+        zoom.projectId = QStringLiteral("w7ThoJFB");
+        zoom.title = QStringLiteral("Zoomify");
+        auto &version = zoom.currentVersion;
+        version.id = QStringLiteral("2G1MPaaj");
+        version.versionNumber = QStringLiteral("2.17.2");
+        version.dependencyMetadataKnown = true;
+        version.dependencies = {{forge, {}, QStringLiteral("required")}, {optional, {}, QStringLiteral("optional")}};
+        QHash<ResourceCatalog::Source, ModDependencies::Target> targets;
+        auto &target = targets[source];
+        target.gameVersion = QStringLiteral("26.2");
+        target.loader = QStringLiteral("fabric");
+        const auto populate = [&](DependencyPreview &report) {
+            report.names[source].remember(zoom.projectId, version, zoom.title);
+            report.names[source].remember(forge, {}, QStringLiteral("KotlinLangForge"));
+            report.names[source].remember(optional, {}, QStringLiteral("Mod Menu"));
+            report.observe(source, version);
+            report.observeCurrent(source, zoom.projectId, version);
+            report.observeScope(zoom, {forge});
+        };
+        DependencyPreview first(&store, QStringLiteral("inspection"));
+        populate(first);
+        int draws = 0;
+        first.prepare({}, {}, [&] { ++draws; });
+        check(first.checkingScope() && pumpUntil([&] { return !first.checkingScope() && draws > 0; }, 5000) &&
+              scopeApi.requests.size() == 2, "T31.0 项目名称已知也只补查缺失前置项目与精确父版本");
+        QList<ModDependencies::InstalledItem> current{zoom};
+        first.applyScope(current, targets);
+        const auto report = ModDependencies::inspectInstalledDependencies(current, current, first.names, targets);
+        check(report.contains(QStringLiteral("KotlinLangForge [当前加载器不适用]")) &&
+              report.contains(QStringLiteral("Mod Menu [可选]")) && !report.contains(QStringLiteral("需确认")) &&
+              ModDependencies::missingRequiredDependenciesForSelected(current, current, targets.value(source)).isEmpty(),
+              "T31.0 Fabric 不补 KotlinLangForge，真正可选的 Mod Menu 单独标注", report);
+        auto neo = targets.value(source);
+        neo.loader = QStringLiteral("neoforge");
+        const auto required = ModDependencies::missingRequiredDependenciesForSelected(current, current, neo);
+        check(required.size() == 1 && required.first().dependency.projectId == forge &&
+              ModDependencies::excludesLookup(required.first(), targets.value(source)) &&
+              !ModDependencies::excludesLookup(required.first(), neo),
+              "T31.0 NeoForge 保留必需项，延后取得的项目加载器遵循同一规则");
+        DependencyPreview reopened(&store, QStringLiteral("inspection"));
+        populate(reopened);
+        reopened.prepare({}, {}, [] {});
+        current = {zoom};
+        reopened.applyScope(current, targets);
+        QApplication::processEvents();
+        check(!reopened.checkingScope() && scopeApi.requests.size() == 2 &&
+              ModDependencies::missingRequiredDependenciesForSelected(current, current, targets.value(source)).isEmpty() &&
+              store.dependencyLoaders(ResourceCatalog::Source::CurseForge, forge).isEmpty() &&
+              store.dependencyLoaders(source, zoom.projectId).isEmpty(),
+              "T31.0 会话内复用核实结果，平台、项目和发行版互不串用");
+        store.releaseMemoryCache();
+        check(store.dependencyLoaders(source, forge).isEmpty(), "T31.0 清理会话缓存后不复用加载器声明");
+    }
 
     QSettings sandbox;
     const QVariant foldersBefore = sandbox.value(QStringLiteral("Launcher/Folders"));
@@ -128,9 +284,12 @@ void runDependencyAndBatchTests() {
                url.toUtf8() + QByteArrayLiteral("\",\"filename\":\"") + fileName.toUtf8() +
                QByteArrayLiteral("\",\"size\":10,\"primary\":true}]}]");
     };
+    const QByteArray releaseBytes = QByteArrayLiteral("T31-V1-XYZ");
+    const QString releaseName = QStringLiteral("模组丙-1.0.0.jar");
+    const QString releasePath = dirV + QStringLiteral("/mods/") + releaseName;
     api.modrinthVersionListByProject.insert(
         modProject,
-        versionJson(QStringLiteral("V1"), QStringLiteral("1.0.0"), QStringLiteral("模组丙.jar"),
+        versionJson(QStringLiteral("V1"), QStringLiteral("1.0.0"), releaseName,
                     modFileUrl,
                     // ★ 同一条 required 前置**写了两遍**（R7）。接口允许作者这样写，而按条数
                     // 等回信的一方会永远差一发：产品必须按项目号去重，只问一发、只等一发。
@@ -139,7 +298,8 @@ void runDependencyAndBatchTests() {
                     QByteArrayLiteral("[{\"project_id\":\"DEPPROJB\",\"version_id\":null,"
                                       "\"dependency_type\":\"required\"},"
                                       "{\"project_id\":\"DEPPROJB\",\"version_id\":null,"
-                                      "\"dependency_type\":\"required\"}]")));
+                                      "\"dependency_type\":\"required\"}]"))
+            .replace("\"aa\"", '"' + QCryptographicHash::hash(releaseBytes, QCryptographicHash::Sha1).toHex() + '"'));
     const QByteArray newestDependency = versionJson(
         QStringLiteral("D2"), QStringLiteral("2.1.0"), QStringLiteral("前置乙-新版.jar"),
         apiRoot + QStringLiteral("/dep-b-latest.jar"), QByteArrayLiteral("[]"));
@@ -212,6 +372,7 @@ void runDependencyAndBatchTests() {
             QString depPromptText;
             QString depPromptNote;
             QStringList depPromptButtons;
+            QString currentAtLastPrompt;
             int promptCount = 0;
             QStringList newRequests;       ///< 这一趟里发出去的新请求行
             QStringList newLogs;           ///< 这一趟里新写出来的日志
@@ -276,15 +437,19 @@ void runDependencyAndBatchTests() {
             installed->setCurrentIndex(installed->findData(idV));
             PromptAnswerer answerer(expectDepPrompt ? QList<int>{dependencyButton, 0} : QList<int>{0});
             struct DependencyPicker final : QObject {
+                QComboBox *installed = nullptr;
+                QString currentAtLastPrompt;
                 bool eventFilter(QObject *watched, QEvent *event) override {
                     if (event->type() != QEvent::Show) return false;
                     auto *box = qobject_cast<InlineMessageBox *>(watched);
+                    if (box && installed) currentAtLastPrompt = installed->currentData().toString();
                     auto *select = box ? box->findChild<QComboBox *>() : nullptr;
                     if (select && select->count() == 2 && select->currentText() == QStringLiteral("2.1.0"))
                         select->setCurrentText(QStringLiteral("2.0.0"));
                     return false;
                 }
             } dependencyPicker;
+            dependencyPicker.installed = installed;
             qApp->installEventFilter(&dependencyPicker);
             const auto removePicker = qScopeGuard([&] { qApp->removeEventFilter(&dependencyPicker); });
             QTimer pickerAnswerer;
@@ -375,6 +540,7 @@ void runDependencyAndBatchTests() {
             pumpUntil([&] { return r.done; }, 40000);
 
             answerer.stop();
+            r.currentAtLastPrompt = dependencyPicker.currentAtLastPrompt;
             r.promptCount = answerer.answered.size();
             for (const PromptAnswerer::Answered &one : answerer.answered) {
                 r.promptTitles.append(one.title);
@@ -471,6 +637,65 @@ void runDependencyAndBatchTests() {
               "★★ T31.1 而且下进的是**这个实例的 mods/**（日志里那行带着它的绝对路径），"
               "前置也落在同一个目录",
               destNative);
+
+        // 从详情再次选择同一版时，不应因主文件存在而漏掉前置。同名不同内容仍应整批拒绝。
+        writeFileAt(releasePath, releaseBytes);
+        api.requests.clear();
+        // 在前置文件请求发出、假接口尚未回复时模拟一次目录变动，固定「下载中重扫」的时序。
+        auto *versions = w.findChild<VersionManager *>(QString(), Qt::FindDirectChildrenOnly);
+        auto *launchable = w.ui()->getInstalledVersionCombo();
+        bool filteredDuringWrite = false;
+        const auto rescan = QObject::connect(&api.server, &QTcpServer::newConnection, &w, [&] {
+            if (filteredDuringWrite || !versions || versions->busyVersionId() != idV ||
+                versions->activeResourceDownloadPaths().isEmpty()) return;
+            w.refreshInstalledVersionsForTest();
+            filteredDuringWrite = launchable->findData(idV) < 0 && launchable->findData(alternateId) >= 0;
+        });
+        const auto alreadyHere = runPass(QStringLiteral("T31.1c"), true, 2);
+        QObject::disconnect(rescan);
+        check(filteredDuringWrite, "T31.1c 重扫时只禁止启动正在写入前置的实例");
+        check(alreadyHere.promptCount == 2 && alreadyHere.currentAtLastPrompt == idV
+                  && launchable->currentData().toString() == idV,
+              "T31.1c 下载失败提示显示前已恢复原实例和启动选择", alreadyHere.currentAtLastPrompt);
+        const auto fetched = alreadyHere.newRequests.join(QLatin1Char('\n'));
+        check(fetched.contains(QStringLiteral("/dep-b.jar")) && !fetched.contains(QStringLiteral("/mod-c.jar"))
+                  && !fetched.contains(QStringLiteral("/dep-b-latest.jar")) && readBytesAt(releasePath) == releaseBytes,
+              "T31.1c 已有同版主模组时只补所选前置，原件保持不变", fetched.left(250));
+
+        // 复用上一趟前置的 404。重试返回后先同步重扫，再让假接口应答，避免依赖目录监听时序。
+        {
+            PromptAnswerer retryPrompt({0});
+            bool restoredAtPrompt = false;
+            retryPrompt.prepareFirstAnswer = [&] {
+                restoredAtPrompt = launchable->currentData().toString() == idV;
+                return true;
+            };
+            retryPrompt.start();
+            const bool started = versions && versions->canRetryDownload() && versions->retryDownload();
+            check(started, "T31.1c 前置下载失败后可重试");
+            if (started) {
+                const QString depPath = QDir::cleanPath(dirV + QStringLiteral("/mods/前置乙.jar"));
+                check(versions->busyVersionId() == idV &&
+                          versions->activeResourceDownloadPaths() == QSet<QString>{depPath},
+                      "T31.1c 重试仅占用失败的前置文件");
+                w.refreshInstalledVersionsForTest();
+                check(launchable->findData(idV) < 0 && launchable->findData(alternateId) >= 0,
+                      "T31.1c 重试中重扫仍只隐藏正在写入的实例");
+                const bool finished = pumpUntil([&] { return !retryPrompt.answered.isEmpty(); }, 20000);
+                check(finished && restoredAtPrompt && versions->activeResourceDownloadPaths().isEmpty() &&
+                          launchable->currentData().toString() == idV,
+                      "T31.1c 重试再次失败时在提示前恢复原实例及启动选择");
+            }
+            retryPrompt.stop();
+        }
+
+        const QByteArray different = QByteArrayLiteral("T31-V1-ABC");
+        writeFileAt(releasePath, different);
+        api.requests.clear();
+        const auto collision = runPass(QStringLiteral("T31.1d"), true, 2);
+        check(collision.promptCount == 2 && !collision.newRequests.join(QLatin1Char('\n')).contains(QStringLiteral(".jar"))
+                  && readBytesAt(releasePath) == different,
+              "T31.1d 同名同大小但内容不同，提示冲突且不下载、不覆盖");
 
         QByteArray wrongLoader = newestDependency;
         wrongLoader.replace("\"fabric\"", "\"forge\"");
@@ -679,7 +904,10 @@ void runDependencyAndBatchTests() {
                     auto *choice = box->findChild<QComboBox *>();
                     const int index = choice ? choice->findText(QStringLiteral("下载 2.2.0")) : -1;
                     if (index < 0) { box->reject(); return; }
+                    choice->setCurrentIndex(0);
+                    check(!box->buttonAt(1)->isEnabled(), "单独补前置未选择文件时禁用下载");
                     choice->setCurrentIndex(index);
+                    check(box->buttonAt(1)->isEnabled(), "选择可下载的前置后允许确认");
                     selected = true;
                     box->buttonAt(1)->click();
                 });
@@ -862,6 +1090,52 @@ void runDependencyAndBatchTests() {
               QStringLiteral("目录原样还在=%1 说了那句话=%2")
                   .arg(batch.nestedKept ? QStringLiteral("是") : QStringLiteral("**不是**"),
                        batch.nestedSaid ? QStringLiteral("是") : QStringLiteral("**不是**")));
+        // 从实例页真的打开报告，模拟旧缓存没有发行版加载器、项目名也要补查的情形。
+        if (overlay->isOpen()) overlay->dismiss();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QMetaObject::invokeMethod(&w, "openInstanceSettings", Qt::DirectConnection, Q_ARG(QString, alternateId));
+        auto *page = overlay->findChild<InstanceSettingsDialog *>();
+        bool filtered = false;
+        QString inspection;
+        if (page) {
+            const auto path = AppPaths::versionDir(alternateId) + QStringLiteral("/mods/multi.jar");
+            writeFileAt(path, QByteArrayLiteral("UNIVERSAL"));
+            InstanceIconLookup::Options options;
+            options.cacheDir = AppPaths::instanceIconCacheDir();
+            options.cacheKey = alternateId;
+            const QFileInfo file(path);
+            ResourceCatalog::Hit owner;
+            owner.projectId = QStringLiteral("SharedParent");
+            owner.title = QStringLiteral("Shared Parent");
+            const QJsonObject meta{{"id", "Multi31"}, {"version_number", "3.1"}, {"dependencies", QJsonArray{
+                QJsonObject{{"project_id", "OtherLoader31"}, {"dependency_type", "required"}},
+                QJsonObject{{"project_id", "Optional31"}, {"dependency_type", "optional"}}}}};
+            const QJsonObject cached{{"size", file.size()}, {"mtime", file.lastModified().toMSecsSinceEpoch()},
+                {"hit", ResourceCatalog::hitToJson(owner)}, {"currentVersion", meta}};
+            writeFileAt(InstanceIconLookup::cachePath(options), QJsonDocument(QJsonObject{
+                {"version", InstanceIconLookup::kCacheVersion}, {"files", QJsonObject{{file.absoluteFilePath(), cached}}}}).toJson());
+            api.modrinthProjectsReply = R"([{"id":"OtherLoader31","title":"Other Loader","loaders":["neoforge"]},{"id":"Optional31","title":"Extra Mod"}])";
+            api.extraGetReplies.insert(QStringLiteral("/v2/version/Multi31"),
+                R"({"id":"Multi31","project_id":"SharedParent","version_number":"3.1","loaders":["fabric","neoforge"]})");
+            QElapsedTimer timeout;
+            timeout.start();
+            QTimer observe;
+            QObject::connect(&observe, &QTimer::timeout, [&] {
+                auto *box = currentPrompt();
+                if (!box) return;
+                auto *text = box->findChild<QPlainTextEdit *>(QStringLiteral("modDependencyInspectionText"));
+                if (text) inspection = text->toPlainText();
+                filtered = inspection.contains(QStringLiteral("Other Loader [当前加载器不适用]")) &&
+                    inspection.contains(QStringLiteral("Extra Mod [可选]")) &&
+                    (!box->buttonAt(1) || !box->buttonAt(1)->isVisible());
+                if (filtered || timeout.elapsed() > 5000) box->reject();
+            });
+            observe.start(20);
+            page->modInspectDependenciesRequested({file.absoluteFilePath()});
+            observe.stop();
+            overlay->dismiss();
+        }
+        check(filtered, "T31.4 前置报告补查旧缓存后自动收起无用的补装按钮，保留可选与不适用说明", inspection);
     }
 
     resetAccountFixture();

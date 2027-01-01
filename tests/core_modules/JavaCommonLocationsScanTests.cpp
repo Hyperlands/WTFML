@@ -1,4 +1,5 @@
 #include "Support.hpp"
+#include "support/DirectoryLink.hpp"
 
 #include <QThread>
 
@@ -319,6 +320,80 @@ void runJavaCommonLocationsScanTests() {
         writeFileAt(truncated, minimalPe(0x8664).left(0x44));
         check(!GlobalJavaSettings::looksLikeWindowsExecutableImage(truncated),
               QStringLiteral("PE 头写到一半就断了的不算"));
+#ifdef Q_OS_WIN
+        // Windows 同一套 JDK 可能以真目录、latest 联接、javapath 联接和转发程序出现。
+        // 用原有的版本探针注入输出，测试不需要安装 Oracle，也不执行夹具里的 PE。
+        QTemporaryDir oracle;
+        if (!oracle.isValid()) {
+            check(false, "创建 Oracle 别名夹具");
+            return;
+        }
+        const QString home = oracle.filePath("runtime/JDK real");
+        const QString exe = makeTextRuntime(oracle.path(), "runtime/JDK real", "JAVA_VERSION=\"98.0.1\"\n");
+        const QString other = makeTextRuntime(oracle.path(), "runtime/other", "JAVA_VERSION=\"98.0.1\"\n");
+        const QString latest = oracle.filePath("runtime/latest");
+        const QString common = oracle.filePath("Common Files");
+        const QString shim = common + "/Oracle/Java/javapath_target_123";
+        const QString link = common + "/Oracle/Java/javapath";
+        const QString program = shim + "/java.exe";
+        writeFileAt(program, minimalPe(0x8664));
+        const bool linkedHome = createTestDirectoryLink(latest, home);
+        const bool linkedShim = createTestDirectoryLink(link, shim);
+        check(linkedHome && linkedShim, "在临时目录建立 JDK 和转发入口的目录联接");
+        const QByteArray previous = qgetenv("CommonProgramFiles");
+        qputenv("CommonProgramFiles", common.toLocal8Bit());
+        const auto reply = [home](const QString &, QString *output, int) {
+            *output = QStringLiteral("Property settings:\r\n    java.home = %1\r\n"
+                                     "    user.name = private-value\r\njava version \"98.0.1\"\r\n")
+                          .arg(QDir::toNativeSeparators(home));
+            return true;
+        };
+        QString version, reportedHome;
+        const bool primed = GlobalJavaSettings::probeJavaMajorVersion(
+            program, &version, 1000, reply, &reportedHome) == 98 && reportedHome == home;
+        check(primed && version == QStringLiteral("java version \"98.0.1\""),
+              "Oracle 转发探针只保留 java.home 和版本行");
+        if (linkedHome && linkedShim && primed) {
+            const auto before = GlobalJavaSettings::javaVersionProbeSpawnCount();
+            const QString dispatch = link + "/java.exe";
+            check(GlobalJavaSettings::probeJavaMajorVersion(dispatch, nullptr, 1000, reply, &reportedHome) == 98 &&
+                      reportedHome == home && before == GlobalJavaSettings::javaVersionProbeSpawnCount(),
+                  "转发程序和它的联接复用同一次版本探测");
+            const QString root = oracle.filePath("runtime");
+            const QString pinned = latest + "/bin/java.exe";
+            GlobalJavaSettings settings;
+            const auto saved = settings.extraJavaScanDirs();
+            settings.clearExtraJavaScanDirs();
+            settings.addExtraJavaScanDir(common);
+            settings.save();
+            const auto choices = GlobalJavaSettings::scanAvailableJavaPaths(root).value(98);
+            check(choices.size() == 2 && choices.contains(exe) && choices.contains(other),
+                  "四个入口归为一项，另一套完全相同版本的安装仍单列", choices.join(" | "));
+            check(GlobalJavaSettings::javaExecutablesInRoots({root}).size() == 2 &&
+                      GlobalJavaSettings::javaExecutablesInRoots({common}).size() == 1,
+                  "自动扫描按实际文件去重，目录联接不会增加候选");
+            check(GlobalJavaSettings::setJavaRegistered(exe, true), "登记 JDK 真路径");
+            for (const auto &selected : {pinned, dispatch}) {
+                const auto selectedPaths = GlobalJavaSettings::scanAvailableJavaPaths(root, false, selected).value(98);
+                check(selectedPaths.size() == 2 && selectedPaths.first() == selected && selectedPaths.contains(other),
+                      "手动指定联接或转发程序仍沿用选中的入口", selectedPaths.join(" | "));
+            }
+            check(GlobalJavaSettings::addedJavaPaths().contains(exe) &&
+                      GlobalJavaSettings::setJavaRegistered(exe, false),
+                  "合并显示没有修改原路径登记");
+            settings.clearExtraJavaScanDirs();
+            for (const auto &path : saved) settings.addExtraJavaScanDir(path);
+            settings.save();
+        }
+        const QString bundled = oracle.filePath("project/Oracle/Java/javapath/java.exe");
+        writeFileAt(bundled, minimalPe(0x8664));
+        check(GlobalJavaSettings::probeJavaMajorVersion(bundled, nullptr, 1000, reply, &reportedHome) == 98 &&
+                  reportedHome.isEmpty(), "项目内同名目录无法冒充系统转发程序");
+        if (previous.isNull()) qunsetenv("CommonProgramFiles");
+        else qputenv("CommonProgramFiles", previous);
+        if (linkedHome) check(removeTestDirectoryLink(latest), "释放临时 JDK 联接");
+        if (linkedShim) check(removeTestDirectoryLink(link), "释放临时转发联接");
+#endif
     }
 
     section("N2. 额外扫描目录 / 递归收集 / 下载来源与回收器档位");

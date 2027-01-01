@@ -151,36 +151,13 @@ void runUpdateCheckSameProjectFallbackTests() {
             return;
         }
 
-        PageCloser closer;
-        closer.setOnlyTitle(UpdateCenterPage::windowTitle());
-        closer.start();
-        QTimer::singleShot(0, [&] {
-            OverlayHost *host = currentPageOverlay();
-            auto *page = host != nullptr ? host->findChild<InstanceSettingsDialog *>() : nullptr;
-            if (page == nullptr) {
-                return;
-            }
-            page->showPage(QStringLiteral("mod"));
-            auto *mods = page->filesPage(QStringLiteral("mod"));
-            check(pumpUntil([mods] { return mods && mods->updateChecked(); }, 20000),
-                  "background update check finishes without navigation");
-            check(currentPageOverlay() == host && host->findChild<InstanceSettingsDialog *>(),
-                  "background result preserves the active instance page");
-            QMetaObject::invokeMethod(page, "updateCenterRequested", Qt::DirectConnection);
-
-            if (auto *back =
-                    host->findChild<QPushButton *>(OverlayHost::overlayBackButtonName())) {
-                back->click();
-            } else {
-                host->closeOverlay();
-            }
-        });
-        QMetaObject::invokeMethod(&w, "openInstanceSettings", Qt::DirectConnection,
-                                  Q_ARG(QString, idV));
-        QApplication::processEvents();
-        pumpUntil([&closer] { return !closer.seen.isEmpty(); }, 20000);
-        closer.stop();
-        pumpUntil([] { return currentOverlay() == nullptr; }, 8000);
+        const auto log = checkModUpdateRows(w, idV, {jarA, jarB}, {});
+        check(countOccurrences(log, ModDependencies::updateSummaryText(2, 0)) == 1 &&
+                  countOccurrences(log, QStringLiteral("• %1 —— %2").arg(
+                      modTitle, ModDependencies::updateUpToDateText())) == 2 &&
+                  countOccurrences(log, ModDependencies::updateUnknownText()) == 0,
+              "T32b.2 同一个项目的两个文件各有一条最新结论，回退查询没有漏掉第二个文件",
+              log.join(QLatin1Char('\n')));
 
         const auto countMatching = [&api](const QString &needle) {
             int n = 0;
@@ -192,21 +169,6 @@ void runUpdateCheckSameProjectFallbackTests() {
             return n;
         };
 
-        check(closer.seen.size() == 1, "T32b.1 那一趟真的跑完了、而且只开了一页",
-              QStringLiteral("开了 %1 页").arg(closer.seen.size()));
-        const PageCloser::Seen seen =
-            closer.seen.isEmpty() ? PageCloser::Seen() : closer.seen.first();
-        check(seen.updateCenterSummary.contains(ModDependencies::updateSummaryText(2, 0)),
-              "★★ T32b.2 顶上那句说的是「检查了 **2** 个资源，0 个有新版本」—— 两个文件都在"
-              "盘上，一个都不能少（整组跳过的写法在这里会写 1）",
-              seen.updateCenterSummary);
-        check(seen.updateCenterRowNames.size() == 2,
-              "★★ T32b.2 名单正好两行（每一条文件各一行）",
-              QStringLiteral("%1 行").arg(seen.updateCenterRowNames.size()));
-        const QString unknownText = MainWindowUI::updateCenterRowStateText(2, 0, QString());
-        check(!seen.updateCenterRowStates.contains(unknownText),
-              "★★ T32b.2 一条「说不清」都没有 —— B 那个文件真的退回问过 CurseForge 了",
-              seen.updateCenterRowStates.join(QStringLiteral(" / ")));
         check(countMatching(QStringLiteral("/mods/9101/files")) == 1,
               "★★ T32b.3 退回问 CurseForge 的版本列表**发出去了、而且只有一发**"
               "（同一把钥匙只问一次 —— 两条文件共用这份答案）",

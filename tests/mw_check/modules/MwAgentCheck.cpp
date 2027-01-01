@@ -34,6 +34,7 @@
 #include "agent/AgentWebTools.hpp"
 #include "ToggleSwitch.hpp"
 #include "controllers/AgentController.hpp"
+#include "controllers/AgentHandoffPicker.hpp"
 #include "controllers/AgentWebCard.hpp"
 #include "controllers/BackupController.hpp"
 #include "controllers/ActivityCenterController.hpp"
@@ -1616,6 +1617,7 @@ int MwAgentChecks(QApplication &app) {
         // 先备一条聊过两句的普通会话：转发必须另起一条，不往这条里续。
         fake.toolCallNext = false;
         fake.toolRounds = 0;
+        emit page->newSessionRequested();
         controller->sendForTest(QStringLiteral("随便聊一句"));
         check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
               "崩溃转发：先备一条普通会话");
@@ -1684,8 +1686,62 @@ int MwAgentChecks(QApplication &app) {
                   "任务中心：异常退出那一条进了账本");
             const QString beforeAsk = controller->currentSessionId();
             const int startsBeforeAsk = fake.starts;
-            detail->action(QString::number(taskId), TaskDetailPage::Action::AskAgent);
-            // 这一颗是先收页、排到下一轮才叫智能体的（见 `TaskDetailController::action`），
+            // 这一颗现在先摆二级弹窗（使用已有对话或新建对话），那一发是嵌套事件循环：
+            // 答案由定时器给 —— 先量弹窗上摆的是什么，再点「新建对话」。
+            const auto drivePicker = [&](const std::function<void(InlineMessageBox *)> &act) {
+                auto *timer = new QTimer(qApp);
+                QObject::connect(timer, &QTimer::timeout, timer, [timer, act] {
+                    InlineMessageBox *box = currentPrompt();
+                    if (box == nullptr) return;
+                    timer->stop();
+                    timer->deleteLater();
+                    act(box);
+                });
+                timer->start(10);
+                detail->action(QString::number(taskId), TaskDetailPage::Action::AskAgent);
+            };
+
+            QString pickerText;
+            int pickerRows = 0;
+            bool pickerRowsOk = false;
+            bool pickerButtonsOk = false;
+            drivePicker([&](InlineMessageBox *box) {
+                recordPrompt(box);
+                pickerText = g_modalText;
+                auto *list = box->findChild<QListWidget *>(AgentHandoffPicker::listName());
+                auto *fresh = box->findChild<QPushButton *>(
+                    AgentHandoffPicker::newConversationButtonName());
+                QPushButton *cancel = box->buttonAt(0);
+                if (list == nullptr || fresh == nullptr || cancel == nullptr) {
+                    box->reject();  // 摆的不是那张二级弹窗：收掉，别把这一节卡在这儿
+                    return;
+                }
+                pickerRows = list->count();
+                pickerRowsOk = list->isVisible() && pickerRows > 0;
+                for (int row = 0; row < list->count() && pickerRowsOk; ++row) {
+                    auto *title = box->findChild<QLabel *>(AgentHandoffPicker::titleName(row));
+                    auto *instance = box->findChild<QLabel *>(AgentHandoffPicker::instanceName(row));
+                    // 每行：左边省略的对话标题、右边省略的绑定实例名（`elideMode` 是
+                    // `ElidedLabel` 那个属性 —— 硬裁的 QLabel 上没有它）。
+                    pickerRowsOk = title != nullptr && instance != nullptr &&
+                                   (title->alignment() & Qt::AlignLeft) &&
+                                   (instance->alignment() & Qt::AlignRight) &&
+                                   title->property("elideMode").isValid() &&
+                                   instance->property("elideMode").isValid();
+                }
+                const QPoint freshPos = fresh->mapTo(box, QPoint(0, 0));
+                const QPoint cancelPos = cancel->mapTo(box, QPoint(0, 0));
+                pickerButtonsOk = freshPos.x() < cancelPos.x() &&
+                                  qAbs(freshPos.y() - cancelPos.y()) < 4;
+                fresh->click();
+            });
+            check(pickerText == QStringLiteral("使用已有对话或新建对话"),
+                  "任务中心：二级弹窗上面那句是「使用已有对话或新建对话」", pickerText);
+            check(pickerRowsOk,
+                  "任务中心：二级弹窗列出对话，每行左对齐标题、右对齐实例名（两格都会省略）",
+                  QString::number(pickerRows));
+            check(pickerButtonsOk, "任务中心：二级弹窗下面左「新建对话」右「取消」");
+            // 这一颗是收页、排到下一轮才叫智能体的（见 `TaskDetailController::action`），
             // 所以先等“真的发出去了”，再等“答完” —— 不能只等后者，它上一轮就已经是完成态。
             check(waitFor([&] { return fake.starts == startsBeforeAsk + 1; }),
                   "任务中心：点「询问智能体」后自动发出一问");
@@ -1707,6 +1763,117 @@ int MwAgentChecks(QApplication &app) {
             check(taskPrompt.contains(QStringLiteral("直接开工")) &&
                       taskPrompt.contains(QStringLiteral("0xC0000005")),
                   "任务中心：提问同样要求直接开工并带上退出码", taskPrompt.left(80));
+
+            // ---------- 再点一次：二级弹窗里挑**已有对话**那一行 ----------
+            //
+            // 崩溃要落进用户挑的那条对话（不再另起一条）；那条原本没绑实例 ⇒ 锁这次崩的那一个。
+            const int startsBeforeRow = fake.starts;
+            bool rowClicked = false;
+            drivePicker([&](InlineMessageBox *box) {
+                auto *list = box->findChild<QListWidget *>(AgentHandoffPicker::listName());
+                if (list == nullptr) {
+                    box->reject();
+                    return;
+                }
+                for (int row = 0; row < list->count(); ++row) {
+                    QListWidgetItem *item = list->item(row);
+                    if (item->data(Qt::UserRole).toString() != chatted) continue;
+                    // 走**真鼠标**：按下 + 松开两发打到列表视口上（这一行认的是
+                    // `QListWidget::itemClicked`，行里那两格对鼠标透明）。
+                    list->scrollToItem(item);
+                    const QPoint local = list->visualItemRect(item).center();
+                    const QPointF global(list->viewport()->mapToGlobal(local));
+                    ::QMouseEvent press(QEvent::MouseButtonPress, QPointF(local), global,
+                                        Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+                    QApplication::sendEvent(list->viewport(), &press);
+                    ::QMouseEvent release(QEvent::MouseButtonRelease, QPointF(local), global,
+                                          Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+                    QApplication::sendEvent(list->viewport(), &release);
+                    rowClicked = true;
+                    return;
+                }
+                box->reject();
+            });
+            check(rowClicked, "任务中心：二级弹窗里点到了已有对话那一行");
+            check(waitFor([&] { return fake.starts == startsBeforeRow + 1; }),
+                  "任务中心：挑已有对话后自动发出一问");
+            check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
+                  "任务中心：挑已有对话后假模型答完");
+            check(controller->currentSessionId() == chatted,
+                  "任务中心：崩溃落进用户挑的那条对话（没有另起一条）",
+                  controller->currentSessionId());
+            AgentSession picked;
+            QString pickedProblem;
+            const bool pickedLoaded = controller->sessionStore()->load(chatted, &picked, &pickedProblem);
+            bool askedInPicked = false;
+            for (const Agent::Message &message : picked.messages) {
+                if (message.role == Agent::Role::User &&
+                    message.content.contains(QStringLiteral("直接开工"))) {
+                    askedInPicked = true;
+                }
+            }
+            check(pickedLoaded && askedInPicked, "任务中心：那条对话里多了一条崩溃急救的提问",
+                  pickedProblem);
+            check(picked.meta.instanceLock.id == info.id,
+                  "任务中心：那条对话原本没绑实例 ⇒ 锁这次崩的那一个",
+                  picked.meta.instanceLock.id);
+
+            // ---------- 第三次：「取消」回到上一级（详情页还在下面压着），什么都不发 ----------
+            detail->open(QString::number(taskId));
+            QCoreApplication::processEvents();
+            check(currentPageOverlay() != nullptr, "任务中心：详情页摆出来了");
+            const int startsBeforeCancel = fake.starts;
+            const QString sessionBeforeCancel = controller->currentSessionId();
+            drivePicker([](InlineMessageBox *box) {
+                if (QPushButton *cancel = box->buttonAt(0)) cancel->click();
+                else box->reject();
+            });
+            QCoreApplication::processEvents();
+            check(currentPageOverlay() != nullptr, "任务中心：按「取消」后回到详情页");
+            check(fake.starts == startsBeforeCancel &&
+                      controller->currentSessionId() == sessionBeforeCancel,
+                  "任务中心：按「取消」什么都不发、也不换对话");
+            // 这一节把详情页留在覆盖层上：那一层会按住底下的智能体页（`retargetCoveredPage()`），
+            // 后面的小节点不动它上面的按钮。收掉它，对话也切回这一节进来之前那一条。
+            if (OverlayHost *host = currentPageOverlay()) host->evict();
+            QCoreApplication::processEvents();
+            controller->selectSessionForTest(beforeAsk);
+            QCoreApplication::processEvents();
+
+            const int beforeRejected = fake.starts;
+            const auto priorChat = controller->currentSessionId();
+            auto mismatch = info;
+            mismatch.gameRootId = AgentInstanceLocks::gameRootId(root + QStringLiteral("-other"));
+            controller->setInstanceContextForTest(root, mismatch);
+            bool leaked = false;
+            for (const auto &row : controller->handoffConversations(info.id))
+                if (row.id == chatted || row.id == priorChat) leaked = true;
+            check(!leaked && !controller->askAboutCrashInSession(chatted, QStringLiteral("other"), info.id),
+                  "崩溃转发：同名异根对话不列出，过期选择也不能换锁");
+            mismatch = info;
+            mismatch.id = QStringLiteral("mw-crash-forward-other");
+            controller->setInstanceContextForTest(root, mismatch);
+            check(!controller->askAboutCrashInSession(chatted, QStringLiteral("wrong"), mismatch.id),
+                  "崩溃转发：不能把崩溃交给同一目录里锁定其他实例的对话");
+            mismatch = info;
+            mismatch.exists = false;
+            controller->setInstanceContextForTest(root, mismatch);
+            check(!controller->askAboutCrashInSession({}, QStringLiteral("gone"), info.id)
+                      && !controller->askAboutCrashInSession(chatted, QStringLiteral("gone"), info.id),
+                  "崩溃转发：实例已删除，新建与已有对话都不能退回主页目标");
+            controller->setInstanceContextForTest(root, info);
+            check(!controller->askAboutCrashInSession(QStringLiteral("no-such-chat"), QStringLiteral("gone"), info.id)
+                      && fake.starts == beforeRejected && controller->currentSessionId() == priorChat,
+                  "崩溃转发：会话失效不切换、不发消息");
+            fake.holdNext = true;
+            controller->sendForTest(QStringLiteral("busy"));
+            const bool running = waitFor([&] { return controller->loop()->busy(); });
+            check(running && !controller->askAboutCrashInSession({}, QStringLiteral("busy"), info.id)
+                      && !controller->askAboutCrashInSession(chatted, QStringLiteral("busy"), info.id)
+                      && controller->currentSessionId() == priorChat && controller->loop()->busy(),
+                  "崩溃转发：新建和已有对话都不能中止当前任务");
+            controller->cancelForTest();
+            fake.holdNext = false;
         }
         QDir(root).removeRecursively();
     }
@@ -2404,6 +2571,17 @@ int MwAgentChecks(QApplication &app) {
                 check(cancel.answered.size() == 1 && cancel.answered.first().text.contains("minecraft=") &&
                           cancel.answered.first().text.contains("mods=") && page->composer()->toPlainText() == draft,
                       "#521 严格模式预览字段和值，取消保留原稿");
+            }
+            {
+                auto sameId = home;
+                sameId.gameRootId = AgentInstanceLocks::gameRootId(QDir::tempPath() + QStringLiteral("/Other"));
+                controller->setInstanceListProvider([sameId] { return QList<AgentInstanceInfo>{sameId}; });
+                PromptAnswerer guard({1});
+                guard.start();
+                emit page->instanceSummaryRequested();
+                check(guard.answered.isEmpty() && page->composer()->toPlainText() == draft,
+                      "实例锁：切换游戏根后不能预览同名实例的概况");
+                controller->setInstanceListProvider([home, other] { return QList<AgentInstanceInfo>{home, other}; });
             }
             controller->sendForTest(page->composer()->toPlainText());
             check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }) &&

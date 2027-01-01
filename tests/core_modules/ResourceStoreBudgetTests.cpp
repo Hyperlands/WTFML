@@ -20,6 +20,23 @@
 
 namespace {
 
+// 保留生产地址选择逻辑，发出前把请求转到回环夹具。
+class PackMirrorNetwork final : public QNetworkAccessManager {
+public:
+    PackMirrorNetwork(QObject *parent, const QString &base) : QNetworkAccessManager(parent), m_base(base) {}
+protected:
+    QNetworkReply *createRequest(Operation operation, const QNetworkRequest &request, QIODevice *body) override {
+        QNetworkRequest local = request;
+        QUrl target(m_base);
+        target.setPath(request.url().path());
+        target.setQuery(request.url().query());
+        local.setUrl(target);
+        return QNetworkAccessManager::createRequest(operation, local, body);
+    }
+private:
+    QString m_base;
+};
+
 /// 假接口：`search` / `versions` / `projects`(POST) / 图标四条路都接在同一个端口上。
 class FakeStoreApi {
 public:
@@ -109,6 +126,8 @@ public:
         "\"summary\":\"一句简介\",\"logo\":{\"url\":\"https://media.forgecdn.net/a.png\"}}]}");
     QByteArray iconBody;
     QHash<int, QByteArray> versionPages;
+    int holdVersionRequests = 0;
+    bool rejectLargePage = false;
 
 private:
     void answer(QTcpSocket *socket, const QByteArray &head, const QByteArray &body) {
@@ -138,6 +157,11 @@ private:
         } else if (path == "/v1/mods") {
             payload = projectsBody;
         } else if (path.endsWith("/files")) {
+            if (rejectLargePage && target.contains("pageSize=200")) status = 400;
+            if (holdVersionRequests > 0) {
+                --holdVersionRequests;
+                return;
+            }
             const auto index = QUrlQuery(QUrl::fromEncoded(target)).queryItemValue(QStringLiteral("index"));
             payload = versionPages.isEmpty() ? versionsBody
                                              : versionPages.value(index.toInt(), QByteArrayLiteral("{\"data\":[]}"));
@@ -532,6 +556,133 @@ void runResourceStoreBudgetTests() {
               "ZI6h 关闭详情时取消排队的清单请求，释放名额后不再发送");
         QObject::disconnect(connection);
         api.versionPages.clear();
+    }
+
+    {
+        api.clear();
+        ResourceStore packs;
+        packs.setCurseForgeApiBaseOverride(api.cfBase());
+        const auto cf = ResourceCatalog::Source::CurseForge;
+        const QString project = QStringLiteral("715572");
+        const QString detail = ResourceCatalog::versionsRequestKey(project, {}, {}, cf);
+        const QString row = ResourceCatalog::versionsRequestKey(project, QStringLiteral("1.20.1"), {}, cf);
+        const QByteArray path = "/v1/mods/715572/files";
+        api.versionPages.insert(0, QByteArrayLiteral(R"({"data":[{"id":100,"gameVersions":["1.20.1"]}],
+            "pagination":{"index":0,"totalCount":2}})"));
+        api.versionPages.insert(1, QByteArrayLiteral("bad gateway"));
+        QStringList previews, replies;
+        QString problem;
+        QList<ResourceCatalog::VersionEntry> versions;
+        QObject::connect(&packs, &ResourceStore::modpackVersionsPreview, &packs,
+            [&](const QString &key, const auto &entries) {
+                if (entries.size() == 1 && entries.front().id == QStringLiteral("100")) previews.append(key);
+            });
+        QObject::connect(&packs, &ResourceStore::versionsFinished, &packs,
+            [&](const QString &key, const auto &entries, const QString &why, int) {
+                replies.append(key);
+                versions = entries;
+                problem = why;
+            });
+        const auto request = [&](const QString &key) { packs.fetchModpackVersions(key, project, cf); };
+        request(row);
+        request(detail);
+        check(pumpUntil([&] { return replies.size() == 2; }, 5000) &&
+                  previews.contains(row) && previews.contains(detail) && replies.contains(row) &&
+                  replies.contains(detail) && !problem.isEmpty() && versions.size() == 1 &&
+                  api.matching(path).size() == 2 && api.matching("gameVersion=").isEmpty(),
+              "ZI6i 整合包展开与详情并发只取一份，后页失败保留首批并报告错误");
+
+        api.versionPages.insert(1, QByteArrayLiteral(R"({"data":[{"id":101,"gameVersions":["1.20"]}],
+            "pagination":{"index":1,"totalCount":2}})"));
+        request(detail);
+        request(row);
+        packs.cancelVersions(detail);
+        check(pumpUntil([&] { return replies.size() == 3; }, 5000) && replies.last() == row &&
+                  problem.isEmpty() && versions.size() == 2 && api.matching(path).size() == 3 &&
+                  api.matching("index=0").size() == 1 && api.matching("index=1").size() == 2,
+              "ZI6j 重试仅续取缺页，关闭详情不取消仍在等待的树行");
+        request(detail);
+        check(replies.size() == 4 && replies.last() == detail && versions.size() == 2 &&
+                  problem.isEmpty() && api.matching(path).size() == 3,
+              "ZI6k 整合包详情复用展开后取得的完整清单");
+
+        packs.setCurseForgeApiKey(QStringLiteral("test-only"));
+        api.setNotFound(path);
+        request(detail);
+        check(pumpUntil([&] { return replies.size() == 5; }, 5000) && !problem.isEmpty() &&
+                  versions.isEmpty() && api.matching(path).size() == 4,
+              "ZI6l 更换接口配置后不复用旧清单，首屏错误没有空结果缓存");
+        api.setNotFound({});
+        bool joined = false;
+        const auto preview = QObject::connect(&packs, &ResourceStore::modpackVersionsPreview, &packs,
+            [&](const QString &key, const auto &) {
+                if (key != detail || joined) return;
+                joined = true;
+                request(row);
+                packs.cancelVersions(detail);
+            });
+        request(detail);
+        check(pumpUntil([&] { return replies.size() == 6; }, 5000) && joined && replies.last() == row &&
+                  previews.last() == row && problem.isEmpty() && versions.size() == 2 && api.matching(path).size() == 6,
+              "ZI6m 详情首批显示后再展开也立即看到首批，并共用余页");
+        QObject::disconnect(preview);
+        packs.releaseMemoryCache();
+        auto held = fillControlLane();
+        request(detail);
+        request(row);
+        packs.cancelVersions(row);
+        packs.cancelVersions(detail);
+        held.clear();
+        pump(120);
+        check(api.matching(path).size() == 6 && replies.size() == 6 && RequestBudget::snapshot().control == baseline,
+              "ZI6n 最后一个整合包读者离开后排队作业不再发出");
+        api.versionPages.clear();
+        api.clear();
+        // 复现 ControlGet 截止时给当前回复打标并中止的次序，避免测试实际等待 15 秒。
+        const auto expire = [&] {
+            for (auto *reply : packs.findChildren<QNetworkReply *>()) {
+                if (!reply->isFinished() && reply->url().path() == QString::fromLatin1(path)) {
+                    reply->setProperty(RequestBudget::kDeadlineExpiredProperty, true);
+                    reply->abort();
+                    return true;
+                }
+            }
+            return false;
+        };
+        api.holdVersionRequests = 1;
+        request(detail);
+        check(pumpUntil([&] { return api.holdVersionRequests == 0; }, 3000) && expire() &&
+                  pumpUntil([&] { return replies.size() == 7; }, 3000) && problem.isEmpty() &&
+                  versions.size() == 1 && api.matching(path).size() == 2,
+              "ZI6o 整合包首屏未收到响应就超时时自动重试一次");
+        packs.releaseMemoryCache();
+        api.clear();
+        api.holdVersionRequests = 2;
+        request(detail);
+        check(pumpUntil([&] { return api.holdVersionRequests == 1; }, 3000) && expire() &&
+                  pumpUntil([&] { return api.holdVersionRequests == 0; }, 3000) && expire() &&
+                  pumpUntil([&] { return replies.size() == 8; }, 3000) && !problem.isEmpty() &&
+                  versions.isEmpty() && api.matching(path).size() == 2,
+              "ZI6p 整合包连续超时后结束并允许用户重试");
+        api.clear();
+        ResourceStore mirror(nullptr, [&](QObject *parent) { return new PackMirrorNetwork(parent, api.base()); });
+        int complete = 0;
+        QObject::connect(&mirror, &ResourceStore::versionsFinished, &mirror,
+            [&](const QString &, const auto &list, const QString &error, int) {
+                if (list.size() == 1 && error.isEmpty()) ++complete;
+            });
+        mirror.fetchModpackVersions(detail, project, cf);
+        check(pumpUntil([&] { return complete == 1; }, 3000) && api.matching(path).size() == 1 &&
+                  api.matching("pageSize=200").size() == 1,
+              "ZI6q 内置 MCIM 整合包浏览一次请求 200 条");
+        mirror.releaseMemoryCache();
+        api.clear();
+        api.rejectLargePage = true;
+        mirror.fetchModpackVersions(row, project, cf);
+        check(pumpUntil([&] { return complete == 2; }, 3000) && api.matching(path).size() == 2 &&
+                  api.matching("pageSize=200").size() == 1 && api.matching("pageSize=50").size() == 1,
+              "ZI6r 镜像拒绝大页时仅回退一次标准大小");
+        api.rejectLargePage = false;
     }
 
     {

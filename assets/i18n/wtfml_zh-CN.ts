@@ -946,6 +946,14 @@
     <context>
         <name>AgentController</name>
         <message>
+            <source>当前对话正在执行，请等它结束或先停止后再试。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法打开所选的对话。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>此服务端已不在当前游戏目录。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -2279,6 +2287,29 @@
         </message>
         <message>
             <source>正在向游戏查询…</source>
+            <translation type="unfinished"></translation>
+        </message>
+    </context>
+    <context>
+        <name>AgentHandoffPicker</name>
+        <message>
+            <source>使用智能体询问</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>使用已有对话或新建对话</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>取消</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>未绑定实例</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>新建对话</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -12158,6 +12189,35 @@
     <context>
         <name>CrashReportController</name>
         <message>
+            <source>核对模组前置</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>调整 Java 和内存</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>查看最近改动</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>检查与诊断</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>[原日志已变更或不可用，仅导出最后 4 MiB]
+</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法询问智能体</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>请切回游戏崩溃时使用的游戏目录。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>请另选文件，保留原始日志。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -12217,6 +12277,10 @@
         </message>
         <message>
             <source>导出完整日志失败：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>仅导出日志末尾 4 MiB：%1</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -13163,6 +13227,18 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>错误与致命（仅检查日志末尾 4 MiB，列出 %1 行）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>（保留的日志尾段中未发现 ERROR 及以上级别的输出。）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>日志末尾（最近 %1 行，原始总行数未知）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>日志末尾（最近 %1 行 / 原始共 %2 行；未导出完整日志）</source>
             <translation type="unfinished"></translation>
         </message>
@@ -13738,6 +13814,14 @@
     </context>
     <context>
         <name>GameExitDiagnosis</name>
+        <message>
+            <source>加载器提示可能缺少前置模组或版本不符。请在模组页核对前置和版本。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>加载器报告缺少前置模组：%1。请在模组页选择相关模组并补全前置。</source>
+            <translation type="unfinished"></translation>
+        </message>
         <message>
             <source>内存访问冲突</source>
             <translation type="unfinished"></translation>
@@ -15826,6 +15910,34 @@ Minecraft：%2%3
     <context>
         <name>InstanceDialogController</name>
         <message>
+            <source>内存分配</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>Java 选择</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>启动参数</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>窗口模式</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>图标和页面</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已更改设置 · %1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法在浏览器中打开整合包版本列表。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>请关闭游戏，并等待当前操作完成后再试。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -16390,11 +16502,7 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>只读检查当前启用文件及有效缓存；缺失的前置可在这里直接补装。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>只读检查当前启用文件及有效缓存。</source>
+            <source>只补装已启用模组缺少的必需前置。可选前置仅供参考。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -16633,6 +16741,18 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source> / %1 个文件 / %2</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>可撤销</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>先撤销之后的 %1 次更新</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>还原点 · %1 · %2</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -17273,6 +17393,22 @@ Minecraft %2 / %3 %4</source>
     <context>
         <name>InstanceFilesPage</name>
         <message>
+            <source>忽略此版本</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>不再忽略</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>固定此版本</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>不再固定</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>查看文件信息。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -17698,6 +17834,10 @@ Minecraft %2 / %3 %4</source>
             <source>写入 %1 失败。</source>
             <translation type="unfinished"></translation>
         </message>
+        <message>
+            <source>整合包</source>
+            <translation type="unfinished"></translation>
+        </message>
     </context>
     <context>
         <name>InstanceIconController</name>
@@ -17801,6 +17941,50 @@ Minecraft %2 / %3 %4</source>
     </context>
     <context>
         <name>InstanceSettingsDialog</name>
+        <message>
+            <source>历史记录</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>搜索本实例的任务和错误</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>仅异常</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>暂无匹配记录。这里只显示任务中心仍保留、可确认属于本实例的任务。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>撤销上一次更新…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>查看日志</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>整合包</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>查看整合包版本</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>在浏览器中打开整合包的版本列表。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>单独更新模组可能使整合包无法启动，建议优先更新整合包。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>更换游戏版本或加载器可能使整合包无法启动，建议先查看新版。</source>
+            <translation type="unfinished"></translation>
+        </message>
         <message>
             <source>自动选择</source>
             <translation type="unfinished"></translation>
@@ -18275,7 +18459,7 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>主页正选中此实例：启动时内存按设置页的分配，这里的设置在它不被主页选中时生效。</source>
+            <source>整合包建议 %1 MB。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -18284,14 +18468,6 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>检查更新</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>更新中心</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>支持更新、忽略版本、固定版本和撤销上次更新。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -18372,10 +18548,6 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>按当前游戏版本和加载器检查模组更新；无法识别的标为「无法确认」。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>查看检查结果、更新模组或撤销上次更新。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -18547,7 +18719,7 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>每行一条，追加在全局参数之后；相同参数以最后一项为准。</source>
+            <source>每行一条，追加在当前生效的额外 JVM 参数之后。内存参数以最后一项为准。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -18563,7 +18735,11 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>留空时使用全局 Java。</source>
+            <source>输入路径或浏览本机的 Java 可执行文件，清空路径可恢复跟随全局。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>输入或浏览 Java 路径</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -18571,11 +18747,7 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>选择 java.exe</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>Java 可执行文件 (java.exe);;所有文件 (*)</source>
+            <source>选择 Java 可执行文件</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -18981,6 +19153,10 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>按当前版本新建服务端，可预览模组并选择存档。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>全局内存仍为出厂值 %1 MB，本实例按整合包需要自动分配。</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -20321,6 +20497,26 @@ Minecraft %2 / %3 %4</source>
             <source>不可用，请检查文件路径。</source>
             <translation type="unfinished"></translation>
         </message>
+        <message>
+            <source>「指定 Java」会同时添加并全局选用。「添加 Java」只登记路径，移除登记时保留文件。下载的 Java 保存在启动器目录的 WTFML 文件夹。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>指定 Java…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>选择本机的 Java 可执行文件，验证后设为全局默认。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>登记本机的 Java 可执行文件，保留当前选择。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>复制路径</source>
+            <translation type="unfinished"></translation>
+        </message>
     </context>
     <context>
         <name>JavaMismatchDialog</name>
@@ -20395,6 +20591,10 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>指定 Java…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>Java 管理…</source>
             <translation type="unfinished"></translation>
         </message>
@@ -20432,11 +20632,19 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>选择 java.exe</source>
+            <source>Java 管理</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>Java 可执行文件 (java.exe);;所有文件 (*)</source>
+            <source>正在处理 Java，请稍后再试。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>选择 Java 可执行文件</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>Java 可执行文件 (%1);;所有文件 (*)</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -20444,7 +20652,7 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>未选择 java.exe</source>
+            <source>未选择 Java 可执行文件</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -20469,7 +20677,7 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>无法识别 %1 的 Java 主版本。
-请从 Java 安装目录的 bin 文件夹中选择可运行的 java.exe。</source>
+请从 Java 安装目录的 bin 文件夹中选择可运行的 %2。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -20497,10 +20705,6 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>主页选中「%1」时按这里走；其他实例按各自「启动设置」里的分配方式与最大内存。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>实例指定的 Java 版本不符时：会提醒。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -20518,8 +20722,8 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>请选择 Java 安装目录 bin 文件夹中的 java.exe。
-%1</source>
+            <source>请选择 Java 安装目录 bin 文件夹中的 %1。
+%2</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -20556,6 +20760,37 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>已添加 Java %1：%2</source>
+            <translation type="unfinished"></translation>
+        </message>
+    </context>
+    <context>
+        <name>JvmMemoryHint</name>
+        <message>
+            <source>追加 JVM 参数</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>实例额外参数</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>全局额外参数</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>最大内存（-Xmx）优先采用%1中的 %2 MB。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>最大内存（-Xmx）由%1指定，请检查参数值。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>初始内存（-Xms）优先采用%1中的 %2 MB。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>初始内存（-Xms）由%1指定，请检查参数值。</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -20809,6 +21044,14 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>JVM 参数指定的初始内存 %1 MB 大于最大内存 %2 MB，请调整 -Xms 或最大内存。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>内存设置冲突</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>本次启动最多分配 %1 MB 内存，整合包最低需要 %2 MB。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -20943,7 +21186,7 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>选择「使用 %1 MB 启动」后，本次按 %1 MB 启动。主页选中此实例时，内存按设置页的分配。</source>
+            <source>选择「使用 %1 MB 启动」后，本次按 %1 MB 启动。已保存的内存设置保持不变。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -21371,6 +21614,22 @@ Minecraft %2 / %3 %4</source>
     <context>
         <name>MainWindow</name>
         <message>
+            <source>恢复原文件 · %1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>移除新增文件 · %1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>旧版还原点可能覆盖手动修改，请先核对文件。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>这是整合包实例。单独更新模组可能影响兼容性，建议优先查看整合包的新版本。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>这不是无界面资源安装的续传记录。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -21543,11 +21802,15 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>必需前置</source>
+            <source>补全前置</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>请选择此模组的必需前置。</source>
+            <source>这里只列出平台标为必需的前置。可选前置不会自动下载。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>当前加载器没有需要补装的前置。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -21835,35 +22098,7 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>清除以下游戏目录中的外观、图标和服务器状态缓存？账号、存档、备份和手动导入的皮肤会保留。
-
-%1</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>部分缓存未清除</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>以下缓存目录无法清理。请检查目录权限和链接后重试。
-
-%1</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>缓存已清除</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>磁盘缓存已清除。重启后会重新加载外观、图标和服务器状态。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>%1：%2 项，%3</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>缓存已清理</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -21895,31 +22130,11 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>另有 %1 份实例快照，占 %2。删除后无法用它们还原实例。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>删除快照</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
             <source>删除智能体备份</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>另有 %1 份智能体文件备份，占 %2。删除后对应的智能体写入、修复和安装无法撤销。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>保留</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>没有可清理的缓存</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>游戏目录里没有可回收的缓存。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -21934,10 +22149,6 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>删除回滚数据</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>另有 %1 项升级回滚数据，占 %2。删除后无法回滚这些原地升级。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -22976,10 +23187,6 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>无法打开更新中心：界面已被另一页占用。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>此实例尚未检查更新。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -22988,7 +23195,7 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>无法保存更新中心的记录：%1</source>
+            <source>无法保存模组更新设置：%1</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -22996,11 +23203,11 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>「更新中心」：%1 的此版本将不再提示更新。</source>
+            <source>%1 的此版本将不再提示更新。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>「更新中心」：%1 已恢复更新提示。</source>
+            <source>%1 已恢复更新提示。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -23008,11 +23215,11 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>「更新中心」：%1 已固定在此版本，将不再提示更新。</source>
+            <source>%1 已固定在此版本，将不再提示更新。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>「更新中心」：%1 已取消固定。</source>
+            <source>%1 已取消固定。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -23101,7 +23308,7 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>无法读取「更新中心」的记录：%1</source>
+            <source>无法读取模组更新设置：%1</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -23626,7 +23833,7 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>未找到这些文件的可用更新。请在「概览」中检查更新，再打开「更新中心」。</source>
+            <source>未找到这些文件的可用更新。请在模组页重新检查更新。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -23666,11 +23873,19 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>模组清单、游戏版本或加载器已变化，请重新检查更新。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>目标实例已移除，未开始更新。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
             <source>「%1」未更新：%2</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法保存实例标识，请检查实例目录的写入权限。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -24348,7 +24563,7 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>此实例未指定 Java。脚本将使用 PATH 中的 java 命令。</source>
+            <source>未找到可直接使用的 Java %1 路径。脚本将使用 PATH 中的 java 命令。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -24603,7 +24818,7 @@ Minecraft %2 / %3 %4</source>
 
 %2
 
-可在「更新中心」中撤销上一次更新。</source>
+可在「维护 → 历史记录」中撤销上一次更新。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -25146,6 +25361,164 @@ Minecraft 版本：%3
             <source>清理</source>
             <translation type="unfinished"></translation>
         </message>
+        <message>
+            <source>管理存储空间</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在统计可清理的空间…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>查看 %1 份受保护的备份</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已跳过无法访问的缓存目录或链接。
+%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>游戏目录已切换</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>请重新打开存储空间页。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在清理…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>清理完成</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>清除启动器共用的外观缓存及此游戏目录的图标、服务器状态缓存？手动导入的皮肤会保留。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>删除 %1 份实例快照（%2）？删除后无法用它们还原实例。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>删除 %1 份智能体文件备份（%2）？删除后对应的写入、修复和安装无法撤销。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>删除 %1 项升级回滚数据（%2）？删除后无法回滚这些原地升级。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>另有 %1 项已变化、已不存在或正在使用，已跳过。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>将撤销「%1」在 %2 的更新。
+恢复 %3 个文件，移除新增的 %4 个文件。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>撤销「%1」的更新</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>还原点 %1 · 恢复 %2 个，移除 %3 个。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>文件已恢复，但未能整理还原点。请检查磁盘和文件占用。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法整理「%1」的回滚点，请检查磁盘和文件占用。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1  ·  %2 的测试副本  ·  %3</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>请返回调整所选模组，解决冲突后再更新。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法确认更新：%1
+%2</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>前置查询失败。请稍后重试，或取消勾选并自行核对前置。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>前置资料不完整。请取消勾选并自行核对前置。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在检查必需前置，完成后才能确认更新。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法添加前置。请检查同名文件、禁用项和下载信息。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>请关闭游戏，并等待实例安装完成。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无可用更新</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>所选项无可安装的更新，请先检查更新。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1
+%2
+目标文件：%3
+%4</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>模组更新差异</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>将更新 %1 项。请核对目标版本与前置变化。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>确认更新</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>检查并补全必需前置</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法添加 %1，请检查重名文件、禁用项或下载信息。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>添加前置 %1（%2）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在检查必需前置…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>有 %1 个必需前置未在已识别的模组中找到，请确认已安装。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>暂时无法更新</source>
+            <translation type="unfinished"></translation>
+        </message>
     </context>
     <context>
         <name>MainWindowDownloadPage</name>
@@ -25196,18 +25569,6 @@ Minecraft 版本：%3
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>清除缓存…</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>本地缓存</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>清除外观、图标和服务器状态的缓存。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>打开测试窗口</source>
             <translation type="unfinished"></translation>
         </message>
@@ -25232,7 +25593,7 @@ Minecraft 版本：%3
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>自动选择符合游戏版本要求的 Java；可在实例设置中单独指定。</source>
+            <source>作为默认 Java。实例可单独选择自动匹配或指定路径。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -25249,6 +25610,10 @@ Minecraft 版本：%3
         </message>
         <message>
             <source>分配方式</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>实例和服务端选择「跟随全局」时使用此设置。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -25328,7 +25693,7 @@ Minecraft 版本：%3
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>实例参数优先于全局。</source>
+            <source>实例自定义的额外参数会替换这里的全部参数。追加参数最后生效。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -25361,10 +25726,6 @@ Minecraft 版本：%3
         </message>
         <message>
             <source>反馈问题时请附上此文件。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>清理智能体工作区副本、过期暂存和旧报告；实例快照与智能体备份会单独询问。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -25496,14 +25857,6 @@ Minecraft 版本：%3
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>清理缓存…</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>游戏目录缓存</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>自动清理旧备份</source>
             <translation type="unfinished"></translation>
         </message>
@@ -25585,6 +25938,18 @@ Minecraft 版本：%3
         </message>
         <message>
             <source>不含工具箱直链下载。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>代理失败时直连下载贴图</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>仅限官方皮肤和披风。直连会向贴图服务器显示你的出口 IP。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>连续两次失败后尝试直连一次。系统 VPN 或 TUN 仍可接管流量。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -25818,6 +26183,26 @@ Minecraft 版本：%3
         </message>
         <message>
             <source>游戏版本使用官方源，模组等资源仍可使用 MCIM 镜像。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>管理存储空间…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>存储空间</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>查看缓存、临时文件与恢复数据的大小，按类别清理。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>减少动态效果</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>开关窗口、切换页面和展开内容时跳过过渡动画。</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -27325,6 +27710,14 @@ Minecraft 版本：%3
             <source>控制台行为</source>
             <translation type="unfinished"></translation>
         </message>
+        <message>
+            <source>显示已安装模组加载器的普通实例，不含整合包。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>仅显示有整合包导入记录的实例。</source>
+            <translation type="unfinished"></translation>
+        </message>
     </context>
     <context>
         <name>McpClient</name>
@@ -27694,6 +28087,14 @@ SHA-256：%2
     <context>
         <name>ModDependencies</name>
         <message>
+            <source>%1 [当前加载器不适用] %2</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1：不同声明要求的固定版本不一致，请先核对。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>未提供项目号</source>
             <translation type="unfinished"></translation>
         </message>
@@ -28025,6 +28426,58 @@ SHA-256：%2
         </message>
         <message>
             <source>接口返回的版本不支持实例的游戏版本或加载器，未采用。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1（项目名称未知）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1（版本号未知）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>返回后先取消勾选「%1」，再核对其余更新。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>请先为「%1」选择匹配的版本，或暂缓这项更新。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 有多份启用文件，请先处理重复项。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 仅适用于另一端。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 的必需前置缺少项目号，无法自动补全。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 与 %2 冲突。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法确认 %1 的已安装版本。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 需要 %2 的版本 %3，计划使用 %4。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 同时需要版本 %2 和 %3。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>必需前置过多，请分批处理。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>前置依赖过深或版本要求反复变化，请分批处理。</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -30573,7 +31026,23 @@ SHA-256：%2
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>内存上限</source>
+            <source>内存分配</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>跟随全局</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>自动分配</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>手动分配</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>最大内存</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -30991,7 +31460,7 @@ SHA-256：%2
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>整合包需要 %1 GB 内存，设置页当前最多分配 %2 GB，启动时可能卡顿。</source>
+            <source>整合包需要 %1 GB 内存，此实例当前最多分配 %2 GB，启动时可能卡顿。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -38064,6 +38533,10 @@ Minecraft %2 / %3
             <source>正在重连</source>
             <translation type="unfinished"></translation>
         </message>
+        <message>
+            <source>文件「%1」已变化，请刷新后重试。</source>
+            <translation type="unfinished"></translation>
+        </message>
     </context>
     <context>
         <name>QtAgentWebTransport</name>
@@ -38542,6 +39015,14 @@ Minecraft %2 / %3
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>返回内容不是文件信息</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>接口上没有这个文件</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>%1 亿</source>
             <translation type="unfinished"></translation>
         </message>
@@ -38587,6 +39068,10 @@ Minecraft %2 / %3
         </message>
         <message>
             <source>更新于 %1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>网站未提供有效的服务端包大小，无法核对下载文件。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -38795,11 +39280,19 @@ Minecraft %2 / %3
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>%1 的服务端包</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>此游戏版本暂无可下载的版本。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
             <source>未获取到前置模组的名称：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法下载「%1」的服务端包</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -38855,10 +39348,6 @@ Minecraft %2 / %3
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>无法下载服务端包</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>服务端包已下载，正在解压…</source>
             <translation type="unfinished"></translation>
         </message>
@@ -38869,6 +39358,14 @@ Minecraft %2 / %3
     </context>
     <context>
         <name>ResourceSearchController</name>
+        <message>
+            <source>正在加载其余版本…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>部分版本未加载，已获取的版本仍可下载。</source>
+            <translation type="unfinished"></translation>
+        </message>
         <message>
             <source>下一页</source>
             <translation type="unfinished"></translation>
@@ -38893,6 +39390,10 @@ Minecraft %2 / %3
             <source>搜索%1失败：%2</source>
             <translation type="unfinished"></translation>
         </message>
+        <message>
+            <source>本页没有新的整合包。</source>
+            <translation type="unfinished"></translation>
+        </message>
     </context>
     <context>
         <name>ResourceStore</name>
@@ -38906,6 +39407,22 @@ Minecraft %2 / %3
         </message>
         <message>
             <source>版本列表无法解析（接口返回的内容不是版本清单）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>读取服务端包文件失败（HTTP 404）：接口上没有这一版的服务端包，改查 CurseForge 网站接口也没取到（%1）。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>读取服务端包文件失败（HTTP 404）：社区镜像未同步这一版的服务端包，改查 CurseForge 网站接口也没取到（%1）。在「设置 → 下载」中填写 CurseForge API 密钥后重试。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>读取服务端包文件失败（HTTP 404）：官方接口暂时不可用，已改走社区镜像，镜像未同步这一版的服务端包，改查 CurseForge 网站接口也没取到（%1）。稍后重试。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>HTTP %1</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -41468,7 +41985,7 @@ Minecraft %2 / %3
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>可分行填写，含空格的参数请用双引号包裹。此处的 -Xmx 会覆盖上方的最大内存。</source>
+            <source>可分行填写，含空格的参数请用双引号包裹。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -41481,6 +41998,18 @@ Minecraft %2 / %3
         </message>
         <message>
             <source>预览和导出均已脱敏，最多保留末尾 512 KiB。预览显示最后 2 万行，超长行折叠中段。分享前请检查聊天内容。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>JVM 参数将最大内存设为 %1 MB，覆盖上方设置。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>初始内存 %1 MB 超过最大内存，启动时会降至最大内存。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>JVM 参数将初始内存设为 %1 MB。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -41513,6 +42042,10 @@ Minecraft %2 / %3
         </message>
         <message>
             <source>共 %1 个插件</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>输入或浏览 Java 路径</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -42031,7 +42564,7 @@ Minecraft %2 / %3
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>请在「启动设置」中指定 java.exe，或切换回「自动」。</source>
+            <source>请在「启动设置」中指定 Java 可执行文件，或切换回「自动」。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -42039,7 +42572,7 @@ Minecraft %2 / %3
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>请将路径改为存在的 java.exe（或 JDK/JRE 目录），或切换回自动。</source>
+            <source>请指定有效的 Java 可执行文件或 JDK/JRE 目录，或切换回自动。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -44212,7 +44745,7 @@ Minecraft %2 / %3
         </message>
     </context>
     <context>
-        <name>UpdateCenterController</name>
+        <name>ModUpdateController</name>
         <message>
             <source>此整合包含自定义启动配置</source>
             <translation type="unfinished"></translation>
@@ -44229,17 +44762,6 @@ Minecraft %2 / %3
         </message>
         <message>
             <source>取消</source>
-            <translation type="unfinished"></translation>
-        </message>
-    </context>
-    <context>
-        <name>UpdateCenterPage</name>
-        <message>
-            <source>「%1」%2</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>更新中心</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -45564,8 +46086,50 @@ Minecraft %2 / %3
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>正在并行下载并校验 NeoForge 依赖与 Mojang 映射，最多等待 %1 秒…</source>
-            <translation type="unfinished"></translation>
+            <source>NeoForge 离线安装超过 %1 分钟，已停止。最后输出：%2</source>
+            <translation>NeoForge 离线安装超过 %1 分钟，已停止。最后输出：%2</translation>
+        </message>
+        <message>
+            <source>NeoForge 安装器文件已更改，请重试。</source>
+            <translation>NeoForge 安装器文件已更改，请重试。</translation>
+        </message>
+        <message>
+            <source>NeoForge 依赖路径超出了运行库目录，已停止安装。</source>
+            <translation>NeoForge 依赖路径超出了运行库目录，已停止安装。</translation>
+        </message>
+        <message>
+            <source>此 NeoForge 安装器不支持离线安装。请更换加载器版本或在下载设置中选择官方源。</source>
+            <translation>此 NeoForge 安装器不支持离线安装。请更换加载器版本或在下载设置中选择官方源。</translation>
+        </message>
+        <message>
+            <source>无法核对 NeoForge 客户端安装清单或映射信息。请检查游戏与加载器版本。</source>
+            <translation>无法核对 NeoForge 客户端安装清单或映射信息。请检查游戏与加载器版本。</translation>
+        </message>
+        <message>
+            <source>正在下载并校验 NeoForge 依赖（%1 个文件）…</source>
+            <translation>正在下载并校验 NeoForge 依赖（%1 个文件）…</translation>
+        </message>
+        <message>
+            <source>正在离线安装 NeoForge %1 并生成客户端补丁…</source>
+            <translation>正在离线安装 NeoForge %1 并生成客户端补丁…</translation>
+        </message>
+        <message>
+            <source>无法在隔离工作区准备已校验的客户端映射。</source>
+            <translation>无法在隔离工作区准备已校验的客户端映射。</translation>
+        </message>
+        <message>
+            <source>NeoForge 未生成客户端补丁文件，安装已停止。</source>
+            <translation>NeoForge 未生成客户端补丁文件，安装已停止。</translation>
+        </message>
+        <message>
+            <source>NeoForge 依赖未就绪，已停止安装。请重试以补齐文件。
+%1</source>
+            <translation>NeoForge 依赖未就绪，已停止安装。请重试以补齐文件。
+%1</translation>
+        </message>
+        <message>
+            <source>NeoForge 镜像校验信息不可用，正在向官方源查询…</source>
+            <translation>NeoForge 镜像校验信息不可用，正在向官方源查询…</translation>
         </message>
         <message>
             <source>读取 %1 的安装说明</source>
@@ -46822,4 +47386,98 @@ Minecraft %2 / %3
             <translation type="unfinished"></translation>
         </message>
     </context>
-    </TS>
+        <context>
+        <name>StoragePage</name>
+        <message>
+            <source>游戏目录 · %1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>缓存和临时文件</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>重新统计</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>删除…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>清理…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 · %2</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>外观、图标和服务器状态</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>保留手动导入的皮肤。联网外观缓存由启动器共用。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>临时文件和旧报告</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已结束的智能体工作区副本、过期暂存和旧操作报告。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>恢复数据</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>实例快照</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>删除后无法还原这些快照。世界备份会保留。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>智能体文件备份</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>删除后无法撤销对应的文件修改。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>升级回滚数据</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>删除后无法回滚对应的实例升级。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在统计可清理的空间…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 项 · %2</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无可清理项</source>
+            <translation type="unfinished"></translation>
+        </message>
+    </context>
+    <context>
+        <name>DependencyPreview</name>
+        <message>
+            <source>正在核对前置适用的加载器…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在补充项目名称和版本号…</source>
+            <translation type="unfinished"></translation>
+        </message>
+    </context>
+</TS>

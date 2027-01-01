@@ -43,11 +43,40 @@ void runModpackCompletionTests(const QString &sandbox) {
     ModpackImport::Pack pack;
     pack.format = ModpackImport::Format::CurseForge;
     pack.gameVersion = QStringLiteral("1.99.76"); pack.name = QStringLiteral("需要补齐的包");
+    pack.version = QStringLiteral("archive-tag");
+    pack.recommendedMemoryMb = 6144;
+    pack.origin = {true, pack.name, QStringLiteral("2.4"), QStringLiteral("curseforge"),
+                   QStringLiteral("123456"), QStringLiteral("654321"), QStringLiteral("sample-pack")};
     pack.overridesDir = QStringLiteral("overrides"); pack.declaredFileCount = 1;
     pack.filesNotDistributable = 1;
     pack.fileIssues.append({{123,456}, QStringLiteral("manual.jar"), QStringLiteral("mods/manual.jar"),
         hash(modBytes), modBytes.size(), QStringLiteral("平台标记不可用")});
     AppPaths::setMinecraftDir(root);
+    {
+        auto origin = ModpackImport::Origin::fromJson(pack.installationOrigin().toJson());
+        check(origin.isPack() && origin.version == QStringLiteral("2.4") &&
+                  origin.versionsUrl() == QStringLiteral("https://www.curseforge.com/minecraft/modpacks/sample-pack/files/all"),
+              "ZG8 平台版本与归档内版本不同时优先保留下载版本");
+        origin.slug = QStringLiteral("../odd?url=https://other.invalid");
+        check(ModpackImport::Origin::fromJson(origin.toJson()).versionsUrl().isEmpty(),
+              "ZG8 拒绝将不安全的项目路径拼入整合包链接");
+        origin.platform = QStringLiteral("modrinth");
+        origin.projectId = QStringLiteral("AbC123");
+        check(origin.versionsUrl() == QStringLiteral("https://modrinth.com/modpack/AbC123/versions"),
+              "ZG8 Modrinth 只按项目编号打开整合包版本页");
+        origin.projectId.append(QLatin1Char('\n'));
+        check(origin.versionsUrl().isEmpty() && !ModpackImport::Origin::fromJson(origin.toJson()).hasProject(),
+              "ZG8 尾随换行的项目编号不产生链接");
+        const QString legacy = root + QStringLiteral("/legacy");
+        check(QDir().mkpath(legacy) && ModpackInstallReport::write(legacy, pack, pack.fileIssues, false, &error),
+              "ZG8 生成仅有缺项报告的旧版整合包", error);
+        const auto old = ModpackInstallReport::installedOrigin(legacy);
+        check(old.isPack() && old.name == pack.name && !old.hasProject() && old.versionsUrl().isEmpty(),
+              "ZG8 旧版导入报告可识别整合包，不误用缺项模组的项目编号");
+        check(ModpackInstallReport::write(legacy, pack, {}, false, &error, QStringLiteral("failed")) &&
+                  !ModpackInstallReport::installedOrigin(legacy).isPack(),
+              "ZG8 失败报告不标记整合包", error);
+    }
     const QString target = root + QStringLiteral("/versions/completion-test");
     const QString fingerprint(64, QLatin1Char('a'));
     for (int attempt = 0; attempt < 3; ++attempt) {
@@ -152,6 +181,8 @@ void runModpackCompletionTests(const QString &sandbox) {
             check(ModpackInstallReport::write(target, pack, {}, true, &error) &&
                       InstanceFiles::isUnfinishedImport("completion-test"),
                   "ZG9 提交中断现场：即使 meta/报告都存在，最后标记仍阻止启动", error);
+            check(!ModpackInstallReport::installedOrigin(target).isPack(),
+                  "ZG9 尚有导入标记时不把实例当成已安装整合包");
             check(QFile::rename(archive, archive + ".away"), "ZG9 移开原包以验证无原包路径");
             // 上一段故意留下 complete=true 的中断现场；不能把旧报告误当作本次发布。
             // 先回到未完成，再由 stop 回调观察本次 finish 真正发布完成报告的边界。
@@ -200,6 +231,13 @@ void runModpackCompletionTests(const QString &sandbox) {
 #endif
             check(finish() && !InstanceFiles::isUnfinishedImport("completion-test") &&
                       !QFileInfo::exists(markerPath), "ZG9 无原包校验后提交元数据并清除门禁", error);
+            const auto restored = ModpackInstallReport::installedOrigin(target);
+            check(restored.hasProject() && restored.projectId == pack.origin.projectId &&
+                      restored.releaseId == pack.origin.releaseId && restored.version == pack.origin.version &&
+                      restored.versionsUrl() == pack.origin.versionsUrl(),
+                  "ZG9 无原包补齐仍保留整合包的项目、发行文件和版本");
+            check(ModpackImport::readRecommendedMemoryMb(target) == pack.recommendedMemoryMb,
+                  "ZG9 无原包补齐后仍保留作者建议的内存");
             QFile recoveredMeta(AppPaths::versionMetaPath("completion-test"));
             check(recoveredMeta.open(QIODevice::ReadOnly) &&
                       QJsonDocument::fromJson(recoveredMeta.readAll()).object().value("jvmArgs").toArray().contains(QStringLiteral("-Dkeep=user-setting")),
@@ -341,6 +379,7 @@ void runModpackCompletionTests(const QString &sandbox) {
             check(manifestContinuation.value("kind") == "modpack" &&
                       manifestContinuation.value("instance") == id && manifestContinuation.value("root") == root &&
                       manifestContinuation.value("archive") == archive &&
+                      manifestContinuation.value("modpack").toObject().value("releaseId") == pack.origin.releaseId &&
                       manifestContinuation.value("importMarker").toObject().value("exists").toBool(),
                   "ZG11 下载恢复记录关联原整合包、实例、游戏目录及未完成标记");
             AppPaths::setMinecraftDir(root + QStringLiteral("/other-game-root"));
@@ -368,6 +407,7 @@ void runModpackCompletionTests(const QString &sandbox) {
         writeFileAt(unrelatedDir + QStringLiteral("/keep.txt"), QByteArrayLiteral("keep-unrelated"));
         AppPaths::setMinecraftDir(preserveRoot);
         ModpackImport::Pack cleanPack = pack;
+        cleanPack.origin = {};
         cleanPack.filesNotDistributable = 0;
         cleanPack.fileIssues.clear();
         // CurseForge 包 files 为空会在入口被「取不到下载地址」拦下；给一条本地文件源，全程离线。
@@ -392,6 +432,10 @@ void runModpackCompletionTests(const QString &sandbox) {
         });
         loop.exec();
         check(done && ok, "ZG12 存在已有原版/无关目录时整合包仍单目录导入成功", msg);
+        const auto local = ModpackInstallReport::installedOrigin(preserveRoot + QStringLiteral("/versions/fresh-pack"));
+        check(local.isPack() && !local.hasProject() && local.name == cleanPack.name &&
+                  local.version == cleanPack.version && local.versionsUrl().isEmpty(),
+              "ZG12 本地包显示归档名称和版本，不推断来源项目");
         check(readBytesAt(existingVanilla + QStringLiteral("/sentinel.txt")) == QByteArrayLiteral("keep-vanilla") &&
                   readBytesAt(unrelatedDir + QStringLiteral("/keep.txt")) == QByteArrayLiteral("keep-unrelated"),
               "ZG12 整合包导入绝不删除或修改已有 versions/<mc>/ 与无关目录");

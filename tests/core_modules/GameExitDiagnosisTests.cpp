@@ -150,6 +150,8 @@ void runGameExitDiagnosisTests() {
     check(GameExitDiagnosis::logShowsMissingDependency(
               QStringLiteral("Mod 'a' requires any version of mod 'b', which is missing!")),
           "ZP4 Fabric 那句");
+    check(!GameExitDiagnosis::logShowsMissingDependency(QStringLiteral("Mod requires any version of fabric-api, installed 0.85")),
+          "ZP4 只列出版本要求不等于缺前置");
     check(!GameExitDiagnosis::logShowsMissingDependency(QStringLiteral("Loaded 42 mods")),
           "★ ZP4 没说不许猜（认的是加载器自己那句原文，不是我们按清单猜）");
     check(GameExitDiagnosis::logShowsModLoadingFailure(
@@ -250,8 +252,8 @@ void runGameExitDiagnosisTests() {
     const QStringList missingHints = GameExitDiagnosis::hints(missing);
     check(missingHints.size() == 1
               && missingHints.first().contains(QStringLiteral("缺少前置模组"))
-              && missingHints.first().contains(QStringLiteral("检查更新")),
-          "★ ZP5 ④缺前置那一条 (指向「检查更新」)",
+              && missingHints.first().contains(QStringLiteral("模组页")),
+          "★ ZP5 ④缺前置那一条指向模组页",
           missingHints.join(QStringLiteral(" | ")));
     check(!missingHints.first().contains(QStringLiteral("个"))
               || missingHints.first().contains(QStringLiteral("哪一个")),
@@ -282,6 +284,26 @@ void runGameExitDiagnosisTests() {
     manualDebug.sawManualDebugCrash = true;
     manualDebug.logCaptured = true;
     const QStringList manualHints = GameExitDiagnosis::hints(manualDebug);
+    const auto ids = GameExitDiagnosis::missingDependencyIds(QStringLiteral(
+        "Mod 'demo' requires version 1.2 or later of fabric-api, which is missing!\n"
+        "Mod ID: 'test_lib', Requested by: 'demo', Expected range: '[1,)', Actual version: '[MISSING]'\n"
+        "Mod ID: 'older', Requested by: 'demo', Expected range: '[2,)', Actual version: '1'\n"
+        "requires any version of mod 'fabric-api', which is missing!\n"
+        "requires any version of /home/user/token, which is missing!"));
+    check(ids == QStringList{QStringLiteral("fabric-api"), QStringLiteral("test_lib")},
+          "ZP5 只提取明确缺失的模组 ID，排除路径、重复和版本不匹配", ids.join(','));
+    using GameExitDiagnosis::Recovery;
+    auto failure = manualDebug;
+    failure.sawOutOfMemory = true;
+    check(GameExitDiagnosis::recoveryFor(failure) == Recovery::None &&
+              GameExitDiagnosis::hints(failure) == manualHints, "ZP5 手动崩溃不建议改内存");
+    failure.sawManualDebugCrash = false;
+    check(GameExitDiagnosis::recoveryFor(failure) == Recovery::LaunchSettings, "ZP5 内存不足打开启动设置");
+    failure.sawOutOfMemory = false;
+    failure.sawModLoadingFailure = true;
+    check(GameExitDiagnosis::recoveryFor(failure) == Recovery::History &&
+              GameExitDiagnosis::recoveryFor(missing) == Recovery::Mods &&
+              GameExitDiagnosis::recoveryFor({}) == Recovery::Diagnosis, "ZP5 区分模组加载、缺前置与原因未明");
     check(manualHints.size() == 1 && manualHints.first().contains(QStringLiteral("F3+C"))
               && manualHints.first().contains(QStringLiteral("不代表")),
           "★ ZP5 ⓪ 手动调试崩溃单独说清是玩家自己触发的",

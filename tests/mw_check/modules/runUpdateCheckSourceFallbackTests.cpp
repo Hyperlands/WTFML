@@ -183,41 +183,16 @@ void runUpdateCheckSourceFallbackTests() {
             return;
         }
 
-        // 点完按钮**马上收掉实例设置那一页**：新页只能在覆盖层空着的时候开，而"让位"
-        // 要等这一页自己的嵌套循环退出去才生效（理由逐字写在 T28 那一节里）。
-        PageCloser closer;
-        closer.setOnlyTitle(UpdateCenterPage::windowTitle());
-        closer.start();
-        QTimer::singleShot(0, [&] {
-            OverlayHost *host = currentPageOverlay();
-            auto *page = host != nullptr ? host->findChild<InstanceSettingsDialog *>() : nullptr;
-            if (page == nullptr) {
-                return;
-            }
-            page->showPage(QStringLiteral("mod"));
-            auto *mods = page->filesPage(QStringLiteral("mod"));
-            check(pumpUntil([mods] { return mods && mods->updateChecked(); }, 20000),
-                  "background update check finishes without navigation");
-            check(currentPageOverlay() == host && host->findChild<InstanceSettingsDialog *>(),
-                  "background result preserves the active instance page");
-            QMetaObject::invokeMethod(page, "updateCenterRequested", Qt::DirectConnection);
+        const auto log = checkModUpdateRows(w, idV, {dualJar, cfOnlyJar}, {dualJar});
+        check(countOccurrences(log, ModDependencies::updateSummaryText(2, 1)) == 1 &&
+                  countOccurrences(log, QStringLiteral("• %1 —— %2").arg(
+                      dualTitle, ModDependencies::updateOutdatedText())) == 1 &&
+                  countOccurrences(log, QStringLiteral("• %1 —— %2").arg(
+                      cfOnlyTitle, ModDependencies::updateUpToDateText())) == 1 &&
+                  countOccurrences(log, ModDependencies::updateUnknownText()) == 0,
+              "T32.2 双源模组仅列一次可更新，只有 CurseForge 识别的文件已是最新",
+              log.join(QLatin1Char('\n')));
 
-            if (auto *back =
-                    host->findChild<QPushButton *>(OverlayHost::overlayBackButtonName())) {
-                back->click();
-            } else {
-                host->closeOverlay();
-            }
-        });
-        QMetaObject::invokeMethod(&w, "openInstanceSettings", Qt::DirectConnection,
-                                  Q_ARG(QString, idV));
-        QApplication::processEvents();
-        // 这一层空着 ⇒ 那一趟结果回来时自己开出「更新中心」，`closer` 记一条再收掉它。
-        pumpUntil([&closer] { return !closer.seen.isEmpty(); }, 20000);
-        closer.stop();
-        pumpUntil([] { return currentOverlay() == nullptr; }, 8000);
-
-        // 发出去的那几发（请求行里"含"这个串的有几发）。
         const auto countMatching = [&api](const QString &needle) {
             int n = 0;
             for (const QString &line : api.requests) {
@@ -228,54 +203,6 @@ void runUpdateCheckSourceFallbackTests() {
             return n;
         };
 
-        check(closer.seen.size() == 1,
-              "T32.1 那一趟真的跑完了、而且**只开了一页**（结论现在是开成一整页，不再弹一段字）",
-              QStringLiteral("开了 %1 页").arg(closer.seen.size()));
-        const PageCloser::Seen seen = closer.seen.isEmpty() ? PageCloser::Seen() : closer.seen.first();
-        check(seen.title == UpdateCenterPage::windowTitle(),
-              "T32.1 开出来的那一页就是「更新中心」（页眉上那行字）", seen.title);
-        check(seen.updateCenterSummary.contains(ModDependencies::updateSummaryText(2, 1)),
-              "★★ T32.2 顶上那句说的是「检查了 **2** 个资源，1 个有新版本」—— 盘上就是两个文件"
-              "（那个双认的在两家各留了一条记录，否则这里会写成 3、而名单里同一行出现两次）",
-              seen.updateCenterSummary);
-        // 这一条是这一节的正题：**一条都不能是「说不清」**。退回问 CurseForge 那一发
-        // 要是没发出去（或者发出去没接上），那个双认的文件那一行就只剩"说不清"。
-        const QString unknownText = MainWindowUI::updateCenterRowStateText(2, 0, QString());
-        check(!seen.updateCenterRowStates.contains(unknownText),
-              "★★ T32.2 名单里**一条「说不清」都没有** —— 那一条已经在 CurseForge 那边"
-              "问出口了（批量那一发对它一个答案都没给，全靠退回那一发兜住）",
-              seen.updateCenterRowStates.join(QStringLiteral(" / ")));
-        // 行数 = 2（每一条一行）。多于 2 = 同一个文件出了两行。
-        check(seen.updateCenterRowNames.size() == 2,
-              "★★ T32.2 名单正好两行（一个文件一行 —— 同一个模组出两行的话用户会以为盘上"
-              "有两个一样的模组）",
-              QStringLiteral("%1 行").arg(seen.updateCenterRowNames.size()));
-        check(seen.updateCenterRowNames.count(dualTitle) == 1,
-              "★★ T32.2 那个两家都认得出的模组在名单里**只出现一次**",
-              QStringLiteral("%1 次").arg(seen.updateCenterRowNames.count(dualTitle)));
-        check(seen.updateCenterRowNames.contains(dualTitle) &&
-                  seen.updateCenterRowNames.contains(cfOnlyTitle),
-              "★★ T32.2 两行写的是**名字**（不是文件名）：双认的和只有 CF 认得的那两个都在"
-              "（名字取不到时才退回文件名）",
-              seen.updateCenterRowNames.join(QStringLiteral(" / ")));
-        // 状态那一格：双认的那条「可更新到 …」（答它的是 CurseForge 那一发）、只有 CF 认得
-        // 的那条「已是最新（…）」。
-        check(seen.updateCenterRowStates.size() == 2 &&
-                  seen.updateCenterRowStates.at(0).startsWith(QStringLiteral("可更新到")) &&
-                  seen.updateCenterRowStates.at(1).startsWith(QStringLiteral("已是最新")),
-              "★★ T32.2 两行分别判出了结论：双认的「可更新到 X」（答它的是 CurseForge 那一发）、"
-              "只有 CF 认得的「已是最新」",
-              seen.updateCenterRowStates.join(QStringLiteral(" / ")));
-        // 两组那一节：**组头自己带条数**，而且是"能动手的那一组在上面"。
-        check(seen.updateCenterGroupTitles.size() == 2 &&
-                  seen.updateCenterGroupTitles.at(0) ==
-                      MainWindowUI::updateCenterOutdatedGroupTitleText(1) &&
-                  seen.updateCenterGroupTitles.at(1) ==
-                      MainWindowUI::updateCenterRestGroupTitleText(1),
-              "★★ T32.2 两组都摆着、条数各是 1，而且**能动手的那一组在上面**",
-              seen.updateCenterGroupTitles.join(QStringLiteral(" / ")));
-
-        // ---------- 那几发请求本身 ----------
         check(countMatching(QStringLiteral("/version_files/update")) == 1,
               "★★ T32.3 那个双认的文件走的是**批量那一发**（Modrinth 那一拨一个文件只问一家）",
               QStringLiteral("%1 发").arg(countMatching(QStringLiteral("/version_files/update"))));

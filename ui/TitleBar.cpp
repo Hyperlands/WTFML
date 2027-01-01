@@ -522,6 +522,7 @@ TitleBar::TitleBar(QWidget *parent, bool withMaximize) : QWidget(parent) {
     setFixedWidth(kRailMiniWidth);  // 每次启动都从图标轨开始（m_userCollapsed 默认 true）
     setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
     m_pillAnimation = new QVariantAnimation(this);
+    Anim::finishOnDisable(m_pillAnimation);
     m_pillAnimation->setDuration(kSlideAnimationMs);
     m_pillAnimation->setEasingCurve(QEasingCurve::OutCubic);
     connect(m_pillAnimation, &QVariantAnimation::valueChanged, this, [this](const QVariant &value) {
@@ -529,6 +530,7 @@ TitleBar::TitleBar(QWidget *parent, bool withMaximize) : QWidget(parent) {
         update();
     });
     m_widthAnimation = new QVariantAnimation(this);
+    Anim::finishOnDisable(m_widthAnimation);
     m_widthAnimation->setDuration(kSlideAnimationMs);
     {
         // 设计稿动效曲线 cubic-bezier(.2,.8,.2,1)。

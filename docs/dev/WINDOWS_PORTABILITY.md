@@ -64,7 +64,7 @@
 - [`src/MainWindowSettings.cpp`](../../src/MainWindowSettings.cpp) · 2, 23–25, 214, 228, 569–570, 577–578
 - [`src/MainWindowSkin.cpp`](../../src/MainWindowSkin.cpp) · 2, 29–30, 153
 - [`src/MainWindowTasks.cpp`](../../src/MainWindowTasks.cpp) · 26–27
-- [`src/MainWindowUpdateCenter.cpp`](../../src/MainWindowUpdateCenter.cpp) · 28–32, 132, 142
+- [`src/MainWindowUpdateCenter.cpp`](https://github.com/Hyperlands/WTFML/blob/7d33737672f7b26104ce881558c704caaff612b3/src/MainWindowUpdateCenter.cpp) · 28–32, 132, 142
 - [`src/agent/AgentApprovalPolicy.cpp`](../../src/agent/AgentApprovalPolicy.cpp) · 172, 221, 295
 - [`src/agent/AgentArtifactStore.cpp`](../../src/agent/AgentArtifactStore.cpp) · 168
 - [`src/agent/AgentArtifactStore.hpp`](../../src/agent/AgentArtifactStore.hpp) · 5–6
@@ -507,7 +507,7 @@
 - [`tests/ui_check/modules/UiToolboxPolishCheck.cpp`](../../tests/ui_check/modules/UiToolboxPolishCheck.cpp) · 5
 - [`tests/ui_check/modules/UiTopLevelDialogChecks.cpp`](../../tests/ui_check/modules/UiTopLevelDialogChecks.cpp) · 39
 - [`tests/ui_check/modules/UiUiRefreshCheck.cpp`](../../tests/ui_check/modules/UiUiRefreshCheck.cpp) · 15, 96, 107, 385–386
-- [`tests/ui_check/modules/UiUpdateCenterChecks.cpp`](../../tests/ui_check/modules/UiUpdateCenterChecks.cpp) · 14–17
+- [`tests/ui_check/modules/UiUpdateCenterChecks.cpp`](https://github.com/Hyperlands/WTFML/blob/7d33737672f7b26104ce881558c704caaff612b3/tests/ui_check/modules/UiUpdateCenterChecks.cpp) · 14–17
 - [`tests/ui_check/modules/UiUpgradeReportChecks.cpp`](../../tests/ui_check/modules/UiUpgradeReportChecks.cpp) · 120
 - [`tests/ui_check/modules/UiWindowChromeCheck.cpp`](../../tests/ui_check/modules/UiWindowChromeCheck.cpp) · 3, 5, 8, 10–12, 120, 167, 172, 174, 193, 219, 253, 270, 312, 513
 - [`tests/ui_check/modules/UiWindowPreferencesChecks.cpp`](../../tests/ui_check/modules/UiWindowPreferencesChecks.cpp) · 98–100, 155, 242, 258, 276, 308, 318

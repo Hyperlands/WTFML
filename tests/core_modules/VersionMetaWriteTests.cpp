@@ -292,6 +292,48 @@ int runVersionMetaWriteTests(const QString &sandbox) {
               "★ O13 盘上没有、草稿有值 ⇒ 要写");
     }
 
+    {
+        using namespace InstanceMetaFile;
+        const auto key = QString::fromLatin1(kSettingsHistoryKey);
+        const auto base = QDateTime::currentDateTimeUtc().addDays(-1);
+        QJsonObject current{{"xmx", 4096}};
+        const auto record = [&](int seconds, int memory, const QString &category) {
+            QJsonObject update{{"xmx", memory}};
+            addSettingsChange(current, update, {category}, base.addSecs(seconds));
+            if (update.contains(key)) current.insert(key, update.value(key));
+            current.insert("xmx", memory);
+        };
+        record(0, 4096, QStringLiteral("memory"));
+        check(!current.contains(key), "O14 相同设置不产生历史");
+        record(1, 4097, QStringLiteral("memory"));
+        record(11, 4098, QStringLiteral("memory"));
+        const auto combined = recentSettingsChanges(current);
+        check(combined.size() == 1 && combined.first().at == base.addSecs(11),
+              "O14 十秒内同类变更只保留最新一笔");
+        record(22, 4099, QStringLiteral("memory"));
+        check(recentSettingsChanges(current).size() == 2, "O14 超过十秒保留独立记录");
+        for (int n = 1; n <= 30; ++n) record(22 + 11 * n, 4099 + n, QStringLiteral("memory"));
+        const auto recent = recentSettingsChanges(current);
+        check(recent.size() == 20 && current.value(key).toArray().size() == 20 &&
+                  recent.first().at == base.addSecs(352) && recent.last().at == base.addSecs(143),
+              "O14 盘上和读侧都只保留最近二十笔，按时间倒序");
+        const auto stamp = base.toString(Qt::ISODateWithMs);
+        const QJsonArray hostile{
+            QJsonObject{{"at", stamp}, {"categories", QJsonArray{"memory", "/private/file"}}},
+            QJsonObject{{"at", stamp}, {"categories", QJsonArray{"memory", "memory"}}},
+            QJsonObject{{"at", stamp}, {"categories", QJsonArray{"java"}}, {"value", "secret"}},
+            QJsonObject{{"at", "bad-time"}, {"categories", QJsonArray{"arguments"}}},
+            QJsonObject{{"at", stamp}, {"categories", QJsonArray{"window", "java"}}}};
+        current.insert(key, hostile);
+        const auto valid = recentSettingsChanges(current);
+        check(valid.size() == 1 && valid.first().categories == QStringList{"java", "window"},
+              "O14 拒绝未知类别、重复类别、额外数据和无效时间");
+        record(1, 8192, QStringLiteral("memory"));
+        const auto safe = QJsonDocument(current.value(key).toArray()).toJson();
+        check(!safe.contains("private") && !safe.contains("secret") && !safe.contains("8192"),
+              "O14 再保存时不带出伪造字段或原设置值");
+    }
+
     const bool cleaned = QDir(versionsRoot + "/" + id).removeRecursively();
     check(cleaned && !QDir(versionsRoot + "/" + id).exists(),
           "O8 用完的沙盒目录删干净了（句柄没被自己攥着）");

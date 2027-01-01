@@ -67,6 +67,7 @@ public:
         ghost->show();
         ghost->raise();
         auto *anim = new QVariantAnimation(ghost);
+        Anim::finishOnDisable(anim);
         anim->setDuration(Popups::closeDurationMs());
         anim->setStartValue(startOpacity);
         anim->setEndValue(0.0);
@@ -136,6 +137,7 @@ void GlassPopover::popUp() {
     if (!Anim::enabled() || fade == nullptr) return;
     fade->setFade(0.0);
     auto *animation = new QVariantAnimation(this);
+    Anim::finishOnDisable(animation);
     animation->setStartValue(0.0);
     animation->setEndValue(1.0);
     animation->setDuration(kFadeMs);

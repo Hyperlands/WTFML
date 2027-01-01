@@ -93,12 +93,13 @@ public:
     /// @param version 详情页选中的那一版（含下载地址；地址不经过模型）。
     /// @param confirmedName 调用方已经确认过的实例名（**不再问**）。
     /// @param iconId 图标缓存键（`m_resourceHits` 的键；空 = 不收那一页）。
+    /// @param project 选中版本所属的真实平台条目。图标是独立的显示选项，不当作来源。
     /// @param problem 失败时写一句给用户看的中文原因（沿用原句），成功时清空。
     /// @return 任务号；失败回 `Tasks::invalidTaskId()`。
     Tasks::TaskId installModpackConfirmed(const QString &displayTitle,
                                           const ResourceCatalog::VersionEntry &version,
                                           const QString &confirmedName, const QString &iconId,
-                                          QString *problem);
+                                          QString *problem, const ResourceCatalog::Hit &project = {});
 
     /// 下载页「整合包」详情页上某一版的**服务端包**（CurseForge 的 "Server Packs"）。
     ///
@@ -115,10 +116,6 @@ public:
                                              const ResourceCatalog::FileEntry &file,
                                              const QString &confirmedServerName, QString *problem);
 
-    struct SourceModUpdates {
-        ResourceCatalog::Source source = ResourceCatalog::Source::Modrinth;
-        QList<ModDependencies::UpdatedVersionPair> pairs;
-    };
 
     // 无界面安装（#209 D1）：界面上走的是 `install()`（先问落点、前置、加载器），这里没有
     // 一处询问，只装调用方点名的实例；失败只写原因，由调用方（智能体工具）决定怎么说。
@@ -251,16 +248,13 @@ public:
     /// 检查批量更新后的模组新增了哪些缺失的必装前置，缺的话复用既有前置查询与下载流程补装。
     /// 「前置与冲突」弹窗里的「补全前置」：把这一批缺失的必装前置装进实例。
     ///
-    /// 复用更新中心那条实例级前置流程（`reviewInstalled`）：问名字、问版本、让用户勾选、
+    /// 复用实例下载的前置流程（`reviewInstalled`）：问名字、问版本、让用户勾选、
     /// 只装前置，不碰主模组。@p missing 由 `ModDependencies::missingRequiredDependenciesForSelected()`
     /// 离线算出来，@p source 是那一批所属的平台。
     void completeInstanceDependencies(const QString &instanceId,
                                       const QList<ModDependencies::Lookup> &missing,
                                       ResourceCatalog::Source source);
 
-    void checkMissingDependenciesForUpdates(const QString &instanceId,
-                                            const QList<SourceModUpdates> &updatesBySource,
-                                            const QSet<QString> &extraInstalledKeys = {});
     /// 单批前置补全下载结束时继续处理混合来源批次里剩余来源的前置检查。
     void onDependencyDownloadFinished();
 
@@ -339,7 +333,9 @@ private:
         bool installedKnown = false;
     };
 
-    /// 起一趟前置检查：问名字 → 逐条问版本 → `finishDependencyCheck()`。
+    /// 按主体发行版和前置项目的加载器声明复核，保留锁版和未知项。
+    void filterDependencies(ModDependencies::Target &target, QList<ModDependencies::Lookup> &missing,
+                            const QList<ResourceCatalog::Hit> &hits);
     void startDependencyCheck(ResourceCatalog::Kind kind, const QString &displayTitle,
                               const ResourceCatalog::VersionEntry &version,
                               const InstallTarget &destination,
@@ -356,6 +352,8 @@ private:
     void presentInstanceDependencies(const DependencyCheck &check, const ModDependencies::Plan &plan,
                                      const QStringList &names,
                                      const Presets::InstalledModInventory &inventory);
+    bool reviewDownloadSelection(const DependencyCheck &check, const QList<ModDependencies::Resolved> &extras,
+                                 const Presets::InstalledModInventory *inventory = nullptr);
     void drainPendingUpdateChecks();
 
     struct PendingUpdateDepCheck {

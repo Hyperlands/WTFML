@@ -7,6 +7,7 @@
 #include "ResourceCatalog.hpp"
 #include "../util/AppPaths.hpp"
 
+#include <QCoreApplication>
 #include <QFile>
 #include <QFutureWatcher>
 #include <QHash>
@@ -19,6 +20,7 @@
 #include <QUrl>
 #include <QtConcurrent/QtConcurrentRun>
 #include <algorithm>
+#include <functional>
 #include <tuple>
 #include <utility>
 
@@ -51,8 +53,10 @@ public:
     // 热门模组首次加载时并行读名称表。后台只读独立的索引，完成后在界面线程交接。
     static void preloadLocal(QObject *owner) {
         const QString root = AppPaths::localDataRoot();
-        if (root == localLoadedRoot() || pendingLoad()) return;
+        if (root == localLoadedRoot() ||
+            (pendingLoad() && pendingLoad()->objectName() == root)) return;
         auto *job = new QFutureWatcher<ModNameIndex>(owner);
+        job->setObjectName(root);
         pendingLoad() = job;
         QObject::connect(job, &QFutureWatcher<ModNameIndex>::finished, owner, [root, job] {
             job->deleteLater();
@@ -63,6 +67,32 @@ public:
             localLoadedRoot() = root;
         });
         job->setFuture(QtConcurrent::run([root] { return readIndex(root); }));
+    }
+
+    /// 报告在拿到本地索引后才排缺项。复用进行中的读取，关闭报告只撤掉自己的回调。
+    static void whenLocalReady(QObject *context, std::function<void(const ModNameIndex &)> useIndex) {
+        const auto root = AppPaths::localDataRoot();
+        if (root == localLoadedRoot()) {
+            useIndex(localIndex());
+            return;
+        }
+        preloadLocal(QCoreApplication::instance());
+        const auto loading = pendingLoad();
+        if (!loading) {
+            useIndex({});
+            return;
+        }
+        auto *watcher = new QFutureWatcher<ModNameIndex>(context);
+        QObject::connect(watcher, &QFutureWatcher<ModNameIndex>::finished, context,
+                         [root, loading, watcher, useIndex = std::move(useIndex)] {
+            watcher->deleteLater();
+            if (root == localLoadedRoot() && root == AppPaths::localDataRoot()) useIndex(localIndex());
+            else if (loading && loading == pendingLoad() && loading->objectName() == root &&
+                     root == AppPaths::localDataRoot())
+                useIndex(watcher->result());
+            else useIndex({});
+        });
+        watcher->setFuture(loading->future());
     }
 
     static const ModNameIndex &local() {

@@ -1,5 +1,6 @@
 #include "Support.hpp"
 #include "GameLogWindow.hpp"
+#include "tasks/TaskHistory.hpp"
 #include "ServerConsolePage.hpp"
 #include "controllers/ServerConsoleController.hpp"
 #include "agent/AgentSettings.hpp"
@@ -1022,7 +1023,9 @@ void runShutdownTests() {
                                          startedAt);
                     writtenTimes.append(startedAt);
                     if (userStopped) w.markGameStopRequestedForTest(fakeSession);
-                    sessions->onAdoptedSessionFinished(fakeSession, exitCode, startedAt);
+                    sessions->onAdoptedSessionFinished(fakeSession, idV,
+                                                       QStringLiteral("1.98.1 退出码用例"), exitCode,
+                                                       startedAt, Tasks::currentGameScope(), QString());
                     const LaunchHistory::Record record = findRecord(startedAt);
                     check(record.isValid() && record.result == want && record.exitCode == exitCode &&
                               record.durationSeconds >= 0,

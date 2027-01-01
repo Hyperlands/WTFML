@@ -490,19 +490,25 @@ void runLaunchGuardTests() {
                 if (!wasAuto) javaSettings->restoreManualMemory();
 
                 // ---- AJ10 手动档低于整合包最低值：点「使用 6000 MB 启动」只管这一次 ----
-                // 这一趟启动的就是主页选中的实例，内存跟设置页走：实例自己的内存设置一个字节
-                // 都不动，下一次启动（全局仍是 4096）还会再问。
+                // 全局值足够启动，选中实例的独立值不足。若误用了全局内存，连确认框都不会出现。
                 {
                     const bool wasAutoBefore = javaSettings->autoMemory();
                     if (wasAutoBefore) javaSettings->restoreManualMemory();  // 先回到手动档
-                    javaSettings->setXmx(4096);
+                    javaSettings->setXmx(7168);
                     javaSettings->setXms(1024);
+                    javaSettings->save();
+                    const QString metaPath = instanceDir.filePath(QStringLiteral("wtfml.meta"));
+                    QJsonObject meta = QJsonDocument::fromJson(readBytesAt(metaPath)).object();
+                    meta.insert(QStringLiteral("autoMemory"), false);
+                    meta.insert(QStringLiteral("xmx"), 4096);
+                    meta.insert(QStringLiteral("xms"), 768);
+                    writeFileAt(metaPath, QJsonDocument(meta).toJson(QJsonDocument::Compact));
                     writeFileAt(instanceDir.filePath(QStringLiteral("config/memorysettings.json")),
                                 R"json({"minimumClient":{"minimumClient":6000}})json");
                     qputenv("WTFML_AVAILABLE_MB", "16000");
                     const QString packTitle = QStringLiteral("整合包内存分配偏低");
                     {
-                        const auto answered = startWith({2});
+                        const auto answered = startWith({2, 0});
                         const auto games = manager->runningGames();
                         const QString detail = answered.isEmpty() ? QString() : answered.constFirst().text;
                         check(titlesOf(answered) == QStringList({packTitle}) && games.size() == 1 &&
@@ -512,34 +518,57 @@ void runLaunchGuardTests() {
                         check(detail.contains(QStringLiteral("本次启动最多分配 4096 MB 内存，"
                                                              "整合包最低需要 6000 MB。")) &&
                                   detail.contains(QStringLiteral("本次按 6000 MB 启动")) &&
-                                  detail.contains(QStringLiteral("主页选中此实例时，内存按设置页的分配")),
-                              "AJ10 弹窗写明这次多少、主页选中时按设置页的分配", detail);
-                        for (const auto &game : games) manager->stopGame(game.sessionId);
-                        check(pumpUntil([&] {
-                                  return manager->runningGames().isEmpty() && activeLaunchCount() == 0;
-                              }, 15000),
-                              "AJ10 关闭测试会话（第一次）");
+                                  !detail.contains(QStringLiteral("主页选中")),
+                              "AJ10 弹窗写明实例分配值、整合包最低值和本次调整", detail);
+                        check(finishMemoryTestGame(), "AJ10 关闭临时调高内存的会话");
                     }
                     {
-                        const QJsonObject meta = QJsonDocument::fromJson(
-                            readBytesAt(instanceDir.filePath(QStringLiteral("wtfml.meta")))).object();
-                        const JavaSettingsOverride saved = javaOverrideFromJson(meta);
-                        check(!saved.xmx.has_value() && !saved.xms.has_value() &&
-                                  !saved.autoMemory.has_value(),
-                              "★ AJ10 实例自己的内存设置一个字节都没动（这一趟的内存跟设置页走）",
-                              QString::fromUtf8(QJsonDocument(meta).toJson(QJsonDocument::Compact)));
-                        check(javaSettings->xmx() == 4096,
-                              "AJ10 全局仍是 4096",
-                              QString::number(javaSettings->xmx()));
+                        const auto saved = javaOverrideFromJson(
+                            QJsonDocument::fromJson(readBytesAt(metaPath)).object());
+                        check(saved.autoMemory == false && saved.xmx == 4096 && saved.xms == 768,
+                              "AJ10 临时调高内存后仍保留实例原有的手动分配");
+                        const GlobalJavaSettings persisted;
+                        check(!javaSettings->autoMemory() && javaSettings->xmx() == 7168 &&
+                                  javaSettings->xms() == 1024 && !persisted.autoMemory() &&
+                                  persisted.xmx() == 7168 && persisted.xms() == 1024,
+                              "AJ10 全局设置和盘上保存的内存仍是 7168 / 1024");
                     }
                     {
-                        // 再启动一次：主页选中的还是它，内存仍按设置页的 4096 —— 同一个问题再问一遍。
+                        const auto answered = startWith({1, 0});
+                        const auto games = manager->runningGames();
+                        check(titlesOf(answered) == QStringList({packTitle}) && games.size() == 1 &&
+                                  games.first().xmxMb == 4096,
+                              "AJ10 再次启动选「仍要启动」按实例的 4096 MB 分配",
+                              titlesOf(answered).join(QStringLiteral(" | ")));
+                        check(finishMemoryTestGame(), "AJ10 关闭按实例原值启动的会话");
+                    }
+                    {
                         // 点「取消」（下标 0）：不启动，也不多弹别的框。
                         const auto answered = startWith({0});
                         check(titlesOf(answered) == QStringList({packTitle}) &&
                                   manager->runningGames().isEmpty(),
                               "★ AJ10 再启动还会问一次（不记进实例设置）",
                               titlesOf(answered).join(QStringLiteral(" | ")));
+                    }
+                    {
+                        meta.insert(QStringLiteral("jvmArgs"), QJsonArray{QStringLiteral("-Xms5G")});
+                        writeFileAt(metaPath, QJsonDocument(meta).toJson(QJsonDocument::Compact));
+                        const auto answered = startWith({0});
+                        check(titlesOf(answered) == QStringList{QStringLiteral("内存设置冲突")} &&
+                                  manager->runningGames().isEmpty(),
+                              "AJ10 手写初始堆高于实例最大值时给出原因并停止启动",
+                              titlesOf(answered).join(QStringLiteral(" | ")));
+                    }
+                    {
+                        // 追加的堆大小超过整合包最低值，启动检查和运行会话都应使用它。
+                        meta.insert(QStringLiteral("jvmArgs"), QJsonArray{QStringLiteral("-Xmx6656m")});
+                        writeFileAt(metaPath, QJsonDocument(meta).toJson(QJsonDocument::Compact));
+                        const auto answered = startWith({0});
+                        const auto games = manager->runningGames();
+                        check(answered.isEmpty() && games.size() == 1 && games.first().xmxMb == 6656,
+                              "AJ10 手写 Xmx 满足整合包要求，直接启动并按 6656 MB 记录会话",
+                              titlesOf(answered).join(QStringLiteral(" | ")));
+                        check(finishMemoryTestGame(), "AJ10 关闭手写 Xmx 的会话");
                     }
                     qputenv("WTFML_AVAILABLE_MB", previousAvailable);
                     if (!wasAutoBefore) {

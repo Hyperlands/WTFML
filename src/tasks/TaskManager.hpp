@@ -71,7 +71,8 @@ public:
     /// @param capabilities 它**允许**什么操作（见 `TaskCapabilities` 那段：按钮不靠种类猜）。
     TaskId begin(TaskKind kind, const QString &title, const QString &targetId = QString(),
                  const QList<TaskStep> &steps = QList<TaskStep>(),
-                 const TaskCapabilities &capabilities = TaskCapabilities(), bool queued = false);
+                 const TaskCapabilities &capabilities = TaskCapabilities(), bool queued = false,
+                 const QString &gameScope = {});
     /// 以 @p parent 的第 @p parentStep 步为归属记一件**子任务**。
     ///
     /// 子任务**不进** `active()` / `finished()` / `all()`：任务中心只应出现一个父任务

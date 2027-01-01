@@ -53,6 +53,45 @@ void runServerRunTests() {
                   && onlyExtra.mid(1) == vanilla.launchTokens,
               "★ ZZ0 没给内存 ⇒ 只有额外那一项被插进来", onlyExtra.join(QLatin1Char(' ')));
 
+        ServerInstall::Plan scripted = vanilla;
+        scripted.maximumHeapBytes = 6LL << 30;
+        scripted.initialHeapBytes = 4LL << 30;
+        scripted.launchTokens.prepend(QStringLiteral("-Xmx6G"));
+        scripted.launchTokens.prepend(QStringLiteral("-Xms4G"));
+        scripted.launchJvmArgsIndex = 2;
+        ServerModel::Info info;
+        const auto legacy = ServerRun::launchHeap(info, scripted, true, 3072, 1536, 5120);
+        check(legacy.maximumMb == 0 && legacy.initialMb == 0 &&
+                  ServerRun::launchArguments(scripted, legacy.maximumMb) == scripted.launchTokens,
+              "ZZ0 未设置内存的旧服务端仍优先沿用脚本");
+        info.followGlobalMemory = true;
+        const auto inherited = ServerRun::launchHeap(info, scripted, false, 3072, 1536, 5120);
+        const auto args = ServerRun::launchArguments(scripted, inherited.maximumMb, {}, inherited.initialMb);
+        check(inherited.maximumMb == 3072 && inherited.initialMb == 0 &&
+                  args.mid(2, 2) == QStringList{QStringLiteral("-Xmx3072m"), QStringLiteral("-Xms3221225472")},
+              "ZZ0 显式跟随全局时覆盖脚本最大内存并限制脚本初始堆", args.join(QLatin1Char(' ')));
+        const auto automatic = ServerRun::launchHeap(info, scripted, true, 3072, 1536, 5120);
+        check(automatic.maximumMb == 5120 && automatic.initialMb == 0, "ZZ0 跟随全局自动内存覆盖脚本上限");
+        const auto global = ServerRun::launchHeap(info, vanilla, false, 3072, 1536, 5120);
+        const auto custom = ServerRun::launchArguments(vanilla, global.maximumMb,
+            {QStringLiteral("-XX:MaxHeapSize=1G")}, global.initialMb);
+        check(global.maximumMb == 3072 && global.initialMb == 1536 &&
+                  custom.mid(0, 2) == QStringList{QStringLiteral("-Xms1073741824"), QStringLiteral("-XX:MaxHeapSize=1G")} &&
+                  custom.mid(2) == vanilla.launchTokens, "ZZ0 手填最大堆优先且只限制全局初始堆", custom.join(QLatin1Char(' ')));
+        const auto customBoth = ServerRun::launchArguments(vanilla, global.maximumMb,
+            {QStringLiteral("-Xmx2G"), QStringLiteral("-XX:InitialHeapSize=3G")}, global.initialMb);
+        check(customBoth.mid(0, 3) == QStringList{QStringLiteral("-Xmx2G"), QStringLiteral("-XX:InitialHeapSize=3G"),
+                                                 QStringLiteral("-Xms2147483648")} &&
+                  customBoth.mid(3) == vanilla.launchTokens, "ZZ0 额外参数已指定初始堆时只修正超出上限的值");
+        info.followGlobalMemory = false;
+        info.autoMemory = true;
+        const auto independent = ServerRun::launchHeap(info, scripted, false, 3072, 1536, 5120);
+        check(independent.maximumMb == 5120 && independent.initialMb == 0, "ZZ0 独立自动忽略脚本和全局手动内存");
+        info.autoMemory = false;
+        info.memoryMb = 2048;
+        const auto fixed = ServerRun::launchHeap(info, scripted, true, 3072, 1536, 5120);
+        check(fixed.maximumMb == 2048 && fixed.initialMb == 0, "ZZ0 独立手动上限优先于脚本和全局自动内存");
+
         // 插在越界的那一位上：钳到两头，token 一个都不许丢。
         ServerInstall::Plan past = vanilla;
         past.launchJvmArgsIndex = 99;

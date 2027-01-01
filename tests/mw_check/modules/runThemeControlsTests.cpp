@@ -1,6 +1,7 @@
 #include "Support.hpp"
 #include "ThemeAdvancedEditor.hpp"
 #include "Glass.hpp"
+#include "OverlayHost.hpp"
 void runThemeControlsTests() {
     const QString originalDir = AppPaths::minecraftDir();
     const Theme::Spec themeBefore = Theme::current();
@@ -51,35 +52,59 @@ void runThemeControlsTests() {
         const QStringList keptData{
             AppPaths::skinsDir() + QStringLiteral("/manual-offline.png"),
             AppPaths::configBackupDir() + QStringLiteral("/options.txt"),
+            AppPaths::launcherCacheDir() + QStringLiteral("/backups/worlds/keep.zip"),
+            AppPaths::launcherCacheDir() + QStringLiteral("/backups/instances/unknown.zip"),
             AppPaths::themeImageDir() + QStringLiteral("/background.png"),
             AppPaths::versionsDir() + QStringLiteral("/example/saves/keep.bin")};
         for (const QString &path : generatedCache + keptData) {
             writeFileAt(path, QByteArrayLiteral("keep"));
             check(QFileInfo::exists(path), "可在隔离目录创建清理夹具", path);
         }
-        auto *clearCache = ui->getClearLauncherCacheButton();
-        check(clearCache != nullptr && ui->getFirstRunTestButton() != nullptr,
-              "启动设置提供清除缓存和首次使用测试入口");
-        if (clearCache != nullptr) {
-            PromptAnswerer cancel({1});
-            cancel.start();
-            clearCache->click();
-            cancel.stop();
-            check(cancel.answered.size() == 1 && QFileInfo::exists(generatedCache.first()),
-                  "取消清理时保留缓存");
+        auto *storage = ui->getManageStorageButton();
+        check(storage != nullptr && ui->getFirstRunTestButton() != nullptr &&
+                  w.findChild<QDialog *>(QStringLiteral("storagePage")) == nullptr,
+              "设置页保留首次使用测试，存储空间页按需创建");
+        if (storage != nullptr) {
+            ui->getTabWidget()->setCurrentIndex(MainWindowUI::settingsTabIndex());
+            storage->click();
+            auto *clearCache = w.findChild<QPushButton *>(QStringLiteral("storageAppearance"));
+            auto *snapshots = w.findChild<QPushButton *>(QStringLiteral("storageSnapshots"));
+            check(clearCache && !clearCache->isEnabled() && snapshots && !snapshots->isEnabled(),
+                  "盘点完成前不能执行清理");
+            const bool ready = clearCache && pumpUntil([clearCache] { return clearCache->isEnabled(); }, 5000);
+            check(ready && snapshots && !snapshots->isEnabled() && QFileInfo::exists(generatedCache.first()),
+                  "后台统计不删除文件，无法识别的快照不可清理");
+            if (ready) {
+                PromptAnswerer cancel({1});
+                cancel.start();
+                clearCache->click();
+                cancel.stop();
+                check(cancel.answered.size() == 1 && cancel.answered.first().defaultButton == 1 &&
+                          QFileInfo::exists(generatedCache.first()),
+                      "默认取消，保留缓存");
 
-            PromptAnswerer confirm({0, 0});
-            confirm.start();
-            clearCache->click();
-            check(pumpUntil([&confirm] { return confirm.answered.size() == 2; }, 5000),
-                  "确认后清理完成并提示结果");
-            confirm.stop();
-            for (const QString &path : generatedCache) {
-                check(!QFileInfo::exists(path), "已清除生成的缓存", path);
+                const QString lateIcon = AppPaths::iconCacheDir() + QStringLiteral("/after-scan.icon");
+                writeFileAt(lateIcon, QByteArrayLiteral("new"));
+                PromptAnswerer confirm({0, 0});
+                confirm.start();
+                clearCache->click();
+                check(pumpUntil([&confirm] { return confirm.answered.size() == 2; }, 5000),
+                      "单独确认后清理外观缓存并提示结果");
+                confirm.stop();
+                check(pumpUntil([&] { return clearCache->isEnabled(); }, 5000),
+                      "清理后重新统计剩余缓存");
+                check(readBytesAt(lateIcon) == QByteArrayLiteral("new"),
+                      "保留盘点之后下载的新图标");
+                for (const QString &path : generatedCache) {
+                    check(!QFileInfo::exists(path), "已清除生成的缓存", path);
+                }
+                for (const QString &path : keptData) {
+                    check(readBytesAt(path) == QByteArrayLiteral("keep"), "保留手动皮肤、备份、背景和存档", path);
+                }
             }
-            for (const QString &path : keptData) {
-                check(readBytesAt(path) == QByteArrayLiteral("keep"), "保留手动皮肤、备份、背景和存档", path);
-            }
+            ui->overlay()->dismiss();
+            check(pumpUntil([&] { return storage->isEnabled(); }, 5000),
+                  "关闭存储空间页后设置入口重新可用");
         }
 
         auto *presetCombo = byObjectName<QComboBox>(&w, MainWindowUI::themePresetComboName());

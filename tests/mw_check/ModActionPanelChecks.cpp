@@ -5,6 +5,7 @@
 #include "Glass.hpp"
 #include "download/ModDependencies.hpp"
 #include "download/DependencyInspection.hpp"
+#include "controllers/DependencyPreview.hpp"
 #include <QMenu>
 #include "operations/TransferApply.hpp"
 #include "manage/InstanceIconLookup.hpp"
@@ -305,6 +306,17 @@ int runModActionPanelChecks() {
         QApplication::processEvents();
     }
     check(!enable->text().isEmpty() && !enable->icon().isNull(), "wide batch bar shows icons with text labels");
+    for (int w : {760, 480, 760}) {
+        page.resize(w, 640);
+        QApplication::processEvents();
+        if (w == 760) {
+            auto *more = page.findChild<QPushButton *>(QStringLiteral("modMoreActions"));
+            check(!enable->text().isEmpty() && !disable->text().isEmpty() && more &&
+                      !more->text().isEmpty() && more->geometry().right() < clear->geometry().left(),
+                  "standard instance width shows labeled mod actions after shrinking and growing");
+            if (!preview.isEmpty()) page.grab().save(preview + QStringLiteral("/mods-standard.png"));
+        }
+    }
     page.resize(560, 640); QApplication::processEvents();
     auto *moreActions = page.findChild<QPushButton *>(QStringLiteral("modMoreActions"));
     const auto insidePage = [&page](QWidget *w) {
@@ -755,6 +767,7 @@ int runModActionPanelChecks() {
           cacheSecond.found.first().currentVersion.dependencyMetadataKnown,
           "current-version cache survives load-save-load without network or loss of known-empty dependencies");
     auto cachedMetadata = cacheEntry.value(QStringLiteral("currentVersion")).toObject();
+    cachedMetadata.insert(QStringLiteral("loaders"), QJsonArray{"fabric", "neoforge"});
     cachedMetadata.insert(QStringLiteral("dependencies"), QJsonArray{QJsonObject{
         {"project_id", "dep"}, {"version_id", "pin"}, {"dependency_type", "required"}}});
     cacheEntry.insert(QStringLiteral("currentVersion"), cachedMetadata);
@@ -763,6 +776,7 @@ int runModActionPanelChecks() {
     InstanceIconLookup::lookup({cachedFile.absoluteFilePath()}, cacheOptions);
     const auto cachedDependencies = InstanceIconLookup::lookup({cachedFile.absoluteFilePath()}, cacheOptions);
     check(cachedDependencies.found.size() == 1 && cachedDependencies.found.first().currentVersion.dependencies.size() == 1 &&
+          cachedDependencies.found.first().currentVersion.loaders == QStringList{QStringLiteral("fabric"), QStringLiteral("neoforge")} &&
           cachedDependencies.found.first().currentVersion.dependencies.first().versionId == QStringLiteral("pin"),
           "current dependency project, type and pin survive cache serialization");
     const auto cfVersions = ResourceCatalog::parseCurseForgeVersions(R"({"data":[{"id":7,"fileName":"x.jar","dependencies":[{"modId":1,"relationType":2},{"modId":2,"relationType":5},{"modId":3,"relationType":1}]}]})");
@@ -794,6 +808,45 @@ int runModActionPanelChecks() {
     const auto inspection = ModDependencies::inspectInstalledDependencies({inspected}, {inspected, dependency});
     check(inspection.contains(QStringLiteral("当前版本")) && inspection.contains(QStringLiteral("声明：Dependency")) &&
           !inspection.contains(QStringLiteral("版本不符")), "read-only inspection resolves same-platform exact dependency from current inventory");
+    {
+        const auto source = ResourceCatalog::Source::Modrinth;
+        auto exact = dependency.currentVersion;
+        exact.versionNumber = QStringLiteral("1.4.2");
+        ResourceCatalog::Hit library;
+        library.source = source;
+        library.projectId = dependency.projectId;
+        library.title = QStringLiteral("Example Library");
+        DependencyPreview view(nullptr, QStringLiteral("modDependencyInspectionText"));
+        view.observe(source, inspected.currentVersion);
+        view.prepare({{library.iconCacheId(), library}},
+                     {{ResourceCatalog::versionsRequestKey(library.projectId, {}, {}, source), {exact}}}, [] {});
+        const auto missing = ModDependencies::inspectInstalledDependencies({inspected}, {inspected}, view.names);
+        check(missing.contains(QStringLiteral("声明：Example Library")) &&
+              missing.contains(QStringLiteral("固定版本 1.4.2")) && missing.contains(QStringLiteral("需确认")),
+              "前置名称和版本号可取自同一平台的会话缓存，缓存中的项目不视为已安装");
+        const auto offline = ModDependencies::inspectInstalledDependencies({inspected}, {inspected});
+        check(offline.contains(QStringLiteral("dep（项目名称未知）")) && offline.contains(QStringLiteral("pin（版本号未知）")),
+              "离线无记录时保留可核对的项目和发行版编号");
+        auto wrong = inspected;
+        wrong.source = ResourceCatalog::Source::CurseForge;
+        check(!ModDependencies::inspectInstalledDependencies({wrong}, {wrong}, view.names)
+                   .contains(QStringLiteral("Example Library")),
+              "不同平台的同号前置不共用名称");
+        view.resize(730, 380);
+        view.showStatus(QStringLiteral("请返回调整所选模组"));
+        view.showReport(QStringLiteral("模组更新详情\n").repeated(100));
+        view.show();
+        QApplication::processEvents();
+        const auto *status = view.findChild<QLabel *>(QStringLiteral("modDependencyStatus"));
+        auto *details = view.findChild<QPlainTextEdit *>(QStringLiteral("modDependencyInspectionText"));
+        if (details) details->verticalScrollBar()->setValue(details->verticalScrollBar()->maximum());
+        check(status && status->isVisible() && status->text().contains(QStringLiteral("请返回")) &&
+              details && details->verticalScrollBar()->value() > 0 &&
+              status->geometry().bottom() < details->geometry().top(),
+              "滚动到长报告末尾仍能看到操作提示，内容与提示没有重叠");
+        view.showStatus({});
+        check(status && status->isHidden(), "解除阻断后收起原来的提示");
+    }
     auto disabledDependency = dependency; disabledDependency.path += QStringLiteral(".disabled");
     const auto disabledReport = ModDependencies::inspectInstalledDependencies({inspected}, {inspected, disabledDependency});
     check(disabledReport.contains(QStringLiteral("需确认")) && disabledReport.contains(QStringLiteral("不代表确定未安装")),
@@ -894,6 +947,97 @@ int runModActionPanelChecks() {
               "missingNewRequiredDependencies finds newly required / promoted / unknown-prev missing deps, deduplicates, and ignores existing/optional/cross-source");
         check(missingNew.size() == 4 && missingNew.at(2).dependency.versionId == QStringLiteral("pin-v1"),
               "missingNewRequiredDependencies preserves pinned versionId");
+
+        {
+            using ModDependencies::PlannedMod;
+            using ModDependencies::reviewChanges;
+            using ResourceCatalog::Source;
+            using ResourceCatalog::VersionEntry;
+            const auto mr = Source::Modrinth;
+            const auto cf = Source::CurseForge;
+            const auto needs = [](const QString &project, const QString &pin = {}) {
+                return ResourceCatalog::Dependency{project, pin, QStringLiteral("required")};
+            };
+            VersionEntry root, lib, runtime;
+            root.id = QStringLiteral("root2");
+            root.dependencies = {needs(QStringLiteral("lib"), QStringLiteral("lib2"))};
+            lib.id = QStringLiteral("lib2");
+            lib.gameVersions = {depTarget.gameVersion};
+            lib.loaders = {depTarget.loader};
+            ResourceCatalog::FileEntry file;
+            file.filename = QStringLiteral("lib.jar");
+            file.url = QStringLiteral("https://example.invalid/lib.jar");
+            lib.files = {file};
+            lib.dependencies = {needs(QStringLiteral("runtime"))};
+            runtime = lib;
+            runtime.id = QStringLiteral("runtime1");
+            runtime.dependencies.clear();
+            runtime.files.first().filename = QStringLiteral("runtime.jar");
+            const PlannedMod update{mr, QStringLiteral("root"), root};
+            auto oldLib = lib;
+            oldLib.id = QStringLiteral("lib1");
+            const PlannedMod keep{mr, QStringLiteral("lib"), oldLib, false};
+            check(!reviewChanges({update, keep}, depTarget).conflicts.isEmpty(),
+                  "同一项目前置锁版变化不能被已安装项目号掩盖");
+            check(!reviewChanges({{mr, QStringLiteral("root"), root, false},
+                                  {mr, QStringLiteral("lib"), oldLib}}, depTarget).conflicts.isEmpty(),
+                  "保留项的反向锁版约束参与检查");
+            {
+                ModDependencies::NamesBySource labels;
+                auto installedLib = oldLib;
+                installedLib.versionNumber = QStringLiteral("1.2");
+                auto requiredLib = lib;
+                requiredLib.versionNumber = QStringLiteral("1.1");
+                labels[mr].remember(QStringLiteral("root"), root, QStringLiteral("Iris"));
+                labels[mr].remember(QStringLiteral("lib"), requiredLib, QStringLiteral("Sodium"));
+                labels[cf].remember(QStringLiteral("lib"), requiredLib, QStringLiteral("Other"));
+                const auto mismatch = reviewChanges({{mr, QStringLiteral("root"), root, false},
+                    {mr, QStringLiteral("lib"), installedLib}}, depTarget, {}, labels);
+                const auto reason = mismatch.conflicts.join(QStringLiteral(" "));
+                check(reason.contains(QStringLiteral("Iris")) && reason.contains(QStringLiteral("Sodium")) &&
+                      reason.contains(QStringLiteral("1.1")) && reason.contains(QStringLiteral("1.2")) &&
+                      !reason.contains(QStringLiteral("modrinth-")) && !reason.contains(QStringLiteral("Other")) &&
+                      mismatch.resolution.contains(QStringLiteral("取消勾选")),
+                      "反向锁版冲突显示两个项目、两个版本的名称和暂缓更新建议");
+                installedLib.versionNumber = requiredLib.versionNumber;
+                const auto sameName = reviewChanges({update, {mr, QStringLiteral("lib"), installedLib}}, depTarget, {}, labels);
+                check(!sameName.conflicts.isEmpty() && sameName.conflicts.first().contains(oldLib.id) &&
+                      sameName.conflicts.first().contains(lib.id),
+                      "同名的不同发行版仍阻止更新并列出编号");
+                installedLib.id.clear();
+                const auto unknown = reviewChanges({update, {mr, QStringLiteral("lib"), installedLib}}, depTarget, {}, labels);
+                check(unknown.conflicts.isEmpty() && !unknown.notes.isEmpty(),
+                      "未知发行版只提示核对，不按名称推断精确锁版冲突");
+            }
+            const auto together = reviewChanges({update, {mr, QStringLiteral("lib"), lib}}, depTarget);
+            check(together.conflicts.isEmpty() && together.pending.size() == 1 &&
+                      together.pending.first().lookup.dependency.projectId == QStringLiteral("runtime"),
+                  "同批更新的前置按新版本结算");
+            const auto request = reviewChanges({update, {cf, QStringLiteral("other"), root}}, depTarget);
+            check(request.pending.size() == 2 && request.pending.first().key != request.pending.last().key &&
+                      request.pending.first().lookup.requestKey != request.pending.last().lookup.requestKey,
+                  "不同平台的同号必需前置不能互相抵消");
+            const auto libKey = depTarget.installedKey(QStringLiteral("lib"));
+            const auto runtimeKey = depTarget.installedKey(QStringLiteral("runtime"));
+            const auto all = reviewChanges({update}, depTarget, {{libKey, {oldLib, lib}}, {runtimeKey, {runtime}}});
+            check(all.conflicts.isEmpty() && all.pending.isEmpty() && all.downloads.size() == 2 &&
+                      all.downloads.first().version.id == lib.id && all.downloads.last().version.id == runtime.id,
+                  "按锁版选择并展开间接必需前置");
+            auto otherRoot = root;
+            otherRoot.dependencies.first().versionId = QStringLiteral("lib1");
+            check(!reviewChanges({update, {mr, QStringLiteral("other"), otherRoot}}, depTarget).conflicts.isEmpty(),
+                  "两份声明要求不同的固定版本时阻止执行");
+            otherRoot.dependencies.first().type = QStringLiteral("incompatible");
+            check(!reviewChanges({{mr, QStringLiteral("other"), otherRoot}, keep}, depTarget).conflicts.isEmpty(),
+                  "已安装的精确冲突阻止执行");
+            lib.environment = QStringLiteral("client_only");
+            auto server = depTarget;
+            server.server = true;
+            check(!reviewChanges({update}, server, {{libKey, {lib}}}).conflicts.isEmpty() &&
+                      ModDependencies::supportsRuntime(lib, false), "服务端不能选择纯客户端发行版");
+            lib.environment = QStringLiteral("client");
+            check(ModDependencies::supportsRuntime(lib, true), "单端正向标签不等于另一端不可用");
+        }
 
         // Compatibility line summary
         ResourceCatalog::VersionEntry manyVersions;

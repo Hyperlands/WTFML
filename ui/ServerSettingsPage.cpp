@@ -7,6 +7,7 @@
 #include "GameLogWindow.hpp"
 #include "InstanceFilesPage.hpp"
 #include "JavaRuntimeCombo.hpp"
+#include "JvmMemoryArgs.hpp"
 #include "AutoHeight.hpp"
 #include "InputSizing.hpp"
 #include "WheelSafeComboBox.hpp"
@@ -28,6 +29,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QPlainTextEdit>
+#include <QProcess>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QScrollBar>
@@ -777,7 +779,9 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         modes->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
         modes->setRowWrapPolicy(QFormLayout::WrapLongRows);
         layout->addLayout(modes);
+        auto *javaColumn = new QVBoxLayout;
         auto *java = new QHBoxLayout;
+        javaColumn->addLayout(java);
         m_launchJavaCombo = new WheelSafeComboBox(this);
         m_launchJavaCombo->setObjectName(QStringLiteral("serverSettingsJavaCombo"));
         m_launchJavaCombo->setAccessibleName(tr("选择本机 Java"));
@@ -785,18 +789,26 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         m_launchJava->setObjectName(QStringLiteral("serverSettingsJava"));
         m_launchJava->setAccessibleName(tr("Java 路径"));
         InputSizing::longValue(m_launchJava, "java.exe 路径：深度不定");  // i18n-ignore
+        m_launchBrowse = new QPushButton(tr("浏览…"));
+        Theme::markButton(m_launchBrowse, Theme::ButtonKind::Neutral);
+        java->addWidget(m_launchJavaCombo);
+        m_javaSummary = JavaRuntimeCombo::addPathControls(javaColumn, java, m_launchJavaCombo,
+                                                        m_launchJava, m_launchBrowse);
+        modes->addRow(tr("Java 路径"), javaColumn);
         setJavaRuntimeChoices({});
         setGlobalJava({}, false);
-        m_launchBrowse = new QPushButton(tr("浏览…"));
-        Theme::markButton(m_launchBrowse, Theme::ButtonKind::Accent);
-        java->addWidget(m_launchJavaCombo);
-        java->addWidget(m_launchJava, 1);
-        java->addWidget(m_launchBrowse);
         connect(m_launchJavaCombo, &QComboBox::currentIndexChanged, this, [this] {
             JavaRuntimeCombo::applyChoice(m_launchJavaCombo, m_launchJava, m_globalJavaHint);
+            JavaRuntimeCombo::showChoice(m_launchJavaCombo, m_launchJava, m_javaSummary, m_globalJavaHint);
+            if (m_launchJavaCombo->currentIndex() == m_launchJavaCombo->count() - 1) {
+                m_launchJava->setPlaceholderText(tr("输入或浏览 Java 路径"));
+                m_launchJava->setFocus();
+                m_launchJava->selectAll();
+            }
             refreshSectionActions();
         });
         connect(m_launchJava, &QLineEdit::textEdited, this, [this](const QString &text) {
+            if (m_launchJavaCombo->currentIndex() == m_launchJavaCombo->count() - 1) return;
             JavaRuntimeCombo::select(m_launchJavaCombo, text.trimmed(), false);
             m_launchJava->setPlaceholderText(m_globalJavaHint);
         });
@@ -806,11 +818,12 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
             JavaRuntimeCombo::select(m_launchJavaCombo, path, false);
             m_launchJava->setText(path);
             m_launchJava->setCursorPosition(0);
+            JavaRuntimeCombo::showChoice(m_launchJavaCombo, m_launchJava, m_javaSummary, m_globalJavaHint);
         });
-        modes->addRow(tr("Java 路径"), java);
         m_memoryMode = new WheelSafeComboBox(this);
         m_memoryMode->setObjectName(QStringLiteral("serverMemoryMode"));
         m_memoryMode->setAccessibleName(tr("内存分配"));
+        m_memoryMode->setFixedWidth(SettingsParts::kControlColumn);
         m_memoryMode->addItems({tr("跟随全局"), tr("自动分配"), tr("手动分配")});
         modes->addRow(tr("内存分配"), m_memoryMode);
         auto *memoryBox = new QVBoxLayout;
@@ -841,7 +854,7 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         m_launchJvm->setPlaceholderText(QStringLiteral("-XX:+UseG1GC -Dfile.encoding=UTF-8"));
         layout->addWidget(new QLabel(tr("JVM 参数")));
         layout->addWidget(m_launchJvm);
-        layout->addWidget(makeHintLabel(this, tr("可分行填写，含空格的参数请用双引号包裹。此处的 -Xmx 会覆盖上方的最大内存。")));
+        layout->addWidget(makeHintLabel(this, tr("可分行填写，含空格的参数请用双引号包裹。")));
         connect(m_consoleMode, &QComboBox::currentIndexChanged, this, &ServerSettingsPage::refreshSectionActions);
         connect(m_memoryMode, &QComboBox::currentIndexChanged, this, &ServerSettingsPage::refreshSectionActions);
         layout->addStretch();
@@ -1067,10 +1080,12 @@ void ServerSettingsPage::setRunButtons(bool running, bool stopping, const QStrin
 
 void ServerSettingsPage::setJavaRuntimeChoices(const QMap<int, QStringList> &choices) {
     JavaRuntimeCombo::fill(m_launchJavaCombo, m_launchJava, choices, tr("跟随全局"), tr("自动选择"), tr("自定义"));
+    JavaRuntimeCombo::showChoice(m_launchJavaCombo, m_launchJava, m_javaSummary, m_globalJavaHint);
 }
 
 void ServerSettingsPage::setGlobalJava(const QString &path, bool automatic) {
     m_globalJavaHint = automatic ? tr("自动选择") : path.isEmpty() ? tr("跟随全局 Java 设置") : path;
+    JavaRuntimeCombo::showChoice(m_launchJavaCombo, m_launchJava, m_javaSummary, m_globalJavaHint);
     if (m_launchJavaCombo->currentIndex() != JavaRuntimeCombo::Automatic)
         m_launchJava->setPlaceholderText(m_globalJavaHint);
 }
@@ -1078,13 +1093,15 @@ void ServerSettingsPage::setGlobalJava(const QString &path, bool automatic) {
 void ServerSettingsPage::setLaunchSettings(const LaunchSettings &settings) {
     m_savedLaunch = settings;
     JavaRuntimeCombo::select(m_launchJavaCombo, settings.javaPath, settings.autoJava);
+    JavaRuntimeCombo::showChoice(m_launchJavaCombo, m_launchJava, m_javaSummary, m_globalJavaHint);
     m_launchJava->setPlaceholderText(settings.autoJava ? tr("自动选择") : m_globalJavaHint);
     m_launchJava->setText(settings.javaPath);
     m_launchJava->setCursorPosition(0);
+    const bool script = settings.scriptMemory && m_scriptMemoryMb > 0;
+    const int initialMb = settings.autoMemory ? m_suggestedMemoryMb : script ? m_scriptMemoryMb : m_defaultMemoryMb;
     m_manualMemoryMb = settings.memoryMb > 0 ? settings.memoryMb
-        : qBound(MainWindowUI::memoryMaxMinMb(), settings.autoMemory ? m_suggestedMemoryMb : m_defaultMemoryMb,
-                 m_launchMemoryCapMb);
-    m_memoryMode->setCurrentIndex(settings.memoryMb > 0 ? 2 : settings.autoMemory ? 1 : 0);
+        : qBound(MainWindowUI::memoryMaxMinMb(), initialMb, m_launchMemoryCapMb);
+    m_memoryMode->setCurrentIndex(settings.memoryMb > 0 ? 2 : settings.autoMemory ? 1 : script ? 3 : 0);
     m_launchJvm->setPlainText(settings.jvmArguments);
     m_consoleMode->setCurrentIndex(settings.nativeConsole && m_consoleMode->count() > 2 ? 2 : settings.builtinConsole ? 1 : 0);
     refreshSectionActions();
@@ -1093,22 +1110,27 @@ void ServerSettingsPage::setLaunchSettings(const LaunchSettings &settings) {
 void ServerSettingsPage::setLaunchDefaults(int scriptMb, int globalMb, bool globalAuto, bool globalNative,
                                            int automaticMb) {
     m_suggestedMemoryMb = automaticMb > 0 ? automaticMb : globalMb;
-    m_defaultMemoryAuto = scriptMb <= 0 && globalAuto;
-    m_defaultMemoryMb = scriptMb > 0 ? scriptMb : globalAuto ? m_suggestedMemoryMb : globalMb;
-    m_memoryMode->setItemText(0, scriptMb > 0 ? tr("沿用启动脚本") : tr("跟随全局"));
-    m_defaultMemoryHint = scriptMb > 0 ? tr("启动脚本指定的最大内存为 %1 MB。").arg(scriptMb)
-        : globalAuto ? tr("跟随全局，当前为自动分配。显示的是预估值，启动时会重新计算。")
-                     : tr("跟随全局，最大内存为 %1 MB。").arg(globalMb);
+    m_scriptMemoryMb = scriptMb;
+    if (scriptMb > 0 && m_memoryMode->count() == 3) m_memoryMode->addItem(tr("沿用启动脚本"));
+    if (scriptMb <= 0 && m_memoryMode->count() > 3) {
+        if (m_memoryMode->currentIndex() == 3) m_memoryMode->setCurrentIndex(0);
+        m_memoryMode->removeItem(3);
+    }
     m_consoleMode->setItemText(0, tr("跟随全局（%1）").arg(m_consoleMode->itemText(globalNative && m_consoleMode->count() > 2 ? 2 : 1)));
+    setGlobalMemory(globalMb, globalAuto);
+}
+
+void ServerSettingsPage::setGlobalMemory(int globalMb, bool globalAuto) {
+    m_defaultMemoryAuto = globalAuto;
+    m_defaultMemoryMb = globalAuto ? m_suggestedMemoryMb : globalMb;
+    m_defaultMemoryHint = globalAuto ? tr("跟随全局，当前为自动分配。显示的是预估值，启动时会重新计算。")
+                                     : tr("跟随全局，最大内存为 %1 MB。").arg(globalMb);
     refreshSectionActions();
 }
 
 void ServerSettingsPage::setLaunchMemoryCapMb(int capMb) {
     m_launchMemoryCapMb = qMax(MainWindowUI::memoryMaxMinMb(), capMb);
-    if (m_launchMemorySlider->maximumMb() != m_launchMemoryCapMb) {
-        const QSignalBlocker block(m_launchMemorySlider);
-        m_launchMemorySlider->setRangeMb(MainWindowUI::memoryMaxMinMb(), m_launchMemoryCapMb);
-    }
+    MemoryControls::setLimit(m_launchMemorySlider, m_launchMemoryCapMb);
     refreshSectionActions();
 }
 
@@ -1119,7 +1141,7 @@ ServerSettingsPage::LaunchSettings ServerSettingsPage::launchSettings() const {
     return {m_launchJava->text().trimmed(), m_memoryMode->currentIndex() == 2 ? m_launchMemory->value() : 0,
             m_launchJvm->toPlainText().trimmed(), native,
             m_launchJavaCombo->currentIndex() == JavaRuntimeCombo::Automatic, m_memoryMode->currentIndex() == 1,
-            m_consoleMode->currentIndex() == 1};
+            m_consoleMode->currentIndex() == 1, m_memoryMode->currentIndex() == 3};
 }
 
 void ServerSettingsPage::setWorlds(const QStringList &worlds, const QString &selected, const QString &startup,
@@ -2024,13 +2046,26 @@ void ServerSettingsPage::refreshSectionActions() {
     m_launchBrowse->setEnabled(m_editable);
     const int mode = m_memoryMode->currentIndex();
     m_memoryMode->setEnabled(m_editable);
-    const int shownMb = mode == 2 ? m_manualMemoryMb : mode == 1 ? m_suggestedMemoryMb : m_defaultMemoryMb;
+    const int shownMb = mode == 3 ? m_scriptMemoryMb : mode == 2 ? m_manualMemoryMb
+        : mode == 1 ? m_suggestedMemoryMb : m_defaultMemoryMb;
     const bool automatic = mode == 1 || (mode == 0 && m_defaultMemoryAuto);
     MemoryControls::display(m_launchMemorySlider, m_launchMemory, shownMb, automatic, m_editable && mode == 2);
-    m_launchHint->setText(mode == 0 ? m_defaultMemoryHint
+    QString hint = mode == 0 ? m_defaultMemoryHint
         : mode == 1 ? tr("显示的是预估值。启动时根据可用内存和启用的模组数量自动分配。")
+        : mode == 3 ? tr("启动脚本指定的最大内存为 %1 MB。").arg(shownMb)
         : shownMb > m_launchMemoryCapMb ? tr("已保存的值超过本机上限 %1 MB，请调整后再启动。").arg(m_launchMemoryCapMb)
-        : tr("可拖动滑条或输入数值，本机上限为 %1 MB。").arg(m_launchMemoryCapMb));
+        : tr("可拖动滑条或输入数值，本机上限为 %1 MB。").arg(m_launchMemoryCapMb);
+    const auto heap = JvmMemoryArgs::parse(QProcess::splitCommand(m_launchJvm->toPlainText()));
+    if (heap.hasXmx && heap.xmxMb > 0)
+        hint = tr("JVM 参数将最大内存设为 %1 MB，覆盖上方设置。").arg(heap.xmxMb);
+    if (heap.hasXms && heap.xmsMb > 0) {
+        const int maximum = heap.xmxMb > 0 ? heap.xmxMb : shownMb;
+        hint += heap.xmsMb > maximum
+            ? tr("初始内存 %1 MB 超过最大内存，启动时会降至最大内存。").arg(heap.xmsMb)
+            : tr("JVM 参数将初始内存设为 %1 MB。").arg(heap.xmsMb);
+    }
+    m_launchHint->setText(hint);
+    m_launchHint->setToolTip(hint);
     m_launchJvm->setReadOnly(!m_editable);
     m_consoleMode->setEnabled(m_editable);
     m_worldSelector->setEnabled(m_editable && m_worldSelector->count() > 0);

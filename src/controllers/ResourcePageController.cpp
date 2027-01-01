@@ -9,6 +9,7 @@
 #include <QDesktopServices>
 #include <QFileInfo>
 #include <QTimer>
+#include <QTreeWidget>
 #include <QUrl>
 #include <algorithm>
 #include "MainWindow.hpp"
@@ -128,7 +129,7 @@ void ResourcePageController::applyChips() {
         chip.text = series == ResourceCatalog::otherSeriesKey() ? tr("其他") : series;
         chips.append(chip);
     }
-    if (m_state.keepVersionFilter && !m_state.chip.isEmpty() &&
+    if ((m_state.keepVersionFilter || m_state.preview || !m_state.partialProblem.isEmpty()) && !m_state.chip.isEmpty() &&
         std::none_of(chips.cbegin(), chips.cend(), [this](const auto &chip) {
             return chip.key == m_state.chip;
         })) {
@@ -143,7 +144,13 @@ void ResourcePageController::applyChips() {
 
 void ResourcePageController::refreshVersions() {
     m_state.loaded = false;
+    m_state.preview = false;
+    m_state.partialProblem.clear();
     m_page->setLoading(tr("正在读取版本列表…"));
+    if (m_state.kind == ResourceCatalog::Kind::Modpack) {
+        m_owner.m_resourceStore->fetchModpackVersions(m_state.requestKey, m_state.projectId, m_state.source);
+        return;
+    }
     // 详情页的「全部」、系列和快照都从同一份清单生成。接口提前按实例筛选会丢掉
     // 其他版本和加载器的发布，切换筛选也找不回来。CurseForge 仍需逐页取全。
     m_owner.m_resourceStore->fetchVersions(m_state.requestKey, m_state.projectId, m_state.source,
@@ -155,7 +162,7 @@ void ResourcePageController::selectVersionSource(const QString &key) {
     const auto found = std::find_if(m_versionSources.cbegin(), m_versionSources.cend(),
         [&key](const auto &hit) { return ResourceCatalog::sourceKey(hit.source) == key; });
     if (found == m_versionSources.cend()) return;
-    if (!m_state.loaded) m_owner.m_resourceStore->cancelVersions(m_state.requestKey);
+    if (!m_state.loaded || m_state.preview) m_owner.m_resourceStore->cancelVersions(m_state.requestKey);
     m_state.source = found->source;
     m_state.projectId = found->projectId;
     m_state.iconKey = found->iconCacheId();
@@ -163,7 +170,7 @@ void ResourcePageController::selectVersionSource(const QString &key) {
     m_state.keepVersionFilter = true;
     m_state.versions.clear();
     m_state.dependencyAskedIds.clear();
-    m_state.dependencyRequestKey.clear();
+    m_state.dependencyRequestKeys.clear();
     m_state.dependencies.clear();
     m_state.serverPackRequestKey.clear();
     m_state.serverPackVersionId.clear();
@@ -173,8 +180,11 @@ void ResourcePageController::selectVersionSource(const QString &key) {
 }
 
 void ResourcePageController::setVersions(const QList<ResourceCatalog::VersionEntry> &versions,
-                                         const QString &problem) {
-    if (!problem.isEmpty()) {
+                                         const QString &problem, bool preview) {
+    const bool preserveView = m_state.preview;
+    m_state.preview = preview;
+    if (!problem.isEmpty() && versions.isEmpty()) {
+        m_state.loaded = false;
         m_page->setFailed(problem, [this] {
             if (m_state.open) {
                 refreshVersions();
@@ -182,10 +192,12 @@ void ResourcePageController::setVersions(const QList<ResourceCatalog::VersionEnt
         });
         return;
     }
+    m_state.partialProblem = problem;
     m_state.versions = versions;
     m_state.loaded = true;
     applyChips();
-    fillGroups(m_state.kind == ResourceCatalog::Kind::Mod && !m_state.preselectedGameVersion.isEmpty());
+    fillGroups(m_state.kind == ResourceCatalog::Kind::Mod && !m_state.preselectedGameVersion.isEmpty(),
+               preserveView);
 }
 
 bool ResourcePageController::open(const QString &iconKey, const QString &kindKey,
@@ -304,8 +316,7 @@ bool ResourcePageController::open(const QString &iconKey, const QString &kindKey
     refreshVersions();
 
     // **最后**才开页：摆上去就返回，收页之后才走下面那条钩子。
-    // NOTE: 上面发出去的两条请求都是异步的，答复在开页之后落地 —— 所以"先发请求、
-    // 再开页"和"先开页、再发请求"对用户是同一件事。
+    // 命中图标或整合包清单缓存时，页面内容已经就绪。
     if (!overlay->showPage(page, page->titleText())) {
         // 摆不上去（布局还没搭好那种）：这一趟就当没开。状态原样落回去，和没进来一样。
         m_state.open = false;
@@ -326,10 +337,11 @@ bool ResourcePageController::open(const QString &iconKey, const QString &kindKey
                 return;
             }
             m_state.open = false;
-            if (!m_state.loaded && m_owner.m_resourceStore) {
+            if ((!m_state.loaded || m_state.preview) && m_owner.m_resourceStore) {
                 m_owner.m_resourceStore->cancelVersions(m_state.requestKey);
             }
             m_state.dependencyAskedIds.clear();
+            m_state.dependencyRequestKeys.clear();
             if (onClosed) {
                 onClosed(page->result());
             }
@@ -364,7 +376,7 @@ void ResourcePageController::onShowSnapshotsChanged(bool showSnapshots) {
     }
 }
 
-void ResourcePageController::fillGroups(bool positionInitialVersion) {
+void ResourcePageController::fillGroups(bool positionInitialVersion, bool preserveView) {
     if (!m_state.open || m_page == nullptr || !m_state.loaded) {
         return;
     }
@@ -379,8 +391,9 @@ void ResourcePageController::fillGroups(bool positionInitialVersion) {
     groups.reserve(grouped.size());
     int initialGroup = -1;
     const ResourceCatalog::VersionEntry *preview = nullptr;
-    // 服务端包只存在于 CurseForge 的整合包上（Modrinth 没有这个概念，整格恒空）。
-    const bool offersServerPacks = m_state.kind == ResourceCatalog::Kind::Modpack &&
+    // 首批只展示客户端文件。服务端包仍等完整清单到齐、跨页关联结束后才显示。
+    const bool partial = m_state.preview || !m_state.partialProblem.isEmpty();
+    const bool offersServerPacks = !partial && m_state.kind == ResourceCatalog::Kind::Modpack &&
                                    m_state.source == ResourceCatalog::Source::CurseForge;
     for (const auto &group : grouped) {
         ResourceDetail::Group out;
@@ -417,13 +430,18 @@ void ResourcePageController::fillGroups(bool positionInitialVersion) {
                 ResourceDetail::Row packRow;
                 packRow.key = entry.id;
                 packRow.serverPack = true;
-                packRow.title = tr("服务端包");
-                // 清单里带着文件时写文件名（和客户端那一行的小字同一套）；没带着就只说
-                // 「点一下去问」—— 文件号对用户没有意义，不摆上去。
-                packRow.subText = entry.serverPack.file.filename.isEmpty()
-                                      ? tr("点击后获取这一版的服务端包并解压为服务端")
-                                      : entry.serverPack.file.filename;
-                packRow.tooltip = entry.serverPack.file.filename;
+                // 正文写**这一版的版本号**（和上面客户端那一行同一个字符串）：一屏几十条
+                // 版本，只写"服务端包"认不出是哪一版的。版本号读不出来时退回原来那两个字
+                // （`displayName` 缺失是接口的锅，不该摆一个空的「」上去）。
+                packRow.title = entry.versionNumber.isEmpty()
+                                    ? tr("服务端包")
+                                    : tr("%1 的服务端包").arg(entry.versionNumber);
+                const auto &pack = entry.serverPack.file;
+                packRow.subText = pack.unavailableNote.isEmpty() ? pack.filename : pack.unavailableNote;
+                if (packRow.subText.isEmpty()) {
+                    packRow.subText = tr("点击后获取这一版的服务端包并解压为服务端");
+                }
+                packRow.tooltip = pack.filename;
                 out.rows.append(packRow);
             }
         }
@@ -432,10 +450,14 @@ void ResourcePageController::fillGroups(bool positionInitialVersion) {
     // 没有匹配项时，不把其他加载器或其他细版本的前置显示成目标实例所需的前置。
     if (!preview && !matchTarget && !grouped.isEmpty()) preview = &grouped.first().versions.first();
     m_state.dependencies.clear();
+    m_state.dependencyParentLoaders = preview ? preview->loaders : QStringList();
     if (preview) m_state.dependencies = ModDependencies::displayedRequiredDependencies(*preview);
     updateDependencies();
 
-    if (groups.isEmpty()) {
+    if (groups.isEmpty() && partial) {
+        // 后页可能包含所选版本，此时不能显示「暂无可下载的版本」。
+        m_page->setPlaceholder({});
+    } else if (groups.isEmpty()) {
         if (!m_state.chip.isEmpty()) {
             m_page->setPlaceholder(tr("此游戏版本暂无可下载的版本。"));
         } else if (!m_state.showSnapshots && !m_state.versions.isEmpty()) {
@@ -443,19 +465,31 @@ void ResourcePageController::fillGroups(bool positionInitialVersion) {
         } else {
             m_page->setGroups({});
         }
-        return;
+    } else {
+        m_page->setGroups(groups, positionInitialVersion ? initialGroup : -1, preserveView);
     }
-    m_page->setGroups(groups, positionInitialVersion ? initialGroup : -1);
+    if (partial) {
+        ResourceSearchController::appendVersionProgress(m_page->versionList()->invisibleRootItem(),
+            m_state.partialProblem, [this] {
+                if (m_state.open) refreshVersions();
+            });
+    }
 }
 
 void ResourcePageController::updateDependencies() {
     if (!m_state.open || m_page == nullptr) {
         return;
     }
-    const QList<ResourceCatalog::Dependency> &dependencies = m_state.dependencies;
+    ResourceCatalog::VersionEntry parent;
+    parent.loaders = m_state.dependencyParentLoaders;
+    parent.dependencies = m_state.dependencies;
+    const auto loaders = [this](const QString &id) {
+        return m_owner.m_resourceStore->dependencyLoaders(m_state.source, id);
+    };
+    const auto dependencies = ModDependencies::dependenciesForLoader(
+        parent, m_state.preferredLoader, m_state.source, loaders);
     if (dependencies.isEmpty()) {
         m_page->setDependencies(QString());   // 没有前置 = 这一行不画
-        m_state.dependencyRequestKey.clear();
         return;
     }
 
@@ -467,7 +501,9 @@ void ResourcePageController::updateDependencies() {
     for (const ResourceCatalog::Dependency &dependency : dependencies) {
         const QString name =
             m_owner.m_projectTitles.value(m_owner.projectTitleKey(m_state.source, dependency.projectId));
-        if (name.isEmpty()) {
+        const bool needsScope = !m_state.preferredLoader.isEmpty() && parent.loaders.size() >= 2 &&
+                                dependency.versionId.isEmpty() && loaders(dependency.projectId).isEmpty();
+        if (name.isEmpty() || needsScope) {
             // 这一页已经问过、而且没问着的（项目被删 / 限流 / 网络没通）**不再问**：
             // 再问一次的结果多半还是空的，而"回来一次就再发一发"正是 R3 那个死循环。
             // 这一页开着的时候只问一次，收页再清（见 `dependencyAskedIds`）。
@@ -479,26 +515,22 @@ void ResourcePageController::updateDependencies() {
         names.append(name);   // 空名字也占一格（下面按"有没有空串"判整个名单全不全）
     }
 
-    if (unknownIds.isEmpty()) {
-        m_page->setDependencies(ModDependencies::detailPrerequisiteText(names));
-        m_state.dependencyRequestKey.clear();
-        return;
-    }
+    // 名称仍在查询或平台没有返回时保留数量。刷新列表不会取消同页其他批次的查询。
+    m_page->setDependencies(!unknownIds.isEmpty() || names.contains(QString())
+        ? ModDependencies::detailPrerequisiteCountText(dependencies.size())
+        : ModDependencies::detailPrerequisiteText(names));
+    if (unknownIds.isEmpty()) return;
 
-    // 名字还没到：**先摆"有几条"那句**，别空着 —— 空着的症状是"这一版到底要不要前置"
-    // 看不出来，而那正是用户要这一行的理由。名字回来之后再换成那一串。
-    m_page->setDependencies(
-        ModDependencies::detailPrerequisiteCountText(dependencies.size()));
-    m_state.dependencyRequestKey = ModDependencies::projectsKeyFor(
+    const QString key = ModDependencies::projectsKeyFor(
         QStringLiteral("detail"), unknownIds, m_state.source);
+    m_state.dependencyRequestKeys.insert(key);
     // 记下来"这几个号这一页已经问过了"：回来的是空表/报错，名字仍然不在缓存里，下一趟
     // 走到这里时它们**不会再被凑进 unknownIds**（见 `dependencyAskedIds`）。成功拿到名字
     // 的那几个本来就会命中缓存，记不记都一样。
     for (const QString &id : unknownIds) {
         m_state.dependencyAskedIds.insert(id);
     }
-    m_owner.m_resourceStore->fetchProjects(m_state.dependencyRequestKey, unknownIds,
-                                   m_state.source);
+    m_owner.m_resourceStore->fetchProjects(key, unknownIds, m_state.source);
 }
 
 void ResourcePageController::onProjectsFinished(const QString &requestKey,
@@ -508,11 +540,14 @@ void ResourcePageController::onProjectsFinished(const QString &requestKey,
     // 不一样（详情页那个资源是 Modrinth 的、要装进去的那个实例里那个模组是 CurseForge
     // 的），而来源是那把键的一半 —— 拿错来源写进缓存的名字会挂在**错误的那把键**上，
     // 于是另一个人永远查不到它（症状和"名字没取到"一模一样）。各自收各自的。
-    if (!m_state.open || requestKey.isEmpty()
-        || requestKey != m_state.dependencyRequestKey) {
+    if (!m_state.open || !m_state.dependencyRequestKeys.remove(requestKey)) {
         return;
     }
     m_owner.rememberProjectTitles(hits, m_state.source);
+    for (const auto &hit : hits) {
+        if (hit.source == m_state.source && m_state.dependencyAskedIds.contains(hit.projectId))
+            m_owner.m_resourceStore->rememberDependencyLoaders(hit.source, hit.projectId, {}, hit.explicitLoaders);
+    }
     // 没取到**不是错误**（那一页上还有"有几条"那句），所以不弹窗、只记一句日志 ——
     // 和前置那一趟同一条规矩（见 `ResourceInstallController::onProjectsFinished`）。
     if (!problem.isEmpty()) {
@@ -563,20 +598,20 @@ void ResourcePageController::downloadServerPack(const QString &versionId) {
         return;
     }
     const QString requestKey = ResourceCatalog::serverPackRequestKey(
-        m_state.projectId, chosen->serverPack.fileId);
+        m_state.projectId, chosen->serverPack.fileId, chosen->id);
     if (m_state.serverPackRequestKey == requestKey) {
         return;  // 同一发还在飞：用户连点两下不该发两发
     }
     m_state.serverPackVersionId = versionId;
-    if (!chosen->serverPack.file.url.isEmpty()) {
-        // 清单里已经带着能用的地址：一个请求都不多发。
-        m_state.serverPackRequestKey.clear();
-        m_owner.installModpackServerPack(m_state.title, *chosen, chosen->serverPack.file);
+    m_state.serverPackRequestKey = requestKey;
+    const auto &file = chosen->serverPack.file;
+    if (!file.url.isEmpty() || !file.unavailableNote.isEmpty()) {
+        // 清单已经给出结果，避免二次查询的镜像 404 覆盖平台的不可用说明。
+        onServerPackFinished(requestKey, m_state.projectId, chosen->serverPack.fileId, file, {});
         return;
     }
-    m_state.serverPackRequestKey = requestKey;
     m_owner.m_resourceStore->fetchCurseForgeServerPack(requestKey, m_state.projectId,
-                                                       chosen->serverPack.fileId);
+                                                       chosen->serverPack.fileId, chosen->id);
 }
 
 void ResourcePageController::onServerPackFinished(const QString &requestKey,
@@ -600,9 +635,14 @@ void ResourcePageController::onServerPackFinished(const QString &requestKey,
     if (chosen == nullptr || chosen->serverPack.fileId != fileId || projectId != m_state.projectId) {
         return;
     }
-    if (!problem.isEmpty()) {
-        m_owner.appendLog(tr("未获取到「%1」的服务端包：%2").arg(m_state.title, problem));
-        InlineMessage::warning(m_owner.m_ui->overlay(), tr("无法下载服务端包"), problem);
+    if (!problem.isEmpty() || file.url.isEmpty()) {
+        QString reason = problem.isEmpty() ? file.unavailableNote : problem;
+        if (reason.isEmpty()) reason = MainWindow::tr("此版本无可下载的文件。");
+        const QString version =
+            chosen->versionNumber.isEmpty() ? m_state.title : chosen->versionNumber;
+        m_owner.appendLog(tr("未获取到「%1」的服务端包：%2").arg(version, reason));
+        InlineMessage::warning(m_owner.m_ui->overlay(), tr("无法下载「%1」的服务端包").arg(version),
+                               reason);
         return;
     }
     m_owner.installModpackServerPack(m_state.title, *chosen, file);
@@ -680,7 +720,7 @@ void ResourcePageController::onDownloadFinished(const QString &label, bool succe
         m_owner.beginFolderSwitchHold();
         QTimer::singleShot(0, this, [this, pending, activeTask] {
             m_owner.importModpackOneClick(pending.path, pending.instanceName, activeTask, pending.coverCacheId,
-                                          pending.packTitle);
+                                          pending.packTitle, pending.packOrigin);
             m_owner.endFolderSwitchHold();
         });
         return;

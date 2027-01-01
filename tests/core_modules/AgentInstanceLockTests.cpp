@@ -7,6 +7,8 @@
 
 #include "agent/AgentInstanceLock.hpp"
 
+#include <QCryptographicHash>
+#include <QDir>
 #include <QTemporaryDir>
 
 void runAgentInstanceLockTests() {
@@ -53,4 +55,28 @@ void runAgentInstanceLockTests() {
           "实例锁：切换后锁指向新实例");
     AgentInstanceInfo invalid;
     check(!AgentInstanceLocks::lock(&session, invalid), "实例锁：空实例拒绝锁定");
+
+    const QString upper = rootA.filePath(QStringLiteral("GameRoot"));
+    const QString lower = rootA.filePath(QStringLiteral("gameroot"));
+    a.gameRootId = AgentInstanceLocks::gameRootId(upper);
+    b.gameRootId = AgentInstanceLocks::gameRootId(lower);
+    const QString legacyId = QStringLiteral("sha256:") + QString::fromLatin1(QCryptographicHash::hash(
+        QDir::cleanPath(QDir(upper).absolutePath()).toLower().toUtf8(), QCryptographicHash::Sha256).toHex());
+    check(AgentInstanceLocks::gameRootId(upper + QStringLiteral("/./mods/..")) == a.gameRootId,
+          "实例锁：等价的目录写法仍指向原游戏根");
+#ifdef Q_OS_LINUX
+    check(AgentInstanceLocks::lock(&session, a) && !AgentInstanceLocks::isUsable(session.meta.instanceLock, b),
+          "实例锁：Linux 仅大小写不同的根目录不能共用同名实例");
+    session.meta.instanceLock.gameRootId = legacyId;
+    check(!AgentInstanceLocks::isUsable(session.meta.instanceLock, a) &&
+              !AgentInstanceLocks::isUsable(session.meta.instanceLock, b) &&
+              AgentInstanceLocks::gameRootId(lower.toLower()) != legacyId,
+          "实例锁：Linux 旧版混合大小写路径的锁不能被全小写目录继承");
+    check(AgentInstanceLocks::switchTo(&session, b) && AgentInstanceLocks::isUsable(session.meta.instanceLock, b) &&
+              !AgentInstanceLocks::isUsable(session.meta.instanceLock, a),
+          "实例锁：显式重新选择只授权所选游戏根");
+#else
+    check(a.gameRootId == legacyId && b.gameRootId == legacyId,
+          "实例锁：Windows 沿用不区分大小写的原目录标识");
+#endif
 }

@@ -136,6 +136,18 @@ void runJavaReleaseParseTests() {
                         "JAVA_VERSION=\"99.0.1\"\nIMPLEMENTOR=\"Example JDK\"\nOS_ARCH=\"amd64\"\n");
         }
         const QStringList before = GlobalJavaSettings::addedJavaPaths();
+        const QString differentCase = fixture.filePath("outside/A/" + javaBin);
+#ifdef Q_OS_WIN
+        constexpr int distinctPaths = 1;
+#else
+        constexpr int distinctPaths = 2;
+#endif
+        check(GlobalJavaSettings::setJavaRegistered(first, true) &&
+                  GlobalJavaSettings::setJavaRegistered(differentCase, true) &&
+                  GlobalJavaSettings::addedJavaPaths().size() == before.size() + distinctPaths &&
+                  GlobalJavaSettings::setJavaRegistered(differentCase, false) &&
+                  GlobalJavaSettings::addedJavaPaths().contains(first) == (distinctPaths == 2),
+              "Java 登记和移除遵守本机路径大小写规则");
         check(GlobalJavaSettings::setJavaRegistered(first, true) &&
                   GlobalJavaSettings::setJavaRegistered(QDir::toNativeSeparators(first), true) &&
                   GlobalJavaSettings::setJavaRegistered(second, true) &&

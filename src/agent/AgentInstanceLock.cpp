@@ -13,8 +13,13 @@
 namespace AgentInstanceLocks {
 
 QString gameRootId(const QString &gameRootPath) {
-    const QString canonical =
-        QDir::cleanPath(QDir(gameRootPath).absolutePath()).toLower();
+    const QString path = QDir::cleanPath(QDir(gameRootPath).absolutePath());
+#ifdef Q_OS_LINUX
+    // 旧锁丢失了路径的大小写，连全小写路径也不能安全地继承它。
+    const QString canonical = QStringLiteral("linux-v2:") + path;
+#else
+    const QString canonical = path.toLower();
+#endif
     return QStringLiteral("sha256:") +
            QString::fromLatin1(QCryptographicHash::hash(canonical.toUtf8(),
                                                         QCryptographicHash::Sha256)

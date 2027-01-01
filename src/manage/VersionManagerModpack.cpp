@@ -536,6 +536,7 @@ void VersionManager::commitModpackImport(const QList<ModpackImport::FileIssue> &
         fields[kInstanceIdField] = newInstanceId();
     }
     fields[QStringLiteral("realVersion")] = pack.gameVersion;
+    fields[QStringLiteral("modpack")] = pack.installationOrigin().toJson();
     if (!pack.loaderKey.isEmpty()) {
         LoaderKind kind = LoaderKind::Fabric;
         if (loaderKindForDependencyKey(pack.loaderKey, &kind)) {

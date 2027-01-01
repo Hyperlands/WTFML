@@ -288,10 +288,10 @@ int UiTaskCenterChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * &tabs
         outside->setGeometry(600, 20, 100, 30);
         host.show();
         QList<QPair<QString, TaskCenter::RowAction>> actions;
-        QString activatedKey;
+        QStringList activatedKeys;
         int clears = 0;
         ActivityPopover::Handlers handlers;
-        handlers.rowActivated = [&activatedKey](const QString &key) { activatedKey = key; };
+        handlers.rowActivated = [&activatedKeys](const QString &key) { activatedKeys.append(key); };
         handlers.items = [] {
             QList<TaskCenter::Item> items;
             TaskCenter::Item run;
@@ -395,32 +395,44 @@ int UiTaskCenterChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * &tabs
                   actions.at(2) == qMakePair(QStringLiteral("f"), TaskCenter::RowAction::Retry) && clears == 0,
               "★ I2b 下移 / 移除 / 重试各自转成对应的动作，一次一发",
               QString::number(actions.size()) + QStringLiteral(" / clear ") + QString::number(clears));
-        // 小窗里点“进度条”本身也要打开对应任务；只给文字挂点击是不够的。
-        // 打开任务会 close() 掉面板（DeleteOnClose，可能在 processEvents 里就删了），之后只经 QPointer 访问。
-        QPointer<ActivityPopover> opened(pop);
-        if (auto *bar = pop->findChild<QWidget *>(
-                ActivityPopover::partName(QStringLiteral("Bar"), QStringLiteral("r")))) {
-            const QPoint barLocal = bar->rect().center();
-            QMouseEvent openRow(QEvent::MouseButtonPress, QPointF(barLocal),
-                                bar->mapToGlobal(QPointF(barLocal)), Qt::LeftButton,
-                                Qt::LeftButton, Qt::NoModifier);
-            QApplication::sendEvent(bar, &openRow);
+        // 下载进度可能在按下和下一轮派发之间重建整行。固定这一顺序，避免靠计时碰运气。
+        const auto pressTask = [](QWidget *target) {
+            check(target != nullptr, "I2b 找到待点击的任务控件");
+            if (!target) return;
+            const QPointF local(target->rect().center());
+            QMouseEvent press(QEvent::MouseButtonPress, local, target->mapToGlobal(local),
+                              Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+            QApplication::sendEvent(target, &press);
+        };
+        for (const QString &name : {QStringLiteral("Bar"), QStringLiteral("Row")}) {
+            QPointer<ActivityPopover> opened(pop);
+            QPointer<QWidget> target = pop->findChild<QWidget *>(
+                ActivityPopover::partName(name, QStringLiteral("r")));
+            pressTask(target);
+            if (opened) opened->refresh();
+            check(opened && target.isNull() && activatedKeys.isEmpty(),
+                  "I2b 点击后旧任务行已重建，仍等下一轮派发", name);
             QApplication::processEvents();
-        }
-        check(activatedKey == QStringLiteral("r") && (opened.isNull() || !opened->isVisible()),
-              "I2b 点小窗里的进度条也能打开对应任务", activatedKey);
-        QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
-        if (opened.isNull()) {
+            check(activatedKeys == QStringList{QStringLiteral("r")} && (!opened || !opened->isVisible()),
+                  "I2b 进度刷新后仍只打开一次点中的任务", name);
+            if (opened) opened->close();
+            QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            activatedKeys.clear();
             pop = new ActivityPopover(anchor, handlers);
             pop->show();
             QApplication::processEvents();
-        } else {
-            pop->show();
+        }
+        // 每次关闭都可能在派发事件时销毁面板，不能重用前一轮的裸指针。
+        QPointer<ActivityPopover> escPanel(pop);
+        const bool wasVisible = escPanel && escPanel->isVisible();
+        if (wasVisible) {
+            pressTask(escPanel->findChild<QWidget *>(ActivityPopover::partName(QStringLiteral("Row"), QStringLiteral("r"))));
         }
         QKeyEvent esc(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
-        QApplication::sendEvent(pop, &esc);
+        if (escPanel) QApplication::sendEvent(escPanel.data(), &esc);
         QApplication::processEvents();
-        check(!pop->isVisible(), "I2b Esc 收起浮动面板");
+        check(wasVisible && (!escPanel || !escPanel->isVisible()) && activatedKeys.isEmpty(),
+              "I2b Esc 收起浮动面板，取消尚未派发的任务点击");
         QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
         pop = new ActivityPopover(anchor, handlers);
         pop->show();
@@ -579,6 +591,14 @@ int UiTaskCenterChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * &tabs
                   .arg(shortLayout.x()).arg(shortLayout.y())
                   .arg(longLayout.x()).arg(longLayout.y())
                   .arg(wrapLayout.x()).arg(wrapLayout.y()));
+        panel.resize(600, 500);
+        panel.revealTask(QStringLiteral("r"));
+        QApplication::processEvents();
+        auto *content = panel.findChild<QWidget *>(QStringLiteral("taskCenterDetailContent"));
+        auto *back = panel.findChild<QPushButton *>(QStringLiteral("taskCenterCompactBack"));
+        check(content && content->isVisible() && content->property("taskKey").toString() == QStringLiteral("r") &&
+                  back && back->isVisible(),
+              "I2b 单栏从任务小窗跳转后直接显示对应详情和返回按钮");
         panel.hide();
     }
     {

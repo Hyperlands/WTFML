@@ -256,7 +256,7 @@ struct Hit {
     QString iconCacheId() const;
 };
 
-enum class SearchMatch { Exact, Prefix, Contains, Other };
+enum class SearchMatch { Exact, WordPrefix, Prefix, Contains, Other };
 
 struct SearchRank {
     SearchMatch match;
@@ -267,7 +267,7 @@ struct SearchRank {
 };
 
 SearchRank searchRank(const Hit &hit, QStringView query);
-SearchRank searchRankForTerms(const Hit &hit, const QStringList &terms);
+SearchRank searchRankForTerms(const Hit &hit, const QStringList &terms, Kind kind = Kind::Mod);
 
 struct SearchCursor {
     QString term;
@@ -315,6 +315,7 @@ QString searchUrl(Kind kind, const QString &query, int offset, int limit,
 /// 别名按 `kind` 分表：模组别名不会带到整合包，反之亦然。命不中别名时**原样返回**，
 /// 空串也原样返回。别名字面量是搜词不是界面文案，一律标 `// i18n-ignore`。
 QString canonicalSearchText(Kind kind, const QString &query);
+/// 整合包查询最多提交两个词，完整系列名优先，兼顾缩写或原来的写法。
 QStringList interactiveSearchTerms(Kind kind, const QString &query);
 
 /// 解析 Modrinth 的搜索响应。**读不懂就如实报**（`problem` 里写清缺了什么），不半懂不懂地
@@ -794,9 +795,9 @@ QString versionsRequestKey(const QString &projectId, const QString &gameVersion,
                            const QString &loader = QString(),
                            Source source = Source::Modrinth);
 
-/// 一次"问某个文件（服务端包）"的钥匙。带上项目号和文件号：两样都决定问出来的是谁
-/// （`curseForgeFileUrl()` 那条地址里两个都有）。
-QString serverPackRequestKey(const QString &projectId, const QString &fileId);
+/// 选择的客户端版本也参与匹配，切换版本后不能接收上一版的服务端包回信。
+QString serverPackRequestKey(const QString &projectId, const QString &fileId,
+                             const QString &clientFileId);
 
 /// 一次"批量问这几个项目叫什么"的钥匙（ 加，前置模组和更新检测都要名字）。
 ///
@@ -848,11 +849,22 @@ struct CurseForgeFileInfo {
     QString problem;      ///< 给用户看的原因（空 = 没问题）
     QString projectId;    ///< `modId`
     QString fileId;       ///< `id`
-    bool serverPack = false; ///< `isServerPack`
+    bool serverPack = false; ///< 服务端包标记，网站接口按父文件号确认
     FileEntry file;
+    QString parentFileId;    ///< 配套客户端文件号，官方接口可能省略
 };
 
 CurseForgeFileInfo parseCurseForgeFileInfo(const QByteArray &json);
+
+/// CurseForge **网站**单文件接口（`www.curseforge.com/api/v1/mods/{项目}/files/{文件号}`，
+/// 免密钥）的答复 → **那一个文件**。
+///
+/// 网站按 projectId 和 parentProjectFileId 标明项目与客户端文件。仅用文件号和文件名
+/// 重建官方 CDN 地址，按正整数字节数校验，不采用额外的地址或摘要字段。
+///
+/// 不存在的文件号回的是 HTTP 200 + `{"data":null}`，按"接口上没有这个文件"处理；
+/// Cloudflare 的拦截页不是 JSON，落到"无法解析"那一档。
+CurseForgeFileInfo parseCurseForgeWebFileInfo(const QByteArray &json);
 
 /// 按发布日期（`VersionEntry::datePublished`）稳定降序排一份版本列表。
 ///

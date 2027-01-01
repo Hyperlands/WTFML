@@ -75,8 +75,7 @@ public:
         bool offlineCustomSkin = false;
     };
 
-    PlayerSkinController(AuthManager *auth, PlayerSkinStore *store, SkinApi *skinApi,
-                         QObject *parent = nullptr);
+    PlayerSkinController(AuthManager *auth, PlayerSkinStore *store, QObject *parent = nullptr);
 
     /// 这一趟走的是不是**离线身份**（当前账号本身是不是一个离线账号）。
     ///
@@ -145,18 +144,13 @@ signals:
     void capesChanged(const QString &uuid);
 
 private:
-    /// 要一张贴图。@param allowDownload false（当前是离线账号时）**只认已经在缓存里的那一份**
-    /// —— fetchTexture() 在缓存不命中时会真的去下一个，那正是"离线"要求别做的事。
-    /// @return 这一张是不是**已经在手上了**（缓存命中）。不是"发出去请求了"。
-    bool requestTexture(const QString &url, bool allowDownload);
-
     /// 把后台档案查到的当前披风地址和披风列表的选中项对上；不在列表里且令牌有效就重取一次。
     void reconcileCapeList(const QString &uuid, const QString &capeUrl);
 
     /// 档案/贴图那条路上的失败（`PlayerSkinStore::failed`）。
     void onStoreFailed(const QString &message);
     AuthManager *m_auth;
-    /// 玩家外观的数据层（免鉴权问官方 + 内容寻址的本地缓存）。
+    /// 账号档案、公开档案和贴图缓存。
     PlayerSkinStore *m_store;
     /// 换披风那几条接口（要令牌）和披风列表缓存；只用来对齐列表选中项与重取。
     SkinApi *m_skinApi = nullptr;
@@ -167,6 +161,7 @@ private:
     // 最近一次**要过**的那份档案。唯一的用途：贴图是按 URL 分开回来的（皮肤一个、
     // 披风一个），回来时得知道"这一张是皮肤还是披风"，也有个东西能判"和上次一样吗"。
     PlayerSkinProfile m_skinProfile;
+    QString m_profileOwner;
     // 手上这张是"照游戏规矩算出来的官方默认皮肤"时，是按哪个实例算的（见 `HintFacts`）。
     // NOTE: 它有两个读者 —— 那句话要按它说出版本名，底栏面板要按它去猜缓存路径；两处都
     // 是"用户换版本时要按新版本**重算**"这件事的产物。
@@ -174,10 +169,6 @@ private:
     // 手上这张是用户在「账号与皮肤」里自己挑的那张（见 `OfflineSkin`）。换账号 / 换版本
     // 都重算，所以它只在**这一轮**算出来之后才为真（reload() 开头会清掉）。
     bool m_offlineCustomSkin = false;
-    // 去官方问的这一次还在路上（决定那句话是"正在获取"还是"取不到"）。
-    // NOTE: **只表示"真的发出去了一个请求"**，缓存命中不算 —— 命中是同步回来的，
-    // 标成"在路上"会让那句话卡在"正在获取"上下不来。
-    bool m_skinFetchInFlight = false;
     /// 用户在启动器里刚换过 / 取消披风的地址与账号：会话档案有传播延迟，短时间内返回旧
     /// 地址时保住刚换的这一件（见 setCapeUrl() 的 localChoice）。
     QString m_localCapeUrl;

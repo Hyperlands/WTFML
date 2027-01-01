@@ -21,8 +21,9 @@
 #include "util/RegionPolicy.hpp"
 #include "controllers/DailyQuoteController.hpp"
 
-// Linux 移植：相邻头文件引用使用 Windows 路径分隔符，Linux 编译需改用正斜杠。
 #include "../ui/InlineMessage.hpp"
+#include "../ui/OverlayHost.hpp"
+#include "../ui/StoragePage.hpp"
 #include "../ui/Theme.hpp"
 #include "../ui/UiLanguage.hpp"
 #include "auth/SkinApi.hpp"
@@ -62,7 +63,7 @@
 #include <QSignalBlocker>
 #include <QtConcurrent/QtConcurrentRun>
 
-#include <functional>
+#include <memory>
 
 using namespace MainWindowViewData;
 
@@ -125,9 +126,12 @@ void MainWindow::applySettingsToUi() {
     // 测试地址覆盖（**产品永远是空串**）：必须在第一次 fetchAvailableVersions() / 皮肤
     // 刷新之前落到数据层，否则那一发已经打到官方地址上了。
     m_versionManager->setVersionManifestUrlOverride(m_settings->versionManifestUrlOverride());
-    PlayerSkinStore::setEndpointOverrides(m_settings->sessionServerBaseOverride(),
-                                          m_settings->textureBaseOverride());
-    SkinApi::setBaseUrlOverride(m_settings->minecraftServicesBaseOverride());
+    // 外观请求会带上内存里有效的 Minecraft 令牌。只有验证程序可以从配置注入本机夹具。
+    if (QCoreApplication::instance()->property("wtfml.testLegacyLauncherPaths").toBool()) {
+        PlayerSkinStore::setEndpointOverrides(m_settings->sessionServerBaseOverride(),
+                                              m_settings->textureBaseOverride());
+        SkinApi::setBaseUrlOverride(m_settings->minecraftServicesBaseOverride());
+    }
     // 灌值时把信号全挡上：下面这些控件现在反映的是**盘上的值**，不是用户改的。
     // 不挡的话每条 currentIndexChanged/valueChanged 都会触发一遍"保存"，白写几次盘，
     // 更要紧的是那几条槽里还夹着真动作（改「窗口模式」会顺手灰/亮那一行）。
@@ -137,6 +141,7 @@ void MainWindow::applySettingsToUi() {
     const QSignalBlocker blockSpeedLimit(m_ui->getDownloadSpeedLimitCombo());
     const QSignalBlocker blockProxyMode(m_ui->getDownloadProxyCombo());
     const QSignalBlocker blockProxyManual(m_ui->getDownloadProxyManualEdit());
+    const QSignalBlocker blockDirectTextures(m_ui->getDirectTexturesCheck());
     const QSignalBlocker blockLogMode(m_ui->getGameLogWindowModeCombo());
     const QSignalBlocker blockConsoleStyle(m_ui->getServerConsoleStyleCombo());
     const QSignalBlocker blockConsoleBehavior(m_ui->getServerConsoleBehaviorCombo());
@@ -336,6 +341,8 @@ void MainWindow::applySettingsToUi() {
         proxyCombo->addItem(downloadProxyChoiceText(mode), int(mode));
     }
     selectByEnumData(proxyCombo, int(m_settings->proxyMode()));
+    m_ui->getDirectTexturesCheck()->setChecked(m_settings->allowDirectTextures());
+    m_skinStore->setAllowDirectTextures(m_settings->allowDirectTextures());
     {
         QLineEdit *manual = m_ui->getDownloadProxyManualEdit();
         manual->setText(m_settings->proxyManualText());
@@ -521,62 +528,68 @@ void MainWindow::onLanguageChanged() {
     QCoreApplication::quit();
 }
 
-void MainWindow::onClearLauncherCache() {
-    const QStringList cacheDirs{AppPaths::iconCacheDir(), AppPaths::instanceIconCacheDir(),
-                                AppPaths::serverCacheDir()};
-    const QString skinsDir = AppPaths::skinsDir();
-    const int choice = InlineMessage::ask(
-        m_ui->overlay(), MessageKind::Question, tr("清除缓存"),
-        tr("清除以下游戏目录中的外观、图标和服务器状态缓存？账号、存档、备份和手动导入的皮肤会保留。\n\n%1")
-            .arg(QDir::toNativeSeparators(AppPaths::minecraftDir())),
-        {tr("清除缓存"), tr("取消")}, 1);
-    if (choice != 0) return;
+namespace {
 
-    auto *button = m_ui->getClearLauncherCacheButton();
-    button->setEnabled(false);
-    auto *watcher = new QFutureWatcher<QStringList>(this);
-    connect(watcher, &QFutureWatcher<QStringList>::finished, this, [this, button, watcher] {
-        const QStringList failed = watcher->result();
-        watcher->deleteLater();
-        button->setEnabled(true);
-        if (!failed.isEmpty()) {
-            InlineMessage::warning(m_ui->overlay(), tr("部分缓存未清除"),
-                                   tr("以下缓存目录无法清理。请检查目录权限和链接后重试。\n\n%1")
-                                       .arg(failed.join(QLatin1Char('\n'))));
-            return;
-        }
-        InlineMessage::information(m_ui->overlay(), tr("缓存已清除"),
-                                   tr("磁盘缓存已清除。重启后会重新加载外观、图标和服务器状态。"));
-    });
-    watcher->setFuture(QtConcurrent::run([cacheDirs, skinsDir] {
-        QStringList failed;
-        for (const QString &path : cacheDirs) {
-            if (!IsolatedProfile::safeDirectoryPath(path) || !removeTreeWithoutFollowingLinks(path)) {
-                failed.append(QDir::toNativeSeparators(path));
-            }
-        }
+using CacheFileStamps = QHash<QString, QPair<qint64, qint64>>;  // 路径 → 大小、修改时间
+struct CacheUsage {
+    qsizetype count = 0;
+    qint64 bytes = 0;
+    QStringList failed;
+    CacheFileStamps files;
+};
 
-        // 手动导入与联网缓存共用 skins 目录。只认启动器生成的文件名。
+// 打开页面时固定路径。皮肤目录同时存放手动导入的文件，盘点和清理共用同一份文件名白名单。
+struct AppearanceCache {
+    QStringList dirs{AppPaths::iconCacheDir(), AppPaths::instanceIconCacheDir(), AppPaths::serverCacheDir()};
+    QString skins = AppPaths::skinsDir();
+
+    CacheUsage inspect(const CacheFileStamps *confirmed = nullptr) const {
         static const QRegularExpression cachedSkin(
             QStringLiteral(R"(\A(?:[0-9a-f]{40}\.png|profile-[0-9a-f]{32}\.json|default-[0-9a-f]{32}-.+\.png)\z)"));
-        if (!IsolatedProfile::safeDirectoryPath(skinsDir)) {
-            failed.append(QDir::toNativeSeparators(skinsDir));
-            return failed;
-        }
-        const QDir skins(skinsDir);
-        bool skinsCleared = true;
-        for (const QFileInfo &skin : skins.entryInfoList(QDir::Files | QDir::Hidden | QDir::NoSymLinks)) {
-            const QString path = skin.absoluteFilePath();
-            if (cachedSkin.match(skin.fileName()).hasMatch() && !QFile::remove(path) && QFileInfo::exists(path)) {
-                skinsCleared = false;
+        CacheUsage result;
+        QStringList pending = dirs;
+        pending.append(skins);
+        while (!pending.isEmpty()) {
+            const QString path = pending.takeLast();
+            if (path.isEmpty() || !IsolatedProfile::safeDirectoryPath(path)) {
+                result.failed.append(QDir::toNativeSeparators(path));
+                continue;
             }
+            const QDir dir(path);
+            const bool skinDir = path == skins;
+            bool failed = false;
+            for (const QFileInfo &file : dir.entryInfoList(QDir::AllEntries | QDir::Hidden |
+                                                           QDir::NoDotAndDotDot | QDir::NoSymLinks, QDir::Unsorted)) {
+                if (file.isJunction() || file.isSymLink()) continue;
+                if (!skinDir && file.isDir()) pending.append(file.absoluteFilePath());
+                if (!file.isFile() || (skinDir && !cachedSkin.match(file.fileName()).hasMatch())) continue;
+                const qint64 bytes = file.size();
+                const auto filePath = file.absoluteFilePath();
+                const auto stamp = qMakePair(bytes, file.lastModified().toMSecsSinceEpoch());
+                if (confirmed) {
+                    // 盘点后补下载的文件不在确认范围内，即便它用了相同的缓存名。
+                    const auto seen = confirmed->constFind(filePath);
+                    if (seen == confirmed->cend() || seen.value() != stamp) continue;
+                    if (!AppPaths::ordinaryMigrationPath(filePath) || !QFile::remove(filePath)) {
+                        failed |= QFileInfo::exists(filePath);
+                        continue;
+                    }
+                } else {
+                    result.files.insert(filePath, stamp);
+                }
+                ++result.count;
+                result.bytes += bytes;
+            }
+            if (failed) result.failed.append(QDir::toNativeSeparators(path));
         }
-        if (!skinsCleared) failed.append(QDir::toNativeSeparators(skinsDir));
-        return failed;
-    }));
-}
+        return result;
+    }
+};
 
-namespace {
+struct StorageInventory {
+    CacheUsage appearance;
+    LauncherCacheJanitor::PromptPlan plan;
+};
 
 /// 一份清单合计多少字节。
 qint64 sumCacheBytes(const QList<LauncherCacheJanitor::Item> &items) {
@@ -590,8 +603,7 @@ QString cacheCategorySummary(const QList<LauncherCacheJanitor::Item> &items) {
     static const LauncherCacheJanitor::Category order[] = {
         LauncherCacheJanitor::Category::AgentWorkspace,
         LauncherCacheJanitor::Category::StaleStaging,
-        LauncherCacheJanitor::Category::OldReport,
-        LauncherCacheJanitor::Category::UpgradeRollback};
+        LauncherCacheJanitor::Category::OldReport};
     QStringList lines;
     for (const LauncherCacheJanitor::Category category : order) {
         int count = 0;
@@ -636,129 +648,145 @@ void MainWindow::onAutoCleanProgramBackupsChanged() {
     m_settings->setAutoCleanProgramBackups(check->isChecked());
 }
 
-void MainWindow::onClearGameDirCache() {
+void MainWindow::onManageStorage() {
     using Items = QList<LauncherCacheJanitor::Item>;
     const QString gameDir = AppPaths::minecraftDir();
-    auto *button = m_ui->getClearGameDirCacheButton();
-    if (button != nullptr) button->setEnabled(false);
+    const AppearanceCache appearance;
+    auto *page = new StoragePage(QDir::toNativeSeparators(gameDir));
+    connect(page, &QDialog::finished, page, &QObject::deleteLater);
+    if (!m_ui->overlay()->showPage(page, tr("管理存储空间"), MainWindowUI::settingsTabIndex())) {
+        delete page;
+        return;
+    }
 
-    // 后台删一堆，删完把结果说清楚，再接着问下一堆。
-    const auto cleanThen = [this, button, gameDir](const Items &chosen,
-                                                   const std::function<void()> &next) {
-        if (chosen.isEmpty()) {
-            if (next) next();
+    const auto inventory = std::make_shared<StorageInventory>();
+    const auto scan = [this, gameDir, appearance, page, inventory] {
+        if (gameDir != AppPaths::minecraftDir()) {
+            page->setBusy(tr("请重新打开存储空间页。"));
             return;
         }
-        if (button != nullptr) button->setEnabled(false);
-        // 判据输入现取现用：扫完到用户点下「删除」之间，谁在跑、谁被事务引用都可能变了。
-        const LauncherCacheJanitor::Options options = cacheJanitorOptions();
-        auto *watcher = new QFutureWatcher<LauncherCacheJanitor::CleanResult>(this);
-        connect(watcher, &QFutureWatcher<LauncherCacheJanitor::CleanResult>::finished, this,
-                [this, button, watcher, next] {
-                    const LauncherCacheJanitor::CleanResult result = watcher->result();
-                    watcher->deleteLater();
-                    if (button != nullptr) button->setEnabled(true);
-                    if (result.failed.isEmpty()) {
-                        InlineMessage::information(
-                            m_ui->overlay(), tr("缓存已清理"),
-                            tr("已清理 %1 项，释放 %2。")
-                                .arg(result.removed.size())
-                                .arg(BackupFiles::sizeText(result.freedBytes)));
-                    } else {
-                        InlineMessage::warning(
-                            m_ui->overlay(), tr("部分缓存未清理"),
-                            tr("以下目录无法清理。检查目录权限和占用后重试。\n\n%1")
-                                .arg(result.failed.join(QLatin1Char('\n'))));
-                    }
-                    if (next) next();
-                });
-        watcher->setFuture(QtConcurrent::run([gameDir, chosen, options] {
-            return LauncherCacheJanitor::clean(gameDir, chosen, options);
+        page->setBusy(tr("正在统计可清理的空间…"));
+        const auto options = cacheJanitorOptions();
+        auto *watcher = new QFutureWatcher<StorageInventory>(page);
+        connect(watcher, &QFutureWatcher<StorageInventory>::finished, page, [watcher, page, inventory] {
+            *inventory = watcher->result();
+            watcher->deleteLater();
+            const auto &cache = inventory->appearance;
+            page->setUsage(StoragePage::Appearance, cache.count, BackupFiles::sizeText(cache.bytes));
+            const auto &plan = inventory->plan;
+            const auto show = [page](StoragePage::Kind kind, const Items &items) {
+                page->setUsage(kind, items.size(), BackupFiles::sizeText(sumCacheBytes(items)));
+            };
+            show(StoragePage::Temporary, plan.safe);
+            // 复用盘点结果。只读展示来源实例和副本时间，不再遍历目录，也不需要先点清理。
+            if (!plan.safe.isEmpty()) {
+                QStringList lines{cacheCategorySummary(plan.safe)};
+                for (const auto &item : plan.safe) {
+                    if (item.category != LauncherCacheJanitor::Category::AgentWorkspace) continue;
+                    lines.append(tr("%1  ·  %2 的测试副本  ·  %3")
+                        .arg(item.lastTouched.toLocalTime().toString(QStringLiteral("yyyy-MM-dd HH:mm")),
+                             item.instanceId.simplified(), BackupFiles::sizeText(item.bytes)));
+                }
+                auto *box = page->breakdown;
+                box->setPlainText(lines.join(QLatin1Char('\n')));
+                box->setFixedHeight(qMin(6, box->blockCount()) * box->fontMetrics().lineSpacing() + 28);
+                box->show();
+            }
+            show(StoragePage::Snapshots, plan.snapshots);
+            show(StoragePage::Files, plan.filesBackups);
+            show(StoragePage::Rollback, plan.rollback);
+            page->skipped->setText(tr("查看 %1 份受保护的备份").arg(plan.skipped.size()));
+            page->skipped->setVisible(!plan.skipped.isEmpty());
+            page->status->setText(cache.failed.isEmpty() ? QString() :
+                tr("已跳过无法访问的缓存目录或链接。\n%1").arg(cache.failed.join(QLatin1Char('\n'))));
+            page->refresh->setEnabled(true);
+        });
+        watcher->setFuture(QtConcurrent::run([appearance, gameDir, options] {
+            return StorageInventory{appearance.inspect(), LauncherCacheJanitor::planForPrompt(
+                LauncherCacheJanitor::scan(gameDir, options))};
         }));
     };
+    connect(page->refresh, &QPushButton::clicked, page, scan);
+    connect(page->skipped, &QPushButton::clicked, page, [this, inventory] {
+        QStringList lines;
+        for (const auto &item : inventory->plan.skipped) lines.append(tr("%1：%2").arg(item.id, item.reason));
+        InlineMessage::information(m_ui->overlay(), tr("以下备份未清理"),
+                                   tr("这些备份这次没有动：\n\n%1").arg(lines.join(QLatin1Char('\n'))));
+    });
 
-    // 一堆问一次（#519）：「保留」就跳过这一堆问下一堆。
-    const auto askThen = [this, cleanThen](const Items &items, const QString &title,
-                                           const QString &text, const QString &accept,
-                                           const std::function<void()> &next) {
-        if (items.isEmpty()) {
-            if (next) next();
+    // 提示框会运行嵌套事件循环，确认后再检查目录和活动实例。只向后端传入这一次选择的类别。
+    const auto clean = [this, page = QPointer<StoragePage>(page), scan, gameDir, appearance, inventory](
+                           const QString &title, const QString &text, const QString &accept,
+                           Items chosen, bool local = false) {
+        const CacheFileStamps files = local ? inventory->appearance.files : CacheFileStamps{};
+        const qsizetype approved = local ? files.size() : chosen.size();
+        if (!approved) return;
+        if (gameDir != AppPaths::minecraftDir()) {
+            page->setBusy(tr("请重新打开存储空间页。"));
             return;
         }
         const int choice = InlineMessage::ask(m_ui->overlay(), MessageKind::Question, title, text,
-                                              {accept, tr("保留")}, -1, 0);
-        if (choice != 0) {
-            if (next) next();
+                                               {accept, tr("取消")}, 1, local ? -1 : 0);
+        if (choice != 0 || !page) return;
+        if (gameDir != AppPaths::minecraftDir()) {
+            page->setBusy(tr("请重新打开存储空间页。"));
+            InlineMessage::warning(m_ui->overlay(), tr("游戏目录已切换"), tr("请重新打开存储空间页。"));
             return;
         }
-        cleanThen(items, next);
+        page->setBusy(tr("正在清理…"));
+        auto *button = m_ui->getManageStorageButton();
+        button->setEnabled(false);
+        const auto options = cacheJanitorOptions();
+        auto *watcher = new QFutureWatcher<CacheUsage>(this);
+        connect(watcher, &QFutureWatcher<CacheUsage>::finished, this, [this, watcher, page, button, scan, approved] {
+            const auto result = watcher->result();
+            watcher->deleteLater();
+            button->setEnabled(true);
+            if (!page) return;
+            scan();
+            if (!page->isVisible()) return;
+            if (result.failed.isEmpty()) {
+                QString summary = tr("已清理 %1 项，释放 %2。").arg(result.count).arg(BackupFiles::sizeText(result.bytes));
+                if (result.count < approved)
+                    summary += QLatin1Char('\n') + tr("另有 %1 项已变化、已不存在或正在使用，已跳过。").arg(approved - result.count);
+                InlineMessage::information(m_ui->overlay(), tr("清理完成"), summary);
+            } else {
+                InlineMessage::warning(m_ui->overlay(), tr("部分缓存未清理"),
+                    tr("以下目录无法清理。检查目录权限和占用后重试。\n\n%1")
+                        .arg(result.failed.join(QLatin1Char('\n'))));
+            }
+        });
+        watcher->setFuture(QtConcurrent::run([gameDir, appearance, chosen, options, local, files] {
+            if (local) return appearance.inspect(&files);
+            const auto result = LauncherCacheJanitor::clean(gameDir, chosen, options);
+            return CacheUsage{result.removed.size(), result.freedBytes, result.failed, {}};
+        }));
     };
-
-    // 认不出、被占用、被事务引用的备份：一条都没动，列出来说清为什么。
-    const auto showSkipped = [this](const Items &skipped) {
-        if (skipped.isEmpty()) return;
-        QStringList lines;
-        for (const LauncherCacheJanitor::Item &item : skipped) {
-            lines.append(tr("%1：%2").arg(item.id, item.reason));
-        }
-        InlineMessage::information(m_ui->overlay(), tr("以下备份未清理"),
-                                   tr("这些备份这次没有动：\n\n%1")
-                                       .arg(lines.join(QLatin1Char('\n'))));
-    };
-
-    const auto askAll = [askThen, showSkipped](const LauncherCacheJanitor::PromptPlan &plan) {
-        askThen(plan.safe, tr("清理缓存"),
-                tr("将清理 %1 项缓存，释放 %2。\n\n%3")
-                    .arg(plan.safe.size())
-                    .arg(BackupFiles::sizeText(sumCacheBytes(plan.safe)),
-                         cacheCategorySummary(plan.safe)),
-                tr("清理缓存"), [askThen, showSkipped, plan] {
-                    askThen(plan.snapshots, tr("删除实例快照"),
-                            tr("另有 %1 份实例快照，占 %2。删除后无法用它们还原实例。")
-                                .arg(plan.snapshots.size())
-                                .arg(BackupFiles::sizeText(sumCacheBytes(plan.snapshots))),
-                            tr("删除快照"), [askThen, showSkipped, plan] {
-                                askThen(plan.filesBackups, tr("删除智能体备份"),
-                                        tr("另有 %1 份智能体文件备份，占 %2。删除后对应的智能体写入、修复和安装无法撤销。")
-                                            .arg(plan.filesBackups.size())
-                                            .arg(BackupFiles::sizeText(sumCacheBytes(plan.filesBackups))),
-                                        tr("删除备份"), [askThen, showSkipped, plan] {
-                                            askThen(plan.rollback, tr("删除回滚数据"),
-                                                    tr("另有 %1 项升级回滚数据，占 %2。删除后无法回滚这些原地升级。")
-                                                        .arg(plan.rollback.size())
-                                                        .arg(BackupFiles::sizeText(sumCacheBytes(plan.rollback))),
-                                                    tr("删除回滚数据"), [showSkipped, plan] {
-                                                        showSkipped(plan.skipped);
-                                                    });
-                                        });
-                            });
-                });
-    };
-
-    const LauncherCacheJanitor::Options options = cacheJanitorOptions();
-    auto *scanWatcher = new QFutureWatcher<Items>(this);
-    connect(scanWatcher, &QFutureWatcher<Items>::finished, this,
-            [this, button, scanWatcher, askAll, showSkipped] {
-                const Items items = scanWatcher->result();
-                scanWatcher->deleteLater();
-                if (button != nullptr) button->setEnabled(true);
-
-                const LauncherCacheJanitor::PromptPlan plan =
-                    LauncherCacheJanitor::planForPrompt(items);
-                if (plan.safe.isEmpty() && plan.snapshots.isEmpty() && plan.filesBackups.isEmpty() &&
-                    plan.rollback.isEmpty()) {
-                    if (plan.skipped.isEmpty()) {
-                        InlineMessage::information(m_ui->overlay(), tr("没有可清理的缓存"),
-                                                   tr("游戏目录里没有可回收的缓存。"));
-                    } else {
-                        showSkipped(plan.skipped);
-                    }
-                    return;
-                }
-                askAll(plan);
-            });
-    scanWatcher->setFuture(
-        QtConcurrent::run([gameDir, options] { return LauncherCacheJanitor::scan(gameDir, options); }));
+    connect(page->rows[StoragePage::Appearance].action, &QPushButton::clicked, page, [clean] {
+        clean(tr("清除缓存"), tr("清除启动器共用的外观缓存及此游戏目录的图标、服务器状态缓存？手动导入的皮肤会保留。"),
+              tr("清除缓存"), {}, true);
+    });
+    connect(page->rows[StoragePage::Temporary].action, &QPushButton::clicked, page, [clean, inventory] {
+        const auto &items = inventory->plan.safe;
+        clean(tr("清理缓存"), tr("将清理 %1 项缓存，释放 %2。\n\n%3")
+            .arg(items.size()).arg(BackupFiles::sizeText(sumCacheBytes(items)), cacheCategorySummary(items)), tr("清理缓存"), items);
+    });
+    connect(page->rows[StoragePage::Snapshots].action, &QPushButton::clicked, page, [clean, inventory] {
+        const auto &items = inventory->plan.snapshots;
+        clean(tr("删除实例快照"), tr("删除 %1 份实例快照（%2）？删除后无法用它们还原实例。")
+            .arg(items.size()).arg(BackupFiles::sizeText(sumCacheBytes(items))), tr("删除快照"), items);
+    });
+    connect(page->rows[StoragePage::Files].action, &QPushButton::clicked, page, [clean, inventory] {
+        const auto &items = inventory->plan.filesBackups;
+        clean(tr("删除智能体备份"), tr("删除 %1 份智能体文件备份（%2）？删除后对应的写入、修复和安装无法撤销。")
+            .arg(items.size()).arg(BackupFiles::sizeText(sumCacheBytes(items))), tr("删除备份"), items);
+    });
+    connect(page->rows[StoragePage::Rollback].action, &QPushButton::clicked, page, [clean, inventory] {
+        const auto &items = inventory->plan.rollback;
+        clean(tr("删除回滚数据"), tr("删除 %1 项升级回滚数据（%2）？删除后无法回滚这些原地升级。")
+            .arg(items.size()).arg(BackupFiles::sizeText(sumCacheBytes(items))), tr("删除回滚数据"), items);
+    });
+    scan();
 }
 
 void MainWindow::onOpenFirstRunTest() {

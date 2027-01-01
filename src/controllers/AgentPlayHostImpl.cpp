@@ -563,7 +563,10 @@ bool AgentPlayHostImpl::planInstall(const QJsonObject &args, InstallPlan *plan,
             sourceKeyOf(plan->source) + QLatin1Char('|') + projectId;
         plan->modpackTitle = m_modpackTitles.value(projectTitleKey, projectId);
         // 实例图标用项目 logo：搜到的那条 hit 上记着图标身份（方案 §1 #13）。
-        plan->iconId = m_modpackHits.value(projectTitleKey).iconCacheId();
+        plan->modpackProject = m_modpackHits.value(projectTitleKey);
+        plan->modpackProject.source = plan->source;
+        plan->modpackProject.projectId = projectId;
+        plan->iconId = plan->modpackProject.iconCacheId();
         const ResourceCatalog::FileEntry *file = plan->modpack.primaryFile();
         plan->downloadSize = file != nullptr ? file->size : 0;
         if (rows != nullptr) {
@@ -869,7 +872,7 @@ bool AgentPlayHostImpl::install(const QJsonObject &args, const QString &iconId,
         // （方案 §1 #13 —— 以前这里传的是空串，所以智能体装的整合包没有图标）。
         const QString coverId = !iconId.isEmpty() ? iconId : plan.iconId;
         const Tasks::TaskId taskId = m_owner->m_resourceInstall->installModpackConfirmed(
-            title, plan.modpack, plan.name, coverId, &why);
+            title, plan.modpack, plan.name, coverId, &why, plan.modpackProject);
         if (taskId == Tasks::invalidTaskId()) {
             if (problem != nullptr) *problem = why;
             return false;

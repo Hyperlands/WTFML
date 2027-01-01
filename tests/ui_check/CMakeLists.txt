@@ -187,8 +187,6 @@ ${REPO_ROOT}/ui/InstanceSettingsSignature.cpp
                                 # 工具箱各套件 new 它，少了这一个文件会在
                                 # 链接那一步报一串 `undefined reference to ToolboxPage::…`。
                                 ${REPO_ROOT}/ui/ToolboxPage.cpp
-                                # 更新中心那一页：U33 直接 new 它。
-                                ${REPO_ROOT}/ui/UpdateCenterPage.cpp
                                 # 「新建服务端」那一页。
                                 ${REPO_ROOT}/ui/NewServerPage.cpp
                                 ${REPO_ROOT}/ui/ServerConsolePage.cpp

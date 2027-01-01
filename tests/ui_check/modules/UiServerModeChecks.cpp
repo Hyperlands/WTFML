@@ -1,6 +1,7 @@
 #include "Support.hpp"
 #include <QTextBlock>
 #include "ListRowDelegate.hpp"
+#include "MemorySlider.hpp"
 int UiServerModeChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * &tabs) {
     // ---------- U34 实例页顶部模式切换 + 服务端那半页（M4-1）----------
     //
@@ -180,12 +181,14 @@ int UiServerModeChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * &tabs
                 page.findChild<QLineEdit *>(MainWindowUI::newServerInstallerEditName());
             auto *buildEdit = page.findChild<QLineEdit *>(MainWindowUI::newServerBuildEditName());
             auto *memorySpin = page.findChild<QSpinBox *>(MainWindowUI::newServerMemorySpinName());
+            auto *memorySlider = dynamic_cast<MemorySlider *>(page.findChild<QSlider *>(QStringLiteral("newServerMemorySlider")));
+            auto *memoryMode = page.findChild<QComboBox *>(QStringLiteral("newServerMemoryMode"));
             auto *summary = page.findChild<QLabel *>(MainWindowUI::newServerSummaryLabelName());
             auto *createBtn =
                 page.findChild<QPushButton *>(MainWindowUI::newServerCreateButtonName());
             const bool pageThere = flavorList != nullptr && loaderEdit != nullptr &&
                                    installerEdit != nullptr && buildEdit != nullptr &&
-                                   memorySpin != nullptr && summary != nullptr &&
+                                   memorySpin && memorySlider && memoryMode && summary != nullptr &&
                                    createBtn != nullptr;
             check(pageThere, "U34.5 前提：「新建服务端」那一页那几格都按 objectName 找得到");
             if (pageThere) {
@@ -233,9 +236,25 @@ int UiServerModeChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * &tabs
                 page.setSummary(QStringLiteral("要下 paper.jar"), QString());
                 check(summary->text() == QStringLiteral("要下 paper.jar") && createBtn->isEnabled(),
                       "★ U34.7 填法成立时：摆计划说明，「创建」放行");
-                check(memorySpin->value() == 2048 && memorySpin->minimum() == 512,
-                      "★ U34.7 内存那一格起手 2048 MB、下界 512",
-                      QString::number(memorySpin->value()));
+                page.setMemoryDefaults(3072, false, 5120, 8192);
+                check(memoryMode->currentIndex() == 0 && memorySpin->value() == 3072 && !memorySpin->isEnabled() &&
+                          memorySpin->minimum() == MainWindowUI::memoryMaxMinMb() && memorySpin->maximum() == 8192 &&
+                          !memorySlider->hasAutoValue() && !page.autoMemory() && page.memoryMb() == 0,
+                      "U34.7 新建服务端默认跟随全局手动值，内存范围与启动设置一致");
+                memoryMode->setCurrentIndex(2);
+                memorySpin->setValue(4096);
+                check(memorySpin->isEnabled() && memorySlider->isEnabled() && memorySlider->valueMb() == 4096 &&
+                          page.memoryMb() == 4096, "U34.7 手动输入最大内存联动滑条");
+                memorySlider->setValueMb(6144);
+                check(memorySpin->value() == 6144 && page.memoryMb() == 6144, "U34.7 滑条联动输入框");
+                memoryMode->setCurrentIndex(1);
+                check(memorySlider->autoValueMb() == 5120 && !memorySlider->isEnabled() &&
+                          page.autoMemory() && page.memoryMb() == 0, "U34.7 独立自动内存不固化预估值");
+                memoryMode->setCurrentIndex(2);
+                check(page.memoryMb() == 6144, "U34.7 切回手动保留本次编辑结果");
+                page.setMemoryDefaults(3072, true, 4608, 8192);
+                check(memoryMode->currentIndex() == 0 && !page.autoMemory() && page.memoryMb() == 0 &&
+                          memorySlider->autoValueMb() == 4608, "U34.7 新开一页恢复跟随全局自动值");
             }
             page.close();
             QApplication::processEvents();

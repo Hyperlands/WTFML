@@ -349,6 +349,8 @@ int main(int argc, char *argv[]) {
     if (LauncherUpdater::supported() && updateCheck.rollBackIfNeeded()) {
         return QProcess::startDetached(app.applicationFilePath(), app.arguments().mid(1), QDir::currentPath()) ? 0 : 1;
     }
+    // 启动验收和首次使用测试在上方切换了设置目录。创建第一扇窗口前读取一次。
+    Anim::setEnabled(!Anim::reduceMotionSetting());
 
     // 界面语言：**排在所有界面创建之前**（`MainWindow`、提示窗、日志窗都按这一份翻译
     // 建自己的字）。源文是中文，所以只有英文要装翻译 —— 那一份 .qm 由 lrelease 在构建时
