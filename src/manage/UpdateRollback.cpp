@@ -25,6 +25,7 @@
 #include <utility>
 
 #include "manage/FolderManager.hpp"
+#include "manage/InstanceMetaFile.hpp"
 #include "manage/RestoreJournal.hpp"
 #include "util/AppPaths.hpp"
 #include "util/FileRename.hpp"
@@ -108,6 +109,28 @@ QString filesDirOf(const QString &snapshotDirPath) {
     return snapshotDirPath + QStringLiteral("/files");
 }
 
+// 分组、改名和复制已共用 wtfml.meta 的稳定标识。目录名只用于兼容早期清单。
+QString ownerOf(const QString &instanceId) {
+    const auto path = AppPaths::versionMetaPath(instanceId);
+    if (!RestoreJournal::ordinaryPath(AppPaths::minecraftDir(), path)) return {};
+    return InstanceMetaFile::read(path).value(QStringLiteral("instanceId")).toString();
+}
+
+QString pointDir(const QString &id, const QString &owner) {
+    if (owner.isEmpty()) return rootDir() + QLatin1Char('/') + safeSegment(id);
+    // 不把用户可编辑的元数据直接用作路径。改名时整个历史链保持原位。
+    const auto key = QCryptographicHash::hash(owner.toUtf8(), QCryptographicHash::Sha256).toHex();
+    return rootDir() + QStringLiteral("/by-id/") + QString::fromLatin1(key);
+}
+
+bool belongsTo(const Snapshot &point, const QString &id) {
+    if (point.ownerId != ownerOf(id)) return false;
+    if (!point.ownerId.isEmpty()) return true;
+    if (point.instanceId != id) return false;
+    const auto born = QFileInfo(AppPaths::versionDir(id)).birthTime();
+    return !born.isValid() || (point.createdAt.isValid() && born <= point.createdAt);
+}
+
 /// 这个相对路径能不能用（**不是**问"它在不在"，是问"它会不会跑到实例目录外面去"）。
 /// 空、绝对路径、`..`、反斜杠、盘符一律不行 —— 这些路径是我们自己走目录走出来的，
 /// 真出现一个，那是上面那一层算错了。
@@ -155,7 +178,7 @@ QString interruptedOriginal(const Snapshot &point, qsizetype index, const QStrin
 QString rootDir() { return AppPaths::updateRollbackDir(); }
 
 QString snapshotDir(const QString &instanceId) {
-    return rootDir() + QLatin1Char('/') + safeSegment(instanceId);
+    return pointDir(instanceId, ownerOf(instanceId));
 }
 
 QString manifestName() { return QStringLiteral("wtfml-rollback.json"); }
@@ -167,6 +190,7 @@ QByteArray manifestToJson(const Snapshot &snapshot) {
     root.insert(QStringLiteral("format"), formatTag());
     root.insert(kVersionField, kVersion);
     root.insert(kInstanceField, snapshot.instanceId);
+    if (!snapshot.ownerId.isEmpty()) root.insert(QStringLiteral("ownerId"), snapshot.ownerId);
     root.insert(kCreatedField, snapshot.createdAt.toString(Qt::ISODateWithMs));
     if (snapshot.taskId) root.insert(QStringLiteral("task"), QString::number(snapshot.taskId));
     if (!snapshot.previousKey.isEmpty()) root.insert(QStringLiteral("previous"), snapshot.previousKey);
@@ -203,6 +227,8 @@ Snapshot manifestFromJson(const QByteArray &bytes, bool *ok) {
         return snapshot;  // 不是我们写的那种（不认识就一句话都不信）
     }
     snapshot.instanceId = root.value(kInstanceField).toString();
+    snapshot.ownerId = root.value(QStringLiteral("ownerId")).toString();
+    if (root.contains(QStringLiteral("ownerId")) && snapshot.ownerId.isEmpty()) return {};
     snapshot.taskId = root.value(QStringLiteral("task")).toString().toULongLong();
     snapshot.stagingName = root.value(QStringLiteral("staging")).toString();
     const auto key = root.value(QStringLiteral("previous")).toString();
@@ -239,7 +265,8 @@ Snapshot manifestFromJson(const QByteArray &bytes, bool *ok) {
 Snapshot create(const QString &instanceDir, const QString &instanceId,
                 const QStringList &relativePaths, QString *problemOut, bool keepPrevious,
                 const QHash<QString, QString> &addedHashes,
-                const QHash<QString, QString> &afterHashes, quint64 taskId, const QString &stagingName) {
+                const QHash<QString, QString> &afterHashes, quint64 taskId, const QString &stagingName,
+                const QString &expectedOwner) {
     if (problemOut != nullptr) {
         problemOut->clear();
     }
@@ -283,7 +310,13 @@ Snapshot create(const QString &instanceDir, const QString &instanceId,
         return snapshot;
     }
 
-    const QString dir = snapshotDir(instanceId);
+    const QString owner = ownerOf(instanceId);
+    if (!expectedOwner.isEmpty() && (owner != expectedOwner ||
+        QDir(instanceDir) != QDir(AppPaths::versionDir(instanceId)))) {
+        if (problemOut) *problemOut = QObject::tr("此回滚点不可用（清单不完整或实例目录不存在）。");
+        return {};
+    }
+    const QString dir = pointDir(instanceId, owner);
     // 旧的改名成 `<dir>.previous` 先留着，**不能先清掉上一趟那一份**：清完再抄新的，
     // 抄新的失败（盘满、文件被占着）时旧的回滚点已经没了；抄成了但调用方那一批被拒
     // （下载器正忙 / 另一套安装状态机占着 / 接口给的文件名不能用），调用方 discard() 一撤，
@@ -312,7 +345,7 @@ Snapshot create(const QString &instanceDir, const QString &instanceId,
             retained.open(QIODevice::ReadOnly) && retained.size() <= 16 * 1024 * 1024)
             retainedSnapshot = manifestFromJson(retained.readAll(), &valid);
         retained.close();
-        if (!valid || retainedSnapshot.instanceId != instanceId) {
+        if (!valid || !belongsTo(retainedSnapshot, instanceId)) {
             if (problemOut) *problemOut = QObject::tr("中断前的回滚清单损坏，已保留两份目录供检查。");
             return Snapshot{};
         }
@@ -367,6 +400,7 @@ Snapshot create(const QString &instanceDir, const QString &instanceId,
     }
 
     snapshot.instanceId = instanceId;
+    snapshot.ownerId = owner;
     snapshot.createdAt = QDateTime::currentDateTime();
     snapshot.taskId = taskId;
     snapshot.stagingName = stagingName;
@@ -473,13 +507,14 @@ static Snapshot readAt(const QString &instanceId, const QString &dir, bool *ok =
     manifest.close();
     bool parsed = false;
     Snapshot snapshot = manifestFromJson(bytes, &parsed);
-    if (!parsed || snapshot.instanceId != instanceId) {
+    if (!parsed || !belongsTo(snapshot, instanceId)) {
         if (problemOut != nullptr) {
             *problemOut = QObject::tr("回滚点的清单无法解析（%1），不能用于还原。")
                               .arg(QDir::toNativeSeparators(manifest.fileName()));
         }
         return Snapshot{};
     }
+    snapshot.instanceId = instanceId;
     snapshot.dir = dir;
     if (ok != nullptr) {
         *ok = true;
@@ -600,6 +635,7 @@ RestoreResult restore(const Snapshot &snapshot, const QString &instanceDir) {
     }
     const QString expected = snapshotDir(snapshot.instanceId);
     if (!snapshot.isValid() || !QFileInfo(instanceDir).isDir() ||
+        !belongsTo(snapshot, snapshot.instanceId) ||
         QDir(instanceDir) != QDir(AppPaths::versionDir(snapshot.instanceId)) ||
         (snapshot.dir != expected && snapshot.dir != expected + QStringLiteral(".previous")) ||
         !RestoreJournal::ordinaryPath(AppPaths::minecraftDir(), snapshot.dir) ||

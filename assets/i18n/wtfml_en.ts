@@ -24226,6 +24226,10 @@ This game directory and other instances won't be affected.</translation>
             <translation>"%1" wasn't updated: %2</translation>
         </message>
         <message>
+            <source>无法保存实例标识，请检查实例目录的写入权限。</source>
+            <translation>Could not save the instance ID. Check write permissions for the instance folder.</translation>
+        </message>
+        <message>
             <source>无法为待更新文件创建回滚点，已取消更新。%1</source>
             <translation>Can't create a rollback point for the files to update; update canceled. %1</translation>
         </message>

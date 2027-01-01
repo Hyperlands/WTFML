@@ -25,7 +25,7 @@
  *
  * 【落点】
  *
- * `<当前游戏目录>/versions/.wtfml/cache/update-rollback/<实例id>/` —— 和 `config-backups` /
+ * `<当前游戏目录>/versions/.wtfml/cache/update-rollback/<实例身份>/` —— 和 `config-backups` /
  * `world-backups` 同一个约定（挂当前游戏目录的启动器数据根下、可以整体拷走、游戏不认这个目录）。
  * 目录里：`wtfml-rollback.json`（清单）+ `files/<实例内相对路径>`（那几份原件）。
  * 那层 `files/` 是**故意**的：相对路径那一段原样保留下来之后，"这份回滚点是哪个文件的"
@@ -70,6 +70,7 @@ struct Snapshot {
     quint64 taskId = 0; ///< 关联任务历史，早期清单没有这一项。
     QString previousKey; ///< 上一份归档的随机标识。遇到缺失或损坏的记录即停止追溯。
     QString stagingName; ///< 实例内本批次的暂存子目录名，供核实发布中断。
+    QString ownerId; ///< 实例元数据里的稳定标识。旧清单没有此字段。
 
     bool isValid() const { return !dir.isEmpty() && !instanceId.isEmpty() && !entries.isEmpty(); }
     int fileCount() const {
@@ -105,7 +106,7 @@ struct Snapshot {
 
 /// 回滚点根目录：`<当前游戏目录>/versions/.wtfml/cache/update-rollback`。
 QString rootDir();
-/// 某一个实例那一份落在哪儿：`rootDir()/<实例 id>`。★ 实例 id 里可能有 `/` 这种字面量
+/// 生产更新按稳定标识定位，早期清单仍可按目录名定位：`rootDir()/<实例 id>`。★ 实例 id 里可能有 `/` 这种字面量
 /// （`isKnownGameVersion()` 那种放行的名字），所以这一层会把它换成合法的一段（见 .cpp）。
 QString snapshotDir(const QString &instanceId);
 /// 清单在那一份里叫什么（唯一出处）。
@@ -137,7 +138,7 @@ Snapshot create(const QString &instanceDir, const QString &instanceId,
                 const QStringList &relativePaths, QString *problemOut = nullptr,
                 bool keepPrevious = false, const QHash<QString, QString> &addedHashes = {},
                 const QHash<QString, QString> &afterHashes = {}, quint64 taskId = 0,
-                const QString &stagingName = {});
+                const QString &stagingName = {}, const QString &expectedOwner = {});
 
 /// 提交时归档上一批，按时间和体积保留连续历史，最近一份即使单独超限也保留。
 ///

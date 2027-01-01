@@ -395,6 +395,37 @@ void runUpdateRollbackTests() {
                   readAt(file) == body(27) && readAt(QDir(root).filePath(add)) == "needed",
               "ZU8 最后一份副本损坏时首份不覆盖，新增前置也保留");
     }
+    {
+        const auto oldId = QStringLiteral("owner-a");
+        const auto newId = QStringLiteral("owner-renamed");
+        const auto oldDir = AppPaths::versionDir(oldId);
+        const auto newDir = AppPaths::versionDir(newId);
+        const auto mainFile = QStringLiteral("mods/main.jar");
+        const auto added = QStringLiteral("mods/dep.jar");
+        const QString first = QStringLiteral("704d4260-f8ba-46ab-bdd7-4ee79a24a652");
+        writeAt(AppPaths::versionMetaPath(oldId), R"({"instanceId":"704d4260-f8ba-46ab-bdd7-4ee79a24a652"})");
+        writeAt(QDir(oldDir).filePath(mainFile), "old");
+        const auto point = UpdateRollback::create(oldDir, oldId, {mainFile, added}, &problem, true,
+            {{added, digest("dependency")}}, {{mainFile, digest("new")}}, 91, {}, first);
+        writeAt(QDir(oldDir).filePath(mainFile), "new");
+        writeAt(QDir(oldDir).filePath(added), "dependency");
+        check(point.isValid() && UpdateRollback::commit(oldId) && QDir().rename(oldDir, newDir),
+              "ZU8 稳定标识随实例改名", problem);
+        writeAt(AppPaths::versionMetaPath(oldId), R"({"instanceId":"704d4260-f8ba-46ab-bdd7-4ee79a24a653"})");
+        writeAt(QDir(oldDir).filePath(mainFile), "new");
+        writeAt(QDir(oldDir).filePath(added), "dependency");
+        check(!UpdateRollback::read(oldId).isValid() && !UpdateRollback::restore(point, oldDir).ok() &&
+              !UpdateRollback::consume(point) && readAt(QDir(oldDir).filePath(mainFile)) == "new" &&
+              readAt(QDir(oldDir).filePath(added)) == "dependency",
+              "ZU8 新建同名实例即使文件完全相同也不能认领或消费旧还原点");
+        check(!UpdateRollback::create(oldDir, oldId, {mainFile}, &problem, true, {}, {}, 92, {}, first).isValid(),
+              "ZU8 预览时的实例已被同名新实例取代时停止创建");
+        const auto renamed = UpdateRollback::read(newId);
+        check(renamed.isValid() && renamed.dir == point.dir && renamed.instanceId == newId &&
+              UpdateRollback::restore(renamed, newDir).ok() && UpdateRollback::consume(renamed) &&
+              readAt(QDir(newDir).filePath(mainFile)) == "old" && !QFileInfo::exists(QDir(newDir).filePath(added)),
+              "ZU8 被改名的原实例仍可撤销，撤销范围只覆盖原实例");
+    }
     AppPaths::setMinecraftDir(originalDir);
     check(AppPaths::minecraftDir() == originalDir, "ZU9 数据根目录换回来了");
 }

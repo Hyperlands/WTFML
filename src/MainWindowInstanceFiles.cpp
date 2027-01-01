@@ -41,6 +41,7 @@
 #include "controllers/MainWindowViewData.hpp"
 #include "manage/UpdateRollback.hpp"
 #include "manage/InstanceFiles.hpp"
+#include "manage/InstanceGroupStore.hpp"
 #include "launcher/LauncherManager.hpp"
 #include "manage/VersionManager.hpp"
 #include "server/ServerInstallRun.hpp"
@@ -436,12 +437,22 @@ void MainWindow::startInstanceUpdate(Tasks::TaskId task, const QueuedInstanceUpd
     }
     if (server.isEmpty()) {
         QString rollbackProblem;
+        // 第一次更新老实例时补齐稳定标识，分组和置顶也一起换键。
+        const QString oldKey = instanceKey(instanceId);
+        const QString owner = RestoreJournal::ordinaryPath(instanceDir, AppPaths::versionMetaPath(instanceId))
+                                  ? m_versionManager->ensureInstanceId(instanceId) : QString();
+        if (owner.isEmpty() || (m_groupStore && !m_groupStore->rekey(oldKey, owner, &rollbackProblem))) {
+            if (rollbackProblem.isEmpty())
+                rollbackProblem = tr("无法保存实例标识，请检查实例目录的写入权限。");
+            finishTask(task, false, tr("无法为待更新文件创建回滚点，已取消更新。%1").arg(rollbackProblem));
+            return;
+        }
         QHash<QString, QString> afterHashes;
         for (qsizetype i = 0; i < request.files.size(); ++i)
             afterHashes.insert(relativePaths.at(i), request.files.at(i).sha1);
         const UpdateRollback::Snapshot snapshot =
             UpdateRollback::create(instanceDir, instanceId, relativePaths, &rollbackProblem,
-                                   /*keepPrevious=*/true, request.addedHashes, afterHashes, task, stagingName);
+                                   /*keepPrevious=*/true, request.addedHashes, afterHashes, task, stagingName, owner);
         if (!snapshot.isValid()) {
             appendLog(tr("「%1」未更新，创建回滚点失败（%2）。")
                           .arg(instanceDisplayName(instanceId), rollbackProblem));

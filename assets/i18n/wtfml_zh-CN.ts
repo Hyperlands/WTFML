@@ -23793,6 +23793,10 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>无法保存实例标识，请检查实例目录的写入权限。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>无法为待更新文件创建回滚点，已取消更新。%1</source>
             <translation type="unfinished"></translation>
         </message>
