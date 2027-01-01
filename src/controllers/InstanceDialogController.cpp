@@ -2264,15 +2264,14 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
                 }
                 // 缺失的必装前置按**离线资料**算（清单 + 本地 jar 声明），只有用户按
                 // 「补全前置」时才联网 —— 弹窗本身仍然是一眼看完的只读报告。
-                ResourceCatalog::Source depSource = ResourceCatalog::Source::Modrinth;
-                for (const auto &item : selected) {
-                    if (!item.projectId.isEmpty()) { depSource = item.source; break; }
+                QList<QPair<ResourceCatalog::Source, QList<ModDependencies::Lookup>>> bySource;
+                for (const auto source : ResourceCatalog::allSources()) {
+                    const auto target = m_owner->dependencyTargetFor(targetId, source);
+                    const auto missing = ModDependencies::missingRequiredDependenciesForSelected(
+                        selected, inventory, target);
+                    if (!missing.isEmpty()) bySource.append({source, missing});
                 }
-                const ModDependencies::Target depTarget =
-                    m_owner->dependencyTargetFor(targetId, depSource);
-                const QList<ModDependencies::Lookup> missingDeps =
-                    ModDependencies::missingRequiredDependenciesForSelected(selected, inventory, depTarget);
-                const bool canComplete = !missingDeps.isEmpty() && m_owner->m_resourceInstall != nullptr;
+                const bool canComplete = !bySource.isEmpty() && m_owner->m_resourceInstall != nullptr;
                 InlineMessageBox box(MessageKind::Information, tr("前置与冲突"),
                     canComplete ? tr("只读检查当前启用文件及有效缓存；缺失的前置可在这里直接补装。")
                                 : tr("只读检查当前启用文件及有效缓存。"),
@@ -2285,8 +2284,8 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
                 report->setMinimumHeight(220); report->setMaximumHeight(420); box.setContent(report);
                 m_owner->m_ui->overlay()->execPrompt(&box);
                 if (canComplete && box.clickedIndex() == 1) {
-                    m_owner->m_resourceInstall->completeInstanceDependencies(targetId, missingDeps,
-                                                                            depSource);
+                    for (const auto &[source, missing] : bySource)
+                        m_owner->m_resourceInstall->completeInstanceDependencies(targetId, missing, source);
                 }
             });
     // 「更新中心」：紧挨着「检查更新」的那一颗。

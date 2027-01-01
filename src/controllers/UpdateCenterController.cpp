@@ -202,29 +202,31 @@ void UpdateCenterController::refreshPageIfOpen(const QString &instanceId) {
 
 void UpdateCenterController::onUpdateRequested(const QStringList &paths) {
     const QString instanceId = m_instanceId;
-    if (instanceId.isEmpty() || paths.isEmpty()) {
-        return;
-        // 改过主类/JVM 参数的整合包（lwjgl3ify 一类）：换模组可能让启动配置对不上，先确认。
-        {
-            bool customLaunch = false;
-            QFile versionJson(InstanceFiles::jsonPath(instanceId));
-            if (versionJson.open(QIODevice::ReadOnly)) {
-                const QString mainClass = QJsonDocument::fromJson(versionJson.readAll())
-                    .object().value(QStringLiteral("mainClass")).toString();
-                static const QSet<QString> standard{
-                    QStringLiteral("net.minecraft.client.main.Main"),
-                    QStringLiteral("net.minecraft.launchwrapper.Launch"),
-                    QStringLiteral("cpw.mods.bootstraplauncher.BootstrapLauncher"),
-                    QStringLiteral("net.fabricmc.loader.impl.launch.knot.KnotClient")};
-                customLaunch = !mainClass.isEmpty() && !standard.contains(mainClass);
-            }
-            if (customLaunch
-                && !InlineMessage::question(
-                    m_owner.m_ui->overlay(), tr("此整合包含自定义启动配置"),
-                    tr("更新所选模组可能影响主类、JVM 参数或专用库，导致实例无法启动。\n\n建议先备份实例。确认继续？"),
-                    tr("仍要继续"), tr("取消"), false)) {
-                return;
-            }
+    if (instanceId.isEmpty() || paths.isEmpty()) return;
+    // 取消时留在更新中心，保留这次的勾选。
+    // 改过主类/JVM 参数的整合包（lwjgl3ify 一类）：换模组可能让启动配置对不上，先确认。
+    {
+        bool customLaunch = false;
+        QFile versionJson(InstanceFiles::jsonPath(instanceId));
+        if (versionJson.open(QIODevice::ReadOnly)) {
+            const QString mainClass = QJsonDocument::fromJson(versionJson.readAll())
+                .object().value(QStringLiteral("mainClass")).toString();
+            static const QSet<QString> standard{
+                QStringLiteral("net.minecraft.client.main.Main"),
+                QStringLiteral("net.minecraft.launchwrapper.Launch"),
+                QStringLiteral("cpw.mods.bootstraplauncher.BootstrapLauncher"),
+                QStringLiteral("net.fabricmc.loader.launch.knot.KnotClient"),
+                QStringLiteral("org.quiltmc.loader.impl.launch.knot.KnotClient"),
+                QStringLiteral("cpw.mods.modlauncher.Launcher"),
+                QStringLiteral("net.fabricmc.loader.impl.launch.knot.KnotClient")};
+            customLaunch = !mainClass.isEmpty() && !standard.contains(mainClass);
+        }
+        if (customLaunch
+            && !InlineMessage::question(
+                m_owner.m_ui->overlay(), tr("此整合包含自定义启动配置"),
+                tr("更新所选模组可能影响主类、JVM 参数或专用库，导致实例无法启动。\n\n建议先备份实例。确认继续？"),
+                tr("仍要继续"), tr("取消"), false)) {
+            return;
         }
     }
     // 先把这一页收掉（收页本身是同步的，但这一发正站在页面自己的槽里），**排到下一轮**

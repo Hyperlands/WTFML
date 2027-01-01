@@ -329,6 +329,27 @@ void runUpdateCenterActionTests() {
                 }
                 stateUnpinned = rowState();
                 policyUnpinned = policyEntry().pinnedSha1.isEmpty();
+                // 自定义入口的实例先询问。取消后仍可在同一页继续浏览、更新。
+                QFile jsonFile(dirV + QLatin1Char('/') + idV + QStringLiteral(".json"));
+                if (jsonFile.open(QIODevice::ReadOnly)) {
+                    const auto original = jsonFile.readAll();
+                    jsonFile.close();
+                    auto json = QJsonDocument::fromJson(original).object();
+                    json.insert(QStringLiteral("mainClass"), QStringLiteral("fixture.CustomGame"));
+                    writeFileAt(jsonFile.fileName(), QJsonDocument(json).toJson());
+                    answerer.stop();
+                    PromptAnswerer cancel({1});
+                    cancel.start();
+                    clickChip(MainWindowUI::updateCenterRowUpdateName(0));
+                    cancel.stop();
+                    answerer.start();
+                    writeFileAt(jsonFile.fileName(), original);
+                    check(cancel.answered.size() == 1 && centrePageOpen() &&
+                              cancel.answered.first().title.contains(QStringLiteral("自定义启动配置")),
+                          "更新中心提示自定义启动配置风险，取消后不提交");
+                } else {
+                    check(false, "读取更新中心测试实例的启动配置");
+                }
                 clickChip(MainWindowUI::updateCenterRowUpdateName(0));  // 就更新这一条
                 stage = 5;
                 return;
