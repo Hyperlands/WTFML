@@ -38919,6 +38919,14 @@ Minecraft %2 / %3
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>返回内容不是文件信息</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>接口上没有这个文件</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>%1 亿</source>
             <translation type="unfinished"></translation>
         </message>
@@ -39302,6 +39310,22 @@ Minecraft %2 / %3
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>读取服务端包文件失败（HTTP 404）：接口上没有这一版的服务端包，改查 CurseForge 网站接口也没取到（%1）。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>读取服务端包文件失败（HTTP 404）：社区镜像未同步这一版的服务端包，改查 CurseForge 网站接口也没取到（%1）。在「设置 → 下载」中填写 CurseForge API 密钥后重试。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>读取服务端包文件失败（HTTP 404）：官方接口暂时不可用，已改走社区镜像，镜像未同步这一版的服务端包，改查 CurseForge 网站接口也没取到（%1）。稍后重试。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>HTTP %1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>未能获取完整的版本列表，请重试或切换来源。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -39363,14 +39387,6 @@ Minecraft %2 / %3
         </message>
         <message>
             <source>精确前置文件响应缺少项目身份或文件 ID 不匹配。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>读取服务端包文件失败（HTTP 404）：社区镜像未同步这一版的服务端包。在「设置 → 下载」中填写 CurseForge API 密钥后重试。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>读取服务端包文件失败（HTTP 404）：官方接口暂时不可用，已改走社区镜像，而镜像未同步这一版的服务端包。稍后重试。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>

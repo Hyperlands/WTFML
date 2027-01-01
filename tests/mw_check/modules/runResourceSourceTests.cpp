@@ -267,6 +267,11 @@ void runResourceSourceTests() {
         api.singleFileStatus = 200;
         // ZH4 把接口根地址换到了第二台假接口上：这一节要回到第一台（否则量的是空气）。
         store.setCurseForgeApiBaseOverride(api.baseUrl());
+        // 接口上没有这个文件时会改问**网站**那一发（免密钥）：也指到本机，别让验证工程碰真网络。
+        store.setCurseForgeWebApiBaseOverride(api.webBaseUrl());
+        api.webSingleFileHits = 0;
+        api.webSingleFileStatus = 200;
+        api.webSingleFileBody = QByteArrayLiteral("{\"data\":null}");
         api.singleFileBody = QByteArrayLiteral(
             "{\"data\":{\"id\":10565893,\"modId\":490660,\"isServerPack\":true,"
             "\"displayName\":\"DeceasedCraft Server 5.11.23\","
@@ -293,17 +298,52 @@ void runResourceSourceTests() {
               "ZH6 文件号不是正整数时当场回失败，一个请求都不发",
               invalid.problem + QStringLiteral(" / 发了几发：") + QString::number(api.requests.size()));
 
-        // 接口上没有这个文件（社区镜像不同步服务端包时就是这一档）：如实报错，不编一个文件出来。
+        // 接口上没有这个文件（社区镜像不同步服务端包时就是这一档）：改问网站那套免密钥接口，
+        // 拿到文件名后按文件号拼官方 CDN 地址（网站那份不给 downloadUrl / sha1）。
+        api.requests.clear();
+        api.singleFileHits = 0;
         api.singleFileStatus = 404;
         api.singleFileBody = QByteArrayLiteral(
             "{\"error\":\"Not Found\",\"code\":404,\"detail\":\"File not found\"}");
+        api.webSingleFileHits = 0;
+        api.webSingleFileBody = QByteArrayLiteral(
+            "{\"data\":{\"id\":10565893,\"projectId\":490660,\"parentProjectFileId\":10758534,"
+            "\"displayName\":\"ServerFiles-5.11.23.zip\",\"fileName\":\"ServerFiles-5.11.23.zip\","
+            "\"fileLength\":711593766,\"status\":4,\"releaseType\":1}}");
+        const ServerPackAnswer viaWeb = ask(QStringLiteral("490660"), QStringLiteral("10565893"));
+        check(viaWeb.done && viaWeb.problem.isEmpty() && api.singleFileHits == 1 &&
+                  api.webSingleFileHits == 1 && api.apiKeys.last().isEmpty() &&
+                  api.lastRequest().startsWith(QStringLiteral("GET /api/v1/mods/490660/files/10565893")),
+              "ZH6 接口回 404 时改问网站单文件接口（两发：先接口、后网站；网站那一发不带 x-api-key）",
+              api.lastRequest() + QStringLiteral(" / key=") + api.apiKeys.last());
+        check(viaWeb.file.filename == QStringLiteral("ServerFiles-5.11.23.zip") &&
+                  viaWeb.file.size == 711593766 && viaWeb.file.sha1.isEmpty() &&
+                  viaWeb.file.url == QStringLiteral(
+                      "https://edge.forgecdn.net/files/10565/893/ServerFiles-5.11.23.zip") &&
+                  viaWeb.file.unavailableNote.isEmpty(),
+              "ZH6 网站那份只有文件名 / 字节数：地址按文件号拼出来，sha1 空（下载按字节数校验）",
+              viaWeb.file.filename + QStringLiteral(" / ") + viaWeb.file.url);
+
+        // 网站上也查不到（不存在的文件号回 HTTP 200 + `{"data":null}`）：如实报错，不编文件。
+        api.requests.clear();
+        api.webSingleFileHits = 0;
+        api.webSingleFileBody = QByteArrayLiteral("{\"data\":null}");
         const ServerPackAnswer missing = ask(QStringLiteral("490660"), QStringLiteral("10565893"));
-        check(missing.done && !missing.problem.isEmpty() && missing.file.filename.isEmpty(),
-              "ZH6 接口回 404 时如实报错（不拿半个文件去解压）", missing.problem);
-        // 镜像那句"未同步服务端包"只给社区镜像那一台；验证工程指的本机假接口不是镜像，照旧报 HTTP 404。
-        check(missing.problem.contains(QStringLiteral("HTTP 404")) &&
-                  !missing.problem.contains(QStringLiteral("社区镜像")),
-              "ZH6 非镜像的接口回 404 时照旧报 HTTP 404（不套社区镜像那句话）", missing.problem);
+        check(missing.done && !missing.problem.isEmpty() && missing.file.filename.isEmpty() &&
+                  api.webSingleFileHits == 1 &&
+                  missing.problem.contains(QStringLiteral("HTTP 404")) &&
+                  missing.problem.contains(QStringLiteral("网站接口")),
+              "ZH6 网站接口也说没有时如实报错（两台的经过都写进那句话）", missing.problem);
+
+        // 网站回信里的身份和问的对不上：按失败算。
+        api.requests.clear();
+        api.webSingleFileBody = QByteArrayLiteral(
+            "{\"data\":{\"id\":999,\"projectId\":123,\"fileName\":\"other.zip\","
+            "\"fileLength\":10}}");
+        const ServerPackAnswer webMismatch = ask(QStringLiteral("490660"), QStringLiteral("10565893"));
+        check(webMismatch.done && !webMismatch.problem.isEmpty() && webMismatch.file.filename.isEmpty(),
+              "ZH6 网站回信里的项目号 / 文件号和问的对不上时按失败算", webMismatch.problem);
+        store.setCurseForgeWebApiBaseOverride(QString());
 
         // 回信里的身份和问的对不上：按失败算。
         api.singleFileStatus = 200;

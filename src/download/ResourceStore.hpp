@@ -96,6 +96,11 @@ public:
     void setCurseForgeApiKey(const QString &apiKey);
     void setCurseForgeApiBaseOverride(const QString &base);
 
+    /// CurseForge **网站**那套免密钥接口的根（`…/api/v1`，见
+    /// `ModpackImport::curseForgeWebFileUrl()`）。**只有验证工程会写**（把服务端包回退那一发
+    /// 指到本机的假服务器上）；产品自己从不写它，空 = 官方那个网站根。
+    void setCurseForgeWebApiBaseOverride(const QString &base);
+
     /// Modrinth 那一侧的**同一个口子**（`Launcher/ModrinthApiBase`，同样**只有验证工程会写**）。
     void setModrinthApiBaseOverride(const QString &base);
     /// 手上这一份 Modrinth 根地址（空 override ⇒ 空串 = 让 ResourceCatalog 用官方那一份）。
@@ -507,6 +512,21 @@ private:
     /// 不自己拼域名、也不判 key 空不空（那个判断在那边一处）。
     QString curseForgeApiBase() const;
 
+    /**
+     * @brief 接口上没有这个服务端包时，改问 CurseForge 网站的**单文件**接口（免密钥）。
+     *
+     * 社区镜像不同步多数服务端包（清单里一条都没有、单文件接口一律 404），所以镜像上的 404
+     * 不等于"这个文件没了"—— 文件本身在官方 CDN 上好得很，缺的只是文件名。网站那一发给
+     * `fileName` + `fileLength`，地址按文件号 + 文件名拼（和整合包导入那条回查同一套规矩），
+     * sha1 空（下载按字节数校验）、拿不到 `isAvailable`。
+     *
+     * @param onCommunityMirror 刚才那一发打的是不是社区镜像（决定没取到时那句话怎么说）。
+     *
+     * 钥匙沿用同一把，结果照样走 `curseForgeServerPackFinished` —— 调用方分不出是问的哪一台。
+     */
+    void fetchCurseForgeWebServerPack(const QString &requestKey, const QString &projectId,
+                                      const QString &fileId, bool onCommunityMirror);
+
     /// 发一发图标请求（`requestIcon` 挑完地址之后的那一步，**自己会往 m_iconPending 里记**）。
     ///
     /// @param iconId 这一格是谁（`Hit::iconCacheId()`）。
@@ -653,6 +673,8 @@ private:
     QString m_curseForgeApiKey;
     /// **只有验证工程会写它**（`Launcher/CurseForgeApiBase`，把接口指到本机的假服务器上）。
     QString m_curseForgeApiBaseOverride;
+    /// 同上，CurseForge **网站**那一侧（见 setCurseForgeWebApiBaseOverride）。
+    QString m_curseForgeWebApiBaseOverride;
     /// 同上，Modrinth 那一侧（`Launcher/ModrinthApiBase`）。见 setModrinthApiBaseOverride。
     QString m_modrinthApiBaseOverride;
 };

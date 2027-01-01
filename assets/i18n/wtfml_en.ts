@@ -39524,6 +39524,14 @@ Current file: %2</translation>
             <translation>Other versions</translation>
         </message>
         <message>
+            <source>返回内容不是文件信息</source>
+            <translation>The response isn't file info</translation>
+        </message>
+        <message>
+            <source>接口上没有这个文件</source>
+            <translation>No such file on the API</translation>
+        </message>
+        <message>
             <source>%1 亿</source>
             <translation>%1 x 100M</translation>
         </message>
@@ -39912,6 +39920,22 @@ Current file: %2</translation>
             <translation>Can't parse version list (response isn't a version manifest)</translation>
         </message>
         <message>
+            <source>读取服务端包文件失败（HTTP 404）：接口上没有这一版的服务端包，改查 CurseForge 网站接口也没取到（%1）。</source>
+            <translation>Couldn't read the server pack file (HTTP 404): the API doesn't have this version's server pack, and the CurseForge website lookup didn't return it either (%1).</translation>
+        </message>
+        <message>
+            <source>读取服务端包文件失败（HTTP 404）：社区镜像未同步这一版的服务端包，改查 CurseForge 网站接口也没取到（%1）。在「设置 → 下载」中填写 CurseForge API 密钥后重试。</source>
+            <translation>Couldn't read the server pack file (HTTP 404): the community mirror doesn't sync this version's server pack, and the CurseForge website lookup didn't return it either (%1). Add your own CurseForge API key in Settings → Download and try again.</translation>
+        </message>
+        <message>
+            <source>读取服务端包文件失败（HTTP 404）：官方接口暂时不可用，已改走社区镜像，镜像未同步这一版的服务端包，改查 CurseForge 网站接口也没取到（%1）。稍后重试。</source>
+            <translation>Couldn't read the server pack file (HTTP 404): the official API is temporarily unavailable, so the request went to the community mirror, which doesn't sync this version's server pack, and the CurseForge website lookup didn't return it either (%1). Try again later.</translation>
+        </message>
+        <message>
+            <source>HTTP %1</source>
+            <translation>HTTP %1</translation>
+        </message>
+        <message>
             <source>未能获取完整的版本列表，请重试或切换来源。</source>
             <translation>Couldn't load the full version list. Try again or switch sources.</translation>
         </message>
@@ -39974,14 +39998,6 @@ Current file: %2</translation>
         <message>
             <source>精确前置文件响应缺少项目身份或文件 ID 不匹配。</source>
             <translation>Exact dependency file response lacks project ID or file ID mismatches.</translation>
-        </message>
-        <message>
-            <source>读取服务端包文件失败（HTTP 404）：社区镜像未同步这一版的服务端包。在「设置 → 下载」中填写 CurseForge API 密钥后重试。</source>
-            <translation>Couldn't read the server pack file (HTTP 404): the community mirror doesn't sync this version's server pack. Add your own CurseForge API key in Settings → Download and try again.</translation>
-        </message>
-        <message>
-            <source>读取服务端包文件失败（HTTP 404）：官方接口暂时不可用，已改走社区镜像，而镜像未同步这一版的服务端包。稍后重试。</source>
-            <translation>Couldn't read the server pack file (HTTP 404): the official API is temporarily unavailable, so the request went to the community mirror, which doesn't sync this version's server pack. Try again later.</translation>
         </message>
         <message>
             <source>读取资源信息</source>
