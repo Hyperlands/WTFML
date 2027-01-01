@@ -27,6 +27,7 @@
 
 #include "server/ServerContent.hpp"
 #include "server/ServerWriteGuard.hpp"
+#include "util/FileRename.hpp"
 #include "manage/FolderManager.hpp"
 #include "ServerSettingsPage.hpp"
 #include "manage/BackupFiles.hpp"
@@ -76,6 +77,7 @@
 #include <QLayout>
 #include <QLineEdit>
 #include <QNetworkAccessManager>
+#include <QPointer>
 #include <QProcess>
 #include <QPushButton>
 #include <QScopedValueRollback>
@@ -1076,32 +1078,68 @@ void MainWindow::changeServerContentFiles(const QStringList &paths, ServerFileAc
             tr("移入回收站"), tr("取消"), false)) return;
     if (!editable()) return blocked(MainWindowUI::serverSettingsRunningNote());
 
-    int done = 0;
-    for (const auto &change : changes) {
+    const auto verb = trash ? tr("移入回收站") : action == ServerFileAction::Enable ? tr("启用") : tr("禁用");
+    const auto finish = [this, id, verb, total = changes.size()](int done, const QString &reason) {
+        const auto result = tr("服务端「%1」%2了 %3 / %4 个文件。").arg(id, verb).arg(done).arg(total);
+        appendLog(result);
+        if (done != total) InlineMessage::warning(m_ui->overlay(), result, reason);
+        if (m_serverSettings->isShowing(id)) refreshServerContent();
+    };
+    const auto validate = [id, folder](const Change &change) {
         const QString name = change.file.fileName();
         const QFileInfo current(QDir(folder).filePath(name));
-        if (!ServerWriteGuard::acquireFileInDirectory(id, folder, name, &problem)
-            || !current.isFile() || current.size() != change.size || current.lastModified() != change.modified) {
-            if (problem.isEmpty()) problem = tr("文件「%1」已变化，请刷新后重试。").arg(name);
-            break;
+        QString reason;
+        if (!ServerWriteGuard::acquireFileInDirectory(id, folder, name, &reason)
+            || !current.isFile() || current.size() != change.size || current.lastModified() != change.modified)
+            return reason.isEmpty() ? tr("文件「%1」已变化，请刷新后重试。").arg(name) : reason;
+        if (!change.destination.isEmpty() &&
+            !ServerWriteGuard::acquireFileInDirectory(id, folder, change.destination, &reason))
+            return reason.isEmpty() ? tr("文件位置已变化，请刷新后重试。") : reason;
+        return QString();
+    };
+    if (trash) {
+        int done = 0;
+        for (const auto &change : changes) {
+            problem = validate(change);
+            if (!problem.isEmpty() || !moveToRecycleBin(change.file.absoluteFilePath(), &problem)) break;
+            ++done;
         }
-        if (trash) {
-            if (!moveToRecycleBin(current.absoluteFilePath(), &problem)) break;
-        } else {
-            if (!ServerWriteGuard::acquireFileInDirectory(id, folder, change.destination, &problem)) break;
-            QFile file(current.absoluteFilePath());
-            if (!file.rename(QDir(folder).filePath(change.destination))) {
-                problem = tr("无法将「%1」改为「%2」：%3").arg(name, change.destination, file.errorString());
-                break;
-            }
-        }
-        ++done;
+        return finish(done, problem);
     }
-    const auto verb = trash ? tr("移入回收站") : action == ServerFileAction::Enable ? tr("启用") : tr("禁用");
-    const auto result = tr("服务端「%1」%2了 %3 / %4 个文件。").arg(id, verb).arg(done).arg(changes.size());
-    appendLog(result);
-    if (done != changes.size()) InlineMessage::warning(m_ui->overlay(), result, problem);
-    refreshServerContent();
+
+    // 等待期间占用原服务端，防止再次开关、启动或更新。换页、换目录或关闭窗口后停止本批。
+    const auto current = [this, id, folder, kind, page = QPointer<ServerSettingsPage>(page),
+                          visible = page->isVisible(), root = AppPaths::minecraftDir()] {
+        return page && (!visible || page->isVisible()) && root == AppPaths::minecraftDir()
+            && m_serverSettings->isShowing(id) && m_serverSettings->settingsPage() == page
+            && int(kind) == page->contentKind() && serverContentFolder() == folder;
+    };
+    auto batch = std::make_shared<FileRename::ToggleBatch>();
+    batch->stopOnFailure = true;
+    for (const auto &change : changes)
+        batch->moves.append(FileRename::Move{change.file.absoluteFilePath(), QDir(folder).filePath(change.destination)});
+    batch->validate = [this, id, current, validate, changes](qsizetype index, const FileRename::Move &) {
+        if (!current()) return tr("文件位置已变化，请刷新后重试。");
+        const auto *process = m_serverWorkspace->process(id);
+        if (!m_serverSettings->editable() || m_serverRun->isStarting(id) || (process && process->isRunning())
+            || m_serverWorkspace->isExternalRunning(id) || ServerRegistry::worldLockedExternally(id))
+            return MainWindowUI::serverSettingsRunningNote();
+        return validate(changes.at(index));
+    };
+    batch->finished = [this, id, current, finish](const QList<FileRename::Move> &moves) {
+        m_serverRun->setFileBusy(id, false);
+        if (!current()) return;
+        int done = 0;
+        for (const auto &move : moves) {
+            if (!move.moved)
+                return finish(done, tr("无法将「%1」改为「%2」：%3")
+                    .arg(QFileInfo(move.from).fileName(), QFileInfo(move.to).fileName(), move.problem));
+            ++done;
+        }
+        finish(done, {});
+    };
+    m_serverRun->setFileBusy(id, true);
+    batch->run(this);
 }
 
 void MainWindow::checkServerModUpdates(const QString &serverId) {

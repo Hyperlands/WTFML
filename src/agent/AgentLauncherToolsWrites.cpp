@@ -525,10 +525,26 @@ AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, b
         return result;
     }
     case Pending::Kind::ModToggle: {
-        QString previous;
+        const auto success = [pending](const QString &resultingName, const QString &previous, bool noop) {
+            AgentToolResult result;
+            result.status = AgentToolResult::Status::Ok;
+            result.summary = (pending.enable
+                                  ? QCoreApplication::translate("AgentLauncherTools", "已启用：%1（原文件名 %2）")
+                                  : QCoreApplication::translate("AgentLauncherTools", "已禁用：%1（原文件名 %2）"))
+                                 .arg(resultingName, previous);
+            result.data = QJsonObject{{QStringLiteral("fileName"), resultingName},
+                                      {QStringLiteral("enabled"), pending.enable},
+                                      {QStringLiteral("previous"), previous},
+                                      {QStringLiteral("egress"), pending.egress}};
+            if (noop) {
+                result.summary = pending.enable
+                    ? QCoreApplication::translate("AgentLauncherTools", "该模组已处于启用状态：%1").arg(pending.fileName)
+                    : QCoreApplication::translate("AgentLauncherTools", "该模组已处于禁用状态：%1").arg(pending.fileName);
+                result.data.insert(QStringLiteral("noop"), true);
+            }
+            return result;
+        };
         QString problem;
-        /// 改完之后盘上那个文件名（模型下一次要引用它，所以**必须**报结果名而不是入参名）。
-        QString resultingName = pending.fileName;
         if (!pending.workspaceId.isEmpty()) {
             AgentWorkspaceStore workspaces;
             AgentWorkspaceRecord workspace;
@@ -539,7 +555,6 @@ AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, b
             const QString mods = workspace.rootPath + QStringLiteral("/versions/") +
                                  workspace.versionId + QStringLiteral("/mods");
             const QString from = mods + QLatin1Char('/') + pending.fileName;
-            previous = pending.fileName;
             QString toName = pending.fileName;
             if (pending.enable) {
                 // 去掉的是整个 `.disabled`（9 个字符），不是 `.jar.disabled` 的尾巴 ——
@@ -567,49 +582,37 @@ AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, b
                                    QCoreApplication::translate("AgentLauncherTools", "工作区中的模组重命名失败。"),
                                    QStringLiteral("not_found"));
             }
-            resultingName = toName;
-        } else {
-            bool noop = false;
-            if (!m_host->setModEnabled(pending.context.instanceId, pending.fileName,
-                                       pending.enable, &previous, &problem, &noop)) {
-                return errorResult(Agent::ErrorKind::ToolError, problem,
-                                   QStringLiteral("not_found"));
-            }
-            if (noop) {
-                // 宿主那边发现已经是目标状态（计划里的重复步骤、或失败重试）：回 Ok + noop，
-                // 不再报“已启用/已禁用”这种听起来像出错的错。
-                AgentToolResult result;
-                result.status = AgentToolResult::Status::Ok;
-                result.summary = pending.enable
-                                     ? QCoreApplication::translate("AgentLauncherTools", "该模组已处于启用状态：%1").arg(pending.fileName)
-                                     : QCoreApplication::translate("AgentLauncherTools", "该模组已处于禁用状态：%1").arg(pending.fileName);
-                result.data = QJsonObject{{QStringLiteral("fileName"), pending.fileName},
-                                          {QStringLiteral("enabled"), pending.enable},
-                                          {QStringLiteral("previous"), pending.fileName},
-                                          {QStringLiteral("noop"), true},
-                                          {QStringLiteral("egress"), pending.egress}};
-                return result;
-            }
-            // 原实例那一侧由宿主做的重命名：结果名按"启用去掉 .disabled / 禁用加上"算一遍，
-            // 和宿主那边的判据同一套写法（`.disabled` 是 9 个字符）。
-            resultingName = pending.fileName;
-            if (pending.enable && resultingName.endsWith(QStringLiteral(".disabled"))) {
-                resultingName.chop(int(qstrlen(".disabled")));
-            } else if (!pending.enable && !resultingName.endsWith(QStringLiteral(".disabled"))) {
-                resultingName += QStringLiteral(".disabled");
-            }
+            return success(toName, pending.fileName, false);
         }
-        AgentToolResult result;
-        result.status = AgentToolResult::Status::Ok;
-        result.summary = (pending.enable
-                              ? QCoreApplication::translate("AgentLauncherTools", "已启用：%1（原文件名 %2）")
-                              : QCoreApplication::translate("AgentLauncherTools", "已禁用：%1（原文件名 %2）"))
-                             .arg(resultingName, previous);
-        result.data = QJsonObject{{QStringLiteral("fileName"), resultingName},
-                                  {QStringLiteral("enabled"), pending.enable},
-                                  {QStringLiteral("previous"), previous},
-                                  {QStringLiteral("egress"), pending.egress}};
-        return result;
+        const auto current = [this, pending, alive = m_alive] {
+            if (!alive->load() || !m_async.contains(pending.call.id)) return false;
+            QString why;
+            const auto context = m_provider ? m_provider(&why) : AgentToolContext{};
+            return why.isEmpty() && context.sessionId == pending.context.sessionId &&
+                   context.gameRootId == pending.context.gameRootId &&
+                   context.instanceId == pending.context.instanceId;
+        };
+        return runHostAsync(pending.call, QCoreApplication::translate("AgentLauncherTools", "正在切换模组状态…"),
+            QStringLiteral("not_found"), [this, pending, success, current](const AgentToolSink &sink, QString *) {
+                m_host->setModEnabledAsync(pending.context.instanceId, pending.fileName, pending.enable, current,
+                    [this, pending, success, sink, alive = m_alive](bool ok, const QString &previous,
+                                                                  const QString &why, bool noop) {
+                        if (!alive->load()) return;
+                        if (!ok) {
+                            sink(pending.call, errorResult(Agent::ErrorKind::ToolError,
+                                why.isEmpty() ? QCoreApplication::translate("AgentLauncherTools", "会话已变化，未修改模组。") : why,
+                                QStringLiteral("not_found")));
+                            return;
+                        }
+                        QString name = pending.fileName;
+                        if (!noop && pending.enable && name.endsWith(QStringLiteral(".disabled")))
+                            name.chop(int(qstrlen(".disabled")));
+                        else if (!noop && !pending.enable && !name.endsWith(QStringLiteral(".disabled")))
+                            name += QStringLiteral(".disabled");
+                        sink(pending.call, success(name, previous, noop));
+                    });
+                return true;
+            });
     }
     case Pending::Kind::JavaSelect: {
         QString problem;
