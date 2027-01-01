@@ -170,7 +170,7 @@ void ResourcePageController::selectVersionSource(const QString &key) {
     m_state.keepVersionFilter = true;
     m_state.versions.clear();
     m_state.dependencyAskedIds.clear();
-    m_state.dependencyRequestKey.clear();
+    m_state.dependencyRequestKeys.clear();
     m_state.dependencies.clear();
     m_state.serverPackRequestKey.clear();
     m_state.serverPackVersionId.clear();
@@ -341,6 +341,7 @@ bool ResourcePageController::open(const QString &iconKey, const QString &kindKey
                 m_owner.m_resourceStore->cancelVersions(m_state.requestKey);
             }
             m_state.dependencyAskedIds.clear();
+            m_state.dependencyRequestKeys.clear();
             if (onClosed) {
                 onClosed(page->result());
             }
@@ -489,7 +490,6 @@ void ResourcePageController::updateDependencies() {
         parent, m_state.preferredLoader, m_state.source, loaders);
     if (dependencies.isEmpty()) {
         m_page->setDependencies(QString());   // 没有前置 = 这一行不画
-        m_state.dependencyRequestKey.clear();
         return;
     }
 
@@ -515,26 +515,22 @@ void ResourcePageController::updateDependencies() {
         names.append(name);   // 空名字也占一格（下面按"有没有空串"判整个名单全不全）
     }
 
-    if (unknownIds.isEmpty()) {
-        m_page->setDependencies(ModDependencies::detailPrerequisiteText(names));
-        m_state.dependencyRequestKey.clear();
-        return;
-    }
+    // 名称仍在查询或平台没有返回时保留数量。刷新列表不会取消同页其他批次的查询。
+    m_page->setDependencies(!unknownIds.isEmpty() || names.contains(QString())
+        ? ModDependencies::detailPrerequisiteCountText(dependencies.size())
+        : ModDependencies::detailPrerequisiteText(names));
+    if (unknownIds.isEmpty()) return;
 
-    // 名字还没到：**先摆"有几条"那句**，别空着 —— 空着的症状是"这一版到底要不要前置"
-    // 看不出来，而那正是用户要这一行的理由。名字回来之后再换成那一串。
-    m_page->setDependencies(
-        ModDependencies::detailPrerequisiteCountText(dependencies.size()));
-    m_state.dependencyRequestKey = ModDependencies::projectsKeyFor(
+    const QString key = ModDependencies::projectsKeyFor(
         QStringLiteral("detail"), unknownIds, m_state.source);
+    m_state.dependencyRequestKeys.insert(key);
     // 记下来"这几个号这一页已经问过了"：回来的是空表/报错，名字仍然不在缓存里，下一趟
     // 走到这里时它们**不会再被凑进 unknownIds**（见 `dependencyAskedIds`）。成功拿到名字
     // 的那几个本来就会命中缓存，记不记都一样。
     for (const QString &id : unknownIds) {
         m_state.dependencyAskedIds.insert(id);
     }
-    m_owner.m_resourceStore->fetchProjects(m_state.dependencyRequestKey, unknownIds,
-                                   m_state.source);
+    m_owner.m_resourceStore->fetchProjects(key, unknownIds, m_state.source);
 }
 
 void ResourcePageController::onProjectsFinished(const QString &requestKey,
@@ -544,8 +540,7 @@ void ResourcePageController::onProjectsFinished(const QString &requestKey,
     // 不一样（详情页那个资源是 Modrinth 的、要装进去的那个实例里那个模组是 CurseForge
     // 的），而来源是那把键的一半 —— 拿错来源写进缓存的名字会挂在**错误的那把键**上，
     // 于是另一个人永远查不到它（症状和"名字没取到"一模一样）。各自收各自的。
-    if (!m_state.open || requestKey.isEmpty()
-        || requestKey != m_state.dependencyRequestKey) {
+    if (!m_state.open || !m_state.dependencyRequestKeys.remove(requestKey)) {
         return;
     }
     m_owner.rememberProjectTitles(hits, m_state.source);

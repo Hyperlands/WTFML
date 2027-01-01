@@ -941,11 +941,22 @@ QList<ResourceCatalog::VersionEntry> ResourceStore::VersionsPageRun::versions() 
     return ResourceCatalog::parseVersionDocument(QJsonDocument(QJsonObject{{QStringLiteral("data"), files}}));
 }
 
+QString ResourceStore::modpackIdentity(const QString &projectId, ResourceCatalog::Source source,
+                                         const QString &base) const {
+    return ResourceCatalog::versionsRequestKey(projectId, {}, {}, source) +
+           QString::number(m_packConfig) + QLatin1Char('|') + base;
+}
+
+QString ResourceStore::modpackVersionsRevision(const QString &projectId, ResourceCatalog::Source source) const {
+    const QString base = source == ResourceCatalog::Source::CurseForge ? curseForgeApiBase() : m_modrinthApiBaseOverride;
+    const auto *cached = m_packCache.object(modpackIdentity(projectId, source, base));
+    return cached && !cached->expiry.hasExpired() ? cached->revision : QString();
+}
+
 void ResourceStore::fetchModpackVersions(const QString &requestKey, const QString &projectId,
                                          ResourceCatalog::Source source) {
     const QString base = source == ResourceCatalog::Source::CurseForge ? curseForgeApiBase() : m_modrinthApiBaseOverride;
-    const QString identity = ResourceCatalog::versionsRequestKey(projectId, {}, {}, source)
-                             + QString::number(m_packConfig) + QLatin1Char('|') + base;
+    const QString identity = modpackIdentity(projectId, source, base);
     // 搜索重绘可能重新订阅同一行。先找已在传输的清单，避免撤掉最后一个读者再从头请求。
     for (auto it = m_packRuns.cbegin(); it != m_packRuns.cend(); ++it) {
         if (it->identity != identity) continue;
@@ -1015,6 +1026,7 @@ void ResourceStore::finishVersions(const QString &key, const QList<ResourceCatal
     const auto run = m_packRuns.take(key);
     if (problem.isEmpty()) {
         auto *cache = new PackCache;
+        cache->revision = key;
         cache->versions = versions;
         const auto cost = qMax<qsizetype>(64, qMax<qsizetype>(versions.size(), bodyBytes / 2048));
         m_packCache.insert(run.identity, cache, cost);

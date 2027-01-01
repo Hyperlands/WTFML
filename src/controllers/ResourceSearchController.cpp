@@ -28,7 +28,7 @@ constexpr int kVersionsRequestKeyRole = Qt::UserRole + 41;
 constexpr int kSearchSourceRankRole = Qt::UserRole + 42;
 constexpr int kSearchRankRole = Qt::UserRole + 43;
 constexpr int kSearchErrorRole = Qt::UserRole + 44;
-constexpr int kVersionsFailedRole = Qt::UserRole + 45;
+constexpr int kPackRevisionRole = Qt::UserRole + 45;
 
 /// 新版本号（26.1 / 26.2 …）在下载树里归成 `26.x` 一行；1.21 这类旧写法保持原样。
 QString downloadVersionRowKey(const QString &version)
@@ -779,10 +779,13 @@ bool ResourceSearchController::requestResourceVersions(QTreeWidgetItem *item) {
     // 里按 series 过滤；否则接口只认 26.1 这种精确值，这一行会是空的。
     const QString requestVersion = isDownloadVersionSeriesKey(gameVersion) ? QString() : gameVersion;
     const QString key = ResourceCatalog::versionsRequestKey(projectId, gameVersion, loader, source);
-    if (item->childCount() > 0 &&
-        item->data(MainWindowUI::versionTreeKeyColumn(), kVersionsRequestKeyRole).toString() == key) {
-        return false;
+    const int column = MainWindowUI::versionTreeKeyColumn();
+    if (item->childCount() > 0 && item->data(column, kVersionsRequestKeyRole).toString() == key) {
+        if (kind != ResourceCatalog::Kind::Modpack) return false;
+        const QString revision = m_owner.m_resourceStore->modpackVersionsRevision(projectId, source);
+        if (!revision.isEmpty() && item->data(column, kPackRevisionRole).toString() == revision) return false;
     }
+    item->setData(column, kPackRevisionRole, {});
     qDeleteAll(item->takeChildren());
     LoadingState::beginRow(item, MainWindow::tr("正在获取…"));
     item->setData(MainWindowUI::versionTreeKeyColumn(), kVersionsRequestKeyRole, key);
@@ -812,7 +815,7 @@ void ResourceSearchController::fillResourceVersionRows(QTreeWidgetItem *gameItem
     if (gameItem == nullptr) {
         return;
     }
-    // 先撤掉「正在获取…」。这一层点开之前一定是空的，所以这里清掉的只有那一行占位。
+    // 首次移除占位行，刷新时移除上一份清单的版本行。
     while (gameItem->childCount() > 0) {
         delete gameItem->takeChild(0);
     }
@@ -838,7 +841,7 @@ void ResourceSearchController::fillResourceVersionRows(QTreeWidgetItem *gameItem
         }
     }
     const QString key = gameItem->data(column, kVersionsRequestKeyRole).toString();
-    gameItem->setData(column, kVersionsFailedRole, !problem.isEmpty());
+    if (pack && (preview || !problem.isEmpty())) gameItem->setData(column, kPackRevisionRole, {});
     if (!key.isEmpty()) m_owner.m_resourceVersions.insert(key, shown);
     const auto retry = [this, gameItem] {
         qDeleteAll(gameItem->takeChildren());
@@ -894,12 +897,19 @@ void ResourceSearchController::onResourceVersionsFinished(const QString &request
                                            const QList<ResourceCatalog::VersionEntry> &versions,
                                            const QString &problem, bool preview) {
     const int column = MainWindowUI::versionTreeKeyColumn();
-    // 失败后原订阅已经结束。在另一个入口重试成功时，一并恢复同项目仍显示错误的行。
-    const auto recoverRows = [&](QTreeWidgetItem *hit) {
-        if (preview || !problem.isEmpty()) return;
+    // 任一入口取得新清单，同步已经查过的版本行及其下载信息。复用同一份清单时保留选择。
+    const auto syncPackRows = [&](QTreeWidgetItem *hit) {
+        const auto projectId = hit->data(column, Qt::UserRole).toString();
+        ResourceCatalog::Source source;
+        if (!ResourceCatalog::sourceFromKey(hit->data(column, MainWindowUI::resourceSourceRole()).toString(),
+                                            &source)) return;
+        const QString revision = m_owner.m_resourceStore->modpackVersionsRevision(projectId, source);
         for (int i = 0; i < hit->childCount(); ++i) {
             auto *row = hit->child(i);
-            if (row->data(column, kVersionsFailedRole).toBool()) fillResourceVersionRows(row, versions, {});
+            if (row->data(column, kVersionsRequestKeyRole).toString().isEmpty()) continue;
+            if (!revision.isEmpty() && row->data(column, kPackRevisionRole).toString() == revision) continue;
+            fillResourceVersionRows(row, versions, {});
+            row->setData(column, kPackRevisionRole, revision);
         }
     };
     // 先看是不是**详情页**那一发（钥匙里游戏版本、加载器都是空的，和树上那些一定带一个
@@ -912,7 +922,7 @@ void ResourceSearchController::onResourceVersionsFinished(const QString &request
             for (int i = 0; tree && i < tree->topLevelItemCount(); ++i) {
                 auto *hit = tree->topLevelItem(i);
                 if (hit->data(column, MainWindowUI::resourceIconIdRole()).toString() == resourcePage.iconKey)
-                    recoverRows(hit);
+                    syncPackRows(hit);
             }
         }
         return;
@@ -935,8 +945,15 @@ void ResourceSearchController::onResourceVersionsFinished(const QString &request
                 if (gameVersion.isEmpty() || sentKey != requestKey) {
                     continue;
                 }
+                if (kind == ResourceCatalog::Kind::Modpack) {
+                    if (!preview && problem.isEmpty()) {
+                        syncPackRows(resourceItem);
+                        return;
+                    }
+                    // 新请求发出时会清掉标识。另一个入口已补齐清单后，忽略迟到的预览或错误。
+                    if (!gameItem->data(column, kPackRevisionRole).toString().isEmpty()) return;
+                }
                 fillResourceVersionRows(gameItem, versions, problem, preview);
-                if (kind == ResourceCatalog::Kind::Modpack) recoverRows(resourceItem);
                 return;
             }
         }
@@ -955,13 +972,14 @@ void ResourceSearchController::downloadResourceVersion(QTreeWidgetItem *item) {
     if (gameItem == nullptr || resourceItem == nullptr) {
         return;
     }
-    if (requestResourceVersions(gameItem)) return;
-    const QString versionId = item->data(column, Qt::UserRole).toString();
     ResourceCatalog::Kind kind = ResourceCatalog::Kind::Mod;
     if (!ResourceCatalog::kindFromCategoryKey(
             resourceItem->data(column, MainWindowUI::resourceKindRole()).toString(), &kind)) {
         return;  // 这一行不是我们建的（正常走不到）
     }
+    // 整合包在展开时刷新。点击已显示的首批文件时不要清空行或重新发起分页。
+    if (kind != ResourceCatalog::Kind::Modpack && requestResourceVersions(gameItem)) return;
+    const QString versionId = item->data(column, Qt::UserRole).toString();
     // 这一版的文件清单：随"点开游戏版本"那一发回来的。没有它就下不了（正常走不到 ——
     // 有第三层这些行就说明那一发回来过）。说清楚，别静静地什么都不做。
     //

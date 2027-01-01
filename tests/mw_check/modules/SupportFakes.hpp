@@ -404,9 +404,8 @@ struct FakeResourceApi {
     int filesHits = 0;       ///< `/mods/{id}/files` 那一发
     int singleFileHits = 0;  ///< `/mods/{id}/files/{fileId}` 那一发
     int webSingleFileHits = 0;  ///< `/api/v1/mods/{id}/files/{fileId}`（网站）那一发
-    /// `POST /v1/mods`（批量问项目名）那一发。答的是 `{"data":[]}` —— 也就是**查询成功、
-    /// 但一条都没有**：详情页"前置名字"那条路（R3）要的正是这一档，它曾经回来一次就
-    /// 立刻再问一次。
+    /// 批量问项目名。默认成功但没有命中，详情页 R3 用它检查空响应不会引发循环查询。
+    QByteArray projectBatchBody = QByteArrayLiteral(R"({"data":[]})");
     int projectBatchHits = 0;
 
     bool start() {
@@ -472,13 +471,11 @@ struct FakeResourceApi {
         apiKeys << apiKey;
 
         if (method == QByteArrayLiteral("POST")) {
-            // 查询成功、结果为空（见 `projectBatchHits` 的注释）。
             ++projectBatchHits;
-            const QByteArray empty = QByteArrayLiteral("{\"data\":[]}");
             socket->write(QByteArrayLiteral("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
                                             "Content-Length: ") +
-                          QByteArray::number(empty.size()) +
-                          QByteArrayLiteral("\r\nConnection: close\r\n\r\n") + empty);
+                          QByteArray::number(projectBatchBody.size()) +
+                          QByteArrayLiteral("\r\nConnection: close\r\n\r\n") + projectBatchBody);
             socket->flush();
             socket->disconnectFromHost();
             return;

@@ -419,6 +419,42 @@ void runResourceDetailPageTests() {
                             check(pumpUntil(readyDetail, 3000) && files().size() == 3,
                                   "ZJ1 再次打开整合包详情命中缓存", files().join(' '));
                             if (overlay->pageOpen()) overlay->closeOverlay();
+                            QApplication::processEvents();
+
+                            auto *store = w.findChild<ResourceStore *>(QString(), Qt::FindDirectChildrenOnly);
+                            check(store != nullptr, "ZJ1 使用主窗口的资源缓存");
+                            if (store) {
+                                const auto hasFile = [](QTreeWidgetItem *row, const QString &name) {
+                                    return row->childCount() == 1 && row->child(0)->text(0) == name;
+                                };
+                                // 两行之前都成功了，详情取到的新清单也要同步到树里的两个系列。
+                                store->releaseMemoryCache();
+                                api.filesBody.replace("old.zip", "fresh.zip").replace("new.zip", "fresh26.zip");
+                                clickRow(results, results->visualItemRect(hit).center());
+                                check(pumpUntil([&] {
+                                          return readyDetail() && hasFile(exact, QStringLiteral("fresh.zip")) &&
+                                                 hasFile(series, QStringLiteral("fresh26.zip"));
+                                      }, 5000) && files().size() == 4,
+                                      "ZJ1 详情刷新同步已加载的树行，保留各自的游戏版本筛选", files().join(' '));
+                                if (overlay->pageOpen()) overlay->closeOverlay();
+                                QApplication::processEvents();
+
+                                const auto reopen = [&] {
+                                    if (exact->isExpanded()) clickRow(results, results->visualItemRect(exact).center());
+                                    clickRow(results, results->visualItemRect(exact).center());
+                                };
+                                reopen();
+                                check(hasFile(exact, QStringLiteral("fresh.zip")) && files().size() == 4,
+                                      "ZJ1 折叠重展仍有效的清单无需再次查询");
+                                store->releaseMemoryCache();
+                                api.filesBody.replace("fresh.zip", "next.zip").replace("fresh26.zip", "next26.zip");
+                                reopen();
+                                check(pumpUntil([&] {
+                                          return hasFile(exact, QStringLiteral("next.zip")) &&
+                                                 hasFile(series, QStringLiteral("next26.zip"));
+                                      }, 5000) && files().size() == 5,
+                                      "ZJ1 释放缓存后重新展开会更新同一项目的所有已加载行", files().join(' '));
+                            }
                         }
                         api.filesBody = savedFiles;
                         categories->setCurrentRow(kindRow);
@@ -1401,6 +1437,24 @@ void runResourceDetailPageTests() {
             detailState.source = ResourceCatalog::Source::CurseForge;
             detailState.projectId = QStringLiteral("490660");
             detailState.title = QStringLiteral("Example");
+
+            // 在同一事件循环内接连交付预览和完整清单，确保名字回信晚于两次渲染。
+            const auto withDependency = ResourceCatalog::parseCurseForgeVersions(QByteArrayLiteral(
+                R"({"data":[{"id":43,"fileName":"pack.zip","gameVersions":["1.20.1","Forge"],
+                    "dependencies":[{"modId":999551,"relationType":3}]}]})"));
+            const int before = api.projectBatchHits;
+            api.projectBatchBody = QByteArrayLiteral(
+                R"({"data":[{"id":999551,"name":"Late dependency","slug":"late-dependency"}]})");
+            controller->setVersions(withDependency, {}, true);
+            controller->setVersions(withDependency, {}, false);
+            auto *dependencies = controller->page()->findChild<QLabel *>(ResourceDetailPage::dependenciesLabelName());
+            check(dependencies && dependencies->text() == ModDependencies::detailPrerequisiteCountText(1),
+                  "ZJ8 补齐清单后仍显示待查询的前置数量");
+            check(pumpUntil([&] {
+                      return dependencies && dependencies->text().contains(QStringLiteral("Late dependency"));
+                  }, 5000) && api.projectBatchHits == before + 1,
+                  "ZJ8 晚于完整清单的前置名称正常显示，同一项目只查一次",
+                  dependencies ? dependencies->text() : QString());
             detailState.versions = ResourceCatalog::parseCurseForgeVersions(QByteArrayLiteral(R"({"data":[
                 {"id":41,"displayName":"Pack 8.1","serverPackFileId":51},
                 {"id":51,"isServerPack":true,"fileName":"blocked.zip","isAvailable":false},

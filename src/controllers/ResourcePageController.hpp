@@ -95,10 +95,9 @@ public:
         /// 取优先展开的实例分组里的第一版，没有匹配时取列表第一版。切换筛选后重新计算。
         QList<ResourceCatalog::Dependency> dependencies;
         QStringList dependencyParentLoaders;
-        /// 问那几个前置**叫什么**的那一发（`ModDependencies::projectsKeyFor("detail", …)`）。
-        /// 空串 = 这一页这会儿没有在问名字。
-        QString dependencyRequestKey;
-        /// **这一页已经问过名字、而且没问着的**那几个项目号（R3）。
+        /// 首批版本、完整清单和切换筛选可能各自查询不同前置。每个请求只在回信时结算。
+        QSet<QString> dependencyRequestKeys;
+        /// 本页已经查询过的项目号，含正在等待的请求。
         ///
         /// "名字缓存里没有"不等于"该再问一次"：项目被删了（200 + 空数组）、被限流、网络
         /// 一时没通，这几种都会让名字永远进不了缓存 —— 而名字没到的那一格如果还是"该问"，

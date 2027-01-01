@@ -174,6 +174,8 @@ public:
     /// 仅供下载树和详情浏览整合包。共用完整清单，行的筛选在本地完成。
     void fetchModpackVersions(const QString &requestKey, const QString &projectId,
                               ResourceCatalog::Source source);
+    /// 已缓存完整清单的标识，失效或仅有首批时为空。树行用它判断是否需要刷新。
+    QString modpackVersionsRevision(const QString &projectId, ResourceCatalog::Source source) const;
     /// 关闭详情时只撤下该读者，最后一个读者离开时才取消传输。
     void cancelVersions(const QString &requestKey);
 
@@ -605,8 +607,10 @@ private:
     quint64 m_packConfig = 0;
     QHash<QString, PackRun> m_packRuns;
     QHash<QString, QString> m_packReaders;
+    QString modpackIdentity(const QString &projectId, ResourceCatalog::Source source, const QString &base) const;
     struct PackCache {
         QDeadlineTimer expiry{120000};
+        QString revision;
         QList<ResourceCatalog::VersionEntry> versions;
         VersionsPageRun checkpoint;  ///< 有分页时仅可用于续取，不能作为完整清单返回。
     };
