@@ -563,15 +563,23 @@ bool isWebProxy(QNetworkProxy::ProxyType type) {
 
 // PAC 自动探测可能阻塞数百毫秒。后台只查询应用代理，管理器始终留在原线程。
 void checkTextureProxy(QObject *job, QNetworkProxy::ProxyType type, const QUrl &target,
-                       const std::function<void(bool)> &resume) {
+                       QDeadlineTimer deadline, const std::function<void(bool)> &resume) {
     if (type != QNetworkProxy::DefaultProxy) {
         resume(isWebProxy(type));
         return;
     }
     auto *watcher = new QFutureWatcher<bool>(job);
-    QObject::connect(watcher, &QFutureWatcher<bool>::finished, job, [watcher, resume] {
+    // 系统 PAC 查询无法中止。到期时让原任务结算超时，晚回来的结果不能再派发或影响同图的新请求。
+    auto *timeout = new QTimer(watcher);
+    timeout->setSingleShot(true);
+    timeout->setTimerType(Qt::PreciseTimer);
+    QObject::connect(timeout, &QTimer::timeout, job, [resume] { resume(false); });
+    QObject::connect(watcher, &QFutureWatcher<bool>::finished, job, [watcher, timeout, resume] {
+        if (!timeout->isActive()) return;
+        timeout->stop();
         resume(watcher->result());
     });
+    timeout->start(int(deadline.remainingTime()));
     watcher->setFuture(QtConcurrent::run([target] {
         const auto routes = QNetworkProxyFactory::proxyForQuery(QNetworkProxyQuery(target));
         return !routes.isEmpty() && isWebProxy(routes.first().type());
@@ -682,7 +690,7 @@ void PlayerSkinStore::requestTexture(const QString &url, const QString &cached, 
                         };
                         const bool eligible = maySwitch && m_allowDirectTextures && !deadline.hasExpired();
                         if (eligible && attempt + 1 == kTextureAttempts)
-                            checkTextureProxy(job, m_network->proxy().type(), target, resume);
+                            checkTextureProxy(job, m_network->proxy().type(), target, deadline, resume);
                         else
                             resume(eligible);
                     });
