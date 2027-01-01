@@ -924,6 +924,14 @@ Sign in again on this device.</translation>
     <context>
         <name>AgentController</name>
         <message>
+            <source>当前对话正在执行，请等它结束或先停止后再试。</source>
+            <translation>The current chat is busy. Wait for it to finish or stop it before trying again.</translation>
+        </message>
+        <message>
+            <source>无法打开所选的对话。</source>
+            <translation>Couldn't open the selected chat.</translation>
+        </message>
+        <message>
             <source>此服务端已不在当前游戏目录。</source>
             <translation>This server is no longer in the current game folder.</translation>
         </message>
@@ -2277,6 +2285,29 @@ This server runs with your Windows user privileges and can access local files an
         <message>
             <source>正在向游戏查询…</source>
             <translation>Querying the game…</translation>
+        </message>
+    </context>
+    <context>
+        <name>AgentHandoffPicker</name>
+        <message>
+            <source>使用智能体询问</source>
+            <translation>Ask Agent</translation>
+        </message>
+        <message>
+            <source>使用已有对话或新建对话</source>
+            <translation>Choose a chat or start a new one</translation>
+        </message>
+        <message>
+            <source>取消</source>
+            <translation>Cancel</translation>
+        </message>
+        <message>
+            <source>未绑定实例</source>
+            <translation>No instance linked</translation>
+        </message>
+        <message>
+            <source>新建对话</source>
+            <translation>New chat</translation>
         </message>
     </context>
     <context>
@@ -12213,6 +12244,20 @@ Pre-restore snapshot saved at:
         <message>
             <source>检查与诊断</source>
             <translation>Run diagnostics</translation>
+        </message>
+        <message>
+            <source>[原日志已变更或不可用，仅导出最后 4 MiB]
+</source>
+            <translation>[The original log changed or is unavailable. Only the last 4 MiB are included.]
+</translation>
+        </message>
+        <message>
+            <source>无法询问智能体</source>
+            <translation>Can't ask the agent</translation>
+        </message>
+        <message>
+            <source>请切回游戏崩溃时使用的游戏目录。</source>
+            <translation>Switch back to the game folder used when the game crashed.</translation>
         </message>
         <message>
             <source>请另选文件，保留原始日志。</source>

@@ -1617,6 +1617,7 @@ int MwAgentChecks(QApplication &app) {
         // 先备一条聊过两句的普通会话：转发必须另起一条，不往这条里续。
         fake.toolCallNext = false;
         fake.toolRounds = 0;
+        emit page->newSessionRequested();
         controller->sendForTest(QStringLiteral("随便聊一句"));
         check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
               "崩溃转发：先备一条普通会话");
@@ -1838,6 +1839,41 @@ int MwAgentChecks(QApplication &app) {
             QCoreApplication::processEvents();
             controller->selectSessionForTest(beforeAsk);
             QCoreApplication::processEvents();
+
+            const int beforeRejected = fake.starts;
+            const auto priorChat = controller->currentSessionId();
+            auto mismatch = info;
+            mismatch.gameRootId = AgentInstanceLocks::gameRootId(root + QStringLiteral("-other"));
+            controller->setInstanceContextForTest(root, mismatch);
+            bool leaked = false;
+            for (const auto &row : controller->handoffConversations(info.id))
+                if (row.id == chatted || row.id == priorChat) leaked = true;
+            check(!leaked && !controller->askAboutCrashInSession(chatted, QStringLiteral("other"), info.id),
+                  "崩溃转发：同名异根对话不列出，过期选择也不能换锁");
+            mismatch = info;
+            mismatch.id = QStringLiteral("mw-crash-forward-other");
+            controller->setInstanceContextForTest(root, mismatch);
+            check(!controller->askAboutCrashInSession(chatted, QStringLiteral("wrong"), mismatch.id),
+                  "崩溃转发：不能把崩溃交给同一目录里锁定其他实例的对话");
+            mismatch = info;
+            mismatch.exists = false;
+            controller->setInstanceContextForTest(root, mismatch);
+            check(!controller->askAboutCrashInSession({}, QStringLiteral("gone"), info.id)
+                      && !controller->askAboutCrashInSession(chatted, QStringLiteral("gone"), info.id),
+                  "崩溃转发：实例已删除，新建与已有对话都不能退回主页目标");
+            controller->setInstanceContextForTest(root, info);
+            check(!controller->askAboutCrashInSession(QStringLiteral("no-such-chat"), QStringLiteral("gone"), info.id)
+                      && fake.starts == beforeRejected && controller->currentSessionId() == priorChat,
+                  "崩溃转发：会话失效不切换、不发消息");
+            fake.holdNext = true;
+            controller->sendForTest(QStringLiteral("busy"));
+            const bool running = waitFor([&] { return controller->loop()->busy(); });
+            check(running && !controller->askAboutCrashInSession({}, QStringLiteral("busy"), info.id)
+                      && !controller->askAboutCrashInSession(chatted, QStringLiteral("busy"), info.id)
+                      && controller->currentSessionId() == priorChat && controller->loop()->busy(),
+                  "崩溃转发：新建和已有对话都不能中止当前任务");
+            controller->cancelForTest();
+            fake.holdNext = false;
         }
         QDir(root).removeRecursively();
     }

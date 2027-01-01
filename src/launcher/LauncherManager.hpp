@@ -417,7 +417,8 @@ signals:
     /// @param startedAtMs 当初启动的时刻（`GameSession::startedAtMs`）—— 会话已经从表里摘掉，
     ///        界面要拿它去「上一次启动」那本账上找那一条、把结局与时长写下来。
     void adoptedSessionFinished(int sessionId, const QString &displayName, const QString &versionId,
-                                int exitCode, qint64 startedAtMs);
+                                int exitCode, qint64 startedAtMs, const QString &gameDir,
+                                const QString &accountName);
 
     /// 一份会话接回来时带着当初启动的环境变量（见 `adoptedEnvironment()`）—— 界面层据此把
     /// 这一局的游戏内提问接回去（`GameBridge::restoreSession()`）。
@@ -465,6 +466,7 @@ private:
         /// 这一份在会话账上那条记录的身份证（进程号 + 进程创建时间）；没记过账 = 两个 0。
         qint64 recordProcessId = 0;
         qint64 recordCreatedAtMs = 0;
+        QString adoptedGameDir;
         /// 接回来的会话：当初启动那一趟带的环境变量，从账上那条记录解出来的（见
         /// `adoptedEnvironment()`）。自己起的会话这里是空的。**有令牌，不许进日志。**
         /// NOTE: 不叫 `adoptedEnvironment` —— 那和上面那个查询接口同名，读起来分不清是哪个。

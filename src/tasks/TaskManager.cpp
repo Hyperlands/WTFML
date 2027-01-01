@@ -168,7 +168,8 @@ bool TaskManager::saveHistory() const {
 }
 
 TaskId TaskManager::begin(TaskKind kind, const QString &title, const QString &targetId,
-                          const QList<TaskStep> &steps, const TaskCapabilities &capabilities, bool queued) {
+                          const QList<TaskStep> &steps, const TaskCapabilities &capabilities, bool queued,
+                          const QString &gameScope) {
     const TaskId id = allocateId();
     if (id == invalidTaskId()) {
         return id;
@@ -177,7 +178,8 @@ TaskId TaskManager::begin(TaskKind kind, const QString &title, const QString &ta
     task.id = id;
     task.kind = kind;
     task.state = queued ? TaskState::Queued : TaskState::Running;
-    task.gameScope = currentGameScope();
+    // 进程退出时玩家可能已切走，崩溃项沿用启动时的游戏目录。
+    task.gameScope = gameScope.isEmpty() ? currentGameScope() : gameScope;
     task.title = title;
     task.targetId = targetId;
     task.steps = steps;

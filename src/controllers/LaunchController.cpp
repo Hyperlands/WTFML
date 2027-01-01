@@ -25,6 +25,7 @@
 #include "manage/MissingFilesContext.hpp"
 #include "settings/GlobalJavaSettings.hpp"
 #include "settings/LauncherSettings.hpp"
+#include "tasks/TaskHistory.hpp"
 #include "tasks/TaskManager.hpp"
 #include "util/AppPaths.hpp"
 #include "util/StorageAvailability.hpp"
@@ -1394,6 +1395,7 @@ void LaunchController::start(const QString &requestedId) {
         const LauncherManager::GameSession session = m_owner->m_launcherManager->session(sessionId);
         {
             GameSessionController::GameSessionFacts facts;
+            facts.gameScope = Tasks::currentGameScope();
             facts.instanceId = versionId;
             facts.instanceName = m_owner->instanceDisplayName(versionId);
             facts.accountName = launchPlayerName;

@@ -1962,11 +1962,14 @@ void LauncherManager::pollAdoptedSessions() {
         GetExitCodeProcess(static_cast<HANDLE>(it->adoptedHandle), &code);
         const QString displayName = it->info.displayName;
         const QString versionId = it->info.versionId;
+        const QString gameDir = it->adoptedGameDir;
+        const QString accountName = it->info.accountName;
         const qint64 startedAtMs = it->info.startedAtMs;
         discardSession(sessionId);  // 账上那条记录跟着删
         // 启动时刻随信号带出去：那一份已经从表里摘掉了，界面拿它去「上一次启动」那本账上
         // 把这一笔的结局与时长写下来；实例 id 拿去补崩溃记录（异常退出时）。
-        emit adoptedSessionFinished(sessionId, displayName, versionId, int(code), startedAtMs);
+        emit adoptedSessionFinished(sessionId, displayName, versionId, int(code), startedAtMs,
+                                    gameDir, accountName);
     }
     bool anyAdopted = false;
     for (auto it = m_sessions.constBegin(); it != m_sessions.constEnd(); ++it) {
@@ -2054,6 +2057,7 @@ int LauncherManager::adoptRecordedSessions() {
         entry.info.startedAtMs = record.startedAtMs;
         entry.info.xmxMb = record.xmxMb;
         entry.info.adopted = true;
+        entry.adoptedGameDir = record.gameDir;
         entry.adoptedHandle = candidate.second.handle;
         entry.adoptedCanTerminate = candidate.second.canTerminate;
         entry.recordProcessId = record.processId;

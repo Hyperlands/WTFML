@@ -922,6 +922,14 @@
     <context>
         <name>AgentController</name>
         <message>
+            <source>当前对话正在执行，请等它结束或先停止后再试。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法打开所选的对话。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>此服务端已不在当前游戏目录。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -2247,6 +2255,29 @@
         </message>
         <message>
             <source>正在向游戏查询…</source>
+            <translation type="unfinished"></translation>
+        </message>
+    </context>
+    <context>
+        <name>AgentHandoffPicker</name>
+        <message>
+            <source>使用智能体询问</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>使用已有对话或新建对话</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>取消</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>未绑定实例</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>新建对话</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -12115,6 +12146,19 @@
         </message>
         <message>
             <source>检查与诊断</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>[原日志已变更或不可用，仅导出最后 4 MiB]
+</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法询问智能体</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>请切回游戏崩溃时使用的游戏目录。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>

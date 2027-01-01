@@ -32,20 +32,24 @@ public:
         int xmsMb = 0;
         QString loaderName;
         QString loaderVersion;
+        QString gameScope;
+        bool adopted = false;
+        QString reportName;
+        qint64 logBytes = 0;
     };
 
     struct Host {
         std::function<void(const QString &instanceId, const QString &page)> openSettings;
         std::function<void(const QString &)> log;
         /// 「使用智能体询问」：把这次崩溃的摘要、实例 id、crashKey 与**用户挑的对话**交给智能体页。
-        /// 空 = 没接。@p sessionId 为空 = 「新建对话」（原来的默认路径）。
-        std::function<void(const QString &context, const QString &instanceId,
+        /// 接收失败返回 false。@p sessionId 为空 = 「新建对话」（原来的默认路径）。
+        std::function<bool(const QString &context, const QString &instanceId,
                            const QString &crashKey, const QString &sessionId)>
             askAgent;
         /// 二级弹窗「使用已有对话或新建对话」。空 = 不摆，直接走「新建对话」。
         /// @param sessionIdOut 选中的对话 id；空串 = 用户按了「新建对话」。
         /// @return false = 用户按了「取消」（调用方回到上一级弹窗）。
-        std::function<bool(QString *sessionIdOut)> pickAgentConversation;
+        std::function<bool(const QString &instanceId, QString *sessionIdOut)> pickAgentConversation;
         /// 启动器现在有没有一扇**看得见的**界面（完整界面或 HUD）。空 = 一直按看得见算。
         ///
         /// 崩溃那一刻启动器常常是藏着的（「启动后」那三档、HUD 形态、用户自己收进托盘）。
@@ -84,9 +88,7 @@ public:
     /// 交给智能体的那一份（实例 id + 摘要）。任务中心那一颗「询问智能体」和崩溃卡片
     /// 用的是同一份 —— 两个入口进去看到的东西必须一样。
     ///
-    /// 内存里没有那一笔记录时（重启启动器后读回来的历史、用户清过又留下的那一行）退到账本上
-    /// 那一行：实例 id 取 `targetId`，摘要取标题 / 退出码 / 原因那几行，`crashKey` 空
-    /// （认不出是同一次崩溃，每次另起一条会话）。
+    /// 重启后的摘要取自任务历史。没有实例标识或无法核实游戏目录时禁止交接。
     struct AgentHandoff {
         bool available = false;
         QString instanceId;
@@ -95,9 +97,8 @@ public:
     };
     AgentHandoff agentHandoff(const QString &key) const;
 
-    /// 用户真的把这一笔交给智能体了：排着队还没摆的那张卡片不必再摆。
-    /// （`agentHandoff()` 只拼摘要，不出队 —— 用户在二级弹窗上按「取消」时那一张还得接着排。）
-    void dropPendingDialog(const QString &key);
+    /// 用户确定对话后才让出覆盖层。返回 true 表示已安排交接，实际接收成功后才移除卡片。
+    bool requestAgentHandoff(const QString &key, const std::function<void()> &closeDetails = {});
 
     /// 排着队、还没摆出来的那几张崩溃卡片（界面看不见或覆盖层被占着时先记着）。
     QList<Tasks::TaskId> pendingDialogIds() const { return m_pendingDialogs; }
@@ -113,6 +114,9 @@ private:
     struct Record {
         GameExitDiagnosis::Facts facts;
         int sessionId = 0;
+        bool adopted = false;
+        QString reportName;
+        qint64 logBytes = 0;
         QString accountName;
         qint64 processId = 0;
         QDateTime startedAt;
@@ -137,7 +141,6 @@ private:
     /// 真的把这一张卡片摆出来（`execPrompt()` 是一层嵌套事件循环）。
     void presentCrashDialog(Tasks::TaskId id);
     void schedulePendingRetry();
-    AgentHandoff handoffFromLedger(Tasks::TaskId id) const;
 
     ActivityCenterController *m_activity = nullptr;
     OverlayHost *m_overlay = nullptr;
@@ -149,4 +152,5 @@ private:
     QTimer *m_pendingTimer = nullptr;
     /// `presentCrashDialog()` 正在跑（它自己那一层事件循环里定时器照常响）。
     bool m_presenting = false;
+    bool m_dispatching = false;
 };

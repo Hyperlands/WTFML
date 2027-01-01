@@ -156,34 +156,12 @@ void TaskDetailController::action(const QString &key, TaskDetailPage::Action act
     case TaskDetailPage::Action::OpenCrashDir:
         m_crash->openReportsDirectory();
         break;
-    case TaskDetailPage::Action::AskAgent: {
-        // 和崩溃卡片上「使用智能体询问」走同一条路：先摆二级弹窗（使用已有对话或新建对话），
-        // 再另起一条崩溃急救会话（或切到用户挑的那条）并锁这次崩的实例。
-        // 用户按「取消」⇒ 二级弹窗收掉，这页还在下面压着（回到上一级）。
-        // 真要交给智能体时才把这一页收起来（那一路要在智能体页上弹 Auto-safe 问话，覆盖层得
-        // 空出来），排到下一轮再叫 —— `evict()` 是请求，同一次调用里就开新东西会撞在还没让开的
-        // 那一层上。
-        const CrashReportController::AgentHandoff handoff = m_crash->agentHandoff(key);
-        if (!handoff.available || !m_host.askAgent) {
-            log(tr("这次退出没有留下可交给智能体的记录。"));
-            break;
-        }
-        QString sessionId;
-        if (m_host.pickAgentConversation && !m_host.pickAgentConversation(&sessionId)) {
-            break;  // 「取消」：回到这一页
-        }
-        // 用户真的把它交给智能体了：排着还没摆的那张崩溃卡片不必再摆。
-        m_crash->dropPendingDialog(key);
-        if (m_overlay != nullptr && m_page != nullptr) m_overlay->evict();
-        const auto ask = m_host.askAgent;
-        const QString context = handoff.context;
-        const QString instanceId = handoff.instanceId;
-        const QString crashKey = handoff.crashKey;
-        QTimer::singleShot(0, this, [ask, context, instanceId, crashKey, sessionId] {
-            ask(context, instanceId, crashKey, sessionId);
-        });
-        return;  // 页已经收了，下面那一遍重摆没有对象
-    }
+    case TaskDetailPage::Action::AskAgent:
+        // 选择对话后才收详情页。「取消」保留详情页与待展示卡片。
+        if (m_crash->requestAgentHandoff(key, [this] {
+                if (m_overlay != nullptr && m_page != nullptr) m_overlay->evict();
+            })) return;
+        break;
     case TaskDetailPage::Action::OpenAgentSession: {
         TaskCenter::Item fresh;
         if (fillItem(key, &fresh) && fresh.capabilities.openAgentSession && m_host.openAgentSession) {

@@ -59,6 +59,7 @@ public:
         int xmsMb = 0;
         QString loaderName;
         QString loaderVersion;
+        QString gameScope;
     };
 
     /// NOTE: 这不是"把会话表抄一份"——抄的是**导出那一份文件要用的那几个值**，而且只在
@@ -101,7 +102,8 @@ public:
         /// 事实，证据只有退出码、本次启动后新生成的崩溃报告和实例自己写的 `logs/latest.log`。
         /// 照样补一笔崩溃记录，弹同一张卡片。
         std::function<void(const QString &instanceId, const QString &displayName, int exitCode,
-                           qint64 startedAtMs, const QString &logText)>
+                           qint64 startedAtMs, const QString &logText, const QString &gameScope,
+                           const QString &reportName, qint64 logBytes, const QString &accountName)>
             reportAdoptedGameCrash;
         /// 日志窗底下那颗「导出日志…」。
         std::function<void(int sessionId)> exportGameLog;
@@ -195,7 +197,8 @@ public:
     /// @param startedAtMs 当初启动的时刻（会话那时已经从 `LauncherManager` 的表里摘掉了，
     ///        只能随信号带过来）。
     void onAdoptedSessionFinished(int sessionId, const QString &instanceId,
-                                  const QString &displayName, int exitCode, qint64 startedAtMs);
+                                  const QString &displayName, int exitCode, qint64 startedAtMs,
+                                  const QString &gameScope, const QString &accountName);
     /// 游戏第一次出窗口之前最多等多久（毫秒）；过了就按首条输出那一刻算成功。
     static int gameWindowWaitMs() { return 120000; }
 

@@ -43,6 +43,7 @@ namespace Tasks {
 QString defaultHistoryPath();
 
 /// 标识当前游戏目录，不把玩家的完整路径写进任务历史。
+QString gameScopeFor(const QString &gameDir);
 QString currentGameScope();
 
 /// 账本里最多留几条**已完成**的（多了从最老的开始丢）。第 0 条是最近的。

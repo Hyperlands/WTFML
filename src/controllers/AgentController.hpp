@@ -131,7 +131,7 @@ public:
     /// 崩溃卡片上的「使用智能体询问」：另起一条会话、锁住崩的那个实例，把崩溃摘要带进去
     /// 直接开工。客户端附上 crash-rescue 和 repair-plan，服务端走日志和崩溃快照诊断。
     /// 没配置模型时走正常的设置页提示，不在这里偷偷替用户配一个。
-    /// @param instanceId 崩的那个实例（可为空：空则按主页当前实例、第一次实例工具调用时锁定）。
+    /// @param instanceId 崩溃实例的目录名。未知时拒绝自动交接。
     /// @param crashKey 此次崩溃的去重键（可为空）。
     /// @param serverRootId 服务端事发时的游戏目录标识。客户端传空。
     bool askAboutCrash(const QString &context, const QString &instanceId = QString(),
@@ -145,10 +145,10 @@ public:
     };
     /// 能续接的对话（和左侧会话列表同一套过滤与排序：置顶在前、其余按最近更新）。
     /// 绑定服务端的那几条不列 —— 这一颗问的是客户端实例的崩溃，交给服务端对话只会锁错对象。
-    QList<HandoffConversation> handoffConversations();
+    QList<HandoffConversation> handoffConversations(const QString &instanceId);
     /// 把这次崩溃交给**用户挑的那条已有对话**：切过去、记一次新的崩溃处置、附上崩溃急救与
     /// 修复计划手册并直接开工。@p sessionId 为空 = 走 `askAboutCrash()` 那条默认路径。
-    /// 已经绑了实例的对话照旧用它的实例（用户自己挑的）；没绑的锁这次崩的那一个。
+    /// 对话必须未绑定或已绑定到相同目录下的同一实例。
     bool askAboutCrashInSession(const QString &sessionId, const QString &context,
                                 const QString &instanceId = QString(),
                                 const QString &crashKey = QString());
@@ -351,6 +351,8 @@ private:
     /// 转发入口（崩溃卡片 / 文件缺失提示）共用的那一步：把目标锁成会话实例
     /// （不在当前游戏目录就不锁，留给首次实例工具调用）。
     bool lockInstanceForHandoff(const AgentInstanceInfo &target);
+    bool forwardCrash(const QString &context, const QString &instanceId, const QString &crashKey,
+                      const QString &serverRootId, const QString &chosenSession);
     /// 转发入口共用的实例标签（清单里找不到名字时退回 id / 「锁定的实例」）。
     QString instanceLabel(const QString &instanceId) const;
     /// 转发正文：超过输入预算的四分之一时整份落成模型可读 artifact，用户消息里只留摘要与 id

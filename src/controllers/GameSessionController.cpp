@@ -5,6 +5,7 @@
 #include "auth/AccountStore.hpp"
 #include <QAction>
 #include <QClipboard>
+#include <filesystem>
 #include <utility>
 
 #include "GameLogWindow.hpp"
@@ -20,6 +21,7 @@
 #include "manage/VersionDisplay.hpp"
 #include "manage/VersionManager.hpp"
 #include "settings/LauncherSettings.hpp"
+#include "tasks/TaskHistory.hpp"
 #include "tasks/TaskManager.hpp"
 
 #include "util/AppPaths.hpp"
@@ -112,16 +114,72 @@ QString errorLines(const QStringList &lines) {
     return errors.isEmpty() ? QString() : errors.join(QLatin1Char('\n')) + QLatin1Char('\n');
 }
 
-/// 接回来的会话没有输出管道（它随上一趟启动器一起没了）：证据只有实例自己写的那一份
-/// `<实例目录>/logs/latest.log`。太大就只读末尾那一段 —— 判据认的是加载器那几句原文，
-/// 整份读进内存没必要。
-QString readInstanceLog(const QString &instanceId) {
-    if (instanceId.isEmpty() || !InstanceFiles::validatePathSegment(instanceId).isEmpty()) return {};
-    QFile file(AppPaths::versionDir(instanceId) + QStringLiteral("/logs/latest.log"));
-    if (!file.open(QIODevice::ReadOnly)) return {};
+/// 实例名只在启动它的游戏目录内有效。运行期间切目录后仍可使用进程自己的输出。
+bool sameGameScope(const QString &gameScope) {
+    return !gameScope.isEmpty() && gameScope == Tasks::currentGameScope();
+}
+
+/// 发出退出信号前已摘掉当前会话。同实例的另一份可能先退出，需再查启动历史。
+bool hasOverlappingRun(const LauncherManager *manager, const LaunchHistoryController &history,
+                       const QString &instanceId, qint64 startedAtMs, qint64 finishedAtMs) {
+    if (manager && manager->isVersionRunning(instanceId)) return true;
+    bool foundCurrent = false;
+    for (const auto &record : history.records()) {
+        if (record.instanceId != instanceId) continue;
+        const qint64 otherStart = record.startedAt.toMSecsSinceEpoch();
+        if (otherStart <= 0 || otherStart > finishedAtMs) continue;
+        if (otherStart == startedAtMs && !foundCurrent) {
+            foundCurrent = true;
+            continue;
+        }
+        // 时长只记整秒，结束时间落在本次启动的同一秒内也无法分清。
+        if (otherStart >= startedAtMs || record.result == LaunchHistory::Result::Running
+            || record.durationSeconds >= (startedAtMs - otherStart) / 1000) return true;
+    }
+    return false;
+}
+
+bool modifiedDuringRun(const QDateTime &modified, qint64 startedAtMs, qint64 finishedAtMs) {
+    if (!modified.isValid()) return false;
+    const qint64 ms = modified.toMSecsSinceEpoch();
+    return ms >= startedAtMs && ms <= finishedAtMs;
+}
+
+/// 同一份内容若有多个硬链接，更新时间可能来自另一个实例。
+bool singleFileLink(const QFileInfo &file) {
+    std::error_code error;
+    return std::filesystem::hard_link_count(file.filesystemFilePath(), error) == 1;
+}
+
+/// 接回来的会话没有输出管道。只读本次运行期间写入的日志，文件继续增长也限制读取量。
+QString readInstanceLog(const QString &dir, qint64 startedAtMs, qint64 finishedAtMs, qint64 &logBytes) {
+    const QString path = dir + QStringLiteral("/logs/latest.log");
+    const QFileInfo info(path);
+    if (!AppPaths::ordinaryMigrationPath(path) || !info.isFile() || !singleFileLink(info)) return {};
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly) || file.isSequential()
+        || !modifiedDuringRun(file.fileTime(QFileDevice::FileModificationTime), startedAtMs,
+                              finishedAtMs)) return {};
     constexpr qint64 kMaxBytes = 4 * 1024 * 1024;
-    if (file.size() > kMaxBytes) file.seek(file.size() - kMaxBytes);
-    return QString::fromUtf8(file.readAll());
+    const qint64 size = file.size();
+    if (size <= 0 || (size > kMaxBytes && !file.seek(size - kMaxBytes))) return {};
+    const QByteArray bytes = file.read(qMin(size, kMaxBytes));
+    if (file.error() != QFileDevice::NoError || bytes.size() != qMin(size, kMaxBytes)) return {};
+    logBytes = size;
+    return QString::fromUtf8(bytes);
+}
+
+/// 共享目录里的报告可能属于别的实例。接回的进程只有实例目录和时间可用来核对归属。
+QString instanceCrashReport(const QString &dir, qint64 startedAtMs, qint64 finishedAtMs) {
+    const QDir reports(dir + QStringLiteral("/crash-reports"));
+    if (!AppPaths::ordinaryMigrationPath(reports.absolutePath())) return {};
+    const auto entries = reports.entryInfoList({QStringLiteral("crash-*.txt")},
+                                               QDir::Files | QDir::NoSymLinks, QDir::Time);
+    for (const QFileInfo &entry : entries) {
+        if (modifiedDuringRun(entry.lastModified(), startedAtMs, finishedAtMs)
+            && singleFileLink(entry)) return entry.fileName();
+    }
+    return {};
 }
 }  // namespace
 
@@ -149,7 +207,8 @@ void GameSessionController::beginSession(int sessionId, const QString &displayNa
     m_launchingSessions.insert(sessionId);
     m_launchTaskIds.insert(sessionId, launchTask);
     m_sessionDisplayNames.insert(sessionId, displayName);
-    m_sessionLaunchFacts.insert(sessionId, facts);
+    auto saved = m_sessionLaunchFacts.insert(sessionId, facts);
+    if (saved->gameScope.isEmpty()) saved->gameScope = Tasks::currentGameScope();
     if (m_host.bindTaskSession && launchTask != Tasks::invalidTaskId()) {
         m_host.bindTaskSession(launchTask, sessionId);
     }
@@ -581,7 +640,8 @@ void GameSessionController::openGameLogForSession(int sessionId) {
 
 void GameSessionController::onAdoptedSessionFinished(int sessionId, const QString &instanceId,
                                                      const QString &displayName, int exitCode,
-                                                     qint64 startedAtMs) {
+                                                     qint64 startedAtMs, const QString &gameScope,
+                                                     const QString &accountName) {
     // 用户从运行面板停过它的话，那一笔没人来收（onGameFinished 才收）：在这里补上。
     const bool userStopped = m_userStoppedSessions.remove(sessionId);
     // ---------- 这一趟的结局写回「上一次启动」那本账 ----------
@@ -597,31 +657,37 @@ void GameSessionController::onAdoptedSessionFinished(int sessionId, const QStrin
     // 用户自己从运行面板停掉的不算（与 onGameFinished 同口径）。
     // 游玩时长由 recordFinish() 按「启动时刻 → 此刻」算（`durationMs = -1`）：接回来的那一局
     // 前半段不在这个办法里计时，但时间差是完整的。
-    const QString log = userStopped ? QString() : readInstanceLog(instanceId);
+    const qint64 finishedAtMs = QDateTime::currentMSecsSinceEpoch();
+    QString log;
+    QString reportName;
+    qint64 logBytes = 0;
     GameExitDiagnosis::Facts facts;
     facts.exitCode = exitCode;
     facts.instanceId = instanceId;
     facts.instanceName = displayName;
-    facts.logCaptured = !log.isEmpty();
-    if (!userStopped) {
+    if (!userStopped && startedAtMs > 0 && startedAtMs <= finishedAtMs && sameGameScope(gameScope)
+        && InstanceFiles::validatePathSegment(instanceId).isEmpty()
+        && !hasOverlappingRun(m_launcherManager, *m_launchHistory, instanceId, startedAtMs, finishedAtMs)) {
+        const QString dir = AppPaths::versionDir(instanceId);
+        log = readInstanceLog(dir, startedAtMs, finishedAtMs, logBytes);
+        reportName = instanceCrashReport(dir, startedAtMs, finishedAtMs);
+        facts.logCaptured = !log.isEmpty();
         facts.sawOutOfMemory = GameExitDiagnosis::logShowsOutOfMemory(log);
         facts.sawMissingDependency = GameExitDiagnosis::logShowsMissingDependency(log);
         facts.sawModLoadingFailure = GameExitDiagnosis::logShowsModLoadingFailure(log);
-        facts.sawCrashReport =
-            GameExitDiagnosis::logShowsCrashReport(log)
-            || GameExitDiagnosis::hasNewCrashReport(AppPaths::crashReportDirsFor(instanceId),
-                                                    startedAtMs);
+        facts.sawCrashReport = GameExitDiagnosis::logShowsCrashReport(log) || !reportName.isEmpty();
     }
     const bool abnormalExit = !userStopped && GameExitDiagnosis::isAbnormal(facts);
     m_launchHistory->recordFinish(
         startedAtMs, LaunchHistoryController::resultFor(abnormalExit, /*neverStarted=*/false),
-        QDateTime::currentMSecsSinceEpoch(), /*durationMs=*/-1, exitCode);
+        finishedAtMs, /*durationMs=*/-1, exitCode);
     // ---------- 异常退出 → 账本上补一项「游戏异常退出」 ----------
     //
     // 这一局当初也是从启动器里启动的（启动器重启后接回来的），崩了同样要能交给智能体：
     // 补的是同一笔崩溃记录，卡片、任务中心那一项、「使用智能体询问」走的是同一条路。
     if (abnormalExit && m_host.reportAdoptedGameCrash) {
-        m_host.reportAdoptedGameCrash(instanceId, displayName, exitCode, startedAtMs, log);
+        m_host.reportAdoptedGameCrash(instanceId, displayName, exitCode, startedAtMs, log,
+                                      gameScope, reportName, logBytes, accountName);
     }
     m_host.updateInstanceTreeRunState();
     m_host.updateBottomBar();
@@ -687,10 +753,10 @@ void GameSessionController::onGameFinished(int sessionId, int exitCode, QProcess
         exitFacts.sawOutOfMemory = GameExitDiagnosis::logShowsOutOfMemory(sessionOutput);
         exitFacts.sawMissingDependency = GameExitDiagnosis::logShowsMissingDependency(sessionOutput);
         exitFacts.sawModLoadingFailure = GameExitDiagnosis::logShowsModLoadingFailure(sessionOutput);
-        exitFacts.sawCrashReport =
-            GameExitDiagnosis::logShowsCrashReport(sessionOutput)
-            || GameExitDiagnosis::hasNewCrashReport(AppPaths::crashReportDirsFor(sessionLaunch.instanceId),
-                                                    sessionLaunch.startedAtMs);
+        exitFacts.sawCrashReport = GameExitDiagnosis::logShowsCrashReport(sessionOutput)
+            || (sameGameScope(sessionLaunch.gameScope)
+                && GameExitDiagnosis::hasNewCrashReport(
+                    AppPaths::crashReportDirsFor(sessionLaunch.instanceId), sessionLaunch.startedAtMs));
     }
     const bool abnormalExit = !userStopped && GameExitDiagnosis::isAbnormal(exitFacts);
 
@@ -898,6 +964,7 @@ void GameSessionController::seedSessionFacts(int sessionId, const QString &versi
     // 而它要真起一个游戏进程 —— 验证工程摆不出真进程，所以这一格直接摆。
     GameSessionFacts facts;
     facts.instanceId = versionId;
+    facts.gameScope = Tasks::currentGameScope();
     facts.instanceName = displayName;
     facts.startedAtMs = startedAtMs;
     facts.requiredJavaMajor = requiredJavaMajor;

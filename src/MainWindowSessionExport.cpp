@@ -128,6 +128,7 @@ void MainWindow::reportGameCrash(int sessionId, int exitCode, bool crashed) {
     facts.instanceId = launch.instanceId;
     facts.instanceName = launch.instanceName;
     facts.accountName = launch.accountName;
+    facts.gameScope = launch.gameScope;
     facts.processId = launch.processId;
     facts.startedAtMs = launch.startedAtMs;
     facts.requiredJavaMajor = launch.requiredJavaMajor;
@@ -154,33 +155,36 @@ void MainWindow::reportGameCrash(int sessionId, int exitCode, bool crashed) {
 
 void MainWindow::reportAdoptedGameCrash(const QString &instanceId, const QString &displayName,
                                         int exitCode, qint64 startedAtMs,
-                                        const QString &logText) {
-    // 接回来的那一局没有输出管道、没有启动事实（Java 路径、内存参数、加载器都随上一趟启动器
-    // 没了）：能摆的只有实例 id、名字、退出码、启动时刻和实例自己写的日志。同一笔崩溃记录，
-    // 卡片、任务中心那一项和「使用智能体询问」走的还是同一条路。
+                                        const QString &logText, const QString &gameScope,
+                                        const QString &reportName, qint64 logBytes, const QString &accountName) {
+    // 接回的进程没有输出管道。原账号名只用于本次报告和日志脱敏。
     CrashReportController::LaunchFacts facts;
     facts.instanceId = instanceId;
     facts.instanceName = displayName;
     facts.startedAtMs = startedAtMs;
+    facts.accountName = accountName;
+    facts.gameScope = gameScope;
+    facts.adopted = true;
+    facts.reportName = reportName;
+    facts.logBytes = logBytes;
     m_crashReports->report(0, exitCode, /*crashed=*/false, facts,
                            GameSessionController::errorLinesOf(logText), logText);
 }
 
-void MainWindow::askAgentAboutCrash(const QString &context, const QString &instanceId,
-                                    const QString &crashKey, const QString &sessionId) {
-    if (m_agentController == nullptr || m_ui->getTabWidget() == nullptr) {
-        return;
-    }
+bool MainWindow::askAgentAboutCrash(const QString &context, const QString &instanceId,
+                                   const QString &crashKey, const QString &sessionId) {
+    if (m_agentController == nullptr || m_ui->getTabWidget() == nullptr) return false;
+    const auto root = AppPaths::minecraftDir();
     m_ui->getTabWidget()->setCurrentIndex(MainWindowUI::agentTabIndex());
-    // sessionId 为空 = 「新建对话」：走 `askAboutCrash()` 那条默认路径。
-    m_agentController->askAboutCrashInSession(sessionId, context, instanceId, crashKey);
+    if (AppPaths::minecraftDir() != root) return false;
+    return m_agentController->askAboutCrashInSession(sessionId, context, instanceId, crashKey);
 }
 
-bool MainWindow::pickAgentConversation(QString *sessionIdOut) {
+bool MainWindow::pickAgentConversation(const QString &instanceId, QString *sessionIdOut) {
     if (sessionIdOut != nullptr) sessionIdOut->clear();
     if (m_agentController == nullptr) return false;
     QList<AgentHandoffPicker::Conversation> conversations;
-    for (const AgentController::HandoffConversation &row : m_agentController->handoffConversations()) {
+    for (const AgentController::HandoffConversation &row : m_agentController->handoffConversations(instanceId)) {
         conversations.append({row.id, row.title, row.instanceName});
     }
     return AgentHandoffPicker::ask(m_ui->overlay(), conversations, sessionIdOut);

@@ -146,12 +146,17 @@ TaskState stateFromKey(const QString &key) {
 
 }  // namespace
 
-QString currentGameScope() {
-    QString root = QDir(AppPaths::minecraftDir()).absolutePath();
+QString gameScopeFor(const QString &gameDir) {
+    if (gameDir.isEmpty()) return {};
+    QString root = QDir(gameDir).absolutePath();
 #ifdef Q_OS_WIN
     root = root.toCaseFolded();
 #endif
     return QString::fromLatin1(QCryptographicHash::hash(root.toUtf8(), QCryptographicHash::Sha256).toHex());
+}
+
+QString currentGameScope() {
+    return gameScopeFor(AppPaths::minecraftDir());
 }
 
 QString defaultHistoryPath() {

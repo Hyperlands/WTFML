@@ -3,6 +3,8 @@
 #include "controllers/AgentHandoffPicker.hpp"
 #include "controllers/CrashReportController.hpp"
 #include "controllers/GameSessionController.hpp"
+#include "controllers/LaunchHistoryController.hpp"
+#include "tasks/TaskHistory.hpp"
 void runGameCrashTests() {
     const QString ledgerPath =
         AppPaths::defaultMinecraftDir() + QStringLiteral("/wtfml.tasks");
@@ -298,10 +300,17 @@ void runGameCrashTests() {
         const QString adoptedInstance = QStringLiteral("1.199.5-T34接回");
         const QString adoptedName = QStringLiteral("T34接回的那一局");
         const QSet<quint64> beforeAdopted = crashIds();
-        const bool adoptedInvoked = QMetaObject::invokeMethod(
-            &w, "onAdoptedSessionFinished", Qt::DirectConnection, Q_ARG(int, adoptedSession),
-            Q_ARG(QString, adoptedName), Q_ARG(QString, adoptedInstance), Q_ARG(int, -1),
-            Q_ARG(qint64, QDateTime::currentMSecsSinceEpoch() - 5000));
+        const QString gameRoot = AppPaths::minecraftDir();
+        const QString originalAccount = QStringLiteral("T34-Account");
+        const auto finishAdopted = [&](int session, const QString &instance, int code,
+                                       qint64 start, const QString &root) {
+            return QMetaObject::invokeMethod(
+                &w, "onAdoptedSessionFinished", Qt::DirectConnection, Q_ARG(int, session),
+                Q_ARG(QString, adoptedName), Q_ARG(QString, instance), Q_ARG(int, code),
+                Q_ARG(qint64, start), Q_ARG(QString, root), Q_ARG(QString, originalAccount));
+        };
+        const qint64 adoptedStart = QDateTime::currentMSecsSinceEpoch() - 5000;
+        const bool adoptedInvoked = finishAdopted(adoptedSession, adoptedInstance, -1, adoptedStart, gameRoot);
         check(adoptedInvoked, "★ T34.10 onAdoptedSessionFinished 那一槽真的打进去了");
         check(crashTasks().size() == baseline + 7,
               "★★ T34.10 接回来的会话以 -1 退出 ⇒ 账本上**多出一项**「游戏异常退出」",
@@ -322,10 +331,8 @@ void runGameCrashTests() {
         }
 
         // ---------- ⑪ 接回来的会话以 0 正常退出：一项都不补 ----------
-        QMetaObject::invokeMethod(&w, "onAdoptedSessionFinished", Qt::DirectConnection,
-                                  Q_ARG(int, 4251), Q_ARG(QString, adoptedName),
-                                  Q_ARG(QString, adoptedInstance), Q_ARG(int, 0),
-                                  Q_ARG(qint64, QDateTime::currentMSecsSinceEpoch() - 5000));
+        check(finishAdopted(4251, adoptedInstance, 0, adoptedStart, gameRoot),
+              "T34.11 正常退出信号送达");
         check(crashTasks().size() == baseline + 7,
               "★★ T34.11 接回来的会话以 0 正常退出 ⇒ 一条都不补",
               QString::number(crashTasks().size()));
@@ -338,10 +345,8 @@ void runGameCrashTests() {
                     QByteArrayLiteral("[15:50:52] [main/ERROR]: Missing or unsupported mandatory dependencies:\n"
                                       "net.minecraftforge.fml.ModLoadingException: Mod loading has failed\n"));
         const QSet<quint64> beforeAdoptedFail = crashIds();
-        QMetaObject::invokeMethod(&w, "onAdoptedSessionFinished", Qt::DirectConnection,
-                                  Q_ARG(int, 4252), Q_ARG(QString, adoptedName),
-                                  Q_ARG(QString, adoptedFailInstance), Q_ARG(int, 0),
-                                  Q_ARG(qint64, QDateTime::currentMSecsSinceEpoch() - 5000));
+        check(finishAdopted(4252, adoptedFailInstance, 0, adoptedStart, gameRoot),
+              "T34.12 模组加载失败的进程结束信号送达");
         check(crashTasks().size() == baseline + 8,
               "★★ T34.12 接回来的会话退出码 0 但实例日志里有模组加载失败原文 ⇒ 判为异常，补一项",
               QString::number(crashTasks().size()));
@@ -351,6 +356,36 @@ void runGameCrashTests() {
                       && added.errorSummary.contains(QStringLiteral("模组加载失败")),
                   "★ T34.12 摘要写明模组加载失败（证据是实例自己写的那份 latest.log）",
                   added.errorSummary.left(60));
+        }
+        // 同一份错误文本，缺少可信的时间或目录关联就不能当成本次退出的证据。
+        check(finishAdopted(4253, adoptedFailInstance, 0, 0, gameRoot)
+                  && finishAdopted(4254, adoptedFailInstance, 0, adoptedStart, jdkRoot.path())
+                  && crashTasks().size() == baseline + 8,
+              "T34.12a 接回会话缺启动时刻或游戏根已经切换，忽略同名日志");
+        const QString latest = adoptedLogDir + QStringLiteral("/latest.log");
+        QFile stale(latest);
+        const bool backdated = stale.open(QIODevice::ReadWrite)
+            && stale.setFileTime(QDateTime::fromMSecsSinceEpoch(adoptedStart - 60000),
+                                 QFileDevice::FileModificationTime);
+        stale.close();
+        check(backdated && finishAdopted(4255, adoptedFailInstance, 0, adoptedStart, gameRoot)
+                  && crashTasks().size() == baseline + 8,
+              "T34.12b 上一局留下的模组加载错误不能把正常退出判成崩溃");
+        writeFileAt(latest, QByteArrayLiteral("ModLoadingException: Mod loading has failed")
+                                + QByteArray(4 * 1024 * 1024, ' '));
+        check(finishAdopted(4256, adoptedFailInstance, 0, adoptedStart, gameRoot)
+                  && crashTasks().size() == baseline + 8,
+              "T34.12c 接回只检查实例日志末尾 4 MiB");
+        auto *history = w.findChild<LaunchHistoryController *>();
+        check(history != nullptr, "T34.12d 找到启动历史控制器");
+        if (history) {
+            writeFileAt(latest, QByteArrayLiteral("Missing or unsupported mandatory dependencies:"));
+            history->recordStart(adoptedFailInstance, adoptedName, QString(), QuickPlay::Target{}, adoptedStart + 1000);
+            check(finishAdopted(4257, adoptedFailInstance, 0, adoptedStart, gameRoot)
+                      && crashTasks().size() == baseline + 8,
+                  "T34.12d 同一实例有重叠运行时段，不能从共享日志判断是哪一局异常");
+            history->recordFinish(adoptedStart + 1000, LaunchHistoryController::resultFor(false, false),
+                                  QDateTime::currentMSecsSinceEpoch(), -1, 0);
         }
         QDir(AppPaths::versionDir(adoptedFailInstance)).removeRecursively();
 
@@ -377,6 +412,40 @@ void runGameCrashTests() {
                       "★★ T34.13 崩溃那一刻界面看不见 ⇒ 卡片排着队，不丢",
                       QStringLiteral("排队 %1 张").arg(crashController->pendingDialogIds().size()));
             }
+            // 单独的任务账本和无覆盖层的宿主，模拟任务详情页选完对话后异步转发。
+            ActivityCenterController isolated;
+            isolated.tasks()->setHistoryPath(jdk.filePath(QStringLiteral("t34-crash.json")));
+            int forwarded = 0;
+            bool accept = false;
+            CrashReportController::Host host;
+            host.askAgent = [&](const QString &, const QString &instance, const QString &, const QString &) {
+                ++forwarded;
+                return accept && instance == adoptedInstance;
+            };
+            CrashReportController queue(&isolated, nullptr, nullptr, host);
+            CrashReportController::LaunchFacts queued;
+            queued.instanceId = adoptedInstance;
+            queued.gameScope = Tasks::currentGameScope();
+            const auto pending = queue.report(0, -1, false, queued, {}, {});
+            const auto key = QString::number(pending);
+            QApplication::processEvents();
+            check(queue.pendingDialogIds().contains(pending) && queue.requestAgentHandoff(key, [] {}),
+                  "T34.13a 选完对话后保留排队卡片直到接收成功");
+            QApplication::processEvents();
+            check(forwarded == 1 && queue.pendingDialogIds().contains(pending),
+                  "T34.13b 智能体拒绝接收时保留排队卡片");
+            accept = true;
+            check(queue.requestAgentHandoff(key, [] {}), "T34.13c 允许再次交接");
+            AppPaths::setMinecraftDir(jdkRoot.path());
+            QApplication::processEvents();
+            check(forwarded == 1 && !queue.agentHandoff(key).available
+                      && queue.pendingDialogIds().contains(pending),
+                  "T34.13c 排队后切换目录，不交给同名实例");
+            AppPaths::setMinecraftDir(gameRoot);
+            check(queue.requestAgentHandoff(key, [] {}), "T34.13d 切回原目录允许重试");
+            QApplication::processEvents();
+            check(forwarded == 2 && queue.pendingDialogIds().isEmpty(),
+                  "T34.13d 接收成功后移除待展示卡片");
             qputenv("WTFML_SUPPRESS_CRASH_DIALOG", QByteArrayLiteral("1"));
             QCoreApplication::instance()->setProperty("wtfml.suppressCrashDialog", true);
             crashController->flushPendingDialogs();
@@ -404,6 +473,32 @@ void runGameCrashTests() {
                       && handoff.crashKey.isEmpty(),
                   "★★ T34.14 内存里没有那笔记录 ⇒ 账本上那一行照样能交给智能体（crashKey 空 = 每次另起会话）",
                   handoff.context.left(80));
+            const auto beforeOtherRoot = crashIds();
+            const bool otherFinished = finishAdopted(4258, ledgerInstance, -1, adoptedStart, jdkRoot.path());
+            const auto otherCrash = newCrash(beforeOtherRoot);
+            check(otherFinished && otherCrash.targetId == ledgerInstance
+                      && otherCrash.gameScope == Tasks::gameScopeFor(jdkRoot.path())
+                      && !crashController->agentHandoff(QString::number(otherCrash.id)).available,
+                  "T34.14a 跨目录退出仍记入进程启动根，当前同名实例不能接收");
+            AppPaths::setMinecraftDir(jdkRoot.path());
+            const bool wrongRoot = crashController->agentHandoff(QString::number(ledgerOnly)).available;
+            const bool matchingRoot = crashController->agentHandoff(QString::number(otherCrash.id)).available;
+            AppPaths::setMinecraftDir(gameRoot);
+            check(!wrongRoot && matchingRoot, "T34.14b 账本和内存记录都按启动目录核对");
+            const QString reportOnly = QStringLiteral("1.199.10-T34接回报告");
+            const auto reportDir = AppPaths::versionDir(reportOnly) + QStringLiteral("/crash-reports");
+            QDir().mkpath(reportDir);
+            const QString reportName = QStringLiteral("crash-2027-01-01_12.00.00-client.txt");
+            const auto known = crashIds();
+            writeFileAt(QDir(reportDir).filePath(reportName), QByteArrayLiteral("Crash report"));
+            const bool reportFinished = finishAdopted(4259, reportOnly, 0, adoptedStart, gameRoot);
+            const auto reportTask = newCrash(known);
+            QDir(reportDir).remove(reportName);
+            const auto preserved = crashController->agentHandoff(QString::number(reportTask.id));
+            check(reportFinished && reportTask.targetId == reportOnly
+                      && preserved.crashKey == reportOnly + QLatin1Char('|') + reportName,
+                  "T34.14c 接回时认定的报告名在文件变化后仍可用于去重");
+            QApplication::processEvents();  // 在恢复弹窗前先处理本项的排队回调
         }
 
         // ---------- ⑮ 崩溃卡片上点「使用智能体询问」⇒ 二级弹窗；「取消」回到卡片 ----------
