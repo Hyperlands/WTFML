@@ -2085,8 +2085,9 @@ bool curseForgeBaseIsCommunityMirror(const QString &apiBase) {
     // 只认**主机 + 那条路径前缀**：用户在设置里手填的地址（override）只要不是这一台就不算
     // 镜像。主机不区分大小写，路径区分（Modrinth 的备用入口也在这个主机上，不能算）。
     const QUrl url(apiBase.trimmed());
+    const QString path = url.path(QUrl::FullyEncoded);
     return url.host().compare(QLatin1String("mod.mcimirror.top"), Qt::CaseInsensitive) == 0 &&
-           url.path().startsWith(QLatin1String("/curseforge"));
+           (path == QLatin1String("/curseforge") || path.startsWith(QLatin1String("/curseforge/")));
 }
 
 QString curseForgeKeyHint(bool hasKey) {

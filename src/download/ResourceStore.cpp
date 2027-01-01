@@ -408,15 +408,20 @@ QString ResourceStore::failureText(QNetworkReply *reply, const QByteArray &body,
     /// 措辞和 VersionManager::resolveCurseForgeFiles 那条路对齐（同一个来源、同一个出口）。
     QString hint;
     const bool gatewayDown = status == 552 || status == 530 || (status >= 520 && status <= 527);
-    if (source == ResourceCatalog::Source::CurseForge && gatewayDown) {
-        // 记住这一台端点刚抽过（见 ModpackImport::noteCurseForgeEndpointFailure）：
-        // 带 key 的用户下一步会自动改走镜像，不必每发都等满重试。
-        ModpackImport::noteCurseForgeEndpointFailure(hasKey);
-    }
-    if (source == ResourceCatalog::Source::CurseForge &&
-        ((!hasKey && (status == 0 || status == 401 || status == 403 || status == 429 || gatewayDown)) ||
-         (hasKey && (status == 401 || status == 403 || gatewayDown)))) {
-        hint = QStringLiteral("\n\n") + ModpackImport::curseForgeKeyHint(hasKey);
+    if (source == ResourceCatalog::Source::CurseForge) {
+        // 官方冷却时即使配置过密钥，请求也会匿名发往镜像。只记录本次访问的端点。
+        const auto request = reply->request();
+        const bool official = CurseForgeAuth::allowsKey(request.url());
+        const bool mirror = ModpackImport::curseForgeBaseIsCommunityMirror(request.url().toString());
+        if (gatewayDown && (official || mirror)) {
+            ModpackImport::noteCurseForgeEndpointFailure(official);
+        }
+        const bool denied = status == 401 || status == 403;
+        if (official && denied && request.hasRawHeader(QByteArrayLiteral("x-api-key"))) {
+            hint = QStringLiteral("\n\n") + ModpackImport::curseForgeKeyHint(true);
+        } else if (mirror && !hasKey && (status == 0 || denied || status == 429 || gatewayDown)) {
+            hint = QStringLiteral("\n\n") + ModpackImport::curseForgeKeyHint(false);
+        }
     }
 
     if (status > 0 && !okStatus(status) &&
@@ -771,10 +776,11 @@ void ResourceStore::fetchCurseForgeServerPack(const QString &requestKey, const Q
     // 所以镜像上的 404 和官方上的 404 说的不是一回事：前者重试多少次都一样，用户能走的
     // 路只有填自己的 key 走官方那条 —— 那一档单独给一句话，别和"接口坏了"混成一句。
     const bool onCommunityMirror = ModpackImport::curseForgeBaseIsCommunityMirror(base);
+    const bool hasKey = !m_curseForgeApiKey.isEmpty();
     startResourceGet(
         requestKey, resourceRequest(url, apiKeyHeaders(m_curseForgeApiKey)),
         [this, requestKey, projectId, fileId, what, requestUrl, noFile,
-         onCommunityMirror](QNetworkReply *reply, const QString &jobError) {
+         onCommunityMirror, hasKey](QNetworkReply *reply, const QString &jobError) {
             logRequestFailure(requestUrl, reply, jobError);
             if (reply == nullptr) {
                 emit curseForgeServerPackFinished(requestKey, projectId, fileId, noFile,
@@ -793,7 +799,7 @@ void ResourceStore::fetchCurseForgeServerPack(const QString &requestKey, const Q
                     // 没填 key 的用户和"填了 key、但官方网关冷却中改走镜像"的用户是两拨人：
                     // 前者只有填 key 这一条路，后者等冷却过去就好。
                     emit curseForgeServerPackFinished(requestKey, projectId, fileId, noFile,
-                        m_curseForgeApiKey.isEmpty()
+                        !hasKey
                             ? QCoreApplication::translate("ResourceStore",
                                   "读取服务端包文件失败（HTTP 404）：社区镜像未同步这一版的服务端包。"
                                   "在「设置 → 下载」中填写 CurseForge API 密钥后重试。")
@@ -803,8 +809,7 @@ void ResourceStore::fetchCurseForgeServerPack(const QString &requestKey, const Q
                     return;
                 }
                 emit curseForgeServerPackFinished(requestKey, projectId, fileId, noFile,
-                    failureText(reply, body, what, ResourceCatalog::Source::CurseForge,
-                                !m_curseForgeApiKey.isEmpty()));
+                    failureText(reply, body, what, ResourceCatalog::Source::CurseForge, hasKey));
                 return;
             }
             const ResourceCatalog::CurseForgeFileInfo info =

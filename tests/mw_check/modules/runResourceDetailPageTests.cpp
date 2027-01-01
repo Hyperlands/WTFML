@@ -1,5 +1,6 @@
 #include "Support.hpp"
 #include "LoadingState.hpp"
+#include "controllers/ResourcePageController.hpp"
 #include "controllers/ResourceSearchController.hpp"
 #include "download/ModNameIndex.hpp"
 void runResourceDetailPageTests() {
@@ -1386,6 +1387,44 @@ void runResourceDetailPageTests() {
             QDesktopServices::unsetUrlHandler(QStringLiteral("https"));
             AppPaths::setLocalDataRootOverride(previousDataRoot);
             ModNameIndex::releaseLocal();
+        }
+
+        // 清单和单文件两条路径都要保留平台的不可用原因，并指出具体版本。
+        auto *controller = w.findChild<ResourcePageController *>();
+        check(controller != nullptr, "ZJ8 能取得资源详情控制器");
+        if (controller) {
+            controller->setup();
+            auto &detailState = controller->state();
+            detailState = {};
+            detailState.open = true;
+            detailState.kind = ResourceCatalog::Kind::Modpack;
+            detailState.source = ResourceCatalog::Source::CurseForge;
+            detailState.projectId = QStringLiteral("490660");
+            detailState.title = QStringLiteral("Example");
+            detailState.versions = ResourceCatalog::parseCurseForgeVersions(QByteArrayLiteral(R"({"data":[
+                {"id":41,"displayName":"Pack 8.1","serverPackFileId":51},
+                {"id":51,"isServerPack":true,"fileName":"blocked.zip","isAvailable":false},
+                {"id":42,"displayName":"Pack 8.2","serverPackFileId":52},
+                {"id":52,"isServerPack":true}]})"));
+            const auto warningFor = [&](const QString &id, const QString &version) {
+                PromptAnswerer prompts({0});
+                prompts.start();
+                controller->downloadServerPack(id);
+                pumpUntil([&] { return !prompts.answered.isEmpty(); }, 5000);
+                prompts.stop();
+                return prompts.answered.size() == 1 && prompts.answered.first().title.contains(version) &&
+                       prompts.answered.first().text.contains(QStringLiteral("文件不可用"));
+            };
+            api.singleFileHits = 0;
+            api.singleFileStatus = 404;
+            check(warningFor(QStringLiteral("41"), QStringLiteral("Pack 8.1")) && api.singleFileHits == 0,
+                  "ZJ8 清单已标记服务端包不可用时显示版本和原因，不再查询单文件");
+            api.singleFileStatus = 200;
+            api.singleFileBody = QByteArrayLiteral(R"({"data":{"id":52,"modId":490660,"isServerPack":true,
+                "fileName":"blocked.zip","isAvailable":false}})");
+            check(warningFor(QStringLiteral("42"), QStringLiteral("Pack 8.2")) && api.singleFileHits == 1,
+                  "ZJ8 清单只有文件号时补查，HTTP 200 但不可用仍提示对应版本和原因");
+            detailState = {};
         }
     }
 

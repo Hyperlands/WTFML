@@ -2165,7 +2165,11 @@ static QList<VersionEntry> parseCurseForgeEntries(const QJsonArray &array) {
             if (packId.isEmpty()) {
                 continue;  // 没有可认的文件号：挂不上去，也下不了
             }
-            serverPacks.insert(packId, fileFromCurseForgeObject(object, packId.toLongLong()));
+            // 清单有时只有文件号，缺字段可向单文件接口补查。平台明确禁用时保留原始原因。
+            const FileEntry file = fileFromCurseForgeObject(object, packId.toLongLong());
+            if (!file.url.isEmpty() || !object.value(QStringLiteral("isAvailable")).toBool(true)) {
+                serverPacks.insert(packId, file);
+            }
             const QString parent = curseForgePositiveId(object.value(QStringLiteral("parentProjectFileId")));
             if (!parent.isEmpty()) {
                 parentOf.insert(packId, parent);

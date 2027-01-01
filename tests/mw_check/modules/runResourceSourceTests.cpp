@@ -1,4 +1,5 @@
 #include "Support.hpp"
+#include "manage/ModpackImport.hpp"
 void runResourceSourceTests() {
     FakeResourceApi api;
     check(api.start(), "ZH0 本地假接口起来了");
@@ -240,10 +241,12 @@ void runResourceSourceTests() {
             ResourceCatalog::FileEntry file;
         };
         // 先接信号再发（号无效那一档是**同步**回一发的）。
-        const auto ask = [&store](const QString &projectId, const QString &fileId) {
+        const auto ask = [&store](const QString &projectId, const QString &fileId,
+                                  ResourceStore *source = nullptr) {
+            if (!source) source = &store;
             ServerPackAnswer answer;
             const QMetaObject::Connection conn = QObject::connect(
-                &store, &ResourceStore::curseForgeServerPackFinished, &store,
+                source, &ResourceStore::curseForgeServerPackFinished, source,
                 [&answer](const QString &, const QString &project, const QString &id,
                           const ResourceCatalog::FileEntry &file, const QString &problem) {
                     answer.done = true;
@@ -252,8 +255,8 @@ void runResourceSourceTests() {
                     answer.file = file;
                     answer.problem = problem;
                 });
-            store.fetchCurseForgeServerPack(ResourceCatalog::serverPackRequestKey(projectId, fileId),
-                                            projectId, fileId);
+            source->fetchCurseForgeServerPack(ResourceCatalog::serverPackRequestKey(projectId, fileId),
+                                              projectId, fileId);
             pumpUntil([&answer] { return answer.done; }, 10000);
             QObject::disconnect(conn);
             return answer;
@@ -310,6 +313,54 @@ void runResourceSourceTests() {
         const ServerPackAnswer mismatch = ask(QStringLiteral("490660"), QStringLiteral("10565893"));
         check(mismatch.done && !mismatch.problem.isEmpty(),
               "ZH6 回信里的项目号 / 文件号和问的对不上时按失败算", mismatch.problem);
+
+        // 保留原请求的域名和请求头，直接合成响应，不连接镜像或官方。
+        struct Reply final : QNetworkReply {
+            Reply(const QNetworkRequest &req, int status, QObject *parent) : QNetworkReply(parent) {
+                setRequest(req);
+                setUrl(req.url());
+                setAttribute(QNetworkRequest::HttpStatusCodeAttribute, status);
+                open(QIODevice::ReadOnly);
+                QTimer::singleShot(0, this, [this] {
+                    setFinished(true);
+                    emit finished();
+                });
+            }
+            void abort() override {}
+            qint64 readData(char *, qint64) override { return -1; }
+        };
+        struct Mirror final : QNetworkAccessManager {
+            using QNetworkAccessManager::QNetworkAccessManager;
+            int status = 404;
+            bool sentKey = false;
+            QNetworkReply *createRequest(Operation, const QNetworkRequest &req, QIODevice *) override {
+                sentKey |= req.hasRawHeader(QByteArrayLiteral("x-api-key"));
+                return new Reply(req, status, this);
+            }
+        };
+        Mirror *network = nullptr;
+        ResourceStore mirror(nullptr, [&](QObject *parent) {
+            network = new Mirror(parent);
+            return network;
+        });
+        mirror.setCurseForgeApiBaseOverride(ModpackImport::curseForgeApiBase({}));
+        const auto requestPack = [&] { return ask(QStringLiteral("490660"), QStringLiteral("10565893"), &mirror); };
+        const auto anonymous = requestPack();
+        check(anonymous.done && anonymous.problem.contains(QStringLiteral("社区镜像未同步"))
+                  && anonymous.problem.contains(QStringLiteral("API 密钥")),
+              "ZH6 镜像 404 提醒未配置密钥的用户可改用官方接口", anonymous.problem);
+        mirror.setCurseForgeApiKey(QStringLiteral("test-only"));
+        const auto keyed = requestPack();
+        check(keyed.done && keyed.problem.contains(QStringLiteral("稍后重试"))
+                  && !keyed.problem.contains(QStringLiteral("填写")),
+              "ZH6 已配置密钥时镜像 404 提示稍后重试", keyed.problem);
+        network->status = 522;
+        const auto gateway = requestPack();
+        check(gateway.done && gateway.problem.contains(QStringLiteral("HTTP 522"))
+                  && !gateway.problem.contains(QStringLiteral("密钥")) && !network->sentKey &&
+                  ModpackImport::curseForgeEndpointCoolingDown(false) &&
+                  !ModpackImport::curseForgeEndpointCoolingDown(true),
+              "ZH6 镜像 522 只记录镜像冷却，不误报个人密钥失效", gateway.problem);
     }
 
     // ---- ZH5. 图标那一格的**身份**带来源前缀 ---------------------------------

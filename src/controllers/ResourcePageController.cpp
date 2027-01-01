@@ -435,12 +435,12 @@ void ResourcePageController::fillGroups(bool positionInitialVersion, bool preser
                 packRow.title = entry.versionNumber.isEmpty()
                                     ? tr("服务端包")
                                     : tr("%1 的服务端包").arg(entry.versionNumber);
-                // 清单里带着文件时写文件名（和客户端那一行的小字同一套）；没带着就只说
-                // 「点一下去问」—— 文件号对用户没有意义，不摆上去。
-                packRow.subText = entry.serverPack.file.filename.isEmpty()
-                                      ? tr("点击后获取这一版的服务端包并解压为服务端")
-                                      : entry.serverPack.file.filename;
-                packRow.tooltip = entry.serverPack.file.filename;
+                const auto &pack = entry.serverPack.file;
+                packRow.subText = pack.unavailableNote.isEmpty() ? pack.filename : pack.unavailableNote;
+                if (packRow.subText.isEmpty()) {
+                    packRow.subText = tr("点击后获取这一版的服务端包并解压为服务端");
+                }
+                packRow.tooltip = pack.filename;
                 out.rows.append(packRow);
             }
         }
@@ -608,13 +608,13 @@ void ResourcePageController::downloadServerPack(const QString &versionId) {
         return;  // 同一发还在飞：用户连点两下不该发两发
     }
     m_state.serverPackVersionId = versionId;
-    if (!chosen->serverPack.file.url.isEmpty()) {
-        // 清单里已经带着能用的地址：一个请求都不多发。
-        m_state.serverPackRequestKey.clear();
-        m_owner.installModpackServerPack(m_state.title, *chosen, chosen->serverPack.file);
+    m_state.serverPackRequestKey = requestKey;
+    const auto &file = chosen->serverPack.file;
+    if (!file.url.isEmpty() || !file.unavailableNote.isEmpty()) {
+        // 清单已经给出结果，避免二次查询的镜像 404 覆盖平台的不可用说明。
+        onServerPackFinished(requestKey, m_state.projectId, chosen->serverPack.fileId, file, {});
         return;
     }
-    m_state.serverPackRequestKey = requestKey;
     m_owner.m_resourceStore->fetchCurseForgeServerPack(requestKey, m_state.projectId,
                                                        chosen->serverPack.fileId);
 }
@@ -640,14 +640,14 @@ void ResourcePageController::onServerPackFinished(const QString &requestKey,
     if (chosen == nullptr || chosen->serverPack.fileId != fileId || projectId != m_state.projectId) {
         return;
     }
-    if (!problem.isEmpty()) {
-        // 报的是**哪一版**（这一页一屏几十条版本，只说整合包名认不出是哪一条）；版本号
-        // 读不出来时退回整合包名。
+    if (!problem.isEmpty() || file.url.isEmpty()) {
+        QString reason = problem.isEmpty() ? file.unavailableNote : problem;
+        if (reason.isEmpty()) reason = MainWindow::tr("此版本无可下载的文件。");
         const QString version =
             chosen->versionNumber.isEmpty() ? m_state.title : chosen->versionNumber;
-        m_owner.appendLog(tr("未获取到「%1」的服务端包：%2").arg(version, problem));
+        m_owner.appendLog(tr("未获取到「%1」的服务端包：%2").arg(version, reason));
         InlineMessage::warning(m_owner.m_ui->overlay(), tr("无法下载「%1」的服务端包").arg(version),
-                               problem);
+                               reason);
         return;
     }
     m_owner.installModpackServerPack(m_state.title, *chosen, file);

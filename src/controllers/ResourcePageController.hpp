@@ -144,7 +144,7 @@ public:
     void downloadVersion(const QString &versionId);
     /// 详情页上点了某一版的**服务端包**那一行（`Row::key` = 那一版的 `VersionEntry::id`）。
     ///
-    /// 清单里已经带着能用的地址就直接下；否则按 `serverPackFileId` 去单文件接口问一次
+    /// 清单已提供地址或标记不可用时直接处理。仅有文件号时按 `serverPackFileId` 补查一次
     /// （`ResourceStore::fetchCurseForgeServerPack`），回来走 `onServerPackFinished()`。
     void downloadServerPack(const QString &versionId);
     /// 那一发服务端包回来了（不是这一页等的那一发就丢）。

@@ -756,6 +756,13 @@ void runCurseForgeTests() {
         check(!ModpackImport::curseForgeBaseIsCommunityMirror(
                   QStringLiteral("https://mod.mcimirror.top/modrinth/v2")),
               "ZG5 同一主机上的 Modrinth 入口不算 CurseForge 镜像");
+        check(ModpackImport::curseForgeBaseIsCommunityMirror(
+                  QStringLiteral("https://MOD.mcimirror.top/curseforge")) &&
+                  !ModpackImport::curseForgeBaseIsCommunityMirror(
+                      QStringLiteral("https://mod.mcimirror.top/curseforge-other/v1")) &&
+                  !ModpackImport::curseForgeBaseIsCommunityMirror(
+                      QStringLiteral("https://mod.mcimirror.top/curseforge%2Fother/v1")),
+              "ZG5 镜像入口匹配完整路径段，近似前缀和编码斜杠都不匹配");
 
         const RegionScope region(u"US");
         const QString official = QStringLiteral("https://api.curseforge.com/v1");
