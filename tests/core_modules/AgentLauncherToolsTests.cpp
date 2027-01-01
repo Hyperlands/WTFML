@@ -1885,8 +1885,30 @@ void runAgentLauncherToolsTests() {
             QJsonObject{{QStringLiteral("targetId"), QStringLiteral("nope")}}));
         check(missing.status == AgentToolResult::Status::Error &&
                   missing.data.value(QStringLiteral("errorCode")).toString() ==
-                      QStringLiteral("not_found"),
-              "A5：不存在的 targetId 报 not_found", missing.summary);
+                      QStringLiteral("not_found") &&
+                  missing.data.value(QStringLiteral("targetScope")).toString() ==
+                      QStringLiteral("installed_local_instances") &&
+                  missing.summary.contains(QStringLiteral("gameVersion")),
+              "A5：本地未找到 targetId 时指引直接用版本参数预检", missing.summary);
+        for (int i = 3; i <= 41; ++i)
+            host.upgradeTargets.append(target(QStringLiteral("t-%1").arg(i), QStringLiteral("可选")));
+        const auto limited = tools.invoke(callFor(QStringLiteral("upgrade.inspect")));
+        check(limited.data.value(QStringLiteral("targets")).toArray().size() == 40 &&
+                  limited.data.value(QStringLiteral("truncated")).toBool() &&
+                  limited.data.value(QStringLiteral("total")).toInt() == 41 &&
+                  limited.data.value(QStringLiteral("targetScope")).toString() ==
+                      QStringLiteral("installed_local_instances") &&
+                  limited.data.value(QStringLiteral("executionPath")).toString().contains(
+                      QStringLiteral("upgrade.preflight")),
+              "升级检查标记本地实例列表截断，提示另有按版本预检的入口", limited.summary);
+        const auto exact = tools.invoke(callFor(
+            QStringLiteral("upgrade.inspect"),
+            QJsonObject{{QStringLiteral("targetId"), QStringLiteral("t-41")}}));
+        const auto selected = exact.data.value(QStringLiteral("targets")).toArray();
+        check(exact.status == AgentToolResult::Status::Ok && selected.size() == 1 &&
+                  selected.at(0).toObject().value(QStringLiteral("id")).toString() == QStringLiteral("t-41") &&
+                  !exact.data.value(QStringLiteral("truncated")).toBool(true),
+              "精确查询已安装目标可找到前 40 项之后的实例", exact.summary);
         host.upgradeTargets = QJsonArray{};
     }
     result = tools.invoke(callFor(QStringLiteral("launcher.openPage"),
@@ -2000,6 +2022,29 @@ void runAgentLauncherToolsTests() {
                       QStringLiteral("unsupported_operation"),
               "启动器工具：upgrade.preflight 宿主没接时回 unsupported_operation",
               notWired.summary);
+        host.preflightStartErrorCode = QStringLiteral("not_found");
+        host.preflightStartProblem = QStringLiteral("未安装");
+        const auto missingId = autoTools.invoke(callFor(
+            QStringLiteral("upgrade.preflight"),
+            QJsonObject{{QStringLiteral("targetId"), QStringLiteral("26.3-Fabric 0.20.1")}}));
+        check(missingId.status == AgentToolResult::Status::Error &&
+                  missingId.data.value(QStringLiteral("errorCode")).toString() == QStringLiteral("not_found") &&
+                  missingId.data.value(QStringLiteral("targetScope")).toString() ==
+                      QStringLiteral("installed_local_instances") &&
+                  missingId.summary.contains(QStringLiteral("gameVersion")) &&
+                  missingId.summary.contains(QStringLiteral("loaderVersion")),
+              "升级预检的本地 ID 缺失只说明本地查询失败，并提示用报告中的目标参数", missingId.summary);
+        const int attempts = host.preflightCalls;
+        const auto ambiguous = autoTools.invoke(callFor(
+            QStringLiteral("upgrade.preflight"),
+            QJsonObject{{QStringLiteral("targetId"), QStringLiteral("26.3-Fabric 0.20.1")},
+                        {QStringLiteral("gameVersion"), QStringLiteral("26.3")}}));
+        check(ambiguous.status == AgentToolResult::Status::Error &&
+                  ambiguous.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("invalid_arguments") && host.preflightCalls == attempts,
+              "混传本地 ID 与游戏版本时拒绝静默选用其中一个", ambiguous.summary);
+        host.preflightStartErrorCode = QStringLiteral("unsupported_operation");
+        host.preflightStartProblem.clear();
         host.preflightStarts = true;
 
         // 平台那一趟失败：结果经 sink 回来，带宿主给的错误码。
@@ -2025,14 +2070,14 @@ void runAgentLauncherToolsTests() {
         host.preflightSynchronous = true;
         const AgentToolResult inplaceResult = autoTools.invoke(callFor(
             QStringLiteral("upgrade.preflight"),
-            QJsonObject{{QStringLiteral("gameVersion"), QStringLiteral("26.2")},
+            QJsonObject{{QStringLiteral("gameVersion"), QStringLiteral("26.3")},
                         {QStringLiteral("loader"), QStringLiteral("fabric")},
                         {QStringLiteral("loaderVersion"), QStringLiteral("0.20.1")}}));
         check(inplaceResult.status == AgentToolResult::Status::Pending &&
                   autoDelivered.size() == 2 &&
                   autoDelivered.constLast().status == AgentToolResult::Status::Ok &&
                   host.lastPreflightTarget.isEmpty() &&
-                  host.lastPreflightGameVersion == QStringLiteral("26.2") &&
+                  host.lastPreflightGameVersion == QStringLiteral("26.3") &&
                   host.lastPreflightLoader == QStringLiteral("fabric") &&
                   host.lastPreflightLoaderVersion == QStringLiteral("0.20.1"),
               "启动器工具：upgrade.preflight 支持原地升级目标（gameVersion + loader）");

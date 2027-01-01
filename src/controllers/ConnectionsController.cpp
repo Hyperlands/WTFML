@@ -262,6 +262,8 @@ void ConnectionsController::setup() {
         m_owner->m_reportedUnrecognizedVersions = false;
         m_owner->m_javaSettingsController->resetDiscovery();
         m_owner->m_versionManager->clearVersionJsonCache();
+        if (m_owner->m_serverProbeRequest) m_owner->cancelPendingServerVersionProbe();
+        m_owner->m_probedServerVersionJsons.clear();
         // 版本列表、实例列表、按钮文字、底栏全都对着新根目录重来一遍。
         // 分组与收藏是启动器级账本（`<exe>/WTFML/wtfml.folders`），换游戏文件夹时路径
         // 不变、数据保持，不需要在这里重置或重读（见 InstanceGroupStore 的文件头）。
@@ -298,7 +300,8 @@ void ConnectionsController::setup() {
             [this] {
                 // 用户手选的才记成「上次选中」；刷新时自动挑的那一下（wtfmlAutoPick）不记。
                 QComboBox *installed = m_owner->m_ui->getInstalledVersionCombo();
-                if (!installed->property("wtfmlAutoPick").toBool()) {
+                const bool autoPick = installed->property("wtfmlAutoPick").toBool();
+                if (!autoPick) {
                     // 手选了 ⇒ 不再等那个被挤掉的实例回来（见 refreshInstalledVersions()）。
                     installed->setProperty("wtfmlDisplacedId", QVariant());
                     if (const QString id = MainWindowViewData::selectedVersionId(installed); !id.isEmpty()) {
@@ -306,7 +309,8 @@ void ConnectionsController::setup() {
                     }
                 }
                 m_owner->updateStartButtonText();
-                m_owner->updateHomeRecent();
+                // 自动选中后，applyInstalledVersions() 会用最终的清单统一重建主页。
+                if (!autoPick) m_owner->updateHomeRecent();
                 // 底栏左下角那条状态要看"选中的是不是正在跑的那个实例"，
                 // 所以换版本也得跟着刷一遍。
                 m_owner->updateBottomBar();
@@ -649,6 +653,12 @@ void ConnectionsController::setup() {
                 if (row >= 0 && row < keys.size()
                     && ResourceCatalog::kindFromCategoryKey(keys.at(row), &kind)) {
                     m_owner->ensureResourcePageLoaded(kind);
+                }
+            });
+    connect(m_owner->m_ui->getTabWidget(), &QTabWidget::currentChanged, m_owner,
+            [this](int index) {
+                if (index != MainWindowUI::downloadTabIndex() && m_owner->m_serverProbeRequest) {
+                    m_owner->cancelPendingServerVersionProbe();
                 }
             });
     if (QStackedWidget *serverStack = m_owner->m_ui->getServerStack()) {
@@ -1270,8 +1280,7 @@ void ConnectionsController::setup() {
     // 原版那一档的地址在版本 json 的 `downloads.server` 里 —— 盘上已经有这个版本的客户端时
     // 一个网络请求都不用发（"先装了客户端、再开一个同版本的服务端"是最常见的那条路）。
     m_owner->m_serverInstall->setLocalVersionJson([this](const QString &versionId) {
-        const QJsonObject local = m_owner->m_versionManager->getVersionJson(versionId);
-        return !local.isEmpty() ? local : m_owner->m_probedServerVersionJsons.value(versionId);
+        return m_owner->knownServerVersionJson(versionId);
     });
     connect(m_owner->m_serverInstall, &ServerInstallRun::ServerInstallController::message, m_owner,
             [this](const QString &text) { m_owner->appendLog(text); });

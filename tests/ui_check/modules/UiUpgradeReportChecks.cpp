@@ -3,6 +3,7 @@
 #include "Animations.hpp"
 #include "UpgradeReportDialog.hpp"
 #include "operations/UpgradeReport.hpp"
+#include <QComboBox>
 #include <QScrollBar>
 
 // UG7：兼容性报告弹窗 —— 分组、默认折叠、搜索、必要项计数（判断在 UpgradeReport）。
@@ -14,8 +15,13 @@ int UiUpgradeReportChecks(QApplication &app) {
     QList<Row> rows;
     rows.append({QStringLiteral("Fabric API"), QStringLiteral("与目标发行版一致"),
                  Bucket::Compatible, true});
-    rows.append({QStringLiteral("Sodium"), QStringLiteral("目标版本没有发行版"),
+    rows.append({QStringLiteral("Sodium"), QStringLiteral("本地声明明确排除目标版本"),
                  Bucket::Incompatible, true});
+    rows.append({QStringLiteral("Forge Config API Port"),
+                 QStringLiteral("建议替换为 26.3.1\n平台有适配版\n当前文件不支持\n范围 ~26.2"),
+                 Bucket::Replaceable, true});
+    rows.append({QStringLiteral("Legacy"), QStringLiteral("平台未找到目标发行版"),
+                 Bucket::NoRelease, true});
     rows.append({QStringLiteral("Iris"), QStringLiteral("查询超时"), Bucket::Failed, false});
     rows.append({QStringLiteral("Mystery"), QStringLiteral("认不出"), Bucket::Unknown, false});
     rows.append({QStringLiteral("Cloth Config"), QStringLiteral("缺必要前置"),
@@ -24,28 +30,52 @@ int UiUpgradeReportChecks(QApplication &app) {
 
     auto *tree = dialog.findChild<QTreeWidget *>(UpgradeReportDialog::treeName());
     check(tree != nullptr, "UG7 报告列表在");
-    check(tree != nullptr && tree->topLevelItemCount() == 4,
-          "UG7 默认不画「正常兼容」那一组（折起来）",
+    check(tree != nullptr && tree->topLevelItemCount() == 6,
+          "UG7 默认只隐藏可直接使用项",
           tree != nullptr ? QString::number(tree->topLevelItemCount()) : QString());
+    auto *replace = tree ? tree->topLevelItem(0) : nullptr;
+    check(replace && replace->isExpanded() && replace->childCount() == 1 &&
+              replace->text(0).contains(UpgradeReport::bucketTitle(Bucket::Replaceable)) &&
+              replace->child(0)->text(1).contains("26.3.1"),
+          "UG7 有适配版的项目默认展开，版本号可见");
     auto *summary = dialog.findChild<QLabel *>(UpgradeReportDialog::summaryName());
-    check(summary != nullptr && summary->text().contains(QStringLiteral("尚有 2 项")),
+    check(summary != nullptr && summary->text().contains(QStringLiteral("尚有 3 项")) &&
+              summary->text().contains(QStringLiteral("建议替换 1 项")),
           "UG7 摘要说出必要项里还有几项没处理",
           summary != nullptr ? summary->text() : QString());
 
     auto *show = dialog.findChild<QCheckBox *>(UpgradeReportDialog::showCompatibleName());
-    check(show != nullptr, "UG7 「显示正常兼容项」那个勾选框在");
+    check(show != nullptr, "UG7 「显示可直接使用的项目」勾选框在");
+    auto *bucket = dialog.findChild<QComboBox *>(UpgradeReportDialog::bucketFilterName());
+    if (!tree || !bucket) return 1;
+    bucket->setCurrentIndex(bucket->findData(int(Bucket::Compatible)));
+    check(tree->topLevelItemCount() == 1 && tree->topLevelItem(0)->isExpanded() &&
+              tree->topLevelItem(0)->childCount() == 1, "UG7 单独筛选可直接使用项无需再勾选");
+    bucket->setCurrentIndex(bucket->findData(int(Bucket::NoRelease)));
+    check(tree->topLevelItemCount() == 1 && tree->topLevelItem(0)->childCount() == 1 &&
+              tree->topLevelItem(0)->child(0)->text(0) == "Legacy",
+          "UG7 未找到适配版单独筛选，不混入不兼容项");
+    bucket->setCurrentIndex(0);
     if (show != nullptr) {
         show->setChecked(true);
     }
-    check(tree != nullptr && tree->topLevelItemCount() == 5, "UG7 勾上之后五组都在");
+    check(tree != nullptr && tree->topLevelItemCount() == 7, "UG7 勾上之后七组都在");
     auto *first = tree != nullptr ? tree->topLevelItem(0) : nullptr;
-    check(first != nullptr && first->text(0).contains(QStringLiteral("正常兼容 (1)")),
-          "UG7 第一组是正常兼容，标题带条数",
+    check(first != nullptr && first->text(0).contains(QStringLiteral("当前文件可直接使用 (1)")),
+          "UG7 第一组是可直接使用项，标题带条数",
           first != nullptr ? first->text(0) : QString());
 
     auto *search = dialog.findChild<QLineEdit *>(UpgradeReportDialog::searchName());
     check(search != nullptr, "UG7 搜索框在");
     if (search != nullptr) {
+        search->setText(QStringLiteral("26.3.1"));
+        check(tree->topLevelItemCount() == 1 && tree->topLevelItem(0)->isExpanded() &&
+                  tree->topLevelItem(0)->childCount() == 1 &&
+                  tree->topLevelItem(0)->child(0)->text(0) == "Forge Config API Port",
+              "UG7 按适配版本搜索并自动展开，隐藏空分组");
+        search->setText(QStringLiteral("no-such-item"));
+        check(!tree->topLevelItemCount() && summary && summary->text().contains("没有符合筛选条件的项目"),
+              "UG7 无搜索结果时说明原因");
         search->setText(QStringLiteral("sod"));
     }
     int rowsShown = 0;
@@ -172,11 +202,12 @@ int UiUpgradeReportChecks(QApplication &app) {
         if (!t->topLevelItem(0)) return 1;
         t->topLevelItem(0)->setExpanded(true);
         searchE->setText(QStringLiteral("sod"));
-        check(t->topLevelItem(0) && t->topLevelItem(0)->childCount() == 0,
-              "UG7d 搜索后正常兼容组清空");
+        check(t->topLevelItemCount() == 1 && t->topLevelItem(0)->childCount() == 1 &&
+                  t->topLevelItem(0)->child(0)->text(0) == QStringLiteral("Sodium"),
+              "UG7d 搜索后仅保留匹配分组");
         searchE->clear();
         showC->setChecked(false);
-        check(t->topLevelItemCount() == 4, "UG7d 取消勾选后隐藏正常兼容组");
+        check(t->topLevelItemCount() == 6, "UG7d 取消勾选后隐藏可直接使用项");
         showC->setChecked(true);
         check(t->topLevelItem(0) && t->topLevelItem(0)->childCount() == 1 &&
                   !t->topLevelItem(0)->isExpanded(),

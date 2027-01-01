@@ -1915,9 +1915,9 @@ int main(int argc, char *argv[]) {
 
     if (const int result = UiTaskActionsChecks(window, ui); result != 0) return result;
 
-    std::printf("===== I3. 左下角运行状态文案（无任务 / %1 个进程运行中） =====\n");
+    std::puts("===== I3. 左下角运行状态文案（未运行 / %1 个进程运行中） =====");
     {
-        // 左下角那一格只留「无任务」和「%1 个进程运行中」（客户端和服务端合计），
+        // 左下角那一格只留「未运行」和「%1 个进程运行中」（客户端和服务端合计），
         // 启动中和异常退出只在任务中心提示。
         check(MainWindowUI::runStateRunningCountText(1) == QStringLiteral("1 个进程运行中")
                   && MainWindowUI::runStateRunningCountText(2) == QStringLiteral("2 个进程运行中"),
@@ -1933,7 +1933,7 @@ int main(int argc, char *argv[]) {
         check(MainWindowUI::runStateNotRunningText() != MainWindowUI::runStateRunningCountText(1)
                   && MainWindowUI::runStateNotRunningText() !=
                          MainWindowUI::runStateRunningCountText(2),
-              "「无任务」和「%1 个进程运行中」是不同的话");
+              "「未运行」和「%1 个进程运行中」是不同的话");
         check(MainWindowUI::runStateNotRunningText() != QStringLiteral("实例未运行"),
               "（不再是「实例未运行」）",
               MainWindowUI::runStateNotRunningText());

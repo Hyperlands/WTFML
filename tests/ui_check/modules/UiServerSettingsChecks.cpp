@@ -1,10 +1,65 @@
 #include "Support.hpp"
 #include "DesignDefaults.hpp"
 #include "InstanceFilesPage.hpp"
+#include "MemorySlider.hpp"
 #include <QCheckBox>
 #include <QTemporaryDir>
 #include <QMouseEvent>
 int UiServerSettingsChecks() {
+    {
+        ServerSettingsPage page;
+        const auto raw = QStringLiteral("gamemode=0\r\ndifficulty=1\nmotd=x");
+        page.setRawText(raw);
+        check(page.rawText() == raw, "U37 表单保留原配置的混合行尾和末行");
+        auto *preview = page.findChild<QPlainTextEdit *>(QStringLiteral("serverLogPreview"));
+        auto *exportButton = page.findChild<QPushButton *>(QStringLiteral("serverLogExport"));
+        check(preview && exportButton, "U37 日志预览与导出入口");
+        if (preview && exportButton) {
+            QString exported;
+            const auto connection = QObject::connect(&page, &ServerSettingsPage::exportLogRequested,
+                                                      &page, [&exported](const QString &value) { exported = value; });
+            const QString many = QStringLiteral("[WARN] sample\n").repeated(20004);
+            page.setLogText(many, true);
+            exportButton->click();
+            check(exported == many && preview->blockCount() < 300, "U37 分批排版时也可导出未经预览截断的脱敏快照");
+            const QString single = QStringLiteral("head") + QString(512000, QLatin1Char('a')) + QStringLiteral("tail");
+            page.setLogText(single, true);
+            exportButton->click();
+            const QString visible = preview->toPlainText();
+            check(exported == single && visible.size() < 8300 && visible.startsWith(QStringLiteral("head")) &&
+                      visible.endsWith(QStringLiteral("tail")), "U37 超长行只缩短预览，切换日志后导出新快照");
+            page.setLogText(QString());
+            check(!exportButton->isEnabled() && preview->toPlainText().isEmpty(), "U37 清空日志后禁用导出");
+            QObject::disconnect(connection);
+        }
+        page.setLaunchMemoryCapMb(8192);
+        page.setLaunchDefaults(0, 3072, true, false, 5120);
+        page.setLaunchSettings({});
+        auto *mode = page.findChild<QComboBox *>(QStringLiteral("serverMemoryMode"));
+        auto *spin = page.findChild<QSpinBox *>(QStringLiteral("serverSettingsMemory"));
+        auto *slider = dynamic_cast<MemorySlider *>(page.findChild<QSlider *>(QStringLiteral("serverSettingsMemorySlider")));
+        auto *hint = page.findChild<QLabel *>(QStringLiteral("serverMemoryHint"));
+        check(mode && spin && slider && hint && !hint->text().isEmpty() && !spin->isEnabled() &&
+                  mode->currentIndex() == 0 && spin->value() == 5120 && slider->autoValueMb() == 5120 &&
+                  !page.launchSettings().autoMemory && page.launchSettings().memoryMb == 0,
+              "U37 跟随全局自动内存只显示预估值，不写入服务端覆盖");
+        if (mode && spin && slider && hint) {
+            const auto followHint = hint->text();
+            page.setLaunchDefaults(2432, 3072, true, false, 5120);
+            page.setLaunchSettings({});
+            check(mode->currentIndex() == 0 && hint->text() != followHint && hint->text().contains(QStringLiteral("2432")) &&
+                      spin->value() == 2432 && !slider->hasAutoValue() && !slider->isEnabled() &&
+                      page.launchSettings().memoryMb == 0,
+                  "U37 启动脚本指定最大内存时，跟随档明确展示脚本值");
+            mode->setCurrentIndex(1);
+            check(slider->autoValueMb() == 5120 && spin->value() == 5120 &&
+                      page.launchSettings().autoMemory && page.launchSettings().memoryMb == 0,
+                  "U37 服务端独立自动分配时显示自动预估值");
+            page.revertLaunchSettings();
+            check(mode->currentIndex() == 0 && spin->value() == 2432 && !slider->hasAutoValue(),
+                  "U37 撤销内存修改后恢复脚本值和对应模式");
+        }
+    }
     // ---------- U37 「服务端设置」那一整页（M4-4）----------
     //
     // 那三句话落到界面上就是这一页：**常用设置那张表单**（每一项是什么控件、值域多少，

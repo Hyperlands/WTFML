@@ -26,6 +26,22 @@ namespace {
 
 constexpr int kModNameLimit = 2000;
 
+QString missingUpgradeTarget(const QString &targetId) {
+    return QCoreApplication::translate(
+               "AgentLauncherTools",
+               "本地没有目标实例「%1」。请用升级报告中的 gameVersion、loader 和 loaderVersion 调用 upgrade.preflight，省略 targetId。")
+        .arg(targetId);
+}
+
+void describeUpgradeScope(QJsonObject &data) {
+    data.insert(QStringLiteral("targetScope"), QStringLiteral("installed_local_instances"));
+    data.insert(QStringLiteral("executionPath"),
+                QStringLiteral("Only installed local IDs are queried. A missing ID says nothing about "
+                               "wizard availability. For a failed upgrade or a new copy, call "
+                               "upgrade.preflight with gameVersion, loader and loaderVersion from the "
+                               "report or recentAttempts. Omit targetId. Apply via upgrade.openWizard."));
+}
+
 QJsonObject modCounts(int total, int enabled, int disabled, bool truncated) {
     return QJsonObject{{QStringLiteral("mods"), total},
                        {QStringLiteral("enabled"), enabled},
@@ -368,15 +384,16 @@ AgentToolResult AgentLauncherTools::handleUpgradeInspect(const Agent::ToolCall &
     }
     QJsonObject data;
     QString problem;
-    if (!m_host->upgradeInspect(context.instanceId, &data, &problem)) {
+    const QString targetId = call.arguments.value(QStringLiteral("targetId")).toString().trimmed();
+    if (!m_host->upgradeInspect(context.instanceId, targetId, &data, &problem)) {
         return errorResult(Agent::ErrorKind::ToolError, problem,
                            QStringLiteral("not_found"));
     }
     // 默认每个目标只回 id / 游戏版本 / 加载器 / 兼容性代码；说明文字只在 detail=full 或
     // 点名 targetId 时给（兼容性说明是整张表里最长的一段，多数与当次任务无关）。
-    const QString targetId = call.arguments.value(QStringLiteral("targetId")).toString().trimmed();
     const bool full = wantsFull(call) || !targetId.isEmpty();
     const QJsonArray all = data.value(QStringLiteral("targets")).toArray();
+    const auto total = data.value(QStringLiteral("total")).toInteger(all.size());
     QJsonArray targets;
     bool found = false;
     for (const QJsonValue &value : all) {
@@ -396,21 +413,21 @@ AgentToolResult AgentLauncherTools::handleUpgradeInspect(const Agent::ToolCall &
             {QStringLiteral("compatibility"), target.value(QStringLiteral("compatibility")).toString()}});
     }
     if (!targetId.isEmpty() && !found) {
-        return errorResult(Agent::ErrorKind::ToolError,
-                           QCoreApplication::translate(
-                               "AgentLauncherTools",
-                               "升级目标「%1」不在候选中；省略 targetId 可查看全部候选。")
-                               .arg(targetId),
-                           QStringLiteral("not_found"));
+        auto failure = errorResult(Agent::ErrorKind::ToolError, missingUpgradeTarget(targetId),
+                                   QStringLiteral("not_found"));
+        describeUpgradeScope(failure.data);
+        return failure;
     }
+    describeUpgradeScope(data);
     data.insert(QStringLiteral("targets"), targets);
+    data.insert(QStringLiteral("truncated"), targetId.isEmpty() && targets.size() < total);
     data.insert(QStringLiteral("detail"), full ? QStringLiteral("full") : QStringLiteral("summary"));
     QList<AgentDiagnosticProjection::Evidence> evidence;
     addEvidence(&evidence, QStringLiteral("tool"), QStringLiteral("upgrade.inspect"),
-                QStringLiteral("%1 upgrade candidate target(s)").arg(targets.size()));
+                QStringLiteral("%1 of %2 installed local targets").arg(targets.size()).arg(total));
     data.insert(QStringLiteral("evidence"), evidenceJson(evidence));
-    const QString summary = QCoreApplication::translate("AgentLauncherTools", "升级检查：%1 个候选目标")
-                                .arg(targets.size());
+    const QString summary = QCoreApplication::translate("AgentLauncherTools", "升级检查：列出 %1 个本地实例，共 %2 个")
+                                .arg(targets.size()).arg(total);
     return deliverRead(context, call, AgentEgressPolicy::Kind::InstanceMetadata, QString(),
                        QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Compact)),
                        QCoreApplication::translate("AgentLauncherTools", "升级检查"), summary, summary, data);
@@ -429,11 +446,12 @@ AgentToolResult AgentLauncherTools::handleUpgradePreflight(const Agent::ToolCall
     QString loader = call.arguments.value(QStringLiteral("loader")).toString().trimmed().toLower();
     const QString loaderVersion =
         call.arguments.value(QStringLiteral("loaderVersion")).toString().trimmed();
-    if (targetId.isEmpty() && gameVersion.isEmpty()) {
+    if (targetId.isEmpty() ? gameVersion.isEmpty()
+                           : (!gameVersion.isEmpty() || !loader.isEmpty() || !loaderVersion.isEmpty())) {
         return errorResult(
             Agent::ErrorKind::ToolError,
             QCoreApplication::translate("AgentLauncherTools",
-                                        "需要 targetId（已有本地目标），或 gameVersion（原地升级目标版本）。"),
+                                        "请提供本地实例的 targetId，或提供 gameVersion 和可选的 loader、loaderVersion。两种方式请分开使用。"),
             QStringLiteral("invalid_arguments"));
     }
     if (targetId.isEmpty() && loader.isEmpty()) {
@@ -526,6 +544,12 @@ AgentToolResult AgentLauncherTools::startUpgradePreflight(const Pending &pending
                                              done, &problem, &errorCode);
     if (!started) {
         m_async.remove(pending.call.id);
+        if (!targetId.isEmpty() && errorCode == QStringLiteral("not_found")) {
+            auto failure = errorResult(Agent::ErrorKind::ToolError, missingUpgradeTarget(targetId),
+                                       errorCode);
+            describeUpgradeScope(failure.data);
+            return failure;
+        }
         return errorResult(Agent::ErrorKind::ToolError,
                            problem.isEmpty()
                                ? QCoreApplication::translate("AgentLauncherTools",

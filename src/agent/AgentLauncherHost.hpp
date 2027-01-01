@@ -224,6 +224,15 @@ public:
     ///        “做成了”与“本来就是这样”，不再把重复启用/禁用当错误。
     virtual bool setModEnabled(const QString &instanceId, const QString &fileName, bool enabled,
                                QString *previous, QString *problem, bool *noopOut = nullptr) = 0;
+    /// 宿主可在文件短暂占用时延迟改名。每次重试前用 current 确认会话和审批仍有效。
+    using ModToggleDone = std::function<void(bool ok, const QString &previous, const QString &problem, bool noop)>;
+    virtual void setModEnabledAsync(const QString &instanceId, const QString &fileName, bool enabled,
+                                    const std::function<bool()> &current, const ModToggleDone &done) {
+        QString previous, problem;
+        bool noop = false;
+        const bool ok = current() && setModEnabled(instanceId, fileName, enabled, &previous, &problem, &noop);
+        done(ok, previous, problem, noop);
+    }
 
     // ---------- 设置 / Java ----------
     virtual bool settings(AgentHostSettings *settings, QString *problem) = 0;
@@ -416,8 +425,18 @@ public:
     virtual void discardResourcePreview(const QString &token) { Q_UNUSED(token); }
 
     // ---------- 升级 / 页面 ----------
-    virtual bool upgradeInspect(const QString &instanceId, QJsonObject *data,
-                                QString *problem) = 0;
+    // 只在本地已安装列表里查找。点名时先匹配再读实例，不能把模型给的字符串直接用于读盘。
+    static QStringList selectUpgradeTargetIds(QStringList installed, const QString &instanceId,
+                                              const QString &targetId, qsizetype &total) {
+        installed.removeAll(instanceId);
+        total = installed.size();
+        if (!targetId.isEmpty()) {
+            return installed.contains(targetId) ? QStringList{targetId} : QStringList{};
+        }
+        return installed.mid(0, 40);
+    }
+    virtual bool upgradeInspect(const QString &instanceId, const QString &targetId,
+                                QJsonObject *data, QString *problem) = 0;
     /// `upgrade.preflight`：只读预检目标版本下每个模组的替换发行版与依赖闭包。
     ///
     /// 用与执行同一套 `Presets::planModInstall()` 算，不下载、不写盘；平台查询只发模组文件的

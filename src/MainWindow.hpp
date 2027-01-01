@@ -2199,6 +2199,11 @@ private:
     /// `setTask()` 重摆一遍。开页走的是**非阻塞**的 `overlay->showPage()` —— 这一句返回
     /// 的时候页已经摆出来了，收页由覆盖层自己收（见 `OverlayHost::showPage()`）。
     void openTaskDetailPage(const QString &key);
+    /// 任务中心右栏「更多…」里的「转到智能体」：切到智能体页；这一项是智能体发起的、那条
+    /// 会话还在就回到它（和详情页「查看会话」同一条路），否则只切页。
+    void goToAgentFromTask(const QString &key);
+    /// 「清除已结束记录」被点了：先问一句，确认了才清（只清记录，不动文件）。
+    void confirmClearFinishedTasks();
     /// 「取消」那一下（页上那颗、以及面板那一行行尾那颗）—— 转手给控制器，但**分派留在
     /// 这里**：服务端安装那一趟和版本/资源下载那一批不是同一份状态，怎么分派的判据和
     /// `cancelWouldWork()` 必须逐字对齐（见 .cpp 里那段 ★）。
@@ -2474,9 +2479,8 @@ private:
     void openNewServerPage();
     /// 从游戏安装页点「服务端」直接打开同一版本的服务端安装页；无对应服务端时退回列表并提示。
     void openServerPageForGameVersion(const QString &gameVersion);
+    QJsonObject knownServerVersionJson(const QString &version, QString *manifestUrl = nullptr) const;
     void showNewServerForm(const QString &selected, bool fromDownload);
-    void startServerVersionProbe(const QString &version, const QString &url,
-                                 const QString &fallbackUrl, int generation);
     void fallbackToServerVersionList(const QString &title, const QString &message,
                                      bool isWarning = false);
     void cancelPendingServerVersionProbe();
@@ -2898,8 +2902,8 @@ private:
     QNetworkAccessManager *m_serverProbeNetwork = nullptr;
     QPointer<QObject> m_serverProbeRequest;
     int m_serverProbeGeneration = 0;
-    QHash<QString, bool> m_serverAvailabilityCache;
-    QHash<QString, QJsonObject> m_probedServerVersionJsons;
+    // 只缓存已核对的网络结果。相同版本号的清单地址变化时不复用旧结果。
+    QHash<QString, QPair<QString, QJsonObject>> m_probedServerVersionJsons;
     bool m_suppressGameInstallServerJump = false;
     /// 服务端安装那四段的驱动（构造里建一次，和 `m_versionManager` 一样常驻）。
     ///

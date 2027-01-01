@@ -28,6 +28,7 @@
 #include <QByteArray>
 #include <QDateTime>
 #include <QHash>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QList>
 #include <QString>
@@ -272,6 +273,13 @@ struct SearchCursor {
     QString term;
     int offset = 0;
 };
+
+/// 搜索请求与详情页预选共用同一份版本前缀规则，显式的版本筛选优先。
+struct SearchInput {
+    QString text;
+    QString gameVersion;
+};
+SearchInput parseSearchInput(const QString &query, const QString &gameVersion);
 
 struct SearchResult {
     bool ok = false;
@@ -581,6 +589,8 @@ struct VersionEntry {
 
     /// 这一版挂着的服务端包（只有 CurseForge 的整合包有；其余恒空，见 ServerPack）。
     ServerPack serverPack;
+    /// 版本对象声明的所属项目，用来核对批量查询与升级预览。未提供时留空。
+    QString projectId;
 };
 
 // ---------- 资源详情页要用的那几件（都是纯函数，离线钉得住）----------
@@ -632,9 +642,7 @@ QString versionRowSubText(const VersionEntry &version);
 ///
 /// 看的是 `VersionEntry::gameVersions`（这一版**声明过**的每一个游戏版本），**不是**
 /// "它落在哪个组里"（`groupVersions` 那个归属）。一条同时支持 1.20.1 / 1.20.2 的版本
-/// 落在 1.20.2 那一组，但选了 1.20.1 那一格时它照样该在。两件事在详情页里是分开的两步
-/// （先筛、再分组），别合并 —— 合并了之后"按 1.20.1 筛"会漏掉一半它本来支持的版本，
-/// 而界面上看起来只是"这个模组少列了几版"。
+/// 即使归在 1.20.2 那一组，按 1.20.1 查时也要保留。详情页按系列分组同样检查完整声明。
 ///
 /// `gameVersion` 空串 = 不筛（「全部」那一颗，原样还回去）。
 ///
@@ -665,15 +673,10 @@ QString hitMetaLine(const Hit &hit);
 /// 版本列表怎么分组：**一组 = 一个游戏版本 + 一个加载器**（就是详情页里那个
 /// 「Fabric 26.2」的组头）。
 ///
-/// 一条版本只进**一个**组：进它自己声明的**最新**那个游戏版本、和它的**主加载器**
-/// （`loaders` 里按 fabric / forge / neoforge / quilt 的次序取第一个；一个都没有 = 通用）。
-/// 之所以不"每个声明过的游戏版本各进一次"：那样同一条会在一屏里出现好几遍，
-/// 用户数不清自己到底有几个版本。
-///
-/// NOTE: 所以**筛某个游戏版本要看 `VersionEntry::gameVersions`**（它声明过的每一个），
-/// 不是看它落在哪个组里 —— 一条同时支持 1.20.1 和 1.20.2 的版本，落在 1.20.2 那一组，
-/// 但选了 1.20.1 那一格时它照样该在。这两件事在详情页里是分开的两步
-/// （先按 chip 筛、再分组），别合并。
+/// 每个文件只出现一次，保留全部兼容性声明。「全部」取最新可见游戏版本。
+/// 选定 @p series 后只用该系列的声明分组，优先归入明确支持的实例细版本
+/// @p instanceVersion ，其余取该系列内最新的可见版本。
+/// 同时支持多个加载器时优先归入实例使用的加载器，其次按固定顺序选择主加载器。
 ///
 /// 组的次序：游戏版本**新的在前**，同一个游戏版本里按加载器的固定次序
 /// （fabric / forge / neoforge / quilt），通用那一组排最后。组**里面**的顺序原样保留
@@ -709,7 +712,8 @@ struct VersionGroup {
 };
 
 QList<VersionGroup> groupVersions(const QList<VersionEntry> &versions, bool showSnapshots,
-                                  const QString &preferredLoader = QString());
+                                  const QString &preferredLoader = QString(),
+                                  const QString &series = QString(), const QString &instanceVersion = QString());
 
 /// 这个项目在**它自己那一家**的网页地址（详情页那颗「转到 Modrinth / CurseForge」用）。
 ///
@@ -820,6 +824,8 @@ QString projectsRequestKey(const QStringList &projectIds, Source source = Source
 /// 加载器那几项顺带翻成小写（`Forge` → `forge`，加载器那道闸比的是小写）；
 /// * `releaseType` 是个**数字**（1 release / 2 beta / 3 alpha），翻成和 Modrinth 一样的词。
 QList<VersionEntry> parseVersions(const QByteArray &json);
+/// 网络层已校验或合并过的清单，无需再序列化和解析一次。
+QList<VersionEntry> parseVersionDocument(const QJsonDocument &document);
 
 /// 解析 CurseForge 的版本（文件）列表（`{"data":[…]}`）。**根不是数组时回空表** ——
 /// 那一发没成的话形状根本不对（错误正文是个对象），`parseVersions` 就是把这一条当"这份不是

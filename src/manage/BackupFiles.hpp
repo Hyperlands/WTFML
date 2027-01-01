@@ -208,9 +208,11 @@ ParsedBackupName parseBackupFileName(const QString &fileName, const QString &pre
 /// @param excludeTop 要跳过的**顶层目录名**（实例快照排 assets / libraries 用的就是它）。
 /// @param problemOut 失败原因（目录不在 / 读不动）。**跳过的东西不算失败**。
 /// @return 空表 + problemOut 非空 = 没走成；空表 + problemOut 空 = 这个目录本来就是空的。
+/// includeTop 非空时只对这些顶层路径计算校验值，其余文件仅计数。
 QList<FileRecord> collectFiles(const QString &rootDir, const QStringList &excludeTop = QStringList(),
                                QString *problemOut = nullptr,
-                               const std::function<bool()> &cancelled = {});
+                               const std::function<bool()> &cancelled = {},
+                               const QStringList &includeTop = {}, int *skippedFiles = nullptr);
 
 /// 打一份备份。
 /// 先在备份目标同卷创建私有暂存副本并校验，再复查源清单；变化时拒绝发布、提示重试。

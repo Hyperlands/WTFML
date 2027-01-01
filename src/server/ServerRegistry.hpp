@@ -101,6 +101,11 @@ bool serverExists(const QString &serverId);
 /// 实际运行目录。外层只有一个可辨认的服务端子目录时，运行和读写游戏配置都使用内层。
 QString workingDirectory(const QString &serverId);
 
+/// 只读检查启动世界的 session.lock 是否正被独占。由调用方排除自己托管的会话。
+bool worldLockedExternally(const QString &serverId);
+/// 后台巡检使用已确定的服务端入口绝对路径，不读取当前游戏目录设置。
+bool worldLockedInDirectory(const QString &serverDirectory);
+
 /// 把 @p serverId 那一个扫一遍，回一行事实。目录不在 = 回一行 `installed = false` 的空壳
 /// （`note` 里会说目录不在）—— 界面照旧能把这一行画出来。
 Entry describe(const QString &serverId, QString *problemOut = nullptr);

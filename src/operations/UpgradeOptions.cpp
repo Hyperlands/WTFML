@@ -3,9 +3,12 @@
  * @brief 见头文件：三条合并规矩 + 资源包启用列表重建。
  */
 #include "UpgradeOptions.hpp"
+#include "manage/ResourcePackOptions.hpp"
 
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QSet>
+#include <utility>
 
 namespace UpgradeOptions {
 
@@ -67,46 +70,86 @@ Merge merge(const QString &sourceText, const QString &targetText) {
     return out;
 }
 
-QString resourcePacksLine(const QString &originalLine, const QStringList &migratedPackFiles) {
-    // 只保留"真的迁入了的"那些（`file/xxx.zip` 这种相对包名），vanilla 永远在第一个。
-    QJsonArray selected;
-    selected.append(QStringLiteral("vanilla"));
-    const int colon = originalLine.indexOf(QLatin1Char(':'));
-    if (colon >= 0) {
-        const QJsonDocument document = QJsonDocument::fromJson(
-            originalLine.mid(colon + 1).toUtf8());
-        if (document.isArray()) {
-            for (const QJsonValue &value : document.array()) {
-                const QString name = value.toString();
-                if (!migratedPackFiles.contains(name)) {
-                    continue;
-                }
-                if (!selected.contains(QJsonValue(name))) {
-                    selected.append(name);
-                }
-            }
-        }
+namespace {
+
+bool keepPack(const QString &id, const QSet<QString> &migrated) {
+    if (id.isEmpty() || id != id.trimmed() || id.contains(QChar::Null)
+        || id.contains(QStringLiteral(":/")) || id.contains(QLatin1Char('\\'))
+        || id.startsWith(QLatin1Char('/'))) return false;
+    if (id.startsWith(QStringLiteral("file/"), Qt::CaseInsensitive))
+        return ResourcePackOptions::safeLocal(id) && migrated.contains(id);
+    // 旧版本可能直接记 ZIP 文件名，仍须核对实际文件，保持标识原样。
+    if (id.endsWith(QStringLiteral(".zip"), Qt::CaseInsensitive) && !id.contains(QLatin1Char(':'))) {
+        const auto local = QStringLiteral("file/") + id;
+        return ResourcePackOptions::safeLocal(local) && migrated.contains(local);
     }
-    const QByteArray bytes = QJsonDocument(selected).toJson(QJsonDocument::Compact);
-    return QStringLiteral("resourcePacks:") + QString::fromUtf8(bytes);
+    // 内置与模组注入包没有对应的磁盘文件，保留它们在启用列表中的相对顺序。
+    return !id.startsWith(QStringLiteral("file:"), Qt::CaseInsensitive)
+           && !id.split(QLatin1Char('/')).contains(QStringLiteral(".."));
 }
 
-QString rewriteKeepingAll(const QString &sourceText, const QStringList &migratedPackFiles) {
-    QString text;
-    QString packsLine;
-    const Parsed parsed = parse(sourceText);
-    for (const QString &key : parsed.order) {
-        if (isResourcePackKey(key)) {
-            if (key == QStringLiteral("resourcePacks")) {
-                packsLine = QStringLiteral("resourcePacks:") + parsed.values.value(key);
-            }
-            continue;
-        }
-        text += key + QLatin1Char(':') + parsed.values.value(key) + QLatin1Char('\n');
+QJsonArray filteredPacks(const QJsonArray &source, const QStringList &files) {
+    const QSet<QString> migrated(files.cbegin(), files.cend());
+    QSet<QString> seen{QStringLiteral("vanilla")};
+    QJsonArray selected{QStringLiteral("vanilla")};
+    for (const auto &value : source) {
+        const auto id = value.toString();
+        if (seen.contains(id) || !keepPack(id, migrated)) continue;
+        selected.append(id);
+        seen.insert(id);
     }
-    // 资源包启用列表按"真的迁入了哪些"重建；一个都没迁入时只剩 vanilla。
-    text += resourcePacksLine(packsLine, migratedPackFiles) + QLatin1Char('\n');
-    return text;
+    return selected;
+}
+
+QString compact(const QJsonArray &array) {
+    return QString::fromUtf8(QJsonDocument(array).toJson(QJsonDocument::Compact));
+}
+
+}  // namespace
+
+QString resourcePacksLine(const QString &originalLine, const QStringList &migratedPackFiles) {
+    const auto colon = originalLine.indexOf(QLatin1Char(':'));
+    const auto document = QJsonDocument::fromJson(originalLine.mid(colon + 1).toUtf8());
+    return QStringLiteral("resourcePacks:") + compact(filteredPacks(document.array(), migratedPackFiles));
+}
+
+QString rewriteKeepingAll(const QString &sourceText, const QStringList &migratedPackFiles, bool *ok) {
+    if (ok) *ok = false;
+    QStringList lines = sourceText.split(QLatin1Char('\n'));
+    // 先处理启用列表，再按最终生效的启用项过滤已有标记。两行的先后顺序没有要求。
+    QSet<QString> enabled;
+    for (const bool flags : {false, true}) {
+        const QString prefix = flags ? QStringLiteral("incompatibleResourcePacks:")
+                                     : QStringLiteral("resourcePacks:");
+        for (QString &line : lines) {
+            const qsizetype bom = line.startsWith(QChar(0xfeff)) ? 1 : 0;
+            if (!QStringView(line).sliced(bom).startsWith(prefix)) continue;
+            const auto start = bom + prefix.size();
+            const auto json = QJsonDocument::fromJson(line.mid(start).toUtf8());
+            if (!json.isArray()) return sourceText;
+            const auto original = json.array();
+            QJsonArray kept;
+            if (flags) {
+                QSet<QString> seen;
+                for (const auto &value : original) {
+                    const auto id = value.toString();
+                    if (!enabled.contains(id) || seen.contains(id)) continue;
+                    kept.append(id);
+                    seen.insert(id);
+                }
+            } else {
+                kept = filteredPacks(original, migratedPackFiles);
+                enabled.clear();
+                for (const auto &value : std::as_const(kept)) enabled.insert(value.toString());
+            }
+            if (original != kept) {
+                const auto end = line.size() - int(line.endsWith(QLatin1Char('\r')));
+                line.replace(start, end - start, compact(kept));
+            }
+        }
+    }
+    if (ok) *ok = true;
+    return lines.join(QLatin1Char('\n'));
 }
 
 }  // namespace UpgradeOptions

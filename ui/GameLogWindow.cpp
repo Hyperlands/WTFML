@@ -218,6 +218,31 @@ RuntimeOutputModel::Level modelLevel(GameLogWindow::LogLevel level) {
  */
 }  // namespace
 
+QPalette RuntimeLogView::logPalette(QPalette base) {
+    const auto tokens = Theme::tokens();
+    base.setColor(QPalette::Window, tokens.logWindow);
+    base.setColor(QPalette::Button, tokens.logToolbar);
+    base.setColor(QPalette::Base, tokens.logBase);
+    base.setColor(QPalette::Text, Theme::isDark() ? QColor("#D5DEE3") : QColor("#202020"));
+    base.setColor(QPalette::PlaceholderText, tokens.logHint);
+    return base;
+}
+
+RuntimeLogView::RuntimeLogView(QWidget *parent) : QPlainTextEdit(parent) {
+    // 视口有自己的调色板，单独设置窗口会在 QSS 抛光后留下输入框的底色。
+    const auto colors = logPalette(palette());
+    setPalette(colors);
+    viewport()->setPalette(colors);
+    const QColor base = colors.color(QPalette::Base);
+    setStyleSheet(QStringLiteral("QPlainTextEdit { background-color: rgba(%1, %2, %3, %4); color: %5;"
+                                 " border: none; border-radius: 10px; }")
+                      .arg(base.red()).arg(base.green()).arg(base.blue())
+                      .arg(Theme::isDark() ? 115 : 140).arg(colors.color(QPalette::Text).name()));
+    setReadOnly(true);
+    setFont(GameLogWindow::logFont());
+    setLineWrapMode(QPlainTextEdit::NoWrap);
+}
+
 void RuntimeLogView::paintEvent(QPaintEvent *event) {
     QPlainTextEdit::paintEvent(event);
 
@@ -249,13 +274,7 @@ GameLogWindow::GameLogWindow(const QString &instanceName, QWidget *parent, int i
     : QDialog(parent), m_instanceName(instanceName),
       m_instanceNumber(instanceNumber > 0 ? instanceNumber : 0) {
     m_logColors = QSettings().value(QStringLiteral("Look/LogColors"), true).toBool();
-    const auto logTokens = Theme::tokens();
-    QPalette logPalette = palette();
-    logPalette.setColor(QPalette::Window, logTokens.logWindow);
-    logPalette.setColor(QPalette::Button, logTokens.logToolbar);
-    logPalette.setColor(QPalette::Base, logTokens.logBase);
-    logPalette.setColor(QPalette::Text, Theme::isDark() ? QColor("#D5DEE3") : QColor("#202020"));
-    logPalette.setColor(QPalette::PlaceholderText, logTokens.logHint);
+    const QPalette logPalette = RuntimeLogView::logPalette(palette());
     setPalette(logPalette);
     setWindowTitle(windowTitleText(m_instanceName, m_instanceNumber));
     // 允许最大化/最小化（这个窗要能最大化、最小化）。QDialog 默认
@@ -489,23 +508,7 @@ GameLogWindow::GameLogWindow(const QString &instanceName, QWidget *parent, int i
     layout->insertWidget(1, m_hintLabel);
 
     m_view = new RuntimeLogView(this);
-    // 视口有自己的调色板；只设置外层对话框会在 QSS 抛光后留下输入框底色。
-    m_view->setPalette(logPalette);
-    m_view->viewport()->setPalette(logPalette);
-    // 正文半透明、不描边：底下那层磨砂（paintEvent）从字缝里透上来，和主窗同一张底。
-    {
-        const QColor base = logTokens.logBase;
-        m_view->setStyleSheet(
-            QStringLiteral("QPlainTextEdit { background-color: rgba(%1, %2, %3, %4); color: %5;"
-                           " border: none; border-radius: 10px; }")
-                .arg(base.red()).arg(base.green()).arg(base.blue())
-                .arg(Theme::isDark() ? 115 : 140)  // QSS 的 alpha 是 0–255 整数，写小数会被读成 0
-                .arg(logPalette.color(QPalette::Text).name()));
-    }
     m_view->setObjectName(logViewName());
-    // 只读：这是"看输出"的窗，不是输入框。只读之后光标不闪、也打不进字，但它**仍然可以
-    // 选中复制**（那正是用户拿报错去搜的时候要干的）。
-    m_view->setReadOnly(true);
     // 行数封顶（理由见 .hpp）。用 setMaximumBlockCount 而不是自己数行：它就是这个用途，
     // 而且丢弃是最老的那些，不需要重排整块文本。
     //
@@ -514,11 +517,6 @@ GameLogWindow::GameLogWindow(const QString &instanceName, QWidget *parent, int i
     // 那一行会被视图悄悄丢掉、而模型还留着 —— 切一次筛选它就又冒出来了。
     m_view->setMaximumBlockCount(viewBlockLimit());
     m_view->setPlaceholderText(emptyPlaceholderText());
-    // 等宽字体：日志里有缩进、有对齐的表格（崩栈、模组列表），比例字体读起来是散的。
-    // 字号比系统那个大一号（稍微大一点），见 logFont()。
-    m_view->setFont(logFont());
-    // 长行不折行：MC 的日志里有很长的路径和 JSON，折了反而更难认；横向滚动条由它自己出。
-    m_view->setLineWrapMode(QPlainTextEdit::NoWrap);
     layout->addWidget(m_view, 1);
 
     connect(m_exportLogAction, &QAction::triggered, this, &GameLogWindow::exportLogRequested);

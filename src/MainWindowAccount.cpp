@@ -456,10 +456,12 @@ void MainWindow::onBottomBarPanelAction(bool account, const QString &key, int ac
                     appendLog(tr("此服务端已停止。"));
                     return;
                 }
-                if (process->status() != ServerModel::Status::Stopping) {
-                    m_serverRun->stop(serverId);
-                } else if (process->forceKillAllowed()) {
+                if (process->forceKillAllowed()) {
                     m_serverRun->forceKill(serverId);
+                } else if (process->wasReattached() && process->isConnecting()) {
+                    updateBottomBarRunState();
+                } else if (process->status() != ServerModel::Status::Stopping) {
+                    m_serverRun->stop(serverId);
                 } else {
                     appendLog(tr("%1：正在停止服务并等待存档保存，宽限期内暂不强制结束。").arg(serverId));
                 }

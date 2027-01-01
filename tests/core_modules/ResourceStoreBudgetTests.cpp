@@ -4,6 +4,7 @@
 
 #include <QImage>
 #include <QPixmap>
+#include <QUrlQuery>
 
 // ---------------------------------------------------------------------------
 // ZI. 资源商店那几发也走共享的 Control 额度
@@ -107,6 +108,7 @@ public:
         "{\"data\":[{\"id\":1546263,\"name\":\"Arizona\",\"slug\":\"arizona\","
         "\"summary\":\"一句简介\",\"logo\":{\"url\":\"https://media.forgecdn.net/a.png\"}}]}");
     QByteArray iconBody;
+    QHash<int, QByteArray> versionPages;
 
 private:
     void answer(QTcpSocket *socket, const QByteArray &head, const QByteArray &body) {
@@ -136,7 +138,9 @@ private:
         } else if (path == "/v1/mods") {
             payload = projectsBody;
         } else if (path.endsWith("/files")) {
-            payload = versionsBody;
+            const auto index = QUrlQuery(QUrl::fromEncoded(target)).queryItemValue(QStringLiteral("index"));
+            payload = versionPages.isEmpty() ? versionsBody
+                                             : versionPages.value(index.toInt(), QByteArrayLiteral("{\"data\":[]}"));
         } else if (path == "/icon.png") {
             payload = iconBody;
         } else {
@@ -436,6 +440,98 @@ void runResourceStoreBudgetTests() {
                   .arg(problem));
         QObject::disconnect(finishedConnection);
         api.setNotFound(QByteArray());
+    }
+
+    {
+        api.clear();
+        // 首屏混有服务端包，下一页才有它对应的客户端。平台也可能把请求的每页 50 项缩至 2 项。
+        api.versionPages.insert(0, QByteArrayLiteral(R"({"data":[
+          {"id":100,"fileDate":"2025-01-01T00:00:00Z","gameVersions":["1.20.1"]},
+          {"id":201,"isServerPack":true,"parentProjectFileId":200,"fileName":"server.zip"}
+        ],"pagination":{"index":0,"pageSize":2,"resultCount":2,"totalCount":4}})"));
+        api.versionPages.insert(2, QByteArrayLiteral(R"({"data":[
+          {"id":200,"fileDate":"2026-12-23T00:00:00Z","gameVersions":["26.4","26.4.1"]},
+          {"id":101,"fileDate":"2026-06-01T00:00:00Z","gameVersions":["26.2"]}
+        ],"pagination":{"index":2,"pageSize":2,"resultCount":2,"totalCount":4}})"));
+        const auto source = ResourceCatalog::Source::CurseForge;
+        const QString project = QStringLiteral("1380105");
+        const auto key = ResourceCatalog::versionsRequestKey(project, {}, {}, source);
+        QList<ResourceCatalog::VersionEntry> versions;
+        int replies = 0;
+        QString problem;
+        const auto connection = QObject::connect(&store, &ResourceStore::versionsFinished, &store,
+            [&](const QString &finished, const QList<ResourceCatalog::VersionEntry> &answer,
+                const QString &why, int) {
+                if (finished != key) return;
+                ++replies;
+                versions = answer;
+                problem = why;
+            });
+        store.fetchVersions(key, project, source, {}, {}, true);
+        const bool completed = pumpUntil([&] { return replies > 0; }, 5000);
+        const auto requests = api.matching("/v1/mods/1380105/files");
+        check(completed && replies == 1 && problem.isEmpty() && requests.size() == 2 &&
+                  requests.first().contains("index=0") && requests.last().contains("index=2"),
+              "ZI6c CurseForge 按接口原始文件数翻页，末页刚好装满时不多取一页", problem);
+        check(versions.size() == 3 && versions.first().id == QStringLiteral("200") &&
+                  versions.first().serverPack.fileId == QStringLiteral("201") &&
+                  versions.first().serverPack.file.filename == QStringLiteral("server.zip") &&
+                  versions.last().id == QStringLiteral("100"),
+              "ZI6c 各页合并后匹配跨页服务端包，按发布时间排列客户端文件");
+
+        api.clear();
+        api.versionPages.clear();
+        QJsonArray files;
+        for (int i = 1; i < 50; ++i) files.append(QJsonObject{{QStringLiteral("id"), i}});
+        files.append(QJsonObject{{QStringLiteral("id"), 50}, {QStringLiteral("isServerPack"), true}});
+        api.versionPages.insert(0, QJsonDocument(QJsonObject{{QStringLiteral("data"), files}}).toJson());
+        api.versionPages.insert(50, QByteArrayLiteral(R"({"data":[{"id":51}]})"));
+        store.fetchVersions(key, project, source, {}, {}, true);
+        const bool fallback = pumpUntil([&] { return replies == 2; }, 5000);
+        const auto rawRequests = api.matching("/v1/mods/1380105/files");
+        check(fallback && problem.isEmpty() && rawRequests.size() == 2 &&
+                  rawRequests.last().contains("index=50") && versions.size() == 50,
+              "ZI6d 无分页信息时按原始满页续取，服务端包不占客户端行", problem);
+
+        api.clear();
+        api.versionPages.clear();
+        api.versionPages.insert(0, QByteArrayLiteral(R"({"data":[{"id":1}],"pagination":{"totalCount":2}})"));
+        store.fetchVersions(key, project, source, {}, {}, true);
+        const bool incomplete = pumpUntil([&] { return replies == 3; }, 5000);
+        check(incomplete && !problem.isEmpty() && versions.isEmpty() &&
+                  api.matching("/v1/mods/1380105/files").size() == 2,
+              "ZI6e 已声明有后续文件却提前返回空页，报错并允许重试", problem);
+
+        api.clear();
+        api.versionPages.insert(1, QByteArrayLiteral(R"({"data":[{"id":1}],"pagination":{"index":0,"totalCount":2}})"));
+        store.fetchVersions(key, project, source, {}, {}, true);
+        const bool wrongOffset = pumpUntil([&] { return replies == 4; }, 5000);
+        check(wrongOffset && !problem.isEmpty() && versions.isEmpty(),
+              "ZI6f 接口忽略分页偏移时不把重复的首页当成完整清单", problem);
+
+        api.clear();
+        api.versionPages.clear();
+        for (int i = 0; i < 41; ++i) {
+            api.versionPages.insert(i, QByteArrayLiteral("{\"data\":[{\"id\":") + QByteArray::number(i + 1) +
+                                           QByteArrayLiteral("}],\"pagination\":{\"pageSize\":1,\"totalCount\":41}}"));
+        }
+        store.fetchVersions(key, project, source, {}, {}, true);
+        const bool manyPages = pumpUntil([&] { return replies == 5; }, 5000);
+        check(manyPages && problem.isEmpty() && versions.size() == 41 &&
+                  api.matching("/v1/mods/1380105/files").size() == 41,
+              "ZI6g 平台缩小每页长度时按总数取完第 41 页", problem);
+
+        api.clear();
+        auto holds = fillControlLane();
+        store.fetchVersions(key, project, source, {}, {}, true);
+        store.cancelVersions(key);
+        holds.clear();
+        pump(150);
+        check(replies == 5 && api.matching("/v1/mods/1380105/files").isEmpty() &&
+                  RequestBudget::snapshot().control == baseline,
+              "ZI6h 关闭详情时取消排队的清单请求，释放名额后不再发送");
+        QObject::disconnect(connection);
+        api.versionPages.clear();
     }
 
     {

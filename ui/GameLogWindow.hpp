@@ -107,7 +107,8 @@ class ElidedLabel;
 /// 绘制日志正文及各条记录之间的分隔线。
 class RuntimeLogView : public QPlainTextEdit {
 public:
-    using QPlainTextEdit::QPlainTextEdit;
+    explicit RuntimeLogView(QWidget *parent = nullptr);
+    static QPalette logPalette(QPalette base);
 
 protected:
     void paintEvent(QPaintEvent *event) override;

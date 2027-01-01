@@ -433,6 +433,9 @@ public:
     /// 那一跑换不掉地址，冷路会静默打到真 Mojang 上（`ServerInstallController` 就踩过）。
     QString versionManifestUrl() const;
 
+    /// 服务端检查只为默认清单中的官方版本详情添加备用源，两个源共用原地址的校验值。
+    QStringList serverVersionJsonUrls(const MinecraftVersion &version) const;
+
     // ------------------------------------------------------------------
     // 官方地址 → 镜像地址。**纯函数**，不碰成员、不发请求。
     // NOTE: 这批函数不需要 QApplication，是现有代码里最容易钉住的一批 —— verify 的 V8

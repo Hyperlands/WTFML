@@ -53,7 +53,7 @@ struct Entry {
     QString accountName;
     /// 同实例并发序号（1 起：#1, #2…；仅单份运行且未多开时为 0，不显示序号）。
     int instanceNumber = 0;
-    /// 这一行是重开启动器后接回来的（没有实时输出，日志只能看实例自己写的那一份）。
+    /// 重开启动器后接回的客户端只能看实例日志，服务端重新连接后台控制台。
     bool adopted = false;
 
     // 服务端进程字段
@@ -61,6 +61,10 @@ struct Entry {
     ServerInstall::Flavor serverFlavor = ServerInstall::Flavor::Vanilla;
     bool serverStopping = false;
     bool serverForceKillAllowed = false;
+    bool serverStarting = false;
+    bool serverConnecting = false;
+    bool serverNativeConsole = false;
+    bool serverExternal = false;
 };
 
 struct InstanceSlot {
@@ -122,16 +126,15 @@ inline int totalCount(int clientCount, int serverCount) {
 }
 
 /// 按启动时间倒序排序：最新启动的排在最上面；客户端与服务端统一混排。
-/// 同一毫秒内先按客户端更大的 sessionId 排前，再按输入相对顺序保持稳定。
+/// 同毫秒先列客户端，按会话号倒序。服务端沿用输入顺序。
 inline void sortNewestFirst(QList<Entry> &entries) {
     std::stable_sort(entries.begin(), entries.end(), [](const Entry &a, const Entry &b) {
         if (a.startedAtMs != b.startedAtMs) {
             return a.startedAtMs > b.startedAtMs;
         }
-        if (a.kind == Entry::Kind::Client && b.kind == Entry::Kind::Client) {
-            return a.sessionId > b.sessionId;
-        }
-        return false;
+        // 两种进程要先分出顺序，否则一个服务端会同时与两个不同会话号的客户端等价。
+        if (a.kind != b.kind) return a.kind == Entry::Kind::Client;
+        return a.kind == Entry::Kind::Client && a.sessionId > b.sessionId;
     });
 }
 

@@ -317,6 +317,26 @@ int UiAnimationsChecks(QApplication &app, QFrame * &bar) {
               "⑬ 跑完把那层幕布收起来了（收起来之后它一个像素都不画 —— "
               "下一次换页接着用同一块，不再生灭一遍）");
 
+        // 旧动画结束后收尾还在事件队列里。立即复用同一块幕布，旧回调不能清掉新快照。
+        if (curtain != nullptr) {
+            Anim::pageAppear(page, false);
+            bool queued = false;
+            for (auto *animation : curtain->findChildren<QVariantAnimation *>()) {
+                if (animation->state() != QAbstractAnimation::Running) continue;
+                animation->setCurrentTime(animation->duration());
+                queued = true;
+                break;
+            }
+            Anim::pageAppear(page, false);
+            QCoreApplication::sendPostedEvents(curtain, QEvent::MetaCall);
+            check(queued && curtain->isVisible(), "连续切页时上一轮收尾不会收掉新幕布");
+            Anim::finishPageAppear(page);
+            check(!curtain->isVisible(), "中断动画时收起幕布");
+            Anim::pageAppear(page, false);
+            check(curtain->isVisible(), "中断后可以重新使用同一块幕布");
+            Anim::finishPageAppear(page);
+        }
+
         // —— 透明页面的快照必须抓「屏幕上合成后的样子」——
         //
         // 页面自己常常不铺底，白色来自它后面的卡片。单独 `page->grab()` 时 Qt 会用页面的

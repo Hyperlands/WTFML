@@ -39,6 +39,7 @@
 #include <QTabWidget>
 #include <QTimer>
 #include <QUuid>
+#include <utility>
 
 namespace {
 QString lastLaunchKey(const QString &serverId) {
@@ -51,7 +52,31 @@ qint64 ServerRunController::lastLaunchMs(const QString &serverId) {
     return QSettings().value(lastLaunchKey(serverId)).toLongLong();
 }
 
-ServerRunController::ServerRunController(MainWindow *owner) : QObject(owner), m_owner(*owner) {}
+ServerRunController::ServerRunController(MainWindow *owner) : QObject(owner), m_owner(*owner) {
+    connect(m_owner.m_serverWorkspace, &ServerWorkspaceController::connectionChanged, this,
+            [this](const QString &id) {
+                if (!id.isEmpty()) {
+                    const auto *process = m_owner.m_serverWorkspace->process(id);
+                    if (!process || process->isManaged() || process->isRunning()) return;
+                    // 后台进程在就绪前消失，收不到正常的退出帧。只取消这一台的等待。
+                    m_stopRequested.remove(id);
+                    m_startedAt.remove(id);
+                    const auto task = m_startupTasks.take(id);
+                    if (task != Tasks::invalidTaskId()) m_owner.m_activityCenter->tasks()->cancel(task);
+                    return;
+                }
+                // 空 ID 表示原工作区已断开。旧目录的停止标记和重启次数不能套到同名服务端上。
+                m_stopRequested.clear();
+                m_startedAt.clear();
+                m_restartAttempts.clear();
+                m_restartPending.clear();
+                // 只结束本窗口的启动等待。后台会话继续启动，回到原目录可重新接入。
+                const auto previous = std::exchange(m_startupTasks, {});
+                for (const auto task : previous) {
+                    if (task != Tasks::invalidTaskId()) m_owner.m_activityCenter->tasks()->cancel(task);
+                }
+            });
+}
 
 void ServerRunController::setFileBusy(const QString &serverId, bool busy) {
     if (serverId.isEmpty()) {
@@ -90,21 +115,36 @@ void ServerRunController::start(const QString &serverId, bool automatic) {
         return;
     }
     m_owner.m_serverWorkspace->restoreManaged({serverId});
-    ServerRun::ServerProcess *process = m_owner.m_serverWorkspace->ensureProcess(serverId);
+    const QPointer<ServerRun::ServerProcess> process = m_owner.m_serverWorkspace->ensureProcess(serverId);
     if (process == nullptr) {
         return;
     }
     // 闸②：已经在跑了（同一行连点两下、或者右键菜单里又点了一次）。
-    if (process->isRunning()) {
+    if (process->isRunning() || process->isManaged()) {
         m_owner.appendLog(MainWindow::tr("%1 已在运行。").arg(serverId));
+        return;
+    }
+    // 外部脚本可在两次后台刷新之间开服。进入准备流程和实际启动前都核对启动世界。
+    const auto occupied = MainWindow::tr("此服务端由外部程序运行，请先在原控制台停服。");
+    if (ServerRegistry::worldLockedExternally(serverId)) {
+        if (automatic) m_owner.appendLog(serverId + QStringLiteral(" · ") + occupied);
+        else InlineMessage::information(m_owner.m_ui->overlay(), MainWindow::tr("外部运行"), occupied);
         return;
     }
     // 闸③：EULA。**只有用户自己勾了才写**（见 ensureServerEula）。
     // 同意框会处理界面事件，先占住这一台的启动位置。
+    const QString root = AppPaths::minecraftDir();
+    const auto stillStarting = [&](Tasks::TaskId expected) {
+        return process && AppPaths::minecraftDir() == root &&
+            m_owner.m_serverWorkspace->process(serverId) == process.data() &&
+            m_startupTasks.contains(serverId) && m_startupTasks.value(serverId) == expected;
+    };
     m_startupTasks.insert(serverId, Tasks::invalidTaskId());
     m_owner.updateServerRow(serverId);
     m_owner.m_serverSettings->refreshRunStateIfShowing(serverId);
-    if (!m_owner.ensureServerEula(serverId)) {
+    const bool accepted = m_owner.ensureServerEula(serverId);
+    if (!stillStarting(Tasks::invalidTaskId())) return;
+    if (!accepted) {
         m_startupTasks.remove(serverId);
         m_owner.updateServerRow(serverId);
         m_owner.m_serverSettings->refreshRunStateIfShowing(serverId);
@@ -134,6 +174,7 @@ void ServerRunController::start(const QString &serverId, bool automatic) {
     const auto runtime = ServerRegistry::launchRuntimeVersion(entry);
     const int requiredJavaMajor = runtime.javaMajor > 0 ? runtime.javaMajor
         : m_owner.serverJavaMajor(runtime.gameVersion);
+    if (!stillStarting(task)) return;
     const ServerModel::Info info = ServerRegistry::readMeta(serverId);
     // 脚本里的路径只供概览展示，连版本探测也会执行所指程序。手动启动与自动重启都只走 Java 设置。
     const bool autoJava = info.usesAutomaticJava(m_owner.m_javaSettings->autoSelectJava());
@@ -154,6 +195,7 @@ void ServerRunController::start(const QString &serverId, bool automatic) {
             ? runtime.preferredJavaMajor : requiredJavaMajor;
         m_owner.m_javaSettings->serverJavaFor(selectedJavaMajor, configuredJava, autoJava, &java, &javaReason);
     }
+    if (!stillStarting(task)) return;
     const bool nativeConsole = info.usesNativeConsole(
         m_owner.m_settings->serverConsoleStyle() == ServerConsoleStyle::SystemNative);
     if (nativeConsole && QFileInfo(java).fileName().compare(QStringLiteral("javaw.exe"), Qt::CaseInsensitive) == 0) {
@@ -203,6 +245,12 @@ void ServerRunController::start(const QString &serverId, bool automatic) {
         // 照抄，别在这儿另编一句。
         m_owner.appendLog(plan.note);
     }
+    if (ServerRegistry::worldLockedExternally(serverId)) {
+        m_owner.finishTask(m_startupTasks.take(serverId), false, occupied);
+        m_owner.updateServerRow(serverId);
+        m_owner.m_serverSettings->refreshRunStateIfShowing(serverId);
+        return;
+    }
     const auto startedAt = QDateTime::currentDateTime();
     m_startedAt.insert(serverId, startedAt);
     QSettings().setValue(lastLaunchKey(serverId), startedAt.toMSecsSinceEpoch());
@@ -215,6 +263,10 @@ void ServerRunController::stop(const QString &serverId) {
     if (process == nullptr || !process->isRunning()) {
         return;
     }
+    if (process->wasReattached() && process->isConnecting()) {
+        m_owner.appendLog(MainWindow::tr("%1 的控制台正在重连，连接后再停止服务端。").arg(serverId));
+        return;
+    }
     if (process->usesNativeConsole()) {
         InlineMessage::information(m_owner.m_ui->overlay(), MainWindow::tr("停止服务端"),
                                    MainWindow::tr("请在原生命令行窗口输入 stop，以保存存档并停止服务端。"));
@@ -225,19 +277,29 @@ void ServerRunController::stop(const QString &serverId) {
     if (process->requestStop()) {
         return;
     }
-    // 那一句写不进去（它的 stdin 已经关了 / 它根本不在读）⇒ 只剩强杀一条路。这时候还
-    // 摆着"再等 X 秒"就是骗人，直接说实话。
-    m_owner.appendLog(MainWindow::tr("%1：无法发送停止命令，将强制结束服务端。").arg(serverId));
-    process->forceKill();
+    // 普通停止不能升级为强制结束，未写入命令也不算用户主动停止。
+    m_stopRequested.remove(serverId);
+    m_owner.appendLog(MainWindow::tr("%1 的停止命令未发送。").arg(serverId));
 }
 
 void ServerRunController::forceKill(const QString &serverId) {
-    ServerRun::ServerProcess *process = m_owner.m_serverWorkspace->process(serverId);
-    if (process == nullptr || !process->isRunning()) {
-        return;
-    }
-    // 同上：这是用户让它死的，退出码再难看也不是"崩了"。
-    m_stopRequested.insert(serverId);
+    const QPointer<ServerRun::ServerProcess> process = m_owner.m_serverWorkspace->process(serverId);
+    if (!process || !process->isRunning() || !process->forceKillAllowed()) return;
+    const QString dir = process->workingDirectory();
+    const qint64 started = process->startedAtMs();
+    // 确认框运行嵌套事件循环。原进程可能已退出，即便重启后仍复用同一个控制器也要作废。
+    bool ended = false;
+    QObject watch;
+    connect(process, &ServerRun::ServerProcess::exited, &watch, [&ended] { ended = true; });
+    if (!m_owner.isVisible() || m_owner.isMinimized()) m_owner.showFromAnotherInstance();
+    const QString action = MainWindowUI::serverConsoleForceKillText();
+    if (!InlineMessage::question(m_owner.m_ui->overlay(), action,
+            MainWindow::tr("强制结束服务端「%1」可能丢失未保存的存档数据。确认强制结束？").arg(serverId),
+            action, MainWindow::tr("取消"), /*defaultYes=*/false, /*destructive=*/true)) return;
+    if (ended || !process || process != m_owner.m_serverWorkspace->process(serverId) ||
+        process->workingDirectory() != dir || process->startedAtMs() != started ||
+        !process->isRunning() || !process->forceKillAllowed()) return;
+    // 以后台会话回报的 wasForceKilled() 为准，拒绝或失败不改变崩溃判断。
     process->forceKill();
 }
 
@@ -328,7 +390,9 @@ void ServerRunController::onExited(const QString &serverId, int exitCode) {
         // 这一步**不弹**那张阻塞的预警卡：用户多半不在跟前，弹了他不点，重启就一直等着
         // 那层嵌套事件循环（"自动重启"变成"等用户回来才重启"）。日志里有原话，控制台里
         // 也有它退出前最后那几行。
-        QTimer::singleShot(decision.delaySeconds * 1000, this, [this, serverId, shown] {
+        const QString root = AppPaths::minecraftDir();
+        QTimer::singleShot(decision.delaySeconds * 1000, this, [this, serverId, shown, root] {
+            if (AppPaths::minecraftDir() != root || !m_restartPending.contains(serverId)) return;
             m_restartPending.remove(serverId);
             const ServerRun::ServerProcess *fresh = m_owner.m_serverWorkspace->process(serverId);
             if (fresh != nullptr && fresh->isRunning()) {

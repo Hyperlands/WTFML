@@ -8,7 +8,11 @@ set(CMAKE_AUTOMOC ON)
 # 编译链接全都过，只是 `:/assets/loader/*.png` 全是空图（症状见下面那行的注释）。
 set(CMAKE_AUTORCC ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Widgets GuiPrivate)
+find_package(Qt6 REQUIRED COMPONENTS Widgets)
+# Qt 6.8 随 Gui 导出私有目标，较新版本将其拆成独立组件。
+if(NOT TARGET Qt6::GuiPrivate)
+    find_package(Qt6 REQUIRED COMPONENTS GuiPrivate)
+endif()
 
 set(REPO_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../..)
 get_filename_component(REPO_ROOT ${REPO_ROOT} REALPATH)

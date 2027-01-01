@@ -13,7 +13,7 @@
 #include "download/FabricApi.hpp"
 #include "operations/ModDeclarations.hpp"
 #include "operations/ModVersionDeclaration.hpp"
-#include "operations/FabricVersionDeclaration.hpp"
+#include "operations/UpgradeModPreflight.hpp"
 #include "util/ZipUtil.hpp"
 #include "settings/GlobalJavaSettings.hpp"
 #include <QComboBox>
@@ -34,7 +34,6 @@
 #include <QSet>
 #include <QTimer>
 #include <QTemporaryDir>
-#include <QUrl>
 #include <QUuid>
 #include <QtConcurrent/QtConcurrentRun>
 #include <algorithm>
@@ -48,9 +47,8 @@ using Declaration = ModDeclarations::Declaration;
 
 struct NestedCheck {
     QString name;
-    QJsonValue game;
+    QList<Declaration> declarations;
     QString problem;   // 读不动 / 没有声明 / 超过检查上限
-    bool parsed = false;
 };
 struct Mod {
     QString path, name, sha1;
@@ -61,9 +59,12 @@ struct Mod {
     QString localVersion;
     QString modId;  // 包内声明的 mod id（认 Fabric API 用）
     QStringList nested;
+    QStringList jarJarEntries;  // Forge / NeoForge 实际声明的嵌套条目。
     bool nestedIncomplete = false;
     QList<NestedCheck> nestedChecks;
     bool replacementAvailable = false;
+    bool replacementChosen = false;  // 已确认的建议版本优先于预检自动选版。
+    enum class Lookup { Unknown, Failed, NoRelease } lookup = Lookup::Unknown;
     ResourceCatalog::VersionEntry replacement;
     // 查询失败后可能通过文件哈希切到 Modrinth。替换清单必须记录实际返回版本的平台，
     // 不能继续沿用原始身份的平台，否则会把 Modrinth 版本 ID 拼进 CurseForge 引用。
@@ -74,17 +75,6 @@ struct Scan {
     QList<Mod> mods; QString note;
     bool fabricApiPresent = false;  // 来源实例里已有 Fabric API（#167，见 scan() 末尾）
 };
-
-/// 只接受**能安全下载并校验**的那一个文件：地址、文件名、大小、SHA-1 齐了才算。
-bool safeDownloadFile(const ResourceCatalog::FileEntry &file) {
-    const QUrl url(file.url);
-    return url.isValid()
-        && (url.scheme() == QStringLiteral("https") || url.scheme() == QStringLiteral("http"))
-        && url.userInfo().isEmpty() && file.filename == QFileInfo(file.filename).fileName()
-        && !file.filename.contains(QLatin1Char('\\')) && !file.filename.contains(QLatin1Char(':'))
-        && file.filename.endsWith(QStringLiteral(".jar"), Qt::CaseInsensitive) && file.size >= 0
-        && QRegularExpression(QStringLiteral("^[0-9a-fA-F]{40}$")).match(file.sha1).hasMatch();
-}
 
 /// 这一版是不是**只**发给目标加载器的（专用版）。
 ///
@@ -104,6 +94,7 @@ void readModDeclarations(Mod &mod, const ZipUtil::ArchiveMetadata &record) {
     ModDeclarations::parse(QFileInfo(mod.path).fileName(), record.entries, record.entryProblems,
                            &parsed);
     mod.declarations = parsed.declarations;
+    mod.jarJarEntries = parsed.nestedJarEntries;
     if (!parsed.name.isEmpty()) mod.name = parsed.name;
     if (!parsed.version.isEmpty()) mod.localVersion = parsed.version;
     mod.modId = parsed.modId;
@@ -111,13 +102,9 @@ void readModDeclarations(Mod &mod, const ZipUtil::ArchiveMetadata &record) {
 
 ModVersionDeclaration::Match matchModVersion(const Declaration &declaration, const QJsonValue &rule,
                                              const QString &target) {
-    if (declaration.loader != ModDeclarations::Loader::Fabric) {
-        return ModVersionDeclaration::matches(rule, target);
-    }
-    const auto result = FabricVersionDeclaration::matches(rule, target);
-    if (result == FabricVersionDeclaration::Match::Yes) return ModVersionDeclaration::Match::Yes;
-    if (result == FabricVersionDeclaration::Match::No) return ModVersionDeclaration::Match::No;
-    return ModVersionDeclaration::Match::Unknown;
+    const auto syntax = ModVersionDeclaration::declarationSyntax(declaration.mavenRanges,
+        declaration.loader == ModDeclarations::Loader::Fabric || declaration.loader == ModDeclarations::Loader::Quilt);
+    return ModVersionDeclaration::matches(rule, target, syntax);
 }
 
 /// 只读 class 文件的常量池，用来找旧 Forge 的 `@Mod` 注解。
@@ -442,11 +429,10 @@ Scan scan(const QString &root, const QString &sourceId, const QString &cache,
             check.name = nested.second.second;
             if (!nestedMetadata.contains(nested.first) || !record.problem.isEmpty()) {
                 check.problem = record.problem.isEmpty() ? nestedBatchProblem : record.problem;
+            } else if (!record.entryProblems.isEmpty()) {
+                check.problem = record.entryProblems.cbegin().value();
             } else {
                 // 复用同一套声明解析（嵌套 JAR 的条目名和顶层不一样，只走 parseEntry）。
-                Mod parsed;
-                parsed.path = nested.first;
-                parsed.name = QFileInfo(nested.first).fileName();
                 for (const QString &entry : {QStringLiteral("fabric.mod.json"),
                                              QStringLiteral("quilt.mod.json"),
                                              QStringLiteral("META-INF/mods.toml"),
@@ -456,33 +442,10 @@ Scan scan(const QString &root, const QString &sourceId, const QString &cache,
                     ModDeclarations::parseEntry(entry, record.entries.value(entry), &declaration);
                     declaration.basis =
                         QCoreApplication::translate("UpgradeAssessment", "嵌套 %1").arg(declaration.basis);
-                    parsed.declarations.append(declaration);
+                    check.declarations.append(declaration);
                 }
-                // 优先用 quilt / fabric 这种显式声明；没有就取第一条有 game 的。
-                const Declaration *chosen = nullptr;
-                for (const auto &declaration : parsed.declarations) {
-                    if (declaration.loader == ModDeclarations::Loader::Quilt
-                        || declaration.loader == ModDeclarations::Loader::Fabric) {
-                        chosen = &declaration;
-                        break;
-                    }
-                }
-                if (chosen == nullptr) {
-                    for (const auto &declaration : parsed.declarations) {
-                        if ((!declaration.game.isNull() && !declaration.game.isUndefined())
-                            || !declaration.problem.isEmpty()) {
-                            chosen = &declaration;
-                            break;
-                        }
-                    }
-                }
-                if (chosen == nullptr) {
+                if (check.declarations.isEmpty()) {
                     check.problem = QObject::tr("嵌套 JAR 无可读取的兼容声明");
-                } else if (!chosen->problem.isEmpty()) {
-                    check.problem = chosen->problem;
-                } else {
-                    check.game = chosen->game;
-                    check.parsed = true;
                 }
             }
             const int index = nested.second.first;
@@ -519,7 +482,7 @@ struct State {
     // 「Fabric API」那一行（#167）：目标是 Fabric、来源实例里没有时才问列表、才摆。
     enum class Api { None, Fetching, Failed, Empty, Ready } api = Api::None;
     QString apiKey, apiProblem, apiNote;  // apiNote：停止 / 超时时那一格直接写这句
-    // 过了 safeDownloadFile / 游戏版本 / 加载器的整张列表（新的在前）。升级页那一格列它，检查表那一行
+    // 过了 matchesRelease 的整张列表（新的在前）。升级页那一格列它，检查表那一行
     // 写选中的那一版。apiPickedId 是升级页挑的那一版（空 = 默认最新正式版），换游戏版本或加载器才清；
     // 「安装 / 不安装」记在 upgradeModOverrides（和检查表那颗下拉同一格）。
     QList<ResourceCatalog::VersionEntry> apiVersions;
@@ -540,9 +503,13 @@ struct State {
     void resetApi() { api = Api::None; apiKey.clear(); apiProblem.clear(); apiNote.clear(); apiVersions.clear(); }
 
     void stopPlatformQueries(const QString &note) {
-        for (int i : active) platform[scan.mods.at(i).path] = note;
-        for (int i : batchMods) platform[scan.mods.at(i).path] = note;
-        for (; index < pending.size(); ++index) platform[scan.mods.at(pending.at(index)).path] = note;
+        const auto mark = [this, &note](int i) {
+            scan.mods[i].lookup = Mod::Lookup::Failed;
+            platform[scan.mods.at(i).path] = note;
+        };
+        for (int i : active) mark(i);
+        for (int i : batchMods) mark(i);
+        for (; index < pending.size(); ++index) mark(pending.at(index));
         active.clear();
         batchKey.clear();
         batchMods.clear();
@@ -607,25 +574,20 @@ QString localState(const Mod &mod, const QString &game, const QString &loader,
         *basis = QObject::tr("纯原版不会加载模组");
         return QObject::tr("目标不使用模组加载器");
     }
-    const Declaration *chosen = nullptr;
-    for (const auto &declaration : mod.declarations) {
-        if (ModDeclarations::loaderKey(declaration.loader) == loader) {
-            chosen = &declaration;
-            break;
+    const auto target = ModDeclarations::loaderFromKey(loader);
+    const auto choose = [target](const QList<Declaration> &declarations) {
+        const Declaration *fallback = nullptr;
+        for (const auto &declaration : declarations) {
+            if (declaration.loader == target) return &declaration;
+            if (target == ModDeclarations::Loader::Quilt && declaration.loader == ModDeclarations::Loader::Fabric)
+                fallback = &declaration;
         }
-    }
+        return fallback;
+    };
+    const auto *chosen = choose(mod.declarations);
     // Quilt 能加载 Fabric 模组：没有 quilt.mod.json 时按 Fabric 声明检查，但**不拿
     // fabricloader 的范围去卡 Quilt 的加载器版本**（两者不是同一个版本序列）。
-    bool fabricFallback = false;
-    if (chosen == nullptr && loader == QStringLiteral("quilt")) {
-        for (const auto &declaration : mod.declarations) {
-            if (declaration.loader == ModDeclarations::Loader::Fabric) {
-                chosen = &declaration;
-                fabricFallback = true;
-                break;
-            }
-        }
-    }
+    const bool fabricFallback = chosen && chosen->loader != target;
     if (chosen == nullptr) {
         *basis = QObject::tr("未找到 %1 的兼容声明文件").arg(loader);
         return QObject::tr("缺少目标加载器声明");
@@ -672,7 +634,7 @@ QString localState(const Mod &mod, const QString &game, const QString &loader,
         if (loaderVersion.isEmpty()) {
             return QObject::tr("未选择加载器版本，无法确认");
         }
-        const auto loaderMatch = ModVersionDeclaration::matches(chosen->loaderRange, loaderVersion);
+        const auto loaderMatch = matchRule(chosen->loaderRange, loaderVersion);
         if (loaderMatch == ModVersionDeclaration::Match::No) {
             return QObject::tr("加载器版本不满足（要求 %1，当前 %2）")
                 .arg(QString::fromUtf8(QJsonDocument(QJsonArray{chosen->loaderRange})
@@ -691,8 +653,7 @@ QString localState(const Mod &mod, const QString &game, const QString &loader,
         if (javaMajor <= 0) {
             return QObject::tr("目标 Java 版本未确认");
         }
-        const auto javaMatch = ModVersionDeclaration::matches(chosen->javaRange,
-                                                              QString::number(javaMajor));
+        const auto javaMatch = matchRule(chosen->javaRange, QString::number(javaMajor));
         if (javaMatch == ModVersionDeclaration::Match::No) {
             return QObject::tr("需要 Java %1（当前 %2）")
                 .arg(QString::fromUtf8(QJsonDocument(QJsonArray{chosen->javaRange})
@@ -710,20 +671,34 @@ QString localState(const Mod &mod, const QString &game, const QString &loader,
     }
     int nestedMatched = 0;
     for (const auto &check : mod.nestedChecks) {
-        if (!check.problem.isEmpty()) {
-            *basis += QObject::tr("；嵌套 %1：%2").arg(check.name, check.problem);
+        const auto *nested = choose(check.declarations);
+        if (!check.problem.isEmpty() || (nested && !nested->problem.isEmpty())) {
+            *basis += QObject::tr("；嵌套 %1：%2").arg(check.name, check.problem.isEmpty() ? nested->problem : check.problem);
             return QObject::tr("嵌套 JAR 声明无法解析");
         }
-        if (!check.parsed || check.game.isNull() || check.game.isUndefined()) {
+        // 多加载器包可能同时携带另一套加载器的专用子包。只有声明可读、
+        // 且当前加载器没有引用的异端子包，才可从这一轮兼容性判断中排除。
+        if (!nested && !check.declarations.isEmpty()) {
+            const bool forge = target == ModDeclarations::Loader::Forge || target == ModDeclarations::Loader::NeoForge;
+            const bool referenced = forge ? mod.jarJarEntries.contains(check.name)
+                                          : chosen->nestedJarEntries.contains(check.name);
+            if (!referenced && std::all_of(check.declarations.cbegin(), check.declarations.cend(),
+                    [](const Declaration &decl) {
+                        return decl.loader != ModDeclarations::Loader::Unknown && decl.problem.isEmpty();
+                    })) continue;
+        }
+        if (!nested || nested->game.isNull() || nested->game.isUndefined()) {
             *basis += QObject::tr("；嵌套 %1：无可读取的 Minecraft 版本范围").arg(check.name);
             return QObject::tr("嵌套 JAR 声明无法确认");
         }
-        const auto nestedMatch = ModVersionDeclaration::matches(check.game, game);
-        if (nestedMatch == ModVersionDeclaration::Match::No) {
+        const auto nestedMatch = matchModVersion(*nested, nested->game, game);
+        const auto excluded = matchModVersion(*nested, nested->breaks, game);
+        if (nestedMatch == ModVersionDeclaration::Match::No || excluded == ModVersionDeclaration::Match::Yes) {
             *basis += QObject::tr("；嵌套 %1：声明不支持目标版本").arg(check.name);
             return QObject::tr("嵌套 JAR 声明不支持");
         }
-        if (nestedMatch == ModVersionDeclaration::Match::Unknown) {
+        if (nestedMatch == ModVersionDeclaration::Match::Unknown ||
+            (!nested->breaks.isNull() && !nested->breaks.isUndefined() && excluded == ModVersionDeclaration::Match::Unknown)) {
             *basis += QObject::tr("；嵌套 %1：声明范围无法解析").arg(check.name);
             return QObject::tr("嵌套 JAR 声明无法确认");
         }
@@ -744,7 +719,8 @@ QList<Presets::ModReference> UpgradeAssessment::replacementReferences(
         const QVariantMap one = info.value(file).toMap();
         const QString projectKey = one.value(QStringLiteral("projectKey")).toString();
         if (projectKey.isEmpty() || one.value(QStringLiteral("platform")).toString().isEmpty()
-            || one.value(QStringLiteral("projectId")).toString().isEmpty()) {
+            || one.value(QStringLiteral("projectId")).toString().isEmpty()
+            || one.value(QStringLiteral("versionId")).toString().isEmpty()) {
             if (badFile != nullptr) *badFile = file;
             return {};
         }
@@ -941,9 +917,7 @@ UpgradeAssessment::ServerModSelection UpgradeAssessment::reviewServerMods(
             const QString row = mod.path.isEmpty() ? fabricApiRowKey() : QFileInfo(mod.path).fileName();
             QList<ResourceCatalog::VersionEntry> usable;
             for (const auto &entry : entries) {
-                const auto *file = entry.primaryFile();
-                if (problem.isEmpty() && !entry.id.isEmpty() && file && safeDownloadFile(*file) &&
-                    entry.gameVersions.contains(game) && entry.loaders.contains(loader, Qt::CaseInsensitive))
+                if (problem.isEmpty() && UpgradeModPreflight::matchesRelease(entry, game, loader))
                     usable.append(entry);
             }
             QList<ResourceCatalog::VersionEntry> dedicated;
@@ -1127,7 +1101,7 @@ void UpgradeAssessment::attach(InstanceSettingsDialog *dialog, VersionManager *v
                 : state->api == State::Api::Failed ? QObject::tr("平台查询失败：%1").arg(state->apiProblem)
                 : state->api == State::Api::Empty ? QObject::tr("平台未找到目标发行版")
                 : QObject::tr("平台有目标发行版 %1").arg(version);
-            // Ready 时那一版的文件已过 safeDownloadFile()。
+            // Ready 时那一版的文件已过 matchesRelease()。
             const ResourceCatalog::FileEntry *file =
                 state->api == State::Api::Ready ? api.primaryFile() : nullptr;
             if (file != nullptr) {
@@ -1138,6 +1112,7 @@ void UpgradeAssessment::attach(InstanceSettingsDialog *dialog, VersionManager *v
                     {QStringLiteral("projectId"), FabricApi::modrinthProjectId()},
                     {QStringLiteral("projectKey"), QStringLiteral("modrinth:") + FabricApi::modrinthProjectId()},
                     {QStringLiteral("versionId"), api.id},
+                    {QStringLiteral("previewVersion"), QVariant::fromValue(api)},
                     {QStringLiteral("lockVersion"), true},
                     {QStringLiteral("versionNumber"), version},
                     {QStringLiteral("fileName"), file->filename},
@@ -1158,7 +1133,7 @@ void UpgradeAssessment::attach(InstanceSettingsDialog *dialog, VersionManager *v
                          QString(), UpgradeAssessment::fabricApiRowKey(),
                          file != nullptr ? QStringLiteral("replace") : QStringLiteral("skip"), QString(),
                          file != nullptr ? version : QString(),
-                         file != nullptr ? QStringLiteral("compatible") : QStringLiteral("unknown"),
+                         file != nullptr ? QStringLiteral("replaceable") : QStringLiteral("unknown"),
                          QStringLiteral("add")});
         }
         if (state->ready) for (const auto &mod : state->scan.mods) {
@@ -1173,7 +1148,10 @@ void UpgradeAssessment::attach(InstanceSettingsDialog *dialog, VersionManager *v
                 : QCoreApplication::translate("UpgradeAssessment", "%1（%2）").arg(mod.name, filename);
             QString replacementLabel;
             QString replacementDefault;
-            if (mod.replacementAvailable) {
+            const auto *candidate = mod.replacementAvailable ? mod.replacement.primaryFile() : nullptr;
+            const bool unchanged = candidate && !mod.sha1.isEmpty()
+                && mod.sha1.compare(candidate->sha1, Qt::CaseInsensitive) == 0;
+            if (candidate && !unchanged) {
                 const auto file = mod.replacement.primaryFile();
                 const QString version = mod.replacement.versionNumber.isEmpty()
                     ? mod.replacement.id : mod.replacement.versionNumber;
@@ -1193,6 +1171,7 @@ void UpgradeAssessment::attach(InstanceSettingsDialog *dialog, VersionManager *v
                             ? mod.identity.projectId : mod.replacementProjectId},
                         {QStringLiteral("projectKey"), projectKey},
                         {QStringLiteral("versionId"), mod.replacement.id},
+                        {QStringLiteral("previewVersion"), QVariant::fromValue(mod.replacement)},
                         {QStringLiteral("versionNumber"), version},
                         {QStringLiteral("fileName"), file->filename},
                         {QStringLiteral("sha1"), file->sha1},
@@ -1202,13 +1181,14 @@ void UpgradeAssessment::attach(InstanceSettingsDialog *dialog, VersionManager *v
                         {QStringLiteral("nestedCount"), mod.nested.size()},
                         {QStringLiteral("nestedNames"), mod.nested.mid(0, 5)},
                     };
+                    if (mod.replacementChosen) one.insert(QStringLiteral("lockVersion"), true);
                     QString shownFile = file->filename;
                     QString shownVersion = version;
                     QString shownSha1 = file->sha1;
                     // 只读预检的终态计划是唯一权威：它按**精确前置锁**改选过的那一版写回预览并锁定，
                     // 下载阶段不再自己挑 —— 预览与实际下载永远是同一版。
                     const QVariantMap resolved = resolvedVersions.value(projectKey).toMap();
-                    if (!resolved.isEmpty()) {
+                    if (!mod.replacementChosen && !resolved.isEmpty()) {
                         one.insert(QStringLiteral("versionId"),
                                    resolved.value(QStringLiteral("versionId")));
                         one.insert(QStringLiteral("versionNumber"),
@@ -1240,7 +1220,7 @@ void UpgradeAssessment::attach(InstanceSettingsDialog *dialog, VersionManager *v
             } else if (mod.nestedIncomplete) {
                 nestedNote = QObject::tr("\n嵌套 JAR 未完整枚举");
             }
-            if (local != QObject::tr("本地 Minecraft 声明符合")
+            if (replacementLabel.isEmpty() && !unchanged && local != QObject::tr("本地 Minecraft 声明符合")
                 && local != QObject::tr("本地声明不支持")
                 && local != QObject::tr("本地明确排除此版本")
                 && local != QObject::tr("目标不使用模组加载器")) {
@@ -1253,7 +1233,8 @@ void UpgradeAssessment::attach(InstanceSettingsDialog *dialog, VersionManager *v
                 || local.startsWith(QObject::tr("加载器版本不满足"))
                 || local.startsWith(QObject::tr("需要 Java"))
                 || local == QObject::tr("嵌套 JAR 声明不支持");
-            const bool knownCompatible = local == QObject::tr("本地 Minecraft 声明符合");
+            const bool knownCompatible = local == QObject::tr("本地 Minecraft 声明符合")
+                || (unchanged && !knownUnsupported);
             // 平台已经给出经过目标版本、加载器和文件校验的适配版时，直接使用适配版。
             // 本地声明未知只影响没有适配版时的保守处理，不能把已确认可更新的模组误填成禁用。
             const QString defaultChoice = !replacementDefault.isEmpty()
@@ -1263,12 +1244,15 @@ void UpgradeAssessment::attach(InstanceSettingsDialog *dialog, VersionManager *v
                        : (knownCompatible ? QStringLiteral("keep") : QStringLiteral("disable")));
             // 「版本升级」的语义：本地声明只覆盖旧版本、但平台上有目标发行版的，
             // 属于"可替换"，不是不兼容；只有明确排除且没有替换时才算不兼容。
-            const QString bucketKey = !replacementLabel.isEmpty()
-                ? QStringLiteral("compatible")
-                : (knownUnsupported ? QStringLiteral("incompatible")
-                                   : (knownCompatible ? QStringLiteral("compatible")
-                                                      : QStringLiteral("unknown")));
-            rows.append({title, platform + QLatin1Char('\n') + local, basis + nestedNote, filename,
+            QString bucketKey = QStringLiteral("unknown");
+            if (!replacementLabel.isEmpty()) bucketKey = QStringLiteral("replaceable");
+            else if (knownCompatible) bucketKey = QStringLiteral("compatible");
+            else if (mod.lookup == Mod::Lookup::Failed) bucketKey = QStringLiteral("failed");
+            else if (mod.lookup == Mod::Lookup::NoRelease) bucketKey = QStringLiteral("no-release");
+            else if (knownUnsupported) bucketKey = QStringLiteral("incompatible");
+            const auto result = QObject::tr("平台：%1\n当前文件：%2")
+                .arg(unchanged ? QObject::tr("与当前文件相同，无需重复下载") : platform, local);
+            rows.append({title, result, basis + nestedNote, filename,
                 defaultChoice,
                 knownCompatible && platform.startsWith(QObject::tr("平台有目标发行版"))
                     ? QStringLiteral("compatible") : QString(),
@@ -1305,9 +1289,40 @@ void UpgradeAssessment::attach(InstanceSettingsDialog *dialog, VersionManager *v
             // 空键 = applyResolvedVersions()：整张预览按只读预检的终态计划重画一遍。
             if (file.isEmpty() || file == UpgradeAssessment::fabricApiRowKey()) render();
         }, Qt::QueuedConnection);
+    QObject::connect(dialog, &InstanceSettingsDialog::upgradeReleaseChosen, dialog,
+        [dialog, state, render](const QString &rowKey, const QString &project, const QVariant &value) {
+            if (UpgradeAssessment::checkPending(dialog)) return;
+            const auto version = value.value<ResourceCatalog::VersionEntry>();
+            const auto current = dialog->upgradeModReplacements().value(rowKey).toMap();
+            if (project.isEmpty() || current.value(QStringLiteral("projectKey")).toString() != project ||
+                version.projectId.isEmpty() || current.value(QStringLiteral("projectId")).toString() != version.projectId ||
+                !version.dependencyMetadataKnown ||
+                !UpgradeModPreflight::matchesRelease(version, state->game, state->loader)) return;
+            if (rowKey == UpgradeAssessment::fabricApiRowKey()) {
+                if (version.projectId != FabricApi::modrinthProjectId()) return;
+                state->apiVersions.removeIf([&](const auto &v) { return v.id == version.id; });
+                state->apiVersions.prepend(version);
+                state->apiPickedId = version.id;
+                render();
+                return;
+            }
+            for (auto &mod : state->scan.mods) {
+                if (QFileInfo(mod.path).fileName() != rowKey || mod.replacementProjectId != version.projectId) continue;
+                // 采用建议版本后重新取该行默认动作。相同文件会变成保留，不能沿用旧的替换选项。
+                auto overrides = dialog->property("upgradeModOverrides").toMap();
+                overrides.remove(rowKey);
+                dialog->setProperty("upgradeModOverrides", overrides);
+                mod.replacement = version;
+                mod.replacementAvailable = true;
+                mod.replacementChosen = true;
+                state->platform[mod.path] = QObject::tr("按前置要求选择 %1")
+                    .arg(version.versionNumber.isEmpty() ? version.id : version.versionNumber);
+                render();
+                return;
+            }
+        });
     const auto advance = std::make_shared<std::function<void()>>();
     *advance = [dialog, store, state, render] {
-        // Qt network I/O is asynchronous: four simultaneous requests, not four GUI-blocking threads.
         // Qt 网络是异步的：这里发的是**并发请求**，不是阻塞线程。原来 4 条，遇到国内
         // 直连 Modrinth/CurseForge 抖动时，几十个模组要排很久；提到 10 条并保持渲染合并，
         // 单个平台慢不再拖住整批（失败仍按原逻辑记录/重试）。
@@ -1338,15 +1353,14 @@ void UpgradeAssessment::attach(InstanceSettingsDialog *dialog, VersionManager *v
             // 第一遍只认目标加载器的**专用版**；一条都没有才退回第一条可用的（含 universal）。
             for (int pass = 0; pass < 2 && selected.id.isEmpty(); ++pass) {
                 for (const auto &entry : entries) {
+                    if (!entry.projectId.isEmpty() && entry.projectId != mod.replacementProjectId) continue;
                     if (entry.gameVersions.isEmpty() || entry.loaders.isEmpty()) { incomplete = true; continue; }
                     if (!entry.gameVersions.contains(state->game)
                         || !entry.loaders.contains(state->loader, Qt::CaseInsensitive)) continue;
                     if (pass == 0 && !dedicatedToLoader(entry, state->loader)) continue;
                     // 只接受**能安全下载并校验**的那一条：地址、文件名、大小、SHA-1 齐了才算
                     // “有目标发行版”。否则界面只能说“元数据不完整”，不能假装可以替换。
-                    const ResourceCatalog::FileEntry *file = entry.primaryFile();
-                    if (file == nullptr) continue;
-                    if (!safeDownloadFile(*file)) {
+                    if (!UpgradeModPreflight::matchesRelease(entry, state->game, state->loader)) {
                         incomplete = true;
                         continue;
                     }
@@ -1356,6 +1370,8 @@ void UpgradeAssessment::attach(InstanceSettingsDialog *dialog, VersionManager *v
             }
             auto &mutableMod = state->scan.mods[index];
             const bool found = !selected.id.isEmpty();
+            mutableMod.lookup = !problem.isEmpty() ? Mod::Lookup::Failed
+                : (!found && !incomplete ? Mod::Lookup::NoRelease : Mod::Lookup::Unknown);
             // 批量那一发已经给过一条可用发行版时，逐项这一趟问不到也不把它抹掉（目标没变，
             // 那一条仍然成立）；问到了就以这一趟为准 —— 它优先挑目标加载器的专用版。
             const bool keepExisting = !found && mutableMod.replacementAvailable;
@@ -1395,9 +1411,8 @@ void UpgradeAssessment::attach(InstanceSettingsDialog *dialog, VersionManager *v
             if (!state->apiFetching() || key != state->apiKey) return;
             QList<ResourceCatalog::VersionEntry> usable;
             for (const auto &entry : entries) {
-                const ResourceCatalog::FileEntry *file = entry.primaryFile();
-                if (file != nullptr && safeDownloadFile(*file) && entry.gameVersions.contains(state->game)
-                    && entry.loaders.contains(QStringLiteral("fabric"), Qt::CaseInsensitive)) {
+                if ((entry.projectId.isEmpty() || entry.projectId == FabricApi::modrinthProjectId()) &&
+                    UpgradeModPreflight::matchesRelease(entry, state->game, QStringLiteral("fabric"))) {
                     usable.append(entry);
                 }
             }
@@ -1439,10 +1454,11 @@ void UpgradeAssessment::attach(InstanceSettingsDialog *dialog, VersionManager *v
                         : QObject::tr("平台查询失败：%1").arg(problem);
                     continue;
                 }
-                const ResourceCatalog::FileEntry *file = entry.primaryFile();
-                const bool usable = file != nullptr && safeDownloadFile(*file);
-                if (!usable) {
-                    state->platform[mod.path] = QObject::tr("平台发行元数据不完整，无法确定");
+                if ((!entry.projectId.isEmpty() && entry.projectId != mod.identity.projectId) ||
+                    !UpgradeModPreflight::matchesRelease(entry, state->game, state->loader)) {
+                    // 批量接口只给最新一条，元数据缺失或目标不匹配时仍可逐项找到旧的可用版本。
+                    state->pending.append(index);
+                    state->platform[mod.path] = QObject::tr("正在查询平台");
                     continue;
                 }
                 mod.replacementAvailable = true;
@@ -1468,6 +1484,14 @@ void UpgradeAssessment::attach(InstanceSettingsDialog *dialog, VersionManager *v
         const QString selectedLoader = dialog->property("upgradeTargetLoader").toString();
         const QString selectedLoaderVersion = dialog->property("upgradeTargetLoaderVersion").toString();
         if (key != QStringLiteral("upgrade")) return;
+        if (dialog->property("upgradeSkipMods").toBool()) {
+            ++state->generation;
+            state->target = QStringLiteral("@skip");
+            state->stopPlatformQueries(QString());
+            store->abortAll();
+            render();
+            return;
+        }
         if (target == state->target && state->ready
             && (!dialog->property("modernUpgradeFlow").toBool() || selectedLoader == state->loader)) {
             if (target.startsWith(QStringLiteral("@download:")) && selectedLoaderVersion != state->loaderVersion) {
@@ -1508,8 +1532,16 @@ void UpgradeAssessment::attach(InstanceSettingsDialog *dialog, VersionManager *v
         }
         // 升级页挑过的那一版只在同一个目标里有效（重新检查不清）。
         if (state->game != previousGame || state->loader != previousLoader) state->apiPickedId.clear();
-        for (auto &mod : state->scan.mods) mod.replacementAvailable = false;
-        if (!state->ready || state->game.isEmpty()) {
+        for (auto &mod : state->scan.mods) {
+            mod.replacementAvailable = false;
+            mod.replacementChosen = false;
+            mod.lookup = Mod::Lookup::Unknown;
+        }
+        if (!state->ready || state->game.isEmpty() || state->loader.isEmpty()) {
+            if (state->ready && !state->game.isEmpty() && state->loader.isEmpty()) {
+                for (const auto &mod : std::as_const(state->scan.mods))
+                    state->platform[mod.path] = QObject::tr("纯原版不会加载模组");
+            }
             render();
             return;
         }
@@ -1605,8 +1637,8 @@ void UpgradeAssessment::attach(InstanceSettingsDialog *dialog, VersionManager *v
     };
     QObject::connect(dialog, &InstanceSettingsDialog::upgradeRecheckRequested, dialog, startScan);
     QObject::connect(dialog, &InstanceSettingsDialog::transferTargetChosen, dialog,
-        [state, startScan](const QString &key, const QString &) {
-            if (key != QStringLiteral("upgrade") || state->started) return;
+        [dialog, state, startScan](const QString &key, const QString &) {
+            if (key != QStringLiteral("upgrade") || state->started || dialog->property("upgradeSkipMods").toBool()) return;
             startScan();
         });
 }

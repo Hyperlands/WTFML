@@ -41,12 +41,11 @@
 #include "controllers/GameSessionController.hpp"
 #include "controllers/HudInstanceOrder.hpp"
 #include "controllers/PlayAfterInstall.hpp"
-#include "controllers/ServerWorkspaceController.hpp"
+#include "controllers/ServerConsoleController.hpp"
 #include "agent/AgentSettings.hpp"
 #include "agent/GameBridge.hpp"
 #include "launcher/LauncherManager.hpp"
 #include "manage/ItemIcons.hpp"
-#include "server/ServerRegistry.hpp"
 #include "settings/LauncherSettings.hpp"
 #include "tasks/TaskManager.hpp"
 
@@ -410,11 +409,10 @@ void MainWindow::restoreFromTray() {
 }
 
 void MainWindow::showFromAnotherInstance(const QString &file) {
-    const bool returningFromLogs = m_gameSessionController->isKeepingLiveLogs();
-    // 界面回来了，「保留实时日志」那一档就不作数了：之后新开的游戏照常自动弹日志窗。
-    m_gameSessionController->resumeLiveLogs();
-    if (returningFromLogs) {
-        m_serverWorkspace->restoreManaged(ServerRegistry::serverIds());
+    if (m_gameSessionController->isKeepingLiveLogs()) {
+        // 日志和控制台都保留着原有连接，唤回主窗时无需重新扫描或订阅输出。
+        m_gameSessionController->resumeLiveLogs();
+        m_serverConsole->resumeLiveConsoles();
         updateBottomBarRunState();
         updateInstanceTreeRunState();
     }

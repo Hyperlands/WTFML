@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(WTFMinecraftLauncher VERSION 0.8.2 LANGUAGES CXX)
+project(WTFMinecraftLauncher VERSION 0.8.3 LANGUAGES CXX)
 include(${CMAKE_CURRENT_SOURCE_DIR}/ui/MainWindowPages.cmake)
 
 set(CMAKE_CXX_STANDARD 23)
@@ -475,6 +475,7 @@ set(HEADER_FILES
     # 服务端内容（模组 / 数据包）的名字与分类判据：纯函数。
     src/server/ServerContent.hpp
     src/util/AppPaths.hpp
+    src/util/FileRename.hpp
     src/util/ThemeImage.hpp
     src/util/DailyQuote.hpp
     src/util/HomeGreeting.hpp

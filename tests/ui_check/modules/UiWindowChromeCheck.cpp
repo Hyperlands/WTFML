@@ -240,23 +240,33 @@ void checkEdgeHits(const QString &name, QWidget *window) {
           QStringLiteral("★ WC %1 左 / 右 / 下 / 左下 / 右下都是缩放边，往里 12px 是客户区").arg(name), text.join(QLatin1Char(',')));
 }
 
-/// 最大化往返（会在屏幕上闪一下，只挑一扇窗做）：最大化时内容不出屏，还原后几何原样回来。
-void checkMaximizeRoundTrip(const QString &name, QWidget *window) {
+/// 主窗口点真实按钮，游戏日志窗走系统请求。最大化时内容不出屏，还原后几何原样回来。
+void checkMaximizeRoundTrip(const QString &name, QWidget *window, QAbstractButton *button = nullptr) {
     if (!chromeNativeAvailable()) return;
     // 摆进屏内、缩到最小宽：整个在屏外的窗口还原时系统会挪回来；最小宽才量得出「还原被顶宽一圈边框」。
     const QPoint home = window->pos();
+    const QSize originalSize = window->size();
     window->move(window->screen()->availableGeometry().topLeft() + QPoint(40, 60));
     window->resize(window->minimumSizeHint().expandedTo(window->minimumSize()));
     settle();
     const QRect before = chromeNativeWindowRect(window);
-    window->showMaximized();
+    if (button != nullptr) button->click();
+    else window->showMaximized();
     settle();
     const int error = chromeNativeGeometryError(window);
     const QSize available = window->screen()->availableGeometry().size();
     check(error >= 0 && error <= 1 && window->size() == available, QStringLiteral("★ WC %1 最大化：客户区正好是可用区，Qt 几何对得上").arg(name),
           QStringLiteral("差 %1，窗 %2x%3 / 可用区 %4x%5").arg(error).arg(window->width()).arg(window->height())
               .arg(available.width()).arg(available.height()));
-    window->showNormal();
+    if (button != nullptr) {
+        const QPoint restore = button->mapTo(window, button->rect().center());
+        check(window->isMaximized() && chromeNativeHitTest(window, restore) == chromeHtClient() &&
+                  chromeNativeHitTest(window, QPoint(window->width() / 2, 20)) == chromeHtCaption(),
+              "WC 最大化主窗口的还原按钮可点，空白标题栏交给系统拖动还原");
+        button->click();
+    } else {
+        window->showNormal();
+    }
     settle();
     checkEdge(name, window, QStringLiteral("最大化再还原"));
     const QRect after = chromeNativeWindowRect(window);
@@ -264,6 +274,7 @@ void checkMaximizeRoundTrip(const QString &name, QWidget *window) {
           QStringLiteral("%1,%2 %3x%4 → %5,%6 %7x%8").arg(before.x()).arg(before.y()).arg(before.width()).arg(before.height())
               .arg(after.x()).arg(after.y()).arg(after.width()).arg(after.height()));
     window->move(home);
+    window->resize(originalSize);
 }
 
 /// @p ownMove 自己拖窗的窗口（主窗口）：顶部条和导航轨一格都不回 HTCAPTION（回了就进系统移动循环、带出贴靠）。
@@ -338,6 +349,9 @@ int UiWindowChromeCheck(QApplication &) {
     window.chrome = ui.chrome();
     window.resize(1100, 760);
     checkWindow(QStringLiteral("主窗口"), &window, false, true);
+    auto *maximize = ui.titleBar()->maximizeButton();
+    check(maximize != nullptr, "WC 主窗口有最大化按钮");
+    checkMaximizeRoundTrip(QStringLiteral("主窗口"), &window, maximize);
     if (chromeNativeAvailable()) {
         QString detail;
         check(chromeNativeIconicMessagesGuarded(window.chrome, &detail),

@@ -9,9 +9,11 @@
 #include <QObject>
 #include <QJsonArray>
 #include <QDir>
+#include <QUuid>
 #include "tasks/TaskId.hpp"
 #include <functional>
 #include <memory>
+#include <utility>
 
 class DownloadManager;
 class ResourceStore;
@@ -87,6 +89,15 @@ public:
     /// 只读预检：只把依赖闭包算出来（`Result::plan`），不下载、不落盘、不写执行记录、
     /// 不拿目标目录的写锁。实例更新在准备目标核心**之前**用它确认方案解得开（#469）。
     void setPlanOnly(bool on) { m_planOnly = on; }
+    /// 只接受本次兼容性检查选定的根项目发行版，键为「平台:项目号」。缺失项照常查询。
+    /// 升级预检可暂用未锁定的预览版本，出现不匹配的精确前置时再补查对应项目。
+    void setPreviewVersions(const QHash<QString, ResourceCatalog::VersionEntry> &versions,
+                            bool allowUnlockedPreview = false) {
+        m_previewVersions = versions;
+        m_allowUnlockedPreview = allowUnlockedPreview;
+    }
+    /// 已处理项目数与当前已发现项目数。展开必要前置后分母可能增加。
+    void setPlanProgress(std::function<void(int, int)> callback) { m_planProgress = std::move(callback); }
     struct ReviewDecision { bool accepted = false; QHash<QString, ModReference> alternatives; };
     using Review = std::function<void(const ModInstallPlan &, std::function<void(ReviewDecision)>)>;
     void setReviewHandler(Review review) { m_review = std::move(review); }
@@ -104,6 +115,8 @@ private:
     QStringList supportedLoaders(const QString &key) const;
     QString knownTitle(const QString &key, const QString &fallback) const;
     bool queryProjectLoaders();
+    bool queryMissingVersions();
+    bool reportPlanProgress();
     void resolveNext();
     void reviewPlan();
     void finishPlanOnly();
@@ -114,12 +127,18 @@ private:
     void finish(const QString &problem = {});
     bool saveExecutionRecord();
     QString stagedPath(int index) const;
+    QString requestKey() const { return m_requestPrefix + m_waiting; }
     ResourceStore *m_store = nullptr;
     DownloadManager *m_download = nullptr;
     ModInstallRequest m_request;
     ModInstallPlan m_plan;
     QList<ModInstallRow> m_downloadRows;
     QHash<QString, ModResolveInput> m_answers;
+    QHash<QString, QString> m_pendingVersions;  ///< 本轮请求键 → 项目键，回包顺序不影响选版。
+    QHash<QString, ResourceCatalog::VersionEntry> m_previewVersions;
+    bool m_allowUnlockedPreview = false;
+    QSet<QString> m_tentativePreviews;
+    std::function<void(int, int)> m_planProgress;
     /// 平台给的项目名（键 = `平台:项目号`）。`ModInstallRequest::dependencyTitles` 从这里填。
     QHash<QString, QString> m_titles;
     /// 已经问过名字的项目键（问不到就不再问，免得同一趟里来回转）。
@@ -132,6 +151,8 @@ private:
     QHash<QString, QStringList> m_projectLoaders;
     QSet<QString> m_projectLoaderLookups;
     QSet<QString> m_versionLookups;
+    // 共用 ResourceStore 会按请求键取消旧请求。两个安装器查询同一项目时不能相互顶掉或串用答复。
+    const QString m_requestPrefix = QUuid::createUuid().toString(QUuid::WithoutBraces) + QLatin1Char(':');
     QString m_root, m_waiting;
     std::unique_ptr<QDir> m_stage;
     DownloadBatchController *m_recovery = nullptr;

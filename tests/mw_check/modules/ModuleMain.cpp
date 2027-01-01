@@ -66,6 +66,7 @@ int main(int argc, char **argv) {
 #endif
  QTemporaryDir processSandbox(sandboxParent + QStringLiteral("/mw-module-XXXXXX"));
  if (!processSandbox.isValid()) return 2;
+ AppPaths::setLocalDataRootOverride(processSandbox.filePath(QStringLiteral("local-data")));
  app.setProperty("wtfml.testDefaultMinecraftDir", processSandbox.filePath(QStringLiteral("minecraft")));
  app.setProperty("wtfml.testLegacyLauncherPaths", true);
  app.setProperty("wtfml.testAgentDataDir", processSandbox.filePath(QStringLiteral("agent")));
@@ -80,6 +81,8 @@ int main(int argc, char **argv) {
  check(AppPaths::minecraftDir() == processSandbox.filePath(QStringLiteral("minecraft")) &&
            AppPaths::defaultMinecraftDir() != QCoreApplication::applicationDirPath() + QStringLiteral("/.minecraft"),
        "模块默认数据根使用独立沙盒，不落到 exe 旁的共享目录");
+ check(AppPaths::localDataRoot().startsWith(processSandbox.path() + QLatin1Char('/')),
+       "模块本地数据根位于本进程沙盒", AppPaths::localDataRoot());
  {
   QSettings settings;
   check(QDir::cleanPath(settings.fileName()).startsWith(QDir::cleanPath(processSandbox.path()) + QLatin1Char('/')),

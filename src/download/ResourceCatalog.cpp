@@ -19,9 +19,22 @@
 #include <QJsonObject>
 #include <QJsonParseError>
 #include <QJsonValue>
+#include <QRegularExpression>
 #include <QUrl>
 
 namespace ResourceCatalog {
+
+SearchInput parseSearchInput(const QString &query, const QString &gameVersion) {
+    SearchInput input{query.trimmed(), gameVersion.trimmed()};
+    static const QRegularExpression versionPrefix(
+        QStringLiteral(R"(\A(\d+\.\d+(?:\.\d+)?)\s+(\S.*)\z)"));
+    const auto prefix = versionPrefix.match(input.text);
+    if (prefix.hasMatch() && (input.gameVersion.isEmpty() || prefix.captured(1) == input.gameVersion)) {
+        input.gameVersion = prefix.captured(1);
+        input.text = prefix.captured(2);
+    }
+    return input;
+}
 
 bool SearchRank::operator<(const SearchRank &other) const {
     if (match != other.match) return match < other.match;
@@ -342,6 +355,7 @@ VersionEntry entryFromCurseForgeObject(const QJsonObject &object) {
         rawFileId == static_cast<double>(static_cast<qint64>(rawFileId))
             ? static_cast<qint64>(rawFileId) : 0;
     entry.id = QString::number(fileId);
+    entry.projectId = curseForgePositiveId(object.value(QStringLiteral("modId")));
     // 显示名是作者手填的，有的以换行开头（#187）：只留一行。
     entry.versionNumber = object.value(QStringLiteral("displayName")).toString().simplified();
     entry.name = entry.versionNumber;
@@ -1436,13 +1450,20 @@ int loaderOrderIndex(const QString &loader) {
     return index < 0 ? order.size() : index;
 }
 
-/// 忽略接口的排列顺序，选出分组可用的最新游戏版本。
-static const QString *newestVisibleGameVersion(const VersionEntry &entry, bool showSnapshots) {
+static bool visibleInSeries(const QString &version, bool showSnapshots, const QString &series) {
+    if (!showSnapshots && isUnmappedSnapshot(version)) return false;
+    if (series.isEmpty()) return true;
+    const QString own = gameVersionSeriesOf(version);
+    return (own.isEmpty() ? otherSeriesKey() : own) == series;
+}
+
+/// 只在当前筛选范围内选组头。跨系列声明仍留在原条目中，供切换筛选和安装检查使用。
+static const QString *groupGameVersion(const VersionEntry &entry, bool showSnapshots,
+                                       const QString &series, const QString &instanceVersion) {
     const QString *best = nullptr;
     for (const QString &candidate : entry.gameVersions) {
-        if (!showSnapshots && isUnmappedSnapshot(candidate)) {
-            continue;
-        }
+        if (!visibleInSeries(candidate, showSnapshots, series)) continue;
+        if (!series.isEmpty() && !instanceVersion.isEmpty() && candidate == instanceVersion) return &candidate;
         if (best == nullptr || best->isEmpty() || compareVersionText(*best, candidate) < 0) {
             best = &candidate;
         }
@@ -1625,15 +1646,7 @@ QList<VersionEntry> versionsForSeries(const QList<VersionEntry> &versions, const
             continue;
         }
         for (const QString &declared : version.gameVersions) {
-            if (!showSnapshots && isUnmappedSnapshot(declared)) {
-                continue;
-            }
-            if (!series.isEmpty()) {
-                const QString own = gameVersionSeriesOf(declared);
-                if ((own.isEmpty() ? otherSeriesKey() : own) != series) {
-                    continue;
-                }
-            }
+            if (!visibleInSeries(declared, showSnapshots, series)) continue;
             out.append(version);
             break;
         }
@@ -1678,19 +1691,19 @@ QString VersionGroup::title() const {
 }
 
 QList<VersionGroup> groupVersions(const QList<VersionEntry> &versions, bool showSnapshots,
-                                  const QString &preferredLoader) {
+                                  const QString &preferredLoader, const QString &series,
+                                  const QString &instanceVersion) {
     QList<VersionGroup> groups;
+    const QString preferred = preferredLoader.trimmed().toLower();
     for (const VersionEntry &version : versions) {
-        // 不勾「显示快照版」时组头也归到大版本（一条只声明到 26.2-rc1 的版本落在
-        // 「Fabric 26.2」那一组）—— 和那一排 chip 折的是同一个东西，见头文件那段。
-        // **先取最新再折**：折完再比大小的话，"最新"就变成按折过的那串排的了。
-        const QString *newest = newestVisibleGameVersion(version, showSnapshots);
-        if (newest == nullptr && !version.gameVersions.isEmpty()) {
+        const QString *selection = groupGameVersion(version, showSnapshots, series, instanceVersion);
+        if (!selection && (!series.isEmpty() || !version.gameVersions.isEmpty())) {
             continue;
         }
-        const QString declared = newest != nullptr ? *newest : QString();
+        const QString declared = selection ? *selection : QString();
         const QString gameVersion = showSnapshots ? declared : majorGameVersionOf(declared);
-        const QString loader = primaryLoaderOf(version);
+        const QString loader = !preferred.isEmpty() && version.loaders.contains(preferred, Qt::CaseInsensitive)
+                                   ? preferred : primaryLoaderOf(version);
         int found = -1;
         for (int i = 0; i < groups.size(); ++i) {
             if (groups.at(i).gameVersion == gameVersion && groups.at(i).loader == loader) {
@@ -1716,7 +1729,6 @@ QList<VersionGroup> groupVersions(const QList<VersionEntry> &versions, bool show
     // 放在这里、而不是在调用方排一遍：组序只有这一处出处（见 .hpp 那段)，劈成两处
     // 之后"两组各说各的"迟早错开。次序的**第一关键字仍然是游戏版本**——见 .hpp 那条
     // NOTE，不然筛了 1.21.1 之后一个老 Fabric 组会跑到 26.2 的 NeoForge 组前面。
-    const QString preferred = preferredLoader.trimmed().toLower();
     const auto rankOf = [&preferred](const QString &loader) {
         // 点名的那个排在最前（-1 比谁都小），其余照旧走那把固定的尺子。
         if (!preferred.isEmpty() && loader == preferred) {
@@ -1937,6 +1949,7 @@ static QList<VersionEntry> parseCurseForgeDocument(const QJsonDocument &document
 static VersionEntry entryFromModrinthObject(const QJsonObject &object) {
     VersionEntry entry;
     entry.id = object.value(QStringLiteral("id")).toString();
+    entry.projectId = object.value(QStringLiteral("project_id")).toString();
     entry.versionNumber = object.value(QStringLiteral("version_number")).toString();
     entry.name = object.value(QStringLiteral("name")).toString();
     entry.versionType = object.value(QStringLiteral("version_type")).toString();
@@ -2002,13 +2015,11 @@ QList<VersionEntry> versionsNewestFirst(const QList<VersionEntry> &versions) {
 }
 
 QList<VersionEntry> parseVersions(const QByteArray &json) {
-    QList<VersionEntry> out;
+    return parseVersionDocument(QJsonDocument::fromJson(json));
+}
 
-    QJsonParseError error{};
-    const QJsonDocument document = QJsonDocument::fromJson(json, &error);
-    if (error.error != QJsonParseError::NoError) {
-        return out;
-    }
+QList<VersionEntry> parseVersionDocument(const QJsonDocument &document) {
+    QList<VersionEntry> out;
     if (document.isObject()) {
         // 根是对象 = CurseForge 那一份（`{"data":[…]}`）。**按根分岔**而不是让调用方先判
         // 来源：调用方判的话，"哪个接口回哪种形状"这件事就抄到了调用点上。

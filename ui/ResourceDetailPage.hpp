@@ -38,6 +38,7 @@
 #include <QDialog>
 #include <QList>
 #include <QPair>
+#include <QPersistentModelIndex>
 #include <QPixmap>
 #include <QString>
 #include <QStringList>
@@ -68,7 +69,6 @@ struct Header {
     /// 地址空 = 那颗按钮**不画**（拼不出网址时不该摆一颗点了没反应的按钮）。
     QString openLabel;
     QString openUrl;
-    QList<QPair<QString, QString>> platformLinks;
     /// 「转到 MC 百科」那颗按钮的地址（空 = 不画）。
     QString mcmodUrl;
     bool mcmodDirect = false;
@@ -127,6 +127,8 @@ public:
     /// 头卡那一块。**在 showPage 之前调**（页面开着的时候再换整块卡没人这么用）。
     void setHeader(const ResourceDetail::Header &header);
     void setVersionSources(const QList<ResourceDetail::Chip> &sources, const QString &activeKey);
+    /// 换掉「转到 XXX」那颗按钮的名字与网址（版本来源切换时用）。网址空 = 不摆。
+    void setOpenLink(const QString &label, const QString &url);
 
     /// 资源图标（异步来的，走 ResourceStore 那一套）。传空的 QPixmap = 图还没到：那一格摆同尺寸的
     /// 中性占位块（**位置一直留着**，图回来时整张卡不跳）；真图到了在原位淡入换上（#188）。
@@ -268,6 +270,7 @@ private:
     void rebuildChips();
     void applyChipChecked(const QString &key);
     void fillGroups(const QList<ResourceDetail::Group> &groups);
+    void positionPendingGroup();
     void showPlaceholder(const QString &text);
     void onChipClicked(QPushButton *button);
     void onRowActivated(QTreeWidgetItem *item);
@@ -290,7 +293,6 @@ private:
     QLabel *m_description = nullptr;
     QLabel *m_meta = nullptr;
     QPushButton *m_open = nullptr;
-    QPushButton *m_platformMenu = nullptr;
     QComboBox *m_versionSource = nullptr;
     QPushButton *m_mcmod = nullptr;
     QPushButton *m_copyName = nullptr;
@@ -304,6 +306,7 @@ private:
     /// 当前资源是否有实例配置入口。
     bool m_modSettingsShown = false;
     QTreeWidget *m_list = nullptr;
+    QPersistentModelIndex m_pendingGroup;  ///< 实际显示时定位一次。换清单或手动操作后失效。
 
     ResourceDetail::Header m_header;
     QList<ResourceDetail::Chip> m_chips;

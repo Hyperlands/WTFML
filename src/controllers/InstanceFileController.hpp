@@ -3,8 +3,10 @@
 #include <QObject>
 #include <QStringList>
 #include <functional>
+#include <optional>
 
 class OverlayHost;
+class InstanceSettingsDialog;
 
 class InstanceFileController final : public QObject {
     Q_OBJECT
@@ -29,7 +31,10 @@ public:
     bool toggle(const QString &path, QString *problem = nullptr);
     bool remove(const QString &path);
     bool removeUnasked(const QString &path, QString *problem = nullptr);
-    void toggleMany(const QStringList &paths, bool disable);
+    /// 文件页单项开关传空值，批量操作传目标状态。短暂占用时延后刷新。
+    void toggleMany(const QStringList &paths, std::optional<bool> disable, InstanceSettingsDialog *page = nullptr);
+    void toggleForAgent(const QString &path, std::function<bool()> current,
+                        std::function<void(const QString &)> done);
     void removeMany(const QStringList &paths);
 
     enum class LifecycleAction { Copy, Move, Remove };
@@ -51,11 +56,10 @@ private:
     QString firstRefusal(const QStringList &paths) const;
     /// 把一批路径归到实例上并标记「文件操作中」；返回要释放的 id。
     ///
-    /// 自己标记的占位不能让同一个控制器自己的逐项操作再拒绝一次，所以真正动盘的
-    /// `toggleUnchecked()` / `removeUnchecked()` 不做宿主闸；闸只在公开入口和批量开头。
+    /// 自己标记的占位不能让同一个控制器自己的逐项操作再拒绝一次，宿主闸只在公开入口和批量开头。
     QStringList beginFileOperation(const QStringList &paths);
     void endFileOperation(const QStringList &ids);
-    bool toggleUnchecked(const QString &path, QString *problem);
+    bool m_togglePending = false;
     bool removeUnchecked(const QString &path, QString *problem);
     OverlayHost *m_overlay = nullptr;
     Host m_host;

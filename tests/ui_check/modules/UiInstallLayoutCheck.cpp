@@ -6,6 +6,7 @@
 #include "NewServerPage.hpp"
 #include "ServerSettingsPage.hpp"
 #include "SettingsPageParts.hpp"
+#include "MainWindowPageLayout.hpp"
 #include "MemorySlider.hpp"
 #include "WheelFocusFilter.hpp"
 #include "WorldSettingsPage.hpp"
@@ -644,6 +645,9 @@ int UiInstallLayoutCheck(QApplication &app) {
             settingsUi.openToolboxTab();
             auto *toolbox = new ToolboxPage(settingsUi.toolboxTab());
             settingsUi.toolboxTab()->layout()->addWidget(toolbox);
+            toolbox->setGameDefaultsHandlers([](bool keys) {
+                return keys ? QVariantMap{} : QVariantMap{{QStringLiteral("mainHand"), QStringLiteral("left")}};
+            }, {});
             toolbox->showTool(ToolboxPage::Tool::GameSettings);
             app.processEvents();
             auto *scroll = toolbox->findChild<QScrollArea *>(ToolboxPage::toolPageName(ToolboxPage::Tool::GameSettings));
@@ -660,6 +664,25 @@ int UiInstallLayoutCheck(QApplication &app) {
             expect(resetOptions && topActions && topActions->isAncestorOf(resetOptions),
                    "inline options place restore defaults beside the field of view");
             expect(resetKeys && !resetKeys->isVisible(), "key reset stays inside the collapsed binding section");
+            expect(!bindings->findChild<QWidget *>("presetValue_key_key.jump") &&
+                       !table->findChild<QWidget *>("presetValue_mainHand"),
+                   "collapsed bindings and distant options start without per-row editors");
+            resetOptions->click();
+            search->setText(QStringLiteral("mainHand"));
+            app.processEvents();
+            auto *hand = table->findChild<QComboBox *>("presetValue_mainHand");
+            expect(hand && hand->isVisible() && hand->currentData().toString() == QStringLiteral("right"),
+                   "search reveals an offscreen option with the reset applied before first edit");
+            search->clear();
+            app.processEvents();
+            auto *bar = scroll->verticalScrollBar();
+            bar->setValue(bar->maximum());
+            app.processEvents();
+            expect(table->findChild<QWidget *>("presetValue_modelPart_hat") &&
+                       table->findChildren<QComboBox *>("presetValue_mainHand").size() == 1,
+                   "scrolling to the last group fills adjacent options without duplicating existing editors");
+            bar->setValue(0);
+            app.processEvents();
 
             const auto wheel = [](QWidget *target) {
                 const QPoint pos = target->rect().center();
@@ -667,7 +690,6 @@ int UiInstallLayoutCheck(QApplication &app) {
                                   Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
                 QApplication::sendEvent(target, &event);
             };
-            auto *bar = scroll->verticalScrollBar();
             search->setFocus();
             app.processEvents();
             const int defaultFov = fov->value();
@@ -792,6 +814,7 @@ int UiInstallLayoutCheck(QApplication &app) {
         {
             ServerSettingsPage page;
             page.setLaunchMemoryCapMb(8192);
+            page.setLaunchDefaults(0, 3072, false, false, 5632);
             page.setLaunchSettings({{}, 1789, {}});
             auto *slider = dynamic_cast<MemorySlider *>(
                 page.findChild<QSlider *>(QStringLiteral("serverSettingsMemorySlider")));
@@ -801,20 +824,32 @@ int UiInstallLayoutCheck(QApplication &app) {
                        && input->value() == 1789 && page.launchSettings().memoryMb == 1789,
                    "server memory slider uses the client cap and keeps exact saved values");
             if (slider && input && mode) {
+                expect(input->minimumWidth() == MainWindowPageLayout::kMemorySpinWidth &&
+                           input->singleStep() == MainWindowUI::memoryStepMb() &&
+                           input->suffix() == QStringLiteral(" MB") &&
+                           input->minimum() == MainWindowUI::memoryMaxMinMb() &&
+                           slider->minimumMb() == input->minimum() && slider->maximumMb() == input->maximum() &&
+                           wheelGuardProblem(slider).isEmpty() && wheelGuardProblem(input).isEmpty(),
+                       "server memory uses global step, range, input width, suffix and wheel protection");
+                input->setValue(2560);
+                expect(slider->valueMb() == 2560 && page.launchSettings().memoryMb == 2560,
+                       "numeric server memory edits update the slider");
                 slider->setValueMb(4096);
                 expect(input->value() == 4096 && page.launchSettings().memoryMb == 4096,
                        "server memory slider edits the persisted numeric value");
                 mode->setCurrentIndex(0);
                 expect(!slider->isEnabled() && !input->isEnabled() && page.launchSettings().memoryMb == 0
-                           && !page.launchSettings().autoMemory,
+                           && !page.launchSettings().autoMemory && !slider->hasAutoValue()
+                           && slider->valueMb() == 3072 && input->value() == 3072,
                        "following global server memory clears the override and disables manual controls");
                 mode->setCurrentIndex(1);
                 expect(!slider->isEnabled() && !input->isEnabled() && page.launchSettings().memoryMb == 0
-                           && page.launchSettings().autoMemory,
+                           && page.launchSettings().autoMemory && slider->autoValueMb() == 5632
+                           && input->value() == 5632,
                        "automatic server memory is distinct from following global settings");
                 mode->setCurrentIndex(2);
                 expect(slider->isEnabled() && input->isEnabled() && page.launchSettings().memoryMb == 4096
-                           && !page.launchSettings().autoMemory,
+                           && !page.launchSettings().autoMemory && !slider->hasAutoValue(),
                        "returning to manual server memory keeps the previous value");
                 page.setLaunchSettings({{}, 12288, {}});
                 expect(slider->maximumMb() == 8192 && slider->valueMb() == 8192 && input->value() == 12288

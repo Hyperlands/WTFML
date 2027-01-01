@@ -245,8 +245,8 @@ int runUpgradeSelectionTests(const QString &) {
         const QStringList selectedRoots = UpgradeSelection::selectedRoots(roots);
         check(selectedRoots
                   == QStringList{QStringLiteral("config"), QStringLiteral("defaultconfigs"),
-                                 QStringLiteral("structures"), QStringLiteral("servers.dat")},
-              "US11 配置给两条、原理图给 structures、服务器列表是单个文件",
+                                 QStringLiteral("structures"), QStringLiteral("schematics"), QStringLiteral("servers.dat")},
+              "US11 配置给两条、原理图给 structures 和 schematics、服务器列表是单个文件",
               selectedRoots.join(QLatin1Char(',')));
         Plan none;
         check(UpgradeSelection::selectedRoots(none).isEmpty(), "US11 一类没选 → 不复制任何顶层路径");

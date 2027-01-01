@@ -35,6 +35,14 @@
 #include "manage/InstanceFiles.hpp"
 #include "manage/RestoreJournal.hpp"
 
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#elif defined(Q_OS_LINUX)
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
 namespace ServerRegistry {
 
 static bool readEulaAt(const QString &path);
@@ -607,8 +615,7 @@ bool serverExists(const QString &serverId) {
     return !serverId.isEmpty() && QDir(AppPaths::serverDir(serverId)).exists();
 }
 
-QString workingDirectory(const QString &serverId) {
-    const QString root = QDir(AppPaths::serverDir(serverId)).absolutePath();
+static QString workingDirectoryAt(const QString &root) {
     const QFileInfo rootInfo(root);
     if (!rootInfo.isDir() || rootInfo.isSymLink() || rootInfo.isJunction() || hasLaunchEntry(root)) return root;
 
@@ -627,6 +634,77 @@ QString workingDirectory(const QString &serverId) {
         nested = path;
     }
     return nested.isEmpty() ? root : nested;
+}
+
+QString workingDirectory(const QString &serverId) {
+    return workingDirectoryAt(QDir(AppPaths::serverDir(serverId)).absolutePath());
+}
+
+/// Minecraft 退出后仍会留下文件。只查首字节是否被独占，既不争锁，也不把权限错误算成占用。
+static bool worldLockHeld(const QDir &directory) {
+    const QString config = directory.filePath(QStringLiteral("server.properties"));
+    QByteArray bytes;
+    if (!isOrdinaryFile(QFileInfo(config)) || !readSmallFile(config, 256 * 1024, &bytes)) return false;
+    const auto properties = ServerModel::parseProperties(QString::fromUtf8(bytes));
+    const QString name = properties.value(QStringLiteral("level-name"), QStringLiteral("world"));
+    if (!InstanceFiles::validatePathSegment(name).isEmpty()) return false;
+    const QFileInfo world(directory.filePath(name));
+    if (!world.isDir() || world.isSymLink() || world.isJunction()) return false;
+    const QString path = QDir(world.filePath()).filePath(QStringLiteral("session.lock"));
+    if (!isOrdinaryFile(QFileInfo(path))) return false;
+#ifdef Q_OS_WIN
+    const auto native = QDir::toNativeSeparators(path).toStdWString();
+    const HANDLE file = CreateFileW(native.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                    nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return false;
+    BY_HANDLE_FILE_INFORMATION info{};
+    DWORD count = 0;
+    char byte = 0;
+    const bool locked = GetFileInformationByHandle(file, &info) && info.nNumberOfLinks == 1 &&
+        !(info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) &&
+        !ReadFile(file, &byte, 1, &count, nullptr) && GetLastError() == ERROR_LOCK_VIOLATION;
+    CloseHandle(file);
+    return locked;
+#elif defined(Q_OS_LINUX)
+    const int fd = ::open(QFile::encodeName(path).constData(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0) return false;
+    struct stat info{};
+    struct flock range{};
+    range.l_type = F_RDLCK;
+    range.l_whence = SEEK_SET;
+    range.l_len = 1;
+    const bool locked = ::fstat(fd, &info) == 0 && S_ISREG(info.st_mode) && info.st_nlink == 1 &&
+        ::fcntl(fd, F_GETLK, &range) == 0 && range.l_type == F_WRLCK;
+    ::close(fd);
+    return locked;
+#else
+    return false;
+#endif
+}
+
+bool worldLockedInDirectory(const QString &serverDirectory) {
+    if (!QDir::isAbsolutePath(serverDirectory)) return false;
+    const QDir root(serverDirectory);
+    const QFileInfo entry(root.absolutePath());
+    const QFileInfo parent(entry.absolutePath());
+    if (!InstanceFiles::validatePathSegment(entry.fileName()).isEmpty() ||
+        !entry.isDir() || entry.isSymLink() || entry.isJunction() || parent.isSymLink() || parent.isJunction())
+        return false;
+    // 大多数服务端没有活锁。只在找到冲突时才按启动规则核对目录，避免定时读取 JAR 和启动脚本。
+    if (worldLockHeld(root)) return workingDirectoryAt(root.absolutePath()) == root.absolutePath();
+    if (isOrdinaryFile(QFileInfo(root.filePath(QStringLiteral("server.jar"))))) return false;
+    const auto children = root.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks, QDir::Unsorted);
+    for (const auto &child : children) {
+        if (child.isJunction() || !InstanceFiles::validatePathSegment(child.fileName()).isEmpty()) continue;
+        if (worldLockHeld(QDir(child.absoluteFilePath())) &&
+            workingDirectoryAt(root.absolutePath()) == child.absoluteFilePath()) return true;
+    }
+    return false;
+}
+
+bool worldLockedExternally(const QString &serverId) {
+    return InstanceFiles::validatePathSegment(serverId).isEmpty() &&
+           worldLockedInDirectory(AppPaths::serverDir(serverId));
 }
 
 // ---------------------------------------------------------------------------

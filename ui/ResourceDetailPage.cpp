@@ -15,25 +15,24 @@
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
-#include <QMenu>
 #include <QPainter>
-#include <QPersistentModelIndex>
 #include <QPushButton>
 #include <QResizeEvent>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QShowEvent>
 #include <QSignalBlocker>
 #include <QTimer>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
 #include <QVBoxLayout>
+#include <array>
 
 #include "Animations.hpp"
 #include "FlowLayout.hpp"
 #include "LoadingState.hpp"
 #include "MainWindowPageLayout.hpp"
 #include "MainWindowUI.hpp"
-#include "Popups.hpp"
 #include "RowActivation.hpp"
 #include "Theme.hpp"
 #include "VersionIcons.hpp"
@@ -289,21 +288,6 @@ ResourceDetailPage::ResourceDetailPage(QWidget *parent) : QDialog(parent) {
     connect(m_open, &QPushButton::clicked, this,
             [this] { emit openExternalRequested(m_header.openUrl); });
     buttonRow->addWidget(m_open);
-    m_platformMenu = new QPushButton(QStringLiteral("…"), card);
-    m_platformMenu->setObjectName(QStringLiteral("resourceDetailPlatformMenu"));
-    m_platformMenu->setAccessibleName(tr("选择模组平台"));
-    m_platformMenu->setToolTip(m_platformMenu->accessibleName());
-    Theme::markButton(m_platformMenu, Theme::ButtonKind::Neutral);
-    m_platformMenu->hide();
-    connect(m_platformMenu, &QPushButton::clicked, this, [this] {
-        QMenu menu(this);
-        Popups::suppressAnchorReplay(&menu, m_platformMenu);
-        for (const auto &[label, url] : std::as_const(m_header.platformLinks)) {
-            menu.addAction(label, this, [this, url] { emit openExternalRequested(url); });
-        }
-        menu.exec(m_platformMenu->mapToGlobal(QPoint(0, m_platformMenu->height())));
-    });
-    buttonRow->addWidget(m_platformMenu);
 
     m_mcmod = new QPushButton(tr("在 MC 百科搜索"), card);
     m_mcmod->setObjectName(mcmodButtonName());
@@ -427,6 +411,12 @@ ResourceDetailPage::ResourceDetailPage(QWidget *parent) : QDialog(parent) {
     outer->addWidget(m_list, 1);
     // 展开/折叠动画（规则见 ui/Animations.hpp）。
     Anim::animateExpansion(m_list);
+    // 第一次布局尚未完成时，用户自己的滚动和展开操作优先。
+    const auto cancelPosition = [this] { m_pendingGroup = QPersistentModelIndex(); };
+    connect(m_list->verticalScrollBar(), &QScrollBar::actionTriggered, this, cancelPosition);
+    connect(m_list->verticalScrollBar(), &QScrollBar::sliderPressed, this, cancelPosition);
+    connect(m_list, &QTreeWidget::itemExpanded, this, cancelPosition);
+    connect(m_list, &QTreeWidget::itemCollapsed, this, cancelPosition);
 
     // 组头那一行是**开关**（点一下展开、再点一下收起），版本那一行是**动作**（下它）——
     // 这两档的分别正是 connectRowActivation() 那个判据在管的事（点得快的时候开关行
@@ -483,26 +473,21 @@ void ResourceDetailPage::setHeader(const Header &header) {
     m_description->setToolTip(header.description);
     m_meta->setText(header.metaLine);
     m_meta->setToolTip(header.metaLine);
-    if (!header.openUrl.isEmpty()) {
-        m_open->setText(tr("转到 %1").arg(header.openLabel));
-        m_open->setVisible(true);
-    } else {
-        m_open->setVisible(false);
-        // **文字也要清掉**，不能光藏。这一颗的文字是 openButtonText() 的唯一
-        // 出处，而那个访问器的约定是"没摆 = 空串"（见 .hpp）—— 光藏不清的话，先看过一个
-        // 有来源页的资源、再翻到一个没有的（CurseForge 那一类），那一格**看不见**但
-        // openButtonText() 照旧答「转到 Modrinth」：界面和读它的人各说各的，
-        // 而验证工程正是照着那句话断言"这一页有没有可跳转的来源"。
-        // NOTE: 判"摆没摆"**不能**改成去看 isVisible() —— 这一页自己收起来的时候，
-        // 子控件跟着一起 isVisible()=false，那样答出来的空串是假的。
-        m_open->setText(QString());
-    }
+    setOpenLink(header.openLabel, header.openUrl);
     m_mcmod->setVisible(!RegionPolicy::restricted() && !header.mcmodUrl.isEmpty());
     m_mcmod->setText(header.mcmodDirect ? tr("转到 MC 百科") : tr("在 MC 百科搜索"));
-    m_platformMenu->setVisible(header.platformLinks.size() > 1);
     m_copyName->setVisible(!header.nameToCopy.isEmpty());
     // 这一页自己的窗口标题也换掉：覆盖层那一层显示的是 titleText()，两处同一个出处。
     setWindowTitle(titleText());
+}
+
+void ResourceDetailPage::setOpenLink(const QString &label, const QString &url) {
+    m_header.openLabel = label;
+    m_header.openUrl = url;
+    // 没有网址时**文字也要清掉**：openButtonText() 的约定是"没摆 = 空串"。
+    // NOTE: 那个约定不能改成看 isVisible() —— 页面自己收起来时子控件也答 false。
+    m_open->setText(url.isEmpty() ? QString() : tr("转到 %1").arg(label));
+    m_open->setVisible(!url.isEmpty());
 }
 
 void ResourceDetailPage::setVersionSources(const QList<Chip> &sources, const QString &activeKey) {
@@ -666,45 +651,57 @@ void ResourceDetailPage::setGroups(const QList<Group> &groups, int initialGroup)
         return;
     }
     fillGroups(groups);
+    m_list->scrollToTop();
     if (initialGroup >= 0 && initialGroup < m_list->topLevelItemCount()) {
-        const QPersistentModelIndex anchor(m_list->model()->index(initialGroup, 0));
-        QTimer::singleShot(0, this, [this, anchor] {
-            if (isVisible() && anchor.isValid()) {
-                m_list->doItemsLayout();
-                m_list->scrollTo(anchor, QAbstractItemView::PositionAtTop);
-            }
-        });
+        m_pendingGroup = m_list->model()->index(initialGroup, 0);
+        if (isVisible()) QTimer::singleShot(0, this, &ResourceDetailPage::positionPendingGroup);
     }
+}
+
+void ResourceDetailPage::positionPendingGroup() {
+    // 覆盖层隐藏时保留定位请求。清空列表会自动使旧索引失效。
+    if (!isVisible() || !m_pendingGroup.isValid()) return;
+    const QPersistentModelIndex anchor = m_pendingGroup;
+    m_pendingGroup = QPersistentModelIndex();
+    m_list->doItemsLayout();
+    m_list->scrollTo(anchor, QAbstractItemView::PositionAtTop);
 }
 
 void ResourceDetailPage::fillGroups(const QList<Group> &groups) {
     LoadingState::finish(m_list);
     m_list->clear();
     m_placeholder.clear();
+    // 完整清单可能有上千条文件。同一轮只绘制用到的正式版、测试版、早期测试版、未知和服务端徽标。
+    std::array<QPixmap, 5> badges;
+    const int size = ResourceDetailMarks::badgeSize();
+    QList<QTreeWidgetItem *> roots;
+    roots.reserve(groups.size());
     for (const Group &group : groups) {
-        auto *groupItem = new QTreeWidgetItem(m_list);
+        auto *groupItem = new QTreeWidgetItem;
+        roots.append(groupItem);
         groupItem->setText(0, group.title);
         for (const Row &row : group.rows) {
             auto *item = new QTreeWidgetItem(groupItem);
             item->setText(0, row.title);
             item->setData(0, MainWindowUI::rowSubTextRole(), row.subText);
-            item->setData(0, MainWindowUI::rowIconRole(),
-                          row.serverPack
-                              ? ResourceDetailMarks::serverPackBadge(ResourceDetailMarks::badgeSize())
-                              : ResourceDetailMarks::channelBadge(row.channel,
-                                                                  ResourceDetailMarks::badgeSize()));
+            const int channel = row.channel >= 0 && row.channel <= 2 ? row.channel : 3;
+            auto &badge = badges[row.serverPack ? 4 : channel];
+            if (badge.isNull()) {
+                badge = row.serverPack ? ResourceDetailMarks::serverPackBadge(size)
+                                       : ResourceDetailMarks::channelBadge(channel, size);
+            }
+            item->setData(0, MainWindowUI::rowIconRole(), badge);
             item->setData(0, rowKeyRole(), row.key);
             item->setData(0, rowServerPackRole(), row.serverPack);
             if (!row.tooltip.isEmpty()) {
                 item->setToolTip(0, row.tooltip);
             }
         }
-        // 组头默认**收起**，点标题行才展开；只有调用方标了 `expanded` 的（从实例进来、
-        // 细版本正好是实例版本的那几组）才摊开。
-        // NOTE: 换一颗 chip 会把整份列表重建（分组的算法在业务层），展开状态也就跟着复位 ——
-        // 这是有意接受的（要留住它得按组名记一份，而组名会随 chip 改）。用户自己点开、收起
-        // 一个组不触发重建，也不改变顶排选中的大版本。
-        groupItem->setExpanded(group.expanded);
+    }
+    // 先在树外填完各行，避免逐字段通知视图。展开状态需要等组头挂到树上再设。
+    m_list->addTopLevelItems(roots);
+    for (qsizetype i = 0; i < groups.size(); ++i) {
+        if (groups.at(i).expanded) roots.at(i)->setExpanded(true);
     }
 }
 
@@ -833,6 +830,7 @@ void ResourceDetailPage::resizeEvent(QResizeEvent *event) {
 
 void ResourceDetailPage::showEvent(QShowEvent *event) {
     QDialog::showEvent(event);
+    if (m_pendingGroup.isValid()) QTimer::singleShot(0, this, &ResourceDetailPage::positionPendingGroup);
     // 摆上去那一刻这一页才拿到最终宽度（覆盖层给的），所以这里再催一次。
     m_title->update();
     m_description->update();

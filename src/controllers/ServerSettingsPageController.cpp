@@ -73,6 +73,14 @@
 #include <memory>
 
 namespace {
+// 文件选择和确认期间，外部服务端可能刚刚启动，写入前再核对当前世界锁。
+bool warnIfWorldLocked(OverlayHost *overlay, const QString &id) {
+    if (!ServerRegistry::worldLockedExternally(id)) return false;
+    InlineMessage::warning(overlay, MainWindow::tr("外部运行"),
+                           MainWindow::tr("此服务端由外部程序运行，请先在原控制台停服。"));
+    return true;
+}
+
 QPixmap serverHeaderIcon(const QString &serverId, const QString &iconPath) {
     // 和实例页眉同一层：页眉画的是“这个对象自己的封面”，不是加载器小标。
     // 服务端列表 CoverRole 用的也是这一张（`serverRowMark` 那套只给类型列）。
@@ -167,6 +175,10 @@ void ServerSettingsPageController::open(const QString &serverId) {
                 return;
             }
             if (info.name == name.trimmed()) return;
+            if (warnIfWorldLocked(m_owner.m_ui->overlay(), m_serverId)) {
+                refreshIdentity();
+                return;
+            }
             auto updated = info;
             updated.name = name.trimmed();
             if (!ServerRegistry::writeMeta(m_serverId, updated, &problem)) {
@@ -186,7 +198,8 @@ void ServerSettingsPageController::open(const QString &serverId) {
                 m_page, MainWindow::tr("更改服务端图标"), QString(),
                 MainWindow::tr("图片 (*.png *.jpg *.jpeg *.webp)"));
             if (source.isEmpty() || !m_editable || id != m_serverId ||
-                QDir(root) != QDir(ServerRegistry::workingDirectory(id))) return;
+                QDir(root) != QDir(ServerRegistry::workingDirectory(id)) ||
+                warnIfWorldLocked(m_owner.m_ui->overlay(), id)) return;
             QImage image(source);
             if (image.isNull()) {
                 InlineMessage::information(m_owner.m_ui->overlay(), MainWindow::tr("更改服务端图标"),
@@ -325,7 +338,8 @@ void ServerSettingsPageController::open(const QString &serverId) {
                     return !id.isEmpty() && isShowing(id) && m_editable && !folder.isEmpty()
                         && folder == m_owner.serverContentFolder()
                         && m_page->contentKind() == int(ServerContent::Kind::Mods)
-                        && !m_owner.m_serverRun->fileBusy(id) && !m_owner.m_serverRun->isStarting(id);
+                        && !m_owner.m_serverRun->fileBusy(id) && !m_owner.m_serverRun->isStarting(id)
+                        && !warnIfWorldLocked(m_owner.m_ui->overlay(), id);
                 };
                 if (!canUpdate()) return;
                 const QString key = QStringLiteral("server:") + id;
@@ -405,8 +419,12 @@ void ServerSettingsPageController::open(const QString &serverId) {
     const QString upgradeBuild = entry.buildId.isEmpty() ? info.buildId : entry.buildId;
     m_page->setJavaRuntimeChoices({});
     const auto plan = ServerWorkspaceController::launchPlan(serverId);
+    const auto usage = SystemMemory::read();
+    const int autoMb = GlobalJavaSettings::suggestXmxMb(usage.totalMb,
+        usage.totalMb > 0 ? usage.availableMb : -1, m_owner.countServerMods(entry.dirPath));
     m_page->setLaunchDefaults(int(plan.maximumHeapBytes >> 20), m_owner.m_javaSettings->xmx(),
-        m_owner.m_javaSettings->autoMemory(), m_owner.m_settings->serverConsoleStyle() == ServerConsoleStyle::SystemNative);
+        m_owner.m_javaSettings->autoMemory(),
+        m_owner.m_settings->serverConsoleStyle() == ServerConsoleStyle::SystemNative, autoMb);
     m_page->setGlobalJava(m_owner.m_javaSettings->javaPath(), m_owner.m_javaSettings->autoSelectJava());
     m_page->setLaunchSettings({info.javaPath, info.memoryMb, info.jvmArguments, info.nativeConsole, info.autoJava,
                                info.autoMemory, info.builtinConsole});
@@ -464,6 +482,15 @@ void ServerSettingsPageController::applyRunState(ServerSettingsPage *page,
                                                  const QString &serverId) {
     const ServerRun::ServerProcess *process = m_owner.m_serverWorkspace->process(serverId);
     const bool running = process != nullptr && process->isRunning();
+    if (!running && m_owner.m_serverWorkspace->isExternalRunning(serverId)) {
+        const QString status = MainWindow::tr("外部运行");
+        const QString reason = MainWindow::tr("此服务端由外部程序运行，请先在原控制台停服。");
+        m_editable = false;
+        page->setStatusText(status);
+        page->setRunButtons(false, false, status, reason, true);
+        page->setEditable(false, reason);
+        return;
+    }
     const bool stopping = process && process->status() == ServerModel::Status::Stopping;
     const bool starting = !stopping && (m_owner.m_serverRun->isStarting(serverId) ||
         (process && process->status() == ServerModel::Status::Starting));
@@ -539,6 +566,7 @@ void ServerSettingsPageController::refresh() {
         facts.append({MainWindow::tr("启动脚本"), entry.startScriptProblem});
     }
     page->setOverview(facts);
+    m_propertiesGameVersion = entry.gameVersion;
     refreshForm(properties);
     page->setRawText(raw);
     // 尚未浏览世界时，数据包页仍需知道默认目标。进入世界页才列目录、查备份和读 level.dat。
@@ -552,7 +580,7 @@ void ServerSettingsPageController::refresh() {
 
 void ServerSettingsPageController::refreshForm(const ServerModel::Properties &properties) {
     QList<ServerSettingsPage::FieldView> views;
-    const QList<ServerPropertiesForm::Field> &fields = ServerPropertiesForm::commonFields();
+    const auto fields = ServerPropertiesForm::fieldsFor(properties, m_propertiesGameVersion);
     auto values = ServerPropertiesForm::valuesOf(properties, fields);
     for (const ServerPropertiesForm::Field &field : fields) {
         ServerSettingsPage::FieldView view;
@@ -585,14 +613,23 @@ void ServerSettingsPageController::refreshForm(const ServerModel::Properties &pr
         }
         views.append(view);
     }
-    for (const QString &key : ServerPropertiesForm::unknownKeys(properties)) {
+    for (const QString &key : ServerPropertiesForm::extraKeys(properties)) {
         const QString value = properties.value(key);
         ServerSettingsPage::FieldView field;
         field.key = key;
         field.label = key;
         field.extra = true;
         field.secret = key.contains(QStringLiteral("password"), Qt::CaseInsensitive) ||
-            key.contains(QStringLiteral("secret"), Qt::CaseInsensitive);
+            key.contains(QStringLiteral("secret"), Qt::CaseInsensitive) ||
+            key.contains(QStringLiteral("token"), Qt::CaseInsensitive) ||
+            key.compare(QStringLiteral("text-filtering-config"), Qt::CaseInsensitive) == 0;
+        if (const auto *known = ServerPropertiesForm::extraFieldFor(key)) {
+            field.label = known->label;
+            field.hint = known->hint;
+            if (known->isSwitch && (value.compare(QStringLiteral("true"), Qt::CaseInsensitive) == 0 ||
+                                    value.compare(QStringLiteral("false"), Qt::CaseInsensitive) == 0))
+                field.kind = ServerSettingsPage::Kind::Switch;
+        }
         if (!field.secret && (value.contains(QLatin1Char('\n')) || value.contains(QLatin1Char('\r')) || value.size() > 1000))
             field.kind = ServerSettingsPage::Kind::Multiline;
         views.append(field);
@@ -645,6 +682,7 @@ void ServerSettingsPageController::saveWorldEditor() {
     const auto *process = m_owner.m_serverWorkspace->process(m_serverId);
     if (m_owner.m_serverRun->isStarting(m_serverId) || (process && process->isRunning()))
         return;
+    if (warnIfWorldLocked(m_owner.m_ui->overlay(), m_serverId)) return;
     if (!ServerWriteGuard::acquire(m_serverId, &problem) ||
         !RestoreJournal::ordinaryPath(root, WorldFiles::levelDataPath(path))) {
         if (problem.isEmpty()) problem = MainWindow::tr("存档路径已变更，请重新打开存档。");
@@ -875,12 +913,10 @@ void ServerSettingsPageController::mergeEdits(int fromSection, int toSection) {
         const ServerSettingsPage::Values edits = page->changedOnly();
         if (!edits.isEmpty()) {
             page->setRawText(
-                m_owner.m_serverSettingsController->mergeIntoRaw(page->rawText(), edits));
-            // 合完就算"用户动过文本框"了（内容真的变了、而且这一份是未保存的状态）——
-            // `setRawText()` 把那个记号清掉了，所以在这儿补回来。补丁那边**不动基线**：
-            // 它还摆在表单上，切回去的时候两边一比还是"改过那几项"。
+                m_owner.m_serverSettingsController->mergeIntoRaw(page->rawText(), edits, m_propertiesGameVersion));
+            // 改动已并入原文，保存时不能把旧表单补丁再次覆盖到用户手写的配置上。
             page->markRawEdited();
-            page->setValues(m_owner.m_serverSettingsController->valuesFromRaw(page->rawText()));
+            page->clearChanged();
         }
         return;
     }
@@ -1033,6 +1069,7 @@ void ServerSettingsPageController::exportLog(const QString &text) {
 
 void ServerSettingsPageController::saveLaunchSettings() {
     if (!m_page || !m_editable || m_serverId.isEmpty() || m_owner.m_serverRun->fileBusy(m_serverId)) return;
+    if (warnIfWorldLocked(m_owner.m_ui->overlay(), m_serverId)) return;
     QString problem;
     auto info = ServerRegistry::readMeta(m_serverId, &problem);
     const auto settings = m_page->launchSettings();
@@ -1066,6 +1103,7 @@ void ServerSettingsPageController::exportMigration() {
     QString problem;
     const QString output = QFileInfo(path).absoluteFilePath();
     const QString sourcePrefix = QDir(entry.dirPath).absolutePath() + QLatin1Char('/');
+    if (warnIfWorldLocked(m_owner.m_ui->overlay(), id)) return;
     if (QFileInfo::exists(output) || output.startsWith(sourcePrefix, Qt::CaseInsensitive) ||
         root != ServerRegistry::rootDir() || !isShowing(id) || !m_editable || m_owner.m_backupController->busy() ||
         !ServerWriteGuard::acquire(id, &problem)) {
@@ -1115,6 +1153,7 @@ void ServerSettingsPageController::createUpgradeCopy() {
     const QString id = m_serverId;
     if (!m_page || id.isEmpty() || !m_editable || m_copyingUpgrade ||
         m_owner.m_serverInstall->isRunning() || m_owner.m_serverRun->fileBusy(id)) return;
+    if (warnIfWorldLocked(m_owner.m_ui->overlay(), id)) return;
     if (m_page->rawEdited() || !m_page->changedOnly().isEmpty() || m_page->launchSettingsChanged()) {
         InlineMessage::information(m_owner.m_ui->overlay(), m_page->windowTitle(),
                                    MainWindow::tr("请先保存或放弃修改。"));
@@ -1179,7 +1218,8 @@ void ServerSettingsPageController::createUpgradeCopy() {
             loader, request.loaderVersion, info.javaPath.isEmpty() ? java : info.javaPath, identity);
         m_copyingUpgrade = false;
         if (!selection.accepted || !isShowing(id) || !m_editable || root != ServerRegistry::rootDir() ||
-            m_owner.m_serverInstall->isRunning() || m_owner.m_serverRun->fileBusy(id)) return;
+            m_owner.m_serverInstall->isRunning() || m_owner.m_serverRun->fileBusy(id) ||
+            warnIfWorldLocked(m_owner.m_ui->overlay(), id)) return;
         if (!ServerWriteGuard::acquire(id, &problem)) {
             InlineMessage::warning(m_owner.m_ui->overlay(), MainWindow::tr("无法创建升级副本"), problem);
             return;

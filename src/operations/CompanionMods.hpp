@@ -131,7 +131,9 @@ inline QList<Entry> scan(const QString &sourceModsDir, const QString &loader, bo
         const auto record = metadata.constFind(path);
         if (record != metadata.cend() && record->problem.isEmpty()) {
             ModDeclarations::Mod mod;
-            ModDeclarations::parse(entry.fileName, record->entries, record->entryProblems, &mod);
+            ModDeclarations::parse(entry.fileName, record->entries, record->entryProblems, &mod,
+                                   targetIsServer ? ModDeclarations::RuntimeSide::Server
+                                                  : ModDeclarations::RuntimeSide::Client);
             evidence.addLocal(Detail::localEnvironment(mod, target), targetIsServer);
         }
         // 旧缓存按大小和修改时间命中；即使二者完全相同也要核对实际内容。

@@ -606,6 +606,74 @@ int UiBottomBarPopoversChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget 
                 check(accountPopover() == nullptr, "I4 量完那一块收回去了（这一节的收尾不留给下一节）");
                 ui.setBottomBarPanelContent(nullptr, nullptr);
             }
+            // 打开期间重连、退出及重排都按会话键刷新。长列表能滚到最后一行。
+            {
+                QList<MainWindowUI::PanelRow> processes;
+                for (int i = 0; i < 18; ++i) {
+                    MainWindowUI::PanelRow row;
+                    row.key = QString::number(i);
+                    row.title = QStringLiteral("Very long instance & friends ").repeated(4) + QStringLiteral("#%1").arg(i);
+                    row.processDetail = QStringLiteral("服务端 · 正在重连");
+                    row.subtitle = QStringLiteral("已运行 2 小时");
+                    MainWindowUI::PanelAction action;
+                    action.icon = VersionIcons::gear(MainWindowUI::bottomBarPanelActionIconSize(), Qt::black);
+                    action.tooltip = QStringLiteral("重连中");
+                    action.enabled = false;
+                    row.actions.append(action);
+                    processes.append(row);
+                }
+                QString clickedKey;
+                ui.setBottomBarPanelContent([&processes](bool) { return processes; },
+                    [&clickedKey](bool, const QString &key, int) { clickedKey = key; });
+                ui.setRunStateCount(18);
+                runBtn->click();
+                QApplication::processEvents();
+                QPointer<QWidget> livePanel = window.findChild<QWidget *>(MainWindowUI::bottomBarPanelName());
+                if (livePanel) {
+                    auto *scroll = livePanel->findChild<QScrollArea *>();
+                    check(scroll && scroll->verticalScrollBar()->maximum() > 0 &&
+                              livePanel->geometry().bottom() < runBtn->mapToGlobal(QPoint()).y(),
+                          "I4 多开列表限制高度，滚动显示所有进程");
+                    const auto *title = livePanel->findChild<QLabel *>(MainWindowUI::bottomBarPanelRowTitleName(0));
+                    check(title && title->property("elideMode").toInt() == int(Qt::ElideMiddle)
+                              && title->toolTip() == processes.first().title,
+                          "I4 长名称从中间省略以保留多开编号，悬停显示全名");
+                    QPointer<QPushButton> action = livePanel->findChild<QPushButton *>(
+                        MainWindowUI::bottomBarPanelRowActionName(0, 0));
+                    check(action && !action->isEnabled(), "I4 重连期间禁止操作");
+                    processes.first().processDetail = QStringLiteral("服务端 · 已接回");
+                    processes.first().actions.first().enabled = true;
+                    processes.first().actions.first().tooltip = QStringLiteral("打开控制台");
+                    ui.setRunStateCount(18);
+                    QApplication::processEvents();
+                    auto *detail = livePanel ? livePanel->findChild<QLabel *>(MainWindowUI::bottomBarPanelRowDetailName(0))
+                                             : nullptr;
+                    check(action && action->isEnabled() && detail && detail->text() == processes.first().processDetail &&
+                              action->accessibleName().contains(QStringLiteral("打开控制台")),
+                          "I4 连接就绪后数量不变，原按钮与状态仍及时更新");
+                    processes.swapItemsAt(0, 1);
+                    processes.removeLast();
+                    ui.setRunStateCount(17);
+                    QApplication::processEvents();
+                    check(livePanel && action && livePanel->findChild<QPushButton *>(
+                              MainWindowUI::bottomBarPanelRowActionName(1, 0)) == action.data(),
+                          "I4 进程退出或重排后保留同一会话的按钮");
+                    if (action) action->click();
+                    QApplication::processEvents();
+                    check(clickedKey == QStringLiteral("0"), "I4 进程重排后动作仍发给原会话");
+                    if (livePanel) livePanel->close();
+                    QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+                } else {
+                    check(false, "I4 多开列表可打开");
+                }
+                runBtn->click();
+                QApplication::processEvents();
+                ui.setRunStateCount(0);
+                QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+                check(window.findChild<QWidget *>(MainWindowUI::bottomBarPanelName()) == nullptr,
+                      "I4 最后一个进程退出后自动收起面板");
+                ui.setBottomBarPanelContent(nullptr, nullptr);
+            }
             // ⑦ 兜底：没装 provider（或它给了个空列表）时，面板里留**一句话**而不是一块
             // 空白 —— 空白一块比一句话更难查（用户分不清"没弹出来"和"弹出来是空的"）。
             ui.setBottomBarPanelContent(nullptr, nullptr);

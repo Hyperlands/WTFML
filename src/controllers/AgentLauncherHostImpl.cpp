@@ -18,6 +18,7 @@
 #include "ImportController.hpp"
 
 #include "InstancePagesController.hpp"
+#include "InstanceFileController.hpp"
 #include "agent/AgentInstancePaths.hpp"
 #include "agent/AgentPaths.hpp"
 #include "agent/AgentRepairTransaction.hpp"
@@ -37,6 +38,7 @@
 #include "settings/LauncherSettings.hpp"
 #include "tools/FileHash.hpp"
 #include "util/AppPaths.hpp"
+#include "util/FileRename.hpp"
 #include "util/SystemMemory.hpp"
 
 #include <QCoreApplication>
@@ -965,7 +967,9 @@ AgentDiagnosticProjection::InstanceFacts AgentLauncherHostImpl::factsFor(
     const JavaSettingsOverride override = m_owner->javaOverrideForLaunch(instanceId);
     const EffectiveJavaSettings java =
         resolveJavaSettings(m_owner->m_javaSettings->effective(), override);
-    facts.usedJavaMajor = javaMajorForPath(java.javaPath);
+    // 自动选择会等启动时按游戏要求解析。上一次手动指定的路径不能代表实际运行版本。
+    facts.usedJavaMajor = override.usesAutomaticJava(m_owner->m_javaSettings->autoSelectJava())
+        ? -1 : javaMajorForPath(java.javaPath);
     const SystemMemory::Usage usage = SystemMemory::read();
     if (java.autoMemory) {
         const int modCount = m_owner->instanceModCount(instanceId);
@@ -1327,12 +1331,32 @@ bool AgentLauncherHostImpl::setModEnabled(const QString &instanceId, const QStri
         }
         return false;
     }
-    if (!dir.rename(fileName, target)) {
+    if (!FileRename::moveNoReplace(sourcePath, targetPath, QDeadlineTimer(FileRename::toggleTimeoutMs))) {
         // 改名失败时原文件还在原处：这里只报原因，不谎称改过。
         if (problem != nullptr) *problem = QCoreApplication::translate("AgentLauncherHostImpl", "重命名失败，文件可能被占用。");
         return false;
     }
     return true;
+}
+
+void AgentLauncherHostImpl::setModEnabledAsync(const QString &instanceId, const QString &fileName,
+                                               bool enabled, const std::function<bool()> &current,
+                                               const ModToggleDone &done) {
+    const auto invalid = InstanceFiles::validateFileName(fileName);
+    if (!invalid.isEmpty()) return done(false, {}, invalid, false);
+    if (!m_owner || !m_owner->m_instanceFileController || fileName.endsWith(QStringLiteral(".jar")) == enabled ||
+        (!fileName.endsWith(QStringLiteral(".jar")) && !fileName.endsWith(QStringLiteral(".jar.disabled")))) {
+        return AgentLauncherHost::setModEnabledAsync(instanceId, fileName, enabled, current, done);
+    }
+    const auto folder = modsDir(instanceId);
+    if (folder.isEmpty() || !QDir(folder).exists())
+        return done(false, {}, QCoreApplication::translate("AgentLauncherHostImpl", "该实例没有 mods 目录。"), false);
+    const auto active = [this, alive = m_alive, instanceId, current, folder] {
+        return alive->load() && current() && folder == modsDir(instanceId) &&
+               (!m_owner->m_launcherManager || !m_owner->m_launcherManager->isVersionRunning(instanceId));
+    };
+    m_owner->m_instanceFileController->toggleForAgent(QDir(folder).filePath(fileName), active,
+        [done, fileName](const QString &problem) { done(problem.isEmpty(), fileName, problem, false); });
 }
 
 bool AgentLauncherHostImpl::settings(AgentHostSettings *settings, QString *problem) {
@@ -2178,8 +2202,8 @@ void AgentLauncherHostImpl::finishLoaderVersionRequest(
     }
 }
 
-bool AgentLauncherHostImpl::upgradeInspect(const QString &instanceId, QJsonObject *data,
-                                           QString *problem) {
+bool AgentLauncherHostImpl::upgradeInspect(const QString &instanceId, const QString &targetId,
+                                           QJsonObject *data, QString *problem) {
     Q_UNUSED(problem);
     if (m_owner == nullptr || data == nullptr) return false;
     const VersionDisplayParts source = m_owner->m_versionManager->displayParts(instanceId);
@@ -2188,9 +2212,10 @@ bool AgentLauncherHostImpl::upgradeInspect(const QString &instanceId, QJsonObjec
     const QString sourceLoader = InstancePagesController::loaderName(
         source, m_owner->m_versionManager, &sourceLoaderVersion);
     QJsonArray targets;
-    const QStringList ids = m_owner->m_versionManager->installedVersions();
+    qsizetype total = 0;
+    const QStringList ids = selectUpgradeTargetIds(m_owner->m_versionManager->installedVersions(),
+                                                   instanceId, targetId, total);
     for (const QString &id : ids) {
-        if (id == instanceId) continue;
         const VersionDisplayParts target = m_owner->m_versionManager->displayParts(id);
         const QString targetGame = target.realVersion.isEmpty() ? target.id : target.realVersion;
         QString targetLoaderVersion;
@@ -2210,7 +2235,6 @@ bool AgentLauncherHostImpl::upgradeInspect(const QString &instanceId, QJsonObjec
             {QStringLiteral("compatibilityText"),
              TransferPlanner::upgradeWizardText(compatibility, sourceGame, sourceLoader, targetGame,
                                                 targetLoader)}});
-        if (targets.size() >= 40) break;
     }
     QJsonArray recentAttempts;
     for (const UpgradeAttemptMemory::Entry &entry :
@@ -2226,14 +2250,8 @@ bool AgentLauncherHostImpl::upgradeInspect(const QString &instanceId, QJsonObjec
     }
     *data = QJsonObject{{QStringLiteral("instance"), factsFor(instanceId).toJson()},
                         {QStringLiteral("targets"), targets},
-                        {QStringLiteral("recentAttempts"), recentAttempts},
-                        {QStringLiteral("executionPath"),
-                         QStringLiteral("Read-only check. targets lists existing local instances only; "  // i18n-ignore
-                                        "for an in-place version upgrade (such as entries in recentAttempts "  // i18n-ignore
-                                        "or a failed upgrade report), pass gameVersion and loader directly to "  // i18n-ignore
-                                        "upgrade.preflight without requiring a local targetId. To apply the "  // i18n-ignore
-                                        "upgrade, open the upgrade wizard (upgrade.openWizard), which handles "  // i18n-ignore
-                                        "transactions and rollback.")}};  // i18n-ignore
+                        {QStringLiteral("total"), qint64(total)},
+                        {QStringLiteral("recentAttempts"), recentAttempts}};
     return true;
 }
 

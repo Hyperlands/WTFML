@@ -342,9 +342,8 @@ void MainWindow::applyInstalledVersions(const QStringList &installed,
                                                    : MainWindowUI::chooseVersionPlaceholder());
 
     // 有实例必有当前实例：fillVersionCombo() 只保住原来那一个，没保住（被删了、刚启动、
-    // 刚从零个装出第一个）就按规则挑一个。不挡信号：当前实例换了，主页、底栏、实例树、
-    // 离线皮肤都要跟着刷（ConnectionsController 那条 currentIndexChanged）；挡掉的只是
-    // 「记成用户手选」那一步（wtfmlAutoPick）。
+    // 刚从零个装出第一个）就按规则挑一个。底栏、实例树和离线皮肤仍接收选中信号。
+    // wtfmlAutoPick 让 ConnectionsController 跳过记忆手选项和重建主页，清单就绪后再统一刷新主页。
     // 顺延只是"它暂时不在"时的替身：被挤掉的那一个（修复期间被滤掉、目录一时读不到）回来了，
     // 而用户这期间没手选过别的（手选会清掉 wtfmlDisplacedId，见 ConnectionsController），就换回它。
     const auto autoPick = [combo](const QString &id) {

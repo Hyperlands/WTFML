@@ -960,6 +960,7 @@ MainWindow::MainWindow(QWidget *parent, LauncherUpdaterConfig updates)
     connect(m_launcherManager, &LauncherManager::gameStarted, this, [this](int sessionId) {
         m_launchHistory->startPlayTime(sessionId, m_launcherManager->session(sessionId).versionId,
                                        *m_versionManager, *m_groupStore);
+        updateBottomBarRunState();
     });
     m_gameSessionController = new GameSessionController(
         m_launcherManager, m_settings, m_versionManager, m_launchHistory, m_ui,
@@ -1058,6 +1059,20 @@ MainWindow::MainWindow(QWidget *parent, LauncherUpdaterConfig updates)
             [this](const QString &text) { appendLog(text); });
     connect(m_serverWorkspace, &ServerWorkspaceController::statusChanged, this,
             &MainWindow::onServerStatusChanged);
+    connect(m_serverConsole, &ServerConsoleController::openLauncherRequested, this,
+            [this] { showFromAnotherInstance(); });
+    connect(m_serverWorkspace, &ServerWorkspaceController::externalStateChanged, this,
+            [this](const QString &id) {
+                updateServerRow(id);
+                m_serverSettings->refreshRunStateIfShowing(id);
+                updateBottomBarRunState();
+            });
+    connect(m_serverWorkspace, &ServerWorkspaceController::connectionChanged, this,
+            [this](const QString &id) {
+                updateServerConsole();
+                updateServerRow(id);
+                updateBottomBarRunState();
+            }, Qt::QueuedConnection);
     connect(m_serverWorkspace, &ServerWorkspaceController::lineAppended, this,
             &MainWindow::onServerLineAppended);
     connect(m_serverWorkspace, &ServerWorkspaceController::logReset, m_serverConsole,
@@ -1071,15 +1086,10 @@ MainWindow::MainWindow(QWidget *parent, LauncherUpdaterConfig updates)
     m_taskSummaryTimer = new QTimer(this);
     m_taskSummaryTimer->setSingleShot(true);
     connect(m_taskSummaryTimer, &QTimer::timeout, this, &MainWindow::updateBottomBarTaskSummary);
-    // 账本一变就重画底栏那**两**格（中间那格 + 右下那格）。**不去分辨"变的是哪一项"**：
-    // 收起态显示谁是把整张账本放在一起算出来的（`Tasks::collapsedSummary()`），只重画
-    // "变了的那一行"在这里没有对应的东西可画（那一格只有一个整体）。
-    //
-    // NOTE: 整条底栏（`updateBottomBar()`）**不许**接在这上面：账本每来一帧进度都会发这个
-    // 信号（下载那份是 200 ms 一帧），接上去等于每帧连头像和账号名一起重刷。
+    // 下载进度会频繁变化。只刷新任务摘要和任务面板，进程列表由会话信号驱动。
     connect(m_activityCenter, &ActivityCenterController::activityChanged, this, [this]() {
         updateBottomBarTaskSummary();
-        updateBottomBarRunState();
+        m_ui->refreshTaskCenterPanel();
     });
     // 「已完成」那一栏变了（收尾 / 清除 / 读盘）：面板要是开着，跟着重画一遍。
     connect(m_activityCenter, &ActivityCenterController::historyChanged, this, [this]() {
@@ -1139,7 +1149,7 @@ MainWindow::MainWindow(QWidget *parent, LauncherUpdaterConfig updates)
     // NOTE: provider 那一头有一处**副作用**（"列出来"就是"看过了"，见 taskCenterItems()），
     // 所以它不能是 const 的、更不能被别人当"读一下"随便调。
     m_ui->setTaskCenterContent([this]() { return taskCenterItems(); },
-                               [this]() { m_activityCenter->clearFinished(); });
+                               [this]() { confirmClearFinishedTasks(); });
     // 点任务中心里的**一行** = 开任务详情页（点击任务进入内嵌 TaskDetailPage）。
     m_ui->setTaskCenterRowActivatedHandler([this](const QString &key) { openTaskDetailPage(key); });
     // 主页启动卡片（#65）：数据只有任务中心那一份（阶段 / 进度 / 失败原因），卡片和任务中心说的是同一件事。
@@ -1200,6 +1210,9 @@ MainWindow::MainWindow(QWidget *parent, LauncherUpdaterConfig updates)
                 break;
             case TaskCenter::RowAction::OpenCrashDir:
                 onTaskDetailAction(key, TaskDetailPage::Action::OpenCrashDir);
+                break;
+            case TaskCenter::RowAction::GoToAgent:
+                goToAgentFromTask(key);
                 break;
             }
         });
@@ -1395,10 +1408,24 @@ MainWindow::MainWindow(QWidget *parent, LauncherUpdaterConfig updates)
     m_greetingLastOpened = m_settings->lastOpenedDate();
     m_greetingHadInstances = m_ui->getInstalledVersionCombo()->count() > 0;
     m_settings->setLastOpenedDate(QDate::currentDate());
-    // 开着窗跨了时段（下午 → 晚上），切回来时换一句。不挂定时器。
-    connect(qApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
-        if (state == Qt::ApplicationActive) updateHomeGreeting();
+    // 短暂切去别的程序时保留热缓存。持续在后台才清理可从磁盘恢复的图片，不打断下载和索引查询。
+    auto *idleImages = new QTimer(this);
+    idleImages->setSingleShot(true);
+    idleImages->setInterval(30000);
+    connect(idleImages, &QTimer::timeout, this, [this] {
+        if (QGuiApplication::applicationState() == Qt::ApplicationActive) return;
+        if (m_resourceStore) m_resourceStore->releaseMemoryCache();
+        Theme::releaseCachedImages();
     });
+    connect(qApp, &QGuiApplication::applicationStateChanged, this, [this, idleImages](Qt::ApplicationState state) {
+        if (state == Qt::ApplicationActive) {
+            idleImages->stop();
+            updateHomeGreeting();
+        } else {
+            idleImages->start();
+        }
+    });
+    if (QGuiApplication::applicationState() != Qt::ApplicationActive) idleImages->start();
     // 底栏那三格的初始值：登录名可能已经从存下来的令牌里恢复了，进度两格先藏起来，
     // 运行状态也要等第一次真的启动才有内容。
     updateBottomBar();

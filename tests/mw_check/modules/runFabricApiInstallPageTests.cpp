@@ -529,13 +529,14 @@ void runUpgradeCases(FabricApiFixtureServer &server, const QByteArray &versions)
               pageApi != nullptr ? pageApi->currentText() : QString());
     }
 
-    // ---- T46.27 替换项 → 引用：新增那一项排第一、锁定版本；信息不全整批不开始 ----
+    // ---- T46.27 新增项排第一，手动选定的替换项锁版，自动推荐可按前置要求改选。----
     const QString apiId = FabricApi::modrinthProjectId();
     const QVariantMap info{
         {QStringLiteral("parent.jar"), QVariantMap{
             {QStringLiteral("title"), QStringLiteral("Parent")}, {QStringLiteral("oldFile"), QStringLiteral("parent.jar")},
             {QStringLiteral("platform"), QStringLiteral("modrinth")}, {QStringLiteral("projectId"), QStringLiteral("parent-mod")},
-            {QStringLiteral("projectKey"), QStringLiteral("modrinth:parent-mod")}, {QStringLiteral("versionId"), QStringLiteral("parent-2")}}},
+            {QStringLiteral("projectKey"), QStringLiteral("modrinth:parent-mod")}, {QStringLiteral("versionId"), QStringLiteral("parent-2")},
+            {QStringLiteral("lockVersion"), true}}},
         {key, QVariantMap{
             {QStringLiteral("title"), FabricApi::title()}, {QStringLiteral("oldFile"), QString()},
             {QStringLiteral("platform"), QStringLiteral("modrinth")}, {QStringLiteral("projectId"), apiId},
@@ -548,8 +549,17 @@ void runUpgradeCases(FabricApiFixtureServer &server, const QByteArray &versions)
         UpgradeAssessment::replacementReferences({QStringLiteral("parent.jar"), key}, info, &selected, &bad);
     check(bad.isEmpty() && references.size() == 2 && references.at(0).projectId == apiId
               && references.at(0).versionId == QStringLiteral("fa-v4") && references.at(1).projectId == QStringLiteral("parent-mod")
-              && references.at(1).versionId.isEmpty() && selected.size() == 2,
-          "★ T46.27 新增的 Fabric API 排第一、锁定预览那一版；普通替换项照旧不锁");
+              && references.at(1).versionId == QStringLiteral("parent-2") && selected.size() == 2,
+          "★ T46.27 新增的 Fabric API 排第一，手选替换项和新增项都锁定预览版本");
+    QVariantMap recommended = info;
+    QVariantMap automaticParent = recommended.value(QStringLiteral("parent.jar")).toMap();
+    automaticParent.remove(QStringLiteral("lockVersion"));
+    recommended.insert(QStringLiteral("parent.jar"), automaticParent);
+    const auto automaticRefs = UpgradeAssessment::replacementReferences(
+        {QStringLiteral("parent.jar"), key}, recommended, nullptr, &bad, false);
+    check(bad.isEmpty() && automaticRefs.size() == 2 && automaticRefs.at(0).versionId == QStringLiteral("fa-v4")
+              && automaticRefs.at(1).projectId == QStringLiteral("parent-mod") && automaticRefs.at(1).versionId.isEmpty(),
+          "T46.27 自动推荐的替换项不因有预览版本就锁定，保留前置要求的改选空间");
     QVariantMap broken = info;
     broken.insert(QStringLiteral("parent.jar"), QVariantMap{{QStringLiteral("title"), QStringLiteral("Parent")},
                                                              {QStringLiteral("oldFile"), QStringLiteral("parent.jar")}});
@@ -634,14 +644,17 @@ void runUpgradeCases(FabricApiFixtureServer &server, const QByteArray &versions)
               && server.hits(QStringLiteral("/fa-v4.jar")) == 1 && server.hits(QStringLiteral("/fa-beta.jar")) == 0,
           "★ T46.28 父模组的前置和新增那一行合成一份：mods/ 里只有锁定的 fa-v4，没下 beta",
           installed.join(QStringLiteral(" / ")));
-    bool auditLocked = false;
+    bool auditLocked = false, parentLocked = false;
     const QJsonObject audit = QJsonDocument::fromJson(fileBytes(root + QStringLiteral("/wtfml.preset-mod-install.json"))).object();
     for (const QJsonValue &file : audit.value(QStringLiteral("plannedFiles")).toArray()) {
         const QJsonObject one = file.toObject();
         if (one.value(QStringLiteral("project")).toString() == QStringLiteral("modrinth:") + apiId)
             auditLocked = one.value(QStringLiteral("versionId")).toString() == QStringLiteral("fa-v4");
+        if (one.value(QStringLiteral("project")).toString() == QStringLiteral("modrinth:parent-mod"))
+            parentLocked = one.value(QStringLiteral("versionId")).toString() == QStringLiteral("parent-2");
     }
     check(auditLocked, "T46.28 执行记录里 Fabric API 那一项是锁定的 fa-v4");
+    check(parentLocked, "T46.28 执行记录里的普通替换项也保持预览版本 parent-2");
     if (task) delete task.data();
 
     // ---- T46.33 端到端：升级页挑了 0.119.3（T46.32 从真对话框取出的引用）⇒ 下的是 fa-v3，不是默认的 fa-v4 ----

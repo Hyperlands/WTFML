@@ -68,6 +68,8 @@ public:
     bool mods(const QString &instanceId, QList<AgentHostModEntry> *items, QString *problem) override;
     bool setModEnabled(const QString &instanceId, const QString &fileName, bool enabled,
                        QString *previous, QString *problem, bool *noopOut = nullptr) override;
+    void setModEnabledAsync(const QString &instanceId, const QString &fileName, bool enabled,
+                            const std::function<bool()> &current, const ModToggleDone &done) override;
     bool settings(AgentHostSettings *settings, QString *problem) override;
     bool applySetting(const QString &key, const QJsonValue &value, QJsonObject *applied,
                       QString *problem) override;
@@ -90,7 +92,8 @@ public:
                            QString *problem) override;
     bool restoreBackupAsync(const QString &sessionId, const QString &backupId,
                             const BackupRestoreCompletion &done, QString *problem) override;
-    bool upgradeInspect(const QString &instanceId, QJsonObject *data, QString *problem) override;
+    bool upgradeInspect(const QString &instanceId, const QString &targetId,
+                        QJsonObject *data, QString *problem) override;
     bool loaderVersions(const QString &instanceId, const QString &loader,
                         const QString &minecraftVersion, QStringList *versionsOut,
                         QList<bool> *stableOut, QString *problem,

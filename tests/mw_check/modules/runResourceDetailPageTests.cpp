@@ -1,6 +1,7 @@
 #include "Support.hpp"
 #include "LoadingState.hpp"
 #include "controllers/ResourceSearchController.hpp"
+#include "download/ModNameIndex.hpp"
 void runResourceDetailPageTests() {
     {
         ResourceDetailPage page;
@@ -13,20 +14,43 @@ void runResourceDetailPageTests() {
             group.expanded = i == 16;
             ResourceDetail::Row row;
             row.title = QStringLiteral("version");
-            group.rows.append(row);
+            group.rows.fill(row, 30);
             groups.append(group);
         }
         page.setGroups(groups, 16);
         auto *tree = page.versionList();
+        const auto badgeAt = [tree](int group, int row) {
+            const auto *root = tree->topLevelItem(group);
+            const auto *item = root ? root->child(row) : nullptr;
+            return item ? item->data(0, MainWindowUI::rowIconRole()).value<QPixmap>() : QPixmap();
+        };
+        check(page.versionRowCount() == 1050 && page.groupExpandedAt(16) && !badgeAt(0, 0).isNull() &&
+                  badgeAt(0, 0).cacheKey() == badgeAt(34, 29).cacheKey(),
+              "千条版本批量挂载后保留展开状态，首尾相同渠道共用徽标");
         check(pumpUntil([&] {
             return tree->itemAt(QPoint(30, 2)) == tree->topLevelItem(16);
         }, 3000), "详情版本组在列表布局完成后定位到视口顶部");
         page.setGroups(groups, 16);
         page.setGroups(groups);
-        tree->scrollToTop();
         QApplication::processEvents();
         check(tree->itemAt(QPoint(30, 2)) == tree->topLevelItem(0),
               "详情分组重建后不执行上一份列表的延迟定位");
+        page.hide();
+        page.setGroups(groups, 16);
+        QApplication::processEvents();
+        page.show();
+        check(pumpUntil([&] {
+            return tree->itemAt(QPoint(30, 2)) == tree->topLevelItem(16);
+        }, 3000), "隐藏时加载完的详情在重新显示后定位一次");
+        tree->scrollToTop();
+        page.hide();
+        page.show();
+        QApplication::processEvents();
+        check(tree->itemAt(QPoint(30, 2)) == tree->topLevelItem(0), "再次显示详情保留手动滚动位置");
+        page.setGroups(groups, 16);
+        tree->topLevelItem(0)->setExpanded(true);
+        QApplication::processEvents();
+        check(tree->itemAt(QPoint(30, 2)) == tree->topLevelItem(0), "用户先展开其他分组时取消延迟定位");
     }
     {
         // 服务端包那一行：它紧跟在客户端那一行下面、方块不是渠道色、点它发的是**另一条信号**。
@@ -89,12 +113,13 @@ void runResourceDetailPageTests() {
     }
     FakeResourceApi api;
     check(api.start(), "ZJ0 本地假接口起来了");
-    // 两张资源：名字和游戏版本**都不一样** —— 第 ② 条要的就是"点第二行不会开成第一行"。
+    // 搜索索引和文件清单刻意不同，下载树按索引生成，详情的筛选项按实际文件生成。
     api.searchBody = QByteArrayLiteral(
         "{\"data\":[{\"id\":1546263,\"name\":\"Arizona\",\"slug\":\"arizona\","
         "\"summary\":\"一句简介\",\"downloadCount\":642,"
         "\"authors\":[{\"name\":\"birdmuncher\"}],\"categories\":[{\"name\":\"Technology\"}],"
-        "\"latestFilesIndexes\":[{\"gameVersion\":\"1.21.1\",\"modLoader\":4},"
+        "\"latestFilesIndexes\":[{\"gameVersion\":\"26.2\",\"modLoader\":4},"
+        "{\"gameVersion\":\"26.3\",\"modLoader\":4},"
         "{\"gameVersion\":\"1.20.1\",\"modLoader\":4}]},"
         "{\"id\":2981874,\"name\":\"第二个模组\",\"slug\":\"second\","
         "\"summary\":\"另一句简介\",\"downloadCount\":12,"
@@ -454,6 +479,25 @@ void runResourceDetailPageTests() {
               "ZJ3 点箭头那一格**不开详情页**（那一格是展开/收起 —— 判据和代理画箭头是同一个"
               "arrowRect，两处各算一份就会错开，而错开的形状是「看着点的是箭头，其实进了一页」）");
         check(first->isExpanded(), "ZJ3 而它真的展开了（说明这一下确实落到了那一行上）");
+
+        if (auto *series = first->child(0)) {
+            const auto detailFiles = api.filesBody;
+            api.filesBody = QByteArrayLiteral(R"({"data":[
+                {"id":5100004,"fileName":"older.jar","gameVersions":["1.20.1","Forge"]},
+                {"id":5100005,"fileName":"current.jar","gameVersions":["26.3","Forge"]}
+            ]})");
+            clickRow(tree, tree->visualItemRect(series).center());
+            const bool loaded = pumpUntil([series] {
+                return series->childCount() == 1 && series->child(0)->text(0) == QStringLiteral("current.jar");
+            }, 5000);
+            check(loaded && series->text(0) == QStringLiteral("26.x") &&
+                      api.lastRequest().contains(QStringLiteral("index=0")) &&
+                      api.lastRequest().contains(QStringLiteral("pageSize=50")) &&
+                      !api.lastRequest().contains(QStringLiteral("gameVersion=")),
+                  "ZJ3 下载树展开 26.x 时启用分页，清单取回后再按系列筛选", api.lastRequest());
+            series->setExpanded(false);
+            api.filesBody = detailFiles;
+        }
 
         // ---- ZJ4. 点行体：开的是这一行那一页 ----
         const int requestsBeforeOpen = api.requests.size();
@@ -1039,6 +1083,162 @@ void runResourceDetailPageTests() {
               QStringLiteral("发了 %1 次 / isOpen %2")
                   .arg(navDismissCount)
                   .arg(overlay->isOpen()));
+
+        // ---- #544：头卡那颗「转到 XXX」跟着版本来源下拉框走 ----
+        {
+            // 百科索引读的是本地数据根，换到临时目录，不碰本机那一份。
+            QTemporaryDir dataRoot;
+            const QString previousDataRoot = AppPaths::localDataRootOverride();
+            AppPaths::setLocalDataRootOverride(dataRoot.path());
+            QFile map(dataRoot.filePath(QStringLiteral("mod-map.json")));
+            check(map.open(QIODevice::WriteOnly), "#544 临时数据根里写得进百科索引");
+            map.write(R"({"format":1,"entries":[
+              {"mcmod_id":99100001,"curseforge_id":1546263,"modrinth_id":"ArzTest1",
+               "modrinth":["https://modrinth.com/mod/arizona-a","https://modrinth.com/mod/arizona-b"]},
+              {"mcmod_id":99100002,"curseforge_id":2990000020,"modrinth_id":"NopTest1"},
+              {"mcmod_id":99100003,"curseforge_id":2990000021,
+               "modrinth":["https://modrinth.com/mod/only-other"]},
+              {"mcmod_id":99100004,"modrinth_id":"MrEntry1","curseforge_id":424242,
+               "curseforge":["https://www.curseforge.com/minecraft/mc-mods/entry-a",
+                             "https://www.curseforge.com/minecraft/mc-mods/entry-b"]}
+            ]})");
+            map.close();
+            ModNameIndex::releaseLocal();
+            UrlSpy spy;
+            QDesktopServices::setUrlHandler(QStringLiteral("https"), &spy, "handle");
+
+            const auto search = [&](const QString &source, const QByteArray &body, const QString &query) {
+                sourceCombo->setCurrentIndex(sourceCombo->findData(source));
+                api.searchBody = body;
+                searchEdit->setText(query);
+                searchButton->click();
+            };
+            const auto openRow = [&](const QString &name) -> ResourceDetailPage * {
+                QTreeWidgetItem *item = nullptr;
+                pumpUntil([&] {
+                    const auto found = tree->findItems(name, Qt::MatchExactly);
+                    item = found.isEmpty() ? nullptr : found.first();
+                    return item != nullptr;
+                }, 5000);
+                if (item == nullptr) return nullptr;
+                tree->scrollToItem(item);
+                QApplication::processEvents();
+                clickRow(tree, tree->visualItemRect(item).center());
+                if (!pumpUntil([&] { return overlay->pageOpen(); }, 5000)) return nullptr;
+                return w.findChild<ResourceDetailPage *>();
+            };
+            const auto closePage = [overlay] {
+                if (auto *back = overlay->findChild<QPushButton *>(OverlayHost::overlayBackButtonName()))
+                    back->click();
+                QApplication::processEvents();
+            };
+            // 按一下头卡那颗按钮，回它要打开的网址（没摆 = 空串）。
+            const auto openedBy = [&spy](ResourceDetailPage *page) {
+                spy.urls.clear();
+                auto *button = page->findChild<QPushButton *>(ResourceDetailPage::openButtonName());
+                if (button != nullptr && !button->isHidden()) button->click();
+                return spy.urls.join(QLatin1Char('|'));
+            };
+            const auto shows = [&openedBy](ResourceDetailPage *page, const QString &label, const QString &url) {
+                return page->openButtonText() == label && openedBy(page) == url;
+            };
+            const auto state = [&openedBy](ResourceDetailPage *page) {
+                return page->openButtonText() + QStringLiteral(" / ") + openedBy(page);
+            };
+            // 焦点停在下拉框上按方向键，和用户用键盘换来源是同一条路。
+            const auto arrow = [](QComboBox *combo, int key) {
+                QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier);
+                QApplication::sendEvent(combo, &press);
+            };
+
+            search(QStringLiteral("curseforge"), QByteArrayLiteral(R"({"data":[
+              {"id":1546263,"name":"Arizona","slug":"arizona"},
+              {"id":2990000020,"name":"No page","slug":"no-page"},
+              {"id":2990000021,"name":"No slug"}
+            ],"pagination":{"index":0,"pageSize":20,"resultCount":3,"totalCount":3}})"),
+                   QStringLiteral("544-cf"));
+            const QString cfUrl = QStringLiteral("https://www.curseforge.com/minecraft/mc-mods/arizona");
+            if (ResourceDetailPage *page = openRow(QStringLiteral("Arizona"))) {
+                auto *combo = page->findChild<QComboBox *>(QStringLiteral("resourceDetailVersionSource"));
+                bool menuLeft = false;
+                for (const auto *button : page->findChildren<QPushButton *>())
+                    menuLeft = menuLeft || button->text() == QStringLiteral("…");
+                check(!menuLeft, "#544 详情页上不再有「…」");
+                check(shows(page, QStringLiteral("转到 CurseForge"), cfUrl),
+                      "#544 进页时是进入时的来源", state(page));
+                saveDetailShot(QStringLiteral("source-curseforge"));
+                if (combo != nullptr && combo->count() == 2) {
+                    combo->setFocus(Qt::TabFocusReason);
+                    arrow(combo, Qt::Key_Down);
+                    check(page->openButtonText() == QStringLiteral("转到 Modrinth") &&
+                              w.focusWidget() == combo,
+                          "#544 换来源那一下按钮立刻跟着换，焦点还在下拉框", page->openButtonText());
+                    check(shows(page, QStringLiteral("转到 Modrinth"),
+                                QStringLiteral("https://modrinth.com/mod/ArzTest1")),
+                          "#544 索引给了多个网址时按项目编号打开（和版本列表同一个项目）", state(page));
+                    pumpUntil([] { return false; }, 600);
+                    check(page->openButtonText() == QStringLiteral("转到 Modrinth"),
+                          "#544 版本列表回来（或没取到）之后按钮不变", state(page));
+                    saveDetailShot(QStringLiteral("source-modrinth"));
+                    arrow(combo, Qt::Key_Up);
+                    check(shows(page, QStringLiteral("转到 CurseForge"), cfUrl), "#544 换回来也跟着换",
+                          state(page));
+                } else {
+                    check(false, "#544 两个来源时有下拉框");
+                }
+                closePage();
+            } else {
+                check(false, "#544 开得出 Arizona 那一页");
+            }
+
+            if (ResourceDetailPage *page = openRow(QStringLiteral("No page"))) {
+                auto *combo = page->findChild<QComboBox *>(QStringLiteral("resourceDetailVersionSource"));
+                auto *button = page->findChild<QPushButton *>(ResourceDetailPage::openButtonName());
+                if (combo != nullptr && button != nullptr && combo->count() == 2) {
+                    arrow(combo, Qt::Key_Down);
+                    check(button->isHidden() && page->openButtonText().isEmpty(),
+                          "#544 选中的那家拼不出网址时不摆这颗按钮", state(page));
+                    arrow(combo, Qt::Key_Up);
+                    check(!button->isHidden() && page->openButtonText() == QStringLiteral("转到 CurseForge"),
+                          "#544 换回有网址的来源又摆出来", state(page));
+                } else {
+                    check(false, "#544 两个来源时有下拉框");
+                }
+                closePage();
+            } else {
+                check(false, "#544 开得出 No page 那一页");
+            }
+
+            if (ResourceDetailPage *page = openRow(QStringLiteral("No slug"))) {
+                auto *combo = page->findChild<QComboBox *>(QStringLiteral("resourceDetailVersionSource"));
+                check(combo != nullptr && combo->isHidden() &&
+                          shows(page, QStringLiteral("转到 Modrinth"),
+                                QStringLiteral("https://modrinth.com/mod/only-other")),
+                      "#544 只有一个来源、它拼不出网址时仍回退到另一家的链接", state(page));
+                closePage();
+            } else {
+                check(false, "#544 开得出 No slug 那一页");
+            }
+
+            search(QStringLiteral("modrinth"), QByteArrayLiteral(
+                       R"({"hits":[{"project_id":"MrEntry1","slug":"mr-entry","title":"MR entry"}],
+                           "offset":0,"limit":20,"total_hits":1})"),
+                   QStringLiteral("544-mr"));
+            if (ResourceDetailPage *page = openRow(QStringLiteral("MR entry"))) {
+                auto *combo = page->findChild<QComboBox *>(QStringLiteral("resourceDetailVersionSource"));
+                if (combo != nullptr && combo->count() == 2) arrow(combo, Qt::Key_Down);
+                check(shows(page, QStringLiteral("转到 CurseForge"),
+                            QStringLiteral("https://www.curseforge.com/projects/424242")),
+                      "#544 CurseForge 有多个网址时同样按项目编号打开", state(page));
+                closePage();
+            } else {
+                check(false, "#544 开得出 MR entry 那一页");
+            }
+
+            QDesktopServices::unsetUrlHandler(QStringLiteral("https"));
+            AppPaths::setLocalDataRootOverride(previousDataRoot);
+            ModNameIndex::releaseLocal();
+        }
     }
 
     restoreBase();

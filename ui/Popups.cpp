@@ -1670,7 +1670,7 @@ private:
 /// 并在收起动画期间挂 `ClosingAnchorGuard` 护住触发按钮。
 class PopupMotion final : public QObject {
 public:
-    explicit PopupMotion(QWidget *popup) : QObject(popup), m_popup(popup) {
+    explicit PopupMotion(QWidget *popup) : QObject(popup), m_popup(popup), m_canClose(popup->isVisible()) {
         setObjectName(QStringLiteral("wtfmlPopupMotion"));
         popup->installEventFilter(this);
     }
@@ -1714,7 +1714,7 @@ private:
     }
 
     void onShow() {
-        m_closeSpawned = false;
+        m_canClose = true;
         if (!m_closeGhost.isNull()) {
             m_closeGhost->hide();
             m_closeGhost->deleteLater();
@@ -1757,8 +1757,9 @@ private:
     }
 
     void onCloseOrHide() {
-        if (m_closeSpawned) return;
-        m_closeSpawned = true;
+        // QComboBox 析构时会关闭从没展开过的弹层。只有显示过的这一轮才能生成一次残影。
+        if (!m_canClose) return;
+        m_canClose = false;
         if (!m_openGroup.isNull()) {
             m_openGroup->stop();
             m_openGroup->deleteLater();
@@ -1786,7 +1787,7 @@ private:
     QPointer<QParallelAnimationGroup> m_openGroup;
     QPointer<PopupCloseGhost> m_closeGhost;
     int m_lastSlideOffset = -kPopupSlidePx;
-    bool m_closeSpawned = false;
+    bool m_canClose;
 };
 
 }  // namespace

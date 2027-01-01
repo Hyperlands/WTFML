@@ -273,6 +273,7 @@ Plan plan(const Inputs &inputs) {
         {"options", QT_TRANSLATE_NOOP("TransferPlanner", "游戏设置"), "options.txt", false},
         {"servers", QT_TRANSLATE_NOOP("TransferPlanner", "服务器列表"), "servers.dat", false},
         {"structure", QT_TRANSLATE_NOOP("TransferPlanner", "结构文件"), "structures", true},
+        {"schematics", QT_TRANSLATE_NOOP("TransferPlanner", "原理图"), "schematics", true},
         {"screenshots", QT_TRANSLATE_NOOP("TransferPlanner", "截图"), "screenshots", true},
         {"logs", QT_TRANSLATE_NOOP("TransferPlanner", "日志"), "logs", true},
         {"crashreports", QT_TRANSLATE_NOOP("TransferPlanner", "崩溃报告"), "crash-reports", true},

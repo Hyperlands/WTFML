@@ -6,6 +6,7 @@
 #include "Support.hpp"
 #include "SignalWiring.hpp"
 
+#include "ActivityPopover.hpp"
 #include "AgentApprovalCard.hpp"
 #include "AgentComposer.hpp"
 #include "AgentMcpPage.hpp"
@@ -507,6 +508,7 @@ int MwAgentChecks(QApplication &app) {
         auto *detail = window.findChild<TaskDetailController *>();
         check(activity != nullptr && detail != nullptr, "#130 任务中心控制器在");
         Tasks::TaskId agentTask = Tasks::invalidTaskId();
+        Tasks::TaskId failedAgentTask = Tasks::invalidTaskId();
         if (activity != nullptr && detail != nullptr) {
             Agent::ToolCall backupCall;
             backupCall.id = QStringLiteral("mw-130-a");
@@ -527,6 +529,15 @@ int MwAgentChecks(QApplication &app) {
                   activity->tasks()->snapshot(agentTask).detail);
             if (auto *close = window.findChild<QPushButton *>(MainWindowUI::taskDetailCloseName())) close->click();
             QCoreApplication::processEvents();
+            backupCall.id = QStringLiteral("mw-545-failed");
+            controller->taskLedger()->onToolStarted(backupCall);
+            failedAgentTask = controller->taskLedger()->standaloneTask();
+            AgentToolResult failed;
+            failed.status = AgentToolResult::Status::Error;
+            failed.summary = QStringLiteral("备份失败");
+            controller->taskLedger()->onToolFinished(backupCall, failed);
+            check(activity->tasks()->snapshot(failedAgentTask).state == Tasks::TaskState::Failed,
+                  "#545 智能体失败任务保留原会话关联");
         }
 
         // 待审批时取消并删除：不执行工具，删除先取消。
@@ -558,6 +569,25 @@ int MwAgentChecks(QApplication &app) {
             if (auto *close = window.findChild<QPushButton *>(MainWindowUI::taskDetailCloseName())) close->click();
             QCoreApplication::processEvents();
 
+            // 同一条已删除的会话，在「转到智能体」里只切页。答题器可捕获误弹的阻塞提示。
+            window.ui()->getTaskSummaryButton()->click();
+            ActivityPopover::openAllIn(&window);
+            QCoreApplication::processEvents();
+            auto *panel = dynamic_cast<TaskCenterPanel *>(
+                window.findChild<QWidget *>(MainWindowUI::taskCenterPanelName()));
+            if (panel) panel->revealTask(QString::number(failedAgentTask));
+            auto *go = panel ? panel->findChild<QPushButton *>(QStringLiteral("taskCenterDetailGoToAgent")) : nullptr;
+            const bool offered = go != nullptr;
+            PromptAnswerer prompts({0});
+            prompts.start();
+            if (go) go->click();
+            QCoreApplication::processEvents();
+            prompts.stop();
+            check(offered && prompts.answered.isEmpty() && !window.ui()->overlay()->isOpen() &&
+                      tabs->currentIndex() == MainWindowUI::agentTabIndex(),
+                  "#545 已删会话的失败任务可静默转到智能体页");
+            tabs->setCurrentIndex(0);
+            QCoreApplication::processEvents();
             emit page->newSessionRequested();  // 删掉当前会话后没有会话：先开一个，任务才有会话可回
             QCoreApplication::processEvents();
             Agent::ToolCall verifyCall;

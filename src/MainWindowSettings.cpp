@@ -212,16 +212,7 @@ void MainWindow::applySettingsToUi() {
         if (index >= 0) m_ui->getLanguageCombo()->setCurrentIndex(index);
     }
 
-    // ---------- 背景图 ----------
-    // 那两行控件画的是 `Theme::current()` 里那两块图的样子（**不是** `m_settings` 里的
-    // 东西：主题不归 LauncherSettings 管，它在同一个 QSettings 里另有一组键，见 Theme.hpp）。
-    // 信号在 refreshThemeImageRows() 里自己挡（它和上面这一串 blocker 是两回事：
-    // 那边连滑块带下拉框一起挡，理由写在那儿）。
-    refreshThemeImageRows();
-
-    // 「主题」那一节（配色 / 主题色 / 文字不透明度 / 语义色）。和上面那一句一样，
-    // 画的是 `Theme::current()` 里的东西 —— 主题不归 LauncherSettings 管，
-    // 各自在 QSettings 里另有一组键（见 Theme.hpp）。
+    // 主题和背景图都来自 Theme::current()。refresh() 末尾已同步背景图控件，只刷一遍。
     // NOTE: 这一句**必须**排在 `Theme::setSpec(Theme::load())` 之后（那一步在 src/main.cpp
     // 里、比 MainWindow 构造还早），不然画出来的是出厂那一份。
     refreshThemeControls();

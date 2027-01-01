@@ -46,11 +46,11 @@ public:
     /// Java、内存、宽限那两个入参全在这里收口（它们原来在 `MainWindow::startServer()`）。
     /// @param automatic 自动重启那一路：不弹窗（用户多半不在跟前），也不清崩溃计数。
     void start(const QString &serverId, bool automatic = false);
-    /// 让它停下来（写 `stop`）：先请求优雅退出，写不进去就只剩强杀（见 .cpp 里那段）。
+    /// 普通停止只请求保存并退出，命令发送失败时保留原进程。
     void stop(const QString &serverId);
     /// 关窗选择停服时，记录主动停止并等进程退出。
     bool stopAndWait(const QString &serverId);
-    /// 强制结束。**也是"这是我们让它死的"** —— 退出码再难看也不按崩溃算。
+    /// 强制结束需确认，确认后重新核对进程身份和可用状态。
     void forceKill(const QString &serverId);
 
     /// 收到该服务端的就绪信号后完成启动任务。

@@ -197,6 +197,9 @@ int UiLaunchCardChecks(QApplication &app) {
     MainWindowUI::LaunchCard ok = running;
     ok.taskId = 8;
     ok.phase = MainWindowUI::LaunchCard::Phase::Succeeded;
+    // 从卡片切入成功态开始计时，包含首次布局和后面的界面断言。
+    QElapsedTimer hold;
+    hold.start();
     ui.setLaunchCard(ok);
     settle(app);
     check(card != nullptr && card->height() == idleHeight, "LC20 成功：整块高度不变");
@@ -209,8 +212,6 @@ int UiLaunchCardChecks(QApplication &app) {
     check(mark != nullptr && mark->phase() == LaunchMark::Phase::Succeeded && mark->grayAmount() == 0.0
               && mark->inkAt(0) > 0.99 && mark->inkAt(LaunchMark::pathLength() / 2) > 0.99,
           "LC23 成功：W 铺满、不转灰");
-    QElapsedTimer hold;
-    hold.start();
     while (ui.launchCardShown() && hold.elapsed() < 4000) app.processEvents(QEventLoop::AllEvents, 20);
     check(!ui.launchCardShown() && shownAt("homeCurrentLaunch") && hold.elapsed() >= MainWindowUI::launchCardSuccessHoldMs() - 50,
           "LC24 成功停约 1.5 s 后自己还原", QStringLiteral("%1 ms").arg(hold.elapsed()));
