@@ -408,13 +408,16 @@ signals:
 
     /// 接回来的那份会话结束了（进程自己退了，或者被用户从运行面板停掉）。
     /// 发之前那一份已经从表里摘掉，名字随信号带出来（接回的会话没有界面那一侧的账本）。
+    /// @param displayName 那一份的实例显示名。
+    /// @param versionId 那一份的实例 id（`versions/` 下面那个目录名）—— 界面那一侧要拿它去
+    ///        补崩溃记录（实例日志、本次启动后新生成的崩溃报告）。
     /// @param exitCode 进程退出码（`GetExitCodeProcess()` 给的那一个）。崩的时候它会是负数：
     ///        Minecraft 自己崩退 -1 / -2，系统级崩溃是 0xC0000005 这类 NTSTATUS ——
     ///        界面那一侧就按「非 0 即异常」判，不把负数当「读不到」。
     /// @param startedAtMs 当初启动的时刻（`GameSession::startedAtMs`）—— 会话已经从表里摘掉，
     ///        界面要拿它去「上一次启动」那本账上找那一条、把结局与时长写下来。
-    void adoptedSessionFinished(int sessionId, const QString &displayName, int exitCode,
-                                qint64 startedAtMs);
+    void adoptedSessionFinished(int sessionId, const QString &displayName, const QString &versionId,
+                                int exitCode, qint64 startedAtMs);
 
     /// 一份会话接回来时带着当初启动的环境变量（见 `adoptedEnvironment()`）—— 界面层据此把
     /// 这一局的游戏内提问接回去（`GameBridge::restoreSession()`）。

@@ -5,6 +5,7 @@
 
 #include <QDateTime>
 #include <QHash>
+#include <QList>
 #include <QObject>
 #include <QSet>
 
@@ -12,6 +13,7 @@
 
 class ActivityCenterController;
 class OverlayHost;
+class QTimer;
 class QWidget;
 
 class CrashReportController final : public QObject {
@@ -38,6 +40,11 @@ public:
         std::function<void(const QString &context, const QString &instanceId,
                            const QString &crashKey)>
             askAgent;
+        /// 启动器现在有没有一扇**看得见的**界面（完整界面或 HUD）。空 = 一直按看得见算。
+        ///
+        /// 崩溃那一刻启动器常常是藏着的（「启动后」那三档、HUD 形态、用户自己收进托盘）。
+        /// 卡片挂在主窗的覆盖层上，界面看不见时先排队，等界面回来再摆（见 `flushPendingDialogs()`）。
+        std::function<bool()> launcherVisible;
     };
 
     CrashReportController(ActivityCenterController *activity, OverlayHost *overlay,
@@ -70,13 +77,24 @@ public:
 
     /// 交给智能体的那一份（实例 id + 摘要）。任务中心那一颗「询问智能体」和崩溃卡片
     /// 用的是同一份 —— 两个入口进去看到的东西必须一样。
+    ///
+    /// 内存里没有那一笔记录时（重启启动器后读回来的历史、用户清过又留下的那一行）退到账本上
+    /// 那一行：实例 id 取 `targetId`，摘要取标题 / 退出码 / 原因那几行，`crashKey` 空
+    /// （认不出是同一次崩溃，每次另起一条会话）。
     struct AgentHandoff {
         bool available = false;
         QString instanceId;
         QString context;
         QString crashKey;
     };
-    AgentHandoff agentHandoff(const QString &key) const;
+    AgentHandoff agentHandoff(const QString &key);
+
+    /// 排着队、还没摆出来的那几张崩溃卡片（界面看不见或覆盖层被占着时先记着）。
+    QList<Tasks::TaskId> pendingDialogIds() const { return m_pendingDialogs; }
+    /// 现在能不能摆一张卡片：启动器有看得见的界面，且覆盖层空着。
+    bool canShowCrashDialog() const;
+    /// 把排着的那几张里现在能摆的摆出来；摆不了的继续排着（`schedulePendingRetry()`）。
+    void flushPendingDialogs();
     void exportReport(const QString &key);
     void exportFullLog(const QString &key);
     void openReportsDirectory();
@@ -104,11 +122,21 @@ private:
     static QString exportDirectory();
     static QString writeExportFile(const QString &path, const QString &text);
     void log(const QString &message) const;
-    void showCrashDialog(Tasks::TaskId id, int overlayRetry = 0);
+    /// 把这一笔排进「等着摆卡片」的队尾（已经在队里就不重复排），然后试着摆。
+    void showCrashDialog(Tasks::TaskId id);
+    /// 真的把这一张卡片摆出来（`execPrompt()` 是一层嵌套事件循环）。
+    void presentCrashDialog(Tasks::TaskId id);
+    void schedulePendingRetry();
+    AgentHandoff handoffFromLedger(Tasks::TaskId id) const;
 
     ActivityCenterController *m_activity = nullptr;
     OverlayHost *m_overlay = nullptr;
     QWidget *m_dialogParent = nullptr;
     Host m_host;
     QHash<Tasks::TaskId, Record> m_records;
+    /// 还没摆出来的卡片（按报出来的先后）。记录被清掉 / 用户已经把它交给智能体就出队。
+    QList<Tasks::TaskId> m_pendingDialogs;
+    QTimer *m_pendingTimer = nullptr;
+    /// `presentCrashDialog()` 正在跑（它自己那一层事件循环里定时器照常响）。
+    bool m_presenting = false;
 };

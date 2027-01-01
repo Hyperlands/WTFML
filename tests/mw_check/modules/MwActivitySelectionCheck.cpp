@@ -191,8 +191,12 @@ int MwActivitySelectionCheck() {
                    "restart restores the session-independent actions of a failed task (open log / target / crash folder)");
             expect(!restarted.capabilities.retry && !restarted.capabilities.recover &&
                        !restarted.capabilities.cancel && !restarted.capabilities.openAgentSession &&
-                       !restarted.capabilities.exportReport && !restarted.capabilities.askAgent,
-                   "restart does not restore retry / recover / cancel / agent session");
+                       !restarted.capabilities.exportReport,
+                   "restart does not restore retry / recover / cancel / agent session / crash report export");
+            // 崩溃那一项读回来之后照样能交给智能体：内存里那笔记录没了，账本上那几行（实例 id、
+            // 退出码、原因）还在，`CrashReportController::agentHandoff()` 退到那一行拼摘要。
+            expect(restarted.capabilities.askAgent,
+                   "restart keeps the ask-agent action on a crash task (ledger row is enough to forward)");
         }
         activity.markAllViewed();
         expect(!activity.item(activity.tasks()->snapshot(failed), false, false, false).attentionAcknowledged,

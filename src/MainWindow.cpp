@@ -601,6 +601,12 @@ MainWindow::MainWindow(QWidget *parent, LauncherUpdaterConfig updates)
             [this](const QString &text) { appendLog(text); },
             [this](const QString &context, const QString &instanceId, const QString &crashKey) {
                 askAgentAboutCrash(context, instanceId, crashKey);
+            },
+            // 崩溃那一刻启动器常常是藏着的（HUD 形态、「启动后」那三档、收进托盘）：卡片先排队，
+            // 等有看得见的界面再摆（HUD 那一档摆的时候覆盖层自己会把完整界面展开）。
+            [this] {
+                QWidget *surface = activeSurface();
+                return surface != nullptr && surface->isVisible();
             }},
         this);
     // 工具箱负责工具页的构建与切换，导航入口只传工具键。
@@ -991,6 +997,10 @@ MainWindow::MainWindow(QWidget *parent, LauncherUpdaterConfig updates)
             [this](const QString &versionId) { return instanceDisplayName(versionId); },
             [this](int sessionId, int exitCode, bool crashed) {
                 reportGameCrash(sessionId, exitCode, crashed);
+            },
+            [this](const QString &instanceId, const QString &displayName, int exitCode,
+                   qint64 startedAtMs, const QString &logText) {
+                reportAdoptedGameCrash(instanceId, displayName, exitCode, startedAtMs, logText);
             },
             [this](int sessionId) { exportGameLog(sessionId); },
             [this](int sessionId) { exportGameErrorReport(sessionId); },

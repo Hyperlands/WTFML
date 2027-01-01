@@ -1,4 +1,7 @@
 #include "Support.hpp"
+#include "controllers/ActivityCenterController.hpp"
+#include "controllers/CrashReportController.hpp"
+#include "controllers/GameSessionController.hpp"
 void runGameCrashTests() {
     const QString ledgerPath =
         AppPaths::defaultMinecraftDir() + QStringLiteral("/wtfml.tasks");
@@ -285,6 +288,116 @@ void runGameCrashTests() {
               "★ T34.8b 退出码 0 但本次启动后新生成了崩溃报告 ⇒ 判为异常退出",
               QString::number(crashTasks().size()));
         QDir(AppPaths::versionDir(reportInstance)).removeRecursively();
+
+        // ---------- ⑩ 接回来的会话（启动器重启后仍在跑的那一局）异常退出 ⇒ 照样补一项 ----------
+        //
+        // 这一局当初也是从启动器里启动的：它崩了同样要能交给智能体。手上没有输出管道、没有
+        // 启动事实，只有会话账带过来的实例 id、名字、退出码与启动时刻。
+        const int adoptedSession = 4250;
+        const QString adoptedInstance = QStringLiteral("1.199.5-T34接回");
+        const QString adoptedName = QStringLiteral("T34接回的那一局");
+        const QSet<quint64> beforeAdopted = crashIds();
+        const bool adoptedInvoked = QMetaObject::invokeMethod(
+            &w, "onAdoptedSessionFinished", Qt::DirectConnection, Q_ARG(int, adoptedSession),
+            Q_ARG(QString, adoptedName), Q_ARG(QString, adoptedInstance), Q_ARG(int, -1),
+            Q_ARG(qint64, QDateTime::currentMSecsSinceEpoch() - 5000));
+        check(adoptedInvoked, "★ T34.10 onAdoptedSessionFinished 那一槽真的打进去了");
+        check(crashTasks().size() == baseline + 7,
+              "★★ T34.10 接回来的会话以 -1 退出 ⇒ 账本上**多出一项**「游戏异常退出」",
+              QStringLiteral("%1 → %2").arg(baseline + 6).arg(crashTasks().size()));
+        auto *crashController = w.findChild<CrashReportController *>();
+        if (crashTasks().size() == baseline + 7 && crashController != nullptr) {
+            const Tasks::TaskSnapshot added = newCrash(beforeAdopted);
+            check(added.title == QStringLiteral("游戏异常退出 / T34接回的那一局")
+                      && added.targetId == adoptedInstance,
+                  "★★ T34.10 标题与 targetId 用的都是接回来那一份的实例（名字与 id 随信号带过来）",
+                  added.title);
+            const CrashReportController::AgentHandoff handoff =
+                crashController->agentHandoff(QString::number(added.id));
+            check(handoff.available && handoff.instanceId == adoptedInstance
+                      && handoff.context.contains(adoptedName),
+                  "★★ T34.10 这一笔照样能交给智能体（实例 id + 摘要）",
+                  handoff.context.left(60));
+        }
+
+        // ---------- ⑪ 接回来的会话以 0 正常退出：一项都不补 ----------
+        QMetaObject::invokeMethod(&w, "onAdoptedSessionFinished", Qt::DirectConnection,
+                                  Q_ARG(int, 4251), Q_ARG(QString, adoptedName),
+                                  Q_ARG(QString, adoptedInstance), Q_ARG(int, 0),
+                                  Q_ARG(qint64, QDateTime::currentMSecsSinceEpoch() - 5000));
+        check(crashTasks().size() == baseline + 7,
+              "★★ T34.11 接回来的会话以 0 正常退出 ⇒ 一条都不补",
+              QString::number(crashTasks().size()));
+
+        // ---------- ⑫ 接回来的会话退出码 0，但实例日志里有加载器报的原文 ⇒ 判为异常 ----------
+        const QString adoptedFailInstance = QStringLiteral("1.199.6-T34接回加载失败");
+        const QString adoptedLogDir = AppPaths::versionDir(adoptedFailInstance) + QStringLiteral("/logs");
+        QDir().mkpath(adoptedLogDir);
+        writeFileAt(adoptedLogDir + QStringLiteral("/latest.log"),
+                    QByteArrayLiteral("[15:50:52] [main/ERROR]: Missing or unsupported mandatory dependencies:\n"
+                                      "net.minecraftforge.fml.ModLoadingException: Mod loading has failed\n"));
+        const QSet<quint64> beforeAdoptedFail = crashIds();
+        QMetaObject::invokeMethod(&w, "onAdoptedSessionFinished", Qt::DirectConnection,
+                                  Q_ARG(int, 4252), Q_ARG(QString, adoptedName),
+                                  Q_ARG(QString, adoptedFailInstance), Q_ARG(int, 0),
+                                  Q_ARG(qint64, QDateTime::currentMSecsSinceEpoch() - 5000));
+        check(crashTasks().size() == baseline + 8,
+              "★★ T34.12 接回来的会话退出码 0 但实例日志里有模组加载失败原文 ⇒ 判为异常，补一项",
+              QString::number(crashTasks().size()));
+        if (crashTasks().size() == baseline + 8) {
+            const Tasks::TaskSnapshot added = newCrash(beforeAdoptedFail);
+            check(added.targetId == adoptedFailInstance
+                      && added.errorSummary.contains(QStringLiteral("模组加载失败")),
+                  "★ T34.12 摘要写明模组加载失败（证据是实例自己写的那份 latest.log）",
+                  added.errorSummary.left(60));
+        }
+        QDir(AppPaths::versionDir(adoptedFailInstance)).removeRecursively();
+
+        // ---------- ⑬ 崩溃那一刻界面看不见（收进托盘 / HUD / 「启动后」那三档）⇒ 卡片排队，不丢 ----------
+        //
+        // 验证工程里卡片默认是被抑制的（main.cpp 里那两行）；这一小节临时放开一次，只量
+        // 「排上队没有」，不等人点 —— 摆出来之前就把抑制恢复，队列随即清空。
+        if (crashController != nullptr) {
+            qunsetenv("WTFML_SUPPRESS_CRASH_DIALOG");
+            QCoreApplication::instance()->setProperty("wtfml.suppressCrashDialog", false);
+            w.hide();
+            QApplication::processEvents();
+            check(!crashController->canShowCrashDialog(),
+                  "★ T34.13 界面藏起来 ⇒ 现在摆不了卡片");
+            CrashReportController::LaunchFacts hiddenFacts;
+            hiddenFacts.instanceId = QStringLiteral("1.199.7-T34藏起来");
+            hiddenFacts.instanceName = QStringLiteral("T34藏起来时崩的");
+            const Tasks::TaskId hiddenId =
+                crashController->report(0, -1, false, hiddenFacts, QString(), QString());
+            QApplication::processEvents();  // report() 里那一发 singleShot(0) 在这一轮排上队
+            check(crashController->pendingDialogIds().contains(hiddenId),
+                  "★★ T34.13 崩溃那一刻界面看不见 ⇒ 卡片排着队，不丢",
+                  QStringLiteral("排队 %1 张").arg(crashController->pendingDialogIds().size()));
+            qputenv("WTFML_SUPPRESS_CRASH_DIALOG", QByteArrayLiteral("1"));
+            QCoreApplication::instance()->setProperty("wtfml.suppressCrashDialog", true);
+            crashController->flushPendingDialogs();
+            check(!crashController->pendingDialogIds().contains(hiddenId),
+                  "★ T34.13 抑制恢复后队列清空（不会在后面某一节里弹出一张没人点的卡片）");
+        }
+
+        // ---------- ⑭ 内存里没有那笔记录了（重启启动器后读回来的那一行）⇒ 账本那几行也够 ----------
+        auto *activity = w.findChild<ActivityCenterController *>();
+        if (crashController != nullptr && activity != nullptr) {
+            const QString ledgerInstance = QStringLiteral("1.199.8-T34账本");
+            const Tasks::TaskId ledgerOnly = activity->begin(
+                Tasks::TaskKind::Crash, QStringLiteral("游戏异常退出 / T34账本那一行"),
+                ledgerInstance,
+                {{QStringLiteral("收集退出信息"), Tasks::TaskStepState::Done, QStringLiteral("-1")}});
+            activity->finish(ledgerOnly, false,
+                             QStringLiteral("「T34账本那一行」以非 0 退出码结束（-1）。"), false);
+            const CrashReportController::AgentHandoff handoff =
+                crashController->agentHandoff(QString::number(ledgerOnly));
+            check(handoff.available && handoff.instanceId == ledgerInstance
+                      && handoff.context.contains(QStringLiteral("以非 0 退出码结束"))
+                      && handoff.crashKey.isEmpty(),
+                  "★★ T34.14 内存里没有那笔记录 ⇒ 账本上那一行照样能交给智能体（crashKey 空 = 每次另起会话）",
+                  handoff.context.left(80));
+        }
     }
 
     TokenStore::clear(TokenStore::microsoftKey());

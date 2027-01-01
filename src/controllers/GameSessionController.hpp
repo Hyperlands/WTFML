@@ -97,6 +97,12 @@ public:
         /// 实例的显示名（"N 个实例"那两句话、以及启动那一趟的快照要用）。
         std::function<QString(const QString &versionId)> instanceDisplayName;
         std::function<void(int sessionId, int exitCode, bool crashed)> reportGameCrash;
+        /// 接回来的那份会话异常退出（启动器重启后仍在跑的那一局）：没有输出管道、也没有启动
+        /// 事实，证据只有退出码、本次启动后新生成的崩溃报告和实例自己写的 `logs/latest.log`。
+        /// 照样补一笔崩溃记录，弹同一张卡片。
+        std::function<void(const QString &instanceId, const QString &displayName, int exitCode,
+                           qint64 startedAtMs, const QString &logText)>
+            reportAdoptedGameCrash;
         /// 日志窗底下那颗「导出日志…」。
         std::function<void(int sessionId)> exportGameLog;
         std::function<void(int sessionId)> exportGameErrorReport;
@@ -142,6 +148,9 @@ public:
     /// （那边留 20000 行），**只有窗不在**才用这一份。
     QString sessionLogTail(int sessionId) const;
     QString sessionLogTailErrors(int sessionId) const;
+    /// 一段游戏输出里属于 ERROR/Fatal 那一档的那几行（判据只有 `RuntimeOutputModel::classifyLine`
+    /// 一个出处，和日志窗、错误报告同一套）。接回来的会话只能拿到实例日志那一份，用它摘错误行。
+    static QString errorLinesOf(const QString &text);
 
     /// 应用退出时收掉仍由控制器跟踪的独立日志窗。这些窗口没有父窗口。
     void closeAllGameLogWindows();
@@ -176,12 +185,17 @@ public:
     void onSessionDiscarded(int sessionId);
     /// 接回来的那份会话结束了（`LauncherManager::adoptedSessionFinished`）：它不走
     /// `onGameFinished()` 那条路（没有输出、没有启动事实），只把「用户停过」那一笔记掉、
-    /// 往「上一次启动」那本账上补一笔结局与时长，再把界面重画一遍。
+    /// 往「上一次启动」那本账上补一笔结局与时长，再把界面重画一遍；判成异常退出时补一笔
+    /// 崩溃记录（任务中心那一项 + 崩溃卡片）。
+    /// @param instanceId 那一份的实例 id（`versions/` 下面那个目录名）。
+    /// @param displayName 那一份的实例显示名。
     /// @param exitCode 进程退出码（崩的时候是负数：-1 / -2 或 0xC0000005 这类 NTSTATUS，
-    ///        按「非 0 即异常」判）。
+    ///        按「非 0 即异常」判；另外本次启动后新生成的崩溃报告与实例日志里加载器那几句
+    ///        原文也算）。
     /// @param startedAtMs 当初启动的时刻（会话那时已经从 `LauncherManager` 的表里摘掉了，
     ///        只能随信号带过来）。
-    void onAdoptedSessionFinished(int sessionId, int exitCode, qint64 startedAtMs);
+    void onAdoptedSessionFinished(int sessionId, const QString &instanceId,
+                                  const QString &displayName, int exitCode, qint64 startedAtMs);
     /// 游戏第一次出窗口之前最多等多久（毫秒）；过了就按首条输出那一刻算成功。
     static int gameWindowWaitMs() { return 120000; }
 

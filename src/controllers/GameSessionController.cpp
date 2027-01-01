@@ -16,6 +16,7 @@
 #include "diag/GameExitDiagnosis.hpp"
 #include "launcher/LauncherManager.hpp"
 #include "launcher/RunningProcesses.hpp"
+#include "manage/InstanceFiles.hpp"
 #include "manage/VersionDisplay.hpp"
 #include "manage/VersionManager.hpp"
 #include "settings/LauncherSettings.hpp"
@@ -27,6 +28,7 @@
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
+#include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFutureWatcher>
@@ -93,6 +95,33 @@ bool gameWindowShown(qint64 pid) {
 QString sessionLogTag(const LauncherManager::GameSession &game) {
     if (game.sessionId == 0 || game.displayName.isEmpty()) return {};
     return QStringLiteral("[%1] ").arg(game.displayName);
+}
+
+/// 一段输出里属于 ERROR/Fatal 那一档的那几行。认级别的规则只有一个出处
+/// （`RuntimeOutputModel::classifyLine`）—— 和日志窗、错误报告是同一套。
+QString errorLines(const QStringList &lines) {
+    QStringList errors;
+    RuntimeOutputModel::Level last = RuntimeOutputModel::Level::Info;
+    for (const QString &line : lines) {
+        last = RuntimeOutputModel::classifyLine(line, last);
+        if (RuntimeOutputModel::levelIndex(last)
+            >= RuntimeOutputModel::levelIndex(RuntimeOutputModel::Level::Error)) {
+            errors.append(line);
+        }
+    }
+    return errors.isEmpty() ? QString() : errors.join(QLatin1Char('\n')) + QLatin1Char('\n');
+}
+
+/// 接回来的会话没有输出管道（它随上一趟启动器一起没了）：证据只有实例自己写的那一份
+/// `<实例目录>/logs/latest.log`。太大就只读末尾那一段 —— 判据认的是加载器那几句原文，
+/// 整份读进内存没必要。
+QString readInstanceLog(const QString &instanceId) {
+    if (instanceId.isEmpty() || !InstanceFiles::validatePathSegment(instanceId).isEmpty()) return {};
+    QFile file(AppPaths::versionDir(instanceId) + QStringLiteral("/logs/latest.log"));
+    if (!file.open(QIODevice::ReadOnly)) return {};
+    constexpr qint64 kMaxBytes = 4 * 1024 * 1024;
+    if (file.size() > kMaxBytes) file.seek(file.size() - kMaxBytes);
+    return QString::fromUtf8(file.readAll());
 }
 }  // namespace
 
@@ -405,20 +434,12 @@ QString GameSessionController::sessionLogTail(int sessionId) const {
 QString GameSessionController::sessionLogTailErrors(int sessionId) const {
     // 认级别的规则只有一个出处（`RuntimeOutputModel::classifyLine`）—— 和日志窗、
     // 错误报告是同一套，不在这里按字符串再猜一遍。
-    const QStringList lines = m_sessionLogLines.value(sessionId);
-    if (lines.isEmpty()) {
-        return {};
-    }
-    QStringList errors;
-    RuntimeOutputModel::Level last = RuntimeOutputModel::Level::Info;
-    for (const QString &line : lines) {
-        last = RuntimeOutputModel::classifyLine(line, last);
-        if (RuntimeOutputModel::levelIndex(last)
-            >= RuntimeOutputModel::levelIndex(RuntimeOutputModel::Level::Error)) {
-            errors.append(line);
-        }
-    }
-    return errors.isEmpty() ? QString() : errors.join(QLatin1Char('\n')) + QLatin1Char('\n');
+    return errorLines(m_sessionLogLines.value(sessionId));
+}
+
+QString GameSessionController::errorLinesOf(const QString &text) {
+    if (text.isEmpty()) return {};
+    return errorLines(text.split(QLatin1Char('\n')));
 }
 
 GameLogWindow *GameSessionController::ensureGameLogWindow(int sessionId, bool userAsked) {
@@ -558,7 +579,9 @@ void GameSessionController::openGameLogForSession(int sessionId) {
     window->activateWindow();
 }
 
-void GameSessionController::onAdoptedSessionFinished(int sessionId, int exitCode, qint64 startedAtMs) {
+void GameSessionController::onAdoptedSessionFinished(int sessionId, const QString &instanceId,
+                                                     const QString &displayName, int exitCode,
+                                                     qint64 startedAtMs) {
     // 用户从运行面板停过它的话，那一笔没人来收（onGameFinished 才收）：在这里补上。
     const bool userStopped = m_userStoppedSessions.remove(sessionId);
     // ---------- 这一趟的结局写回「上一次启动」那本账 ----------
@@ -567,17 +590,39 @@ void GameSessionController::onAdoptedSessionFinished(int sessionId, int exitCode
     // 不收的话主页那张卡会一直写着「还在玩」。认的还是**启动时刻**那一把钥匙（同 onGameFinished），
     // 而会话这会儿已经从 LauncherManager 的表里摘掉了 —— 所以启动时刻随信号带过来。
     //
-    // 判据只有退出码这一位（接回来的会话没有 QProcess 的 CrashExit）：非 0 都算异常，
-    // **负数也算** —— Minecraft 自己崩的时候退 -1 / -2，系统级崩溃是 0xC0000005 这类
-    // NTSTATUS，转成 int 还是负数；只认正数的话真崩溃恰好全漏。用户自己从运行面板停掉的
-    // 不算（与 onGameFinished 同口径）。`onGameFinished()` 里 `abnormalExit` 用的是同一个
-    // `GameExitDiagnosis::isAbnormal()`，两处不各判一套。
+    // 判据与 onGameFinished() 同一个出处（`GameExitDiagnosis::isAbnormal()`，两处不各判一套）：
+    // 退出码非 0（**负数也算** —— Minecraft 自己崩的时候退 -1 / -2，系统级崩溃是 0xC0000005
+    // 这类 NTSTATUS，转成 int 还是负数；只认正数的话真崩溃恰好全漏）、本次启动后新生成的
+    // `crash-reports/`、实例日志里加载器那几句原文（退出码 0 的模组加载失败也在里面）。
+    // 用户自己从运行面板停掉的不算（与 onGameFinished 同口径）。
     // 游玩时长由 recordFinish() 按「启动时刻 → 此刻」算（`durationMs = -1`）：接回来的那一局
     // 前半段不在这个办法里计时，但时间差是完整的。
-    const bool abnormalExit = !userStopped && GameExitDiagnosis::isAbnormal(exitCode, /*crashed=*/false);
+    const QString log = userStopped ? QString() : readInstanceLog(instanceId);
+    GameExitDiagnosis::Facts facts;
+    facts.exitCode = exitCode;
+    facts.instanceId = instanceId;
+    facts.instanceName = displayName;
+    facts.logCaptured = !log.isEmpty();
+    if (!userStopped) {
+        facts.sawOutOfMemory = GameExitDiagnosis::logShowsOutOfMemory(log);
+        facts.sawMissingDependency = GameExitDiagnosis::logShowsMissingDependency(log);
+        facts.sawModLoadingFailure = GameExitDiagnosis::logShowsModLoadingFailure(log);
+        facts.sawCrashReport =
+            GameExitDiagnosis::logShowsCrashReport(log)
+            || GameExitDiagnosis::hasNewCrashReport(AppPaths::crashReportDirsFor(instanceId),
+                                                    startedAtMs);
+    }
+    const bool abnormalExit = !userStopped && GameExitDiagnosis::isAbnormal(facts);
     m_launchHistory->recordFinish(
         startedAtMs, LaunchHistoryController::resultFor(abnormalExit, /*neverStarted=*/false),
         QDateTime::currentMSecsSinceEpoch(), /*durationMs=*/-1, exitCode);
+    // ---------- 异常退出 → 账本上补一项「游戏异常退出」 ----------
+    //
+    // 这一局当初也是从启动器里启动的（启动器重启后接回来的），崩了同样要能交给智能体：
+    // 补的是同一笔崩溃记录，卡片、任务中心那一项、「使用智能体询问」走的是同一条路。
+    if (abnormalExit && m_host.reportAdoptedGameCrash) {
+        m_host.reportAdoptedGameCrash(instanceId, displayName, exitCode, startedAtMs, log);
+    }
     m_host.updateInstanceTreeRunState();
     m_host.updateBottomBar();
 }
