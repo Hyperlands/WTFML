@@ -1,5 +1,6 @@
 #include "Support.hpp"
 #include "controllers/ActivityCenterController.hpp"
+#include "controllers/AgentHandoffPicker.hpp"
 #include "controllers/CrashReportController.hpp"
 #include "controllers/GameSessionController.hpp"
 void runGameCrashTests() {
@@ -405,6 +406,75 @@ void runGameCrashTests() {
                   handoff.context.left(80));
         }
 
+        // ---------- ⑮ 崩溃卡片上点「使用智能体询问」⇒ 二级弹窗；「取消」回到卡片 ----------
+        //
+        // 卡片那一层现在多接一张二级弹窗（使用已有对话或新建对话）。这里量两件事：那张弹窗
+        // 上面写的是哪一句，以及按「取消」之后是不是真的回到崩溃卡片（卡片重摆一次）。
+        if (crashController != nullptr) {
+            qunsetenv("WTFML_SUPPRESS_CRASH_DIALOG");
+            QCoreApplication::instance()->setProperty("wtfml.suppressCrashDialog", false);
+            QApplication::processEvents();
+            const bool ready = crashController->canShowCrashDialog();
+            check(ready, "★ T34.15 界面看得见、覆盖层空着 ⇒ 现在摆得了卡片");
+            if (ready) {
+                int cardShown = 0;
+                int pickerShown = 0;
+                QString pickerText;
+                bool cardBackAfterCancel = false;
+                auto *driver = new QTimer(qApp);
+                QObject::connect(driver, &QTimer::timeout, driver, [&, driver] {
+                    InlineMessageBox *box = currentPrompt();
+                    if (box == nullptr) return;
+                    const bool picker =
+                        box->findChild<QPushButton *>(
+                            AgentHandoffPicker::newConversationButtonName()) != nullptr;
+                    if (picker) {
+                        ++pickerShown;
+                        recordPrompt(box);
+                        pickerText = g_modalText;
+                        if (QPushButton *cancel = box->buttonAt(0)) cancel->click();
+                        else box->reject();
+                        return;
+                    }
+                    ++cardShown;
+                    if (cardShown == 1) {
+                        clickPromptButton(3);  // 「使用智能体询问」
+                    } else {
+                        cardBackAfterCancel = true;
+                        clickPromptButton(0);  // 「确定」：把卡片收掉
+                    }
+                });
+                driver->start(10);
+                // 兜底：万一哪一步没按预期走，别把这一节（和整个可执行文件）卡在嵌套事件循环里。
+                auto *guard = new QTimer(qApp);
+                guard->setSingleShot(true);
+                QObject::connect(guard, &QTimer::timeout, guard, [&, driver] {
+                    driver->stop();
+                    if (InlineMessageBox *box = currentPrompt()) box->reject();
+                });
+                guard->start(10000);
+
+                CrashReportController::LaunchFacts cardFacts;
+                cardFacts.instanceId = QStringLiteral("1.199.9-T34二级弹窗");
+                cardFacts.instanceName = QStringLiteral("T34二级弹窗");
+                crashController->report(0, -1, false, cardFacts, QString(), QString());
+                QApplication::processEvents();  // report() 里那一发 singleShot(0) 把卡片摆出来
+                driver->stop();
+                guard->stop();
+
+                check(cardShown == 2 && pickerShown == 1,
+                      "★★ T34.15 卡片上点「使用智能体询问」⇒ 摆出二级弹窗；按「取消」后卡片重摆",
+                      QStringLiteral("卡片 %1 次 / 二级弹窗 %2 次").arg(cardShown).arg(pickerShown));
+                check(pickerText == QStringLiteral("使用已有对话或新建对话"),
+                      "★★ T34.15 二级弹窗上面那句是「使用已有对话或新建对话」", pickerText);
+                check(cardBackAfterCancel, "★ T34.15 「取消」之后回到上一级（崩溃卡片）");
+            }
+            qputenv("WTFML_SUPPRESS_CRASH_DIALOG", QByteArrayLiteral("1"));
+            QCoreApplication::instance()->setProperty("wtfml.suppressCrashDialog", true);
+            crashController->flushPendingDialogs();
+            check(crashController->pendingDialogIds().isEmpty(),
+                  "★ T34.15 抑制恢复后队列清空");
+        }
     }
 
     TokenStore::clear(TokenStore::microsoftKey());
