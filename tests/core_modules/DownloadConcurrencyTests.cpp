@@ -179,6 +179,8 @@ void runRegionalRedirects() {
 
 void runNeoForgeSourceChecks() {
     const QUrl official(LoaderMeta::neoforgeInstallerUrl(QStringLiteral("21.1.268")));
+    const QUrl cdn(QStringLiteral("https://neoforged.forgecdn.net/releases/net/neoforged/neoforge/21.1.268/"
+                                  "neoforge-21.1.268-installer.jar"));
     const QUrl direct(QStringLiteral("https://maven.creeperhost.net/net/neoforged/neoforge/21.1.268/"
                                      "neoforge-21.1.268-installer.jar"));
     const QUrl mirror(QStringLiteral("https://bmclapi2.bangbang93.com/maven/net/neoforged/neoforge/21.1.268/"
@@ -186,7 +188,8 @@ void runNeoForgeSourceChecks() {
     const QByteArray body("PK\x03\x04-verified");
     const QString sha1 = synth::sha1Of(body);
     const auto run = [&](QStringView country, bool useMirror, bool demoted, const QList<QUrl> &expected,
-                         const QList<QByteArray> &responses, bool oldReceipt = false) {
+                         const QList<QByteArray> &responses, bool oldReceipt = false,
+                         const QUrl &dependency = {}) {
         const RegionScope region(country);
         QTemporaryDir directory;
         if (!directory.isValid()) return false;
@@ -210,8 +213,12 @@ void runNeoForgeSourceChecks() {
             success = ok;
             loop.quit();
         });
-        manager.downloadFile((oldReceipt ? mirror : official).toString(), path, sha1, -1,
-                             VerifyMode::SizeAndSha1, official.toString());
+        if (!dependency.isEmpty()) {
+            manager.downloadFile(dependency.toString(), path, sha1, body.size(), VerifyMode::SizeAndSha1);
+        } else {
+            manager.downloadFile((oldReceipt ? mirror : official).toString(), path, sha1, -1,
+                                 VerifyMode::SizeAndSha1, official.toString());
+        }
         QTimer::singleShot(3000, &loop, &QEventLoop::quit);
         if (!finished) loop.exec();
         if (!finished || network->urls != expected || success != responses.contains(body) ||
@@ -222,19 +229,24 @@ void runNeoForgeSourceChecks() {
         return !QFileInfo::exists(path) && jobs.size() == 1 && jobs.first().url == official.toString() &&
                jobs.first().expectedSha1 == sha1;
     };
-    check(run(u"CN", true, true, {direct, official, mirror}, {"wrong", "NO_DATA", body}),
-          "资源镜像降级时，NeoForge 直连镜像摘要不符、官方无首字节，仍尝试 BMCLAPI 同版本安装器");
-    check(run(u"CN", true, false, {mirror, official, direct}, {"REDIRECT_DNS_FAILURE", "NETWORK_FAILURE", body}),
-          "NeoForge 镜像节点解析失败、官方暂不可用后切换 CreeperHost");
-    check(run(u"CN", true, false, {mirror, official, direct, mirror},
-              {"REDIRECT_DNS_FAILURE", "NETWORK_FAILURE", "NOT_FOUND", body}, true),
+    const QUrl dependency(QStringLiteral("https://maven.neoforged.net/releases/net/example/a/2/a-2.jar"));
+    const QUrl dependencyCdn(QStringLiteral("https://neoforged.forgecdn.net/releases/net/example/a/2/a-2.jar"));
+    check(run(u"CN", true, false, {QUrl(DownloadManager::mirrorUrl(dependency.toString())), dependencyCdn},
+              {"wrong", body}, false, dependency),
+          "带大小和摘要的 NeoForge 处理器库也能在镜像间换源，不需要 Maven 官网");
+    check(run(u"CN", true, true, {cdn, direct, mirror}, {"wrong", "NO_DATA", body}),
+          "资源镜像降级时，CDN 摘要不符、CreeperHost 无首字节，仍尝试 BMCLAPI 同版本文件");
+    check(run(u"CN", true, false, {mirror, cdn}, {"REDIRECT_DNS_FAILURE", body}),
+          "NeoForge 镜像节点解析失败后改用同坐标 CDN，不依赖 Maven 官网");
+    check(run(u"CN", true, false, {mirror, cdn, direct, official, mirror},
+              {"REDIRECT_DNS_FAILURE", "NETWORK_FAILURE", "NOT_FOUND", "NO_DATA", body}, true),
           "旧记录的镜像入口重定向到坏节点，其他来源失败后可重新分配节点");
-    check(run(u"CN", true, true, {direct, official, mirror, mirror},
-              {"wrong", "NETWORK_FAILURE", "REDIRECT_DNS_FAILURE", "REDIRECT_DNS_FAILURE"}),
+    check(run(u"CN", true, true, {cdn, direct, mirror, official, mirror},
+              {"wrong", "NETWORK_FAILURE", "REDIRECT_DNS_FAILURE", "NOT_FOUND", "REDIRECT_DNS_FAILURE"}),
           "连续落到不可解析节点时只重选一次");
     check(run(u"CN", false, false, {official, mirror}, {"NETWORK_FAILURE", body}),
           "NeoForge 官方优先时保留镜像退路");
-    check(run(u"CN", false, true, {official, direct, mirror}, {}),
+    check(run(u"CN", false, true, {official, cdn, direct, mirror}, {}),
           "NeoForge 所有候选均校验失败时不落盘，重试记录保留官方坐标和摘要");
     check(run(u"US", true, false, {official}, {body}),
           "受限地区的 NeoForge 安装器只请求官方源");
@@ -722,9 +734,11 @@ void runDownloadConcurrencyTests() {
             QTimer::singleShot(2500, &loop, &QEventLoop::quit);
             if (!finished) loop.exec();
             if (verified) {
-                check(finished && network->urls == QList<QUrl>{QUrl(mirror), QUrl(official)} &&
+                const QUrl cdn(QStringLiteral("https://neoforged.forgecdn.net") + QUrl(official).path());
+                const QUrl direct(QStringLiteral("https://maven.creeperhost.net/") + QUrl(official).path().mid(10));
+                check(finished && network->urls == QList<QUrl>{QUrl(mirror), cdn, direct, QUrl(official)} &&
                           readBytesAt(jar) == newJar,
-                      "旧缓存和镜像均与官方摘要不符时重新取官方文件并校验");
+                      "旧缓存和全部镜像均与摘要不符时重新取官方文件并校验");
             } else {
                 check(finished && network->urls == QList<QUrl>{QUrl(official)} &&
                           network->redirectPolicies.value(0) == QNetworkRequest::SameOriginRedirectPolicy &&

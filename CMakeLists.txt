@@ -438,6 +438,7 @@ set(HEADER_FILES
     src/download/DownloadSpeedLimit.hpp
     src/download/DownloadProxy.hpp
     src/download/LoaderMeta.hpp
+    src/download/NeoForgeInstall.hpp
     src/download/ServerInstall.hpp
     src/download/ResourceCatalog.hpp
     src/download/ModDependencies.hpp

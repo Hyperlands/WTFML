@@ -683,6 +683,14 @@ bool VersionManager::retryDownload(QString *problem) {
     }
     m_currentVersionDownloading = batch.id;
 
+    // 预取失败时工作区已清理。重建安装计划并复用已校验文件，不能向旧目录重放下载。
+    if (batch.modpack.active() && batch.loader.neoOffline &&
+        batch.loader.phase == LoaderInstall::Phase::PrefetchingInstallerLibraries) {
+        m_loaderInstall.workDir.clear();
+        startInstallerDownload();
+        return true;
+    }
+
     // 上次没拿到官方摘要时，失败记录只剩官方地址。用户重试要重新问摘要，恢复镜像和缓存校验。
     if (batch.modpack.active() && batch.loader.phase == LoaderInstall::Phase::WaitingInstallerJar &&
         (batch.loader.kind == LoaderKind::NeoForge || batch.loader.kind == LoaderKind::Forge) &&
@@ -2673,7 +2681,8 @@ void VersionManager::onAllDownloadsFinished(bool success) {
         // 失败清单只列前 10 项，剩下的折成一行 —— 5000 个 asset 全列出来没人看。
         QStringList shown = stats.failedPaths.mid(0, 10);
         if (m_resourceDownload.running || m_modpackInstall.phase == ModpackInstall::Phase::DownloadingFiles ||
-            m_loaderInstall.phase == LoaderInstall::Phase::WaitingInstallerJar) {
+            m_loaderInstall.phase == LoaderInstall::Phase::WaitingInstallerJar ||
+            m_loaderInstall.phase == LoaderInstall::Phase::PrefetchingInstallerLibraries) {
             for (const auto &job : downloadManager->failedJobs()) {
                 const auto index = shown.indexOf(job.destinationPath);
                 if (index >= 0 && !job.reason.isEmpty()) {
@@ -2772,7 +2781,12 @@ void VersionManager::onAllDownloadsFinished(bool success) {
     if (m_loaderInstall.active()) {
         if (m_loaderInstall.phase == LoaderInstall::Phase::PrefetchingInstallerLibraries) {
             installerTimer->stop();
+            if (!success && m_loaderInstall.neoOffline) {
+                failLoaderInstall(tr("NeoForge 依赖未就绪，已停止安装。请重试以补齐文件。\n%1").arg(message));
+                return;
+            }
             if (!success) {
+                m_loaderInstall.mappingSha1.clear();
                 emit loaderInstallMessage(message);
                 m_failedBatch.reset();
             }

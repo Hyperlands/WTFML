@@ -98,6 +98,8 @@ constexpr int kInstallerStallTimeoutMs = 90 * 1000;
 
 /// NeoForge 的依赖预取批次与每次安装器尝试各有一个截止时间。
 constexpr int kNeoForgeAttemptTimeoutMs = 60 * 1000;
+/// 镜像模式会先完整下载全部处理器依赖。慢网时按下载器单文件超时换源，限制整个批次总时长。
+constexpr int kNeoForgeOfflinePrefetchMs = 5 * 60 * 1000;
 
 /// 安装器输出的尾巴留多少字节。失败时要报"卡在哪一行"，但没必要把几万行都攥在内存里。
 constexpr int kInstallerOutputKeepBytes = 64 * 1024;

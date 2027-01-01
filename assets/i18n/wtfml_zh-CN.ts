@@ -45899,8 +45899,50 @@ Minecraft %2 / %3
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>正在并行下载并校验 NeoForge 依赖与 Mojang 映射，最多等待 %1 秒…</source>
-            <translation type="unfinished"></translation>
+            <source>NeoForge 离线安装超过 %1 分钟，已停止。最后输出：%2</source>
+            <translation>NeoForge 离线安装超过 %1 分钟，已停止。最后输出：%2</translation>
+        </message>
+        <message>
+            <source>NeoForge 安装器文件已更改，请重试。</source>
+            <translation>NeoForge 安装器文件已更改，请重试。</translation>
+        </message>
+        <message>
+            <source>NeoForge 依赖路径超出了运行库目录，已停止安装。</source>
+            <translation>NeoForge 依赖路径超出了运行库目录，已停止安装。</translation>
+        </message>
+        <message>
+            <source>此 NeoForge 安装器不支持离线安装。请更换加载器版本或在下载设置中选择官方源。</source>
+            <translation>此 NeoForge 安装器不支持离线安装。请更换加载器版本或在下载设置中选择官方源。</translation>
+        </message>
+        <message>
+            <source>无法核对 NeoForge 客户端安装清单或映射信息。请检查游戏与加载器版本。</source>
+            <translation>无法核对 NeoForge 客户端安装清单或映射信息。请检查游戏与加载器版本。</translation>
+        </message>
+        <message>
+            <source>正在下载并校验 NeoForge 依赖（%1 个文件）…</source>
+            <translation>正在下载并校验 NeoForge 依赖（%1 个文件）…</translation>
+        </message>
+        <message>
+            <source>正在离线安装 NeoForge %1 并生成客户端补丁…</source>
+            <translation>正在离线安装 NeoForge %1 并生成客户端补丁…</translation>
+        </message>
+        <message>
+            <source>无法在隔离工作区准备已校验的客户端映射。</source>
+            <translation>无法在隔离工作区准备已校验的客户端映射。</translation>
+        </message>
+        <message>
+            <source>NeoForge 未生成客户端补丁文件，安装已停止。</source>
+            <translation>NeoForge 未生成客户端补丁文件，安装已停止。</translation>
+        </message>
+        <message>
+            <source>NeoForge 依赖未就绪，已停止安装。请重试以补齐文件。
+%1</source>
+            <translation>NeoForge 依赖未就绪，已停止安装。请重试以补齐文件。
+%1</translation>
+        </message>
+        <message>
+            <source>NeoForge 镜像校验信息不可用，正在向官方源查询…</source>
+            <translation>NeoForge 镜像校验信息不可用，正在向官方源查询…</translation>
         </message>
         <message>
             <source>读取 %1 的安装说明</source>

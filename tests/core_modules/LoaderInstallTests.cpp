@@ -1,4 +1,5 @@
 #include "Support.hpp"
+#include "download/NeoForgeInstall.hpp"
 #include "manage/ModpackImport.hpp"
 #include "manage/VersionManagerInternals.hpp"
 #include "support/RegionScope.hpp"
@@ -11,6 +12,73 @@ void runLoaderInstallTests() {
     check(!loaderProfile.isEmpty(), "V 真 profile fixture 读到了");
     if (loaderProfile.isEmpty()) {
         return;
+    }
+
+    // NeoForge 的离线输入来自安装器两表和当前原版清单，不依赖原版目录或 Java 联网。
+    {
+        const QString game = QStringLiteral("1.21.1");
+        const QString id = QStringLiteral("neoforge-21.1.215");
+        const QString sha(40, u'a');
+        const QString path = QStringLiteral("net/neoforged/loader/1.0/loader-1.0.jar");
+        const auto library = [&](const QString &name, const QString &root, const QString &digest) {
+            const QJsonObject file{{"path", name}, {"url", root + name}, {"size", 45}, {"sha1", digest}};
+            const QString coordinate = name == path ? QStringLiteral("net.neoforged:loader:1.0")
+                                                    : QStringLiteral("com.example:lib:1");
+            return QJsonObject{{"name", coordinate}, {"downloads", QJsonObject{{"artifact", file}}}};
+        };
+        const auto dep = library(path, LoaderMeta::neoForgeMavenRoot(), sha);
+        const auto moj = library(QStringLiteral("com/example/lib/1/lib-1.jar"),
+                                 QStringLiteral("https://libraries.minecraft.net/"), sha);
+        QJsonObject install{{"minecraft", game}, {"libraries", QJsonArray{dep, moj}},
+                            {"data", QJsonObject{{"PATCHED", QJsonObject{
+                                 {"client", "[net.neoforged:neoforge:21.1.215:client]"}}}}},
+                            {"processors", QJsonArray{QJsonObject{
+                                 {"args", QJsonArray{"--task", "DOWNLOAD_MOJMAPS"}}}}}};
+        QJsonObject launch{{"id", id}, {"inheritsFrom", game}, {"libraries", QJsonArray{dep}}};
+        const QString mapping = QStringLiteral("https://piston-data.mojang.com/v1/objects/") +
+                                sha + QStringLiteral("/client.txt");
+        const QJsonObject vanilla{{"downloads", QJsonObject{{"client_mappings", QJsonObject{
+                                {"sha1", sha}, {"size", 99}, {"url", mapping}}}}}};
+        const auto inputs = [&](const QJsonObject &parent) {
+            return NeoForgeInstall::inputs(install, launch, parent, game, id);
+        };
+        const auto plan = inputs(vanilla);
+        check(plan.valid && plan.libraries.size() == 2 && plan.mappings.url == mapping &&
+                  plan.mappings.path == QStringLiteral("maven/minecraft/1.21.1/client_mappings.txt") &&
+                  plan.patched.endsWith(QStringLiteral("/neoforge-21.1.215-client.jar")),
+              "V6n 两表中同一路径只取一次，补齐 Mojang 与 NeoForge 库、客户端映射和补丁坐标");
+        check(!inputs({}).valid, "V6n 缺少必需映射时不交给 Java 联网补");
+        install["processors"] = QJsonArray{QJsonObject{{"sides", QJsonArray{"server"}},
+                                                       {"args", QJsonArray{"DOWNLOAD_MOJMAPS"}}},
+                                           QJsonObject{{"args", QJsonArray{"PROCESS_MINECRAFT_JAR"}}}};
+        check(inputs({}).valid && !inputs({}).mappings.valid(),
+              "V6n 服务端专用处理器及无需映射的新版客户端不要求 client_mappings");
+        launch["libraries"] = QJsonArray{library(path, LoaderMeta::neoForgeMavenRoot(), QString(40, u'b'))};
+        check(!inputs(vanilla).valid, "V6n 同路径的两份摘要冲突时停止");
+        launch["libraries"] = QJsonArray{library(path, QStringLiteral("https://untrusted.invalid/"), sha)};
+        check(!inputs(vanilla).valid, "V6n 不下载未知仓库的安装依赖");
+        launch["libraries"] = QJsonArray{library(QStringLiteral("../outside.jar"), LoaderMeta::neoForgeMavenRoot(), sha)};
+        check(!inputs(vanilla).valid, "V6n 安装库路径不能越界");
+        launch["libraries"] = QJsonArray{library(path, LoaderMeta::neoForgeMavenRoot(), QString())};
+        check(!inputs(vanilla).valid, "V6n 不接受缺少摘要的下载项");
+        auto wrong = dep;
+        wrong["name"] = QStringLiteral("net.neoforged:other:1.0");
+        launch["libraries"] = QJsonArray{wrong};
+        check(!inputs(vanilla).valid && NeoForgeInstall::artifactPath(QStringLiteral(".x:x:1")).isEmpty() &&
+                  NeoForgeInstall::artifactPath(QStringLiteral("x:x:1:c:extra")).isEmpty(),
+              "V6n Maven 坐标必须匹配落点，拒绝绝对路径及多余字段");
+        launch["libraries"] = QJsonArray{dep};
+        launch["inheritsFrom"] = QStringLiteral("1.21");
+        check(!inputs(vanilla).valid, "V6n 不接受目标游戏版本不匹配的安装清单");
+        const QString base = LoaderMeta::neoforgeInstallerUrl(QStringLiteral("21.1.215"));
+        check(NeoForgeInstall::cdnUrl(QUrl(base)) ==
+                  QStringLiteral("https://neoforged.forgecdn.net/releases/net/neoforged/neoforge/"
+                                 "21.1.215/neoforge-21.1.215-installer.jar") &&
+              NeoForgeInstall::cdnUrl(QUrl(base + QStringLiteral("?bad=1"))).isEmpty() &&
+              NeoForgeInstall::cdnUrl(QUrl(QStringLiteral("https://maven.neoforged.net/releases/../x"))).isEmpty() &&
+              NeoForgeInstall::cdnUrl(QUrl(QStringLiteral("https://maven.neoforged.net.evil.invalid/releases/x"))).isEmpty() &&
+              NeoForgeInstall::cdnUrl(QUrl(QStringLiteral("https://maven.neoforged.net/snapshots/x"))).isEmpty(),
+              "V6n 仅替换 NeoForge releases 的规范坐标");
     }
 
     // --- V1. 地址怎么拼 ---------------------------------------------------------
@@ -692,6 +760,9 @@ void runLoaderInstallTests() {
         if (!modernHelp.isEmpty()) {
             const VersionManager::InstallerOptions modern =
                 VersionManager::parseInstallerHelp(modernHelp);
+            check(modern.supportsOffline && !VersionManager::parseInstallerHelp(
+                      QStringLiteral("--fat-offline --offline-test")).supportsOffline,
+                  "V6g 只有独立的 --offline 才表示支持离线安装");
             check(modern.supportsInstallClient && modern.supportsMirror,
                   "V6g 现代安装器两个开关都认 -> 这条路一行都没变（26.2 那次真装就是这么跑的）");
         }

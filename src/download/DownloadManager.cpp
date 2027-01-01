@@ -7,6 +7,7 @@
  */
 
 #include "DownloadManager.hpp"
+#include "NeoForgeInstall.hpp"
 #include "VersionMetadata.hpp"
 #include "../net/DownloadRequest.hpp"
 #include "../util/RegionPolicy.hpp"
@@ -1097,21 +1098,24 @@ void DownloadManager::queueNetworkJob(const QString &url, const QString &destina
     const bool mirrorFirst = officialUrl != url && officialUrl.startsWith(LoaderMeta::neoForgeMavenRoot()) &&
                              url == mirrorUrl(officialUrl);
     const QUrl origin = mirrorFirst ? QUrl(officialUrl) : source;
-    if (origin.host() == QLatin1String("maven.neoforged.net") && !range.active() &&
-        !RegionPolicy::restricted() && AssetNames::isSha1Hex(expectedSha1) &&
-        !LoaderMeta::officialInstallerFileName(origin).isEmpty() &&
+    const QString neoCdn = origin.host() == QLatin1String("maven.neoforged.net")
+                               ? NeoForgeInstall::cdnUrl(origin) : QString();
+    if (!neoCdn.isEmpty() && !range.active() && !RegionPolicy::restricted() &&
+        AssetNames::isSha1Hex(expectedSha1) &&
+        (!LoaderMeta::officialInstallerFileName(origin).isEmpty() || expectedSize > 0) &&
         (mirrorFirst || officialUrl.isEmpty() || officialUrl == url || officialUrl == mirrorUrl(url))) {
         const QString canonical = origin.toString();
         const QString bmcl = mirrorUrl(canonical);
         const QString direct = QStringLiteral("https://maven.creeperhost.net/") + origin.path().mid(10);
-        QStringList sources = isMirrorDemoted() ? QStringList{direct, bmcl} : QStringList{bmcl, direct};
-        sources.insert(useMirror() ? 1 : 0, canonical);
+        // 安装器和依赖统一按已校验坐标换源。镜像优先时先试完镜像，避免全批次逐件等待官网。
+        QStringList sources = isMirrorDemoted() ? QStringList{neoCdn, direct, bmcl}
+                                                : QStringList{bmcl, neoCdn, direct};
+        if (useMirror()) sources.append(canonical);
+        else sources.prepend(canonical);
         job.url = sources.takeFirst();
         job.host = QUrl(job.url).host();
         job.officialUrl.clear();
         job.resourceRoute = ResourceRoute::create(ResourceDownloadRoute{canonical, sources, {}, true});
-        qInfo() << "Verified NeoForge installer sources:" << job.host
-                << QUrl(sources.at(0)).host() << QUrl(sources.at(1)).host();
     } else if (expectedSha1.size() == 40 && !range.active()) {
         const QStringList fallbacks = resourceCdnFallbacks(source);
         if (!fallbacks.isEmpty()) {
