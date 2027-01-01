@@ -2055,7 +2055,8 @@ QString curseForgeApiBase(const QString &apiKey, const QString &override) {
         // 没填 key 时走 `mod.mcimirror.top/curseforge/v1`：它是**照着官方那份做的镜像**
         // （`{"data":[…]}`、`pagination`、`downloadUrl`、`hashes`、
         // `latestFilesIndexes` 一层不差），所以上层一个字都不用改。这条路用到的每一发
-        // （搜索、版本列表、单文件、两个批量 POST、分类表）都通。
+        // （搜索、版本列表、单文件、两个批量 POST、分类表）都通 —— **服务端包那一发除外**
+        // （镜像不同步多数服务端包，单文件接口 404，见 curseForgeBaseIsCommunityMirror）。
         // · ★ **结尾那个 `/v1` 一个字符都不能少**。这个函数的约定是"返回到 `/v1` 为止的
         // 那一段"，调用点只往后接 `/mods/search` / `/mods/files` / `/mods/{id}/files` ——
         // 少这一段就变成 `/curseforge/mods/search`，**每一发都是 404**。
@@ -2078,6 +2079,14 @@ QString curseForgeApiBase(const QString &apiKey, const QString &override) {
         base.chop(1);
     }
     return base;
+}
+
+bool curseForgeBaseIsCommunityMirror(const QString &apiBase) {
+    // 只认**主机 + 那条路径前缀**：用户在设置里手填的地址（override）只要不是这一台就不算
+    // 镜像。主机不区分大小写，路径区分（Modrinth 的备用入口也在这个主机上，不能算）。
+    const QUrl url(apiBase.trimmed());
+    return url.host().compare(QLatin1String("mod.mcimirror.top"), Qt::CaseInsensitive) == 0 &&
+           url.path().startsWith(QLatin1String("/curseforge"));
 }
 
 QString curseForgeKeyHint(bool hasKey) {

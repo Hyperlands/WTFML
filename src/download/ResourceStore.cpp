@@ -740,12 +740,17 @@ void ResourceStore::fetchCurseForgeServerPack(const QString &requestKey, const Q
         return;
     }
     delete m_replies.take(requestKey);
-    const QString url = ResourceCatalog::curseForgeFileUrl(projectId, fileId, curseForgeApiBase());
+    const QString base = curseForgeApiBase();
+    const QString url = ResourceCatalog::curseForgeFileUrl(projectId, fileId, base);
     const QUrl requestUrl(url);
+    // 社区镜像**不同步多数服务端包**（实测：清单里一条都没有、单文件接口一律 404），
+    // 所以镜像上的 404 和官方上的 404 说的不是一回事：前者重试多少次都一样，用户能走的
+    // 路只有填自己的 key 走官方那条 —— 那一档单独给一句话，别和"接口坏了"混成一句。
+    const bool onCommunityMirror = ModpackImport::curseForgeBaseIsCommunityMirror(base);
     startResourceGet(
         requestKey, resourceRequest(url, apiKeyHeaders(m_curseForgeApiKey)),
-        [this, requestKey, projectId, fileId, what, requestUrl, noFile](QNetworkReply *reply,
-                                                                       const QString &jobError) {
+        [this, requestKey, projectId, fileId, what, requestUrl, noFile,
+         onCommunityMirror](QNetworkReply *reply, const QString &jobError) {
             logRequestFailure(requestUrl, reply, jobError);
             if (reply == nullptr) {
                 emit curseForgeServerPackFinished(requestKey, projectId, fileId, noFile,
@@ -760,6 +765,19 @@ void ResourceStore::fetchCurseForgeServerPack(const QString &requestKey, const Q
                 return;
             }
             if (!okStatus(status)) {
+                if (status == 404 && onCommunityMirror) {
+                    // 没填 key 的用户和"填了 key、但官方网关冷却中改走镜像"的用户是两拨人：
+                    // 前者只有填 key 这一条路，后者等冷却过去就好。
+                    emit curseForgeServerPackFinished(requestKey, projectId, fileId, noFile,
+                        m_curseForgeApiKey.isEmpty()
+                            ? QCoreApplication::translate("ResourceStore",
+                                  "读取服务端包文件失败（HTTP 404）：社区镜像未同步这一版的服务端包。"
+                                  "在「设置 → 下载」中填写 CurseForge API 密钥后重试。")
+                            : QCoreApplication::translate("ResourceStore",
+                                  "读取服务端包文件失败（HTTP 404）：官方接口暂时不可用，已改走社区镜像，"
+                                  "而镜像未同步这一版的服务端包。稍后重试。"));
+                    return;
+                }
                 emit curseForgeServerPackFinished(requestKey, projectId, fileId, noFile,
                     failureText(reply, body, what, ResourceCatalog::Source::CurseForge,
                                 !m_curseForgeApiKey.isEmpty()));

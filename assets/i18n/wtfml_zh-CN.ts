@@ -39128,11 +39128,19 @@ Minecraft %2 / %3
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>%1 的服务端包</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>此游戏版本暂无可下载的版本。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
             <source>未获取到前置模组的名称：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法下载「%1」的服务端包</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -39185,10 +39193,6 @@ Minecraft %2 / %3
         </message>
         <message>
             <source>未获取到「%1」的服务端包：%2</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>无法下载服务端包</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -39307,6 +39311,14 @@ Minecraft %2 / %3
         </message>
         <message>
             <source>精确前置文件响应缺少项目身份或文件 ID 不匹配。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>读取服务端包文件失败（HTTP 404）：社区镜像未同步这一版的服务端包。在「设置 → 下载」中填写 CurseForge API 密钥后重试。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>读取服务端包文件失败（HTTP 404）：官方接口暂时不可用，已改走社区镜像，而镜像未同步这一版的服务端包。稍后重试。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
