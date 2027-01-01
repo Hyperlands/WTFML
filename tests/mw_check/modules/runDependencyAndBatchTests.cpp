@@ -375,6 +375,7 @@ void runDependencyAndBatchTests() {
             QString depPromptText;
             QString depPromptNote;
             QStringList depPromptButtons;
+            QString currentAtLastPrompt;
             int promptCount = 0;
             QStringList newRequests;       ///< 这一趟里发出去的新请求行
             QStringList newLogs;           ///< 这一趟里新写出来的日志
@@ -439,15 +440,19 @@ void runDependencyAndBatchTests() {
             installed->setCurrentIndex(installed->findData(idV));
             PromptAnswerer answerer(expectDepPrompt ? QList<int>{dependencyButton, 0} : QList<int>{0});
             struct DependencyPicker final : QObject {
+                QComboBox *installed = nullptr;
+                QString currentAtLastPrompt;
                 bool eventFilter(QObject *watched, QEvent *event) override {
                     if (event->type() != QEvent::Show) return false;
                     auto *box = qobject_cast<InlineMessageBox *>(watched);
+                    if (box && installed) currentAtLastPrompt = installed->currentData().toString();
                     auto *select = box ? box->findChild<QComboBox *>() : nullptr;
                     if (select && select->count() == 2 && select->currentText() == QStringLiteral("2.1.0"))
                         select->setCurrentText(QStringLiteral("2.0.0"));
                     return false;
                 }
             } dependencyPicker;
+            dependencyPicker.installed = installed;
             qApp->installEventFilter(&dependencyPicker);
             const auto removePicker = qScopeGuard([&] { qApp->removeEventFilter(&dependencyPicker); });
             QTimer pickerAnswerer;
@@ -538,6 +543,7 @@ void runDependencyAndBatchTests() {
             pumpUntil([&] { return r.done; }, 40000);
 
             answerer.stop();
+            r.currentAtLastPrompt = dependencyPicker.currentAtLastPrompt;
             r.promptCount = answerer.answered.size();
             for (const PromptAnswerer::Answered &one : answerer.answered) {
                 r.promptTitles.append(one.title);
@@ -638,7 +644,22 @@ void runDependencyAndBatchTests() {
         // 从详情再次选择同一版时，不应因主文件存在而漏掉前置。同名不同内容仍应整批拒绝。
         writeFileAt(releasePath, releaseBytes);
         api.requests.clear();
+        // 在前置文件请求发出、假接口尚未回复时模拟一次目录变动，固定「下载中重扫」的时序。
+        auto *versions = w.findChild<VersionManager *>(QString(), Qt::FindDirectChildrenOnly);
+        auto *launchable = w.ui()->getInstalledVersionCombo();
+        bool filteredDuringWrite = false;
+        const auto rescan = QObject::connect(&api.server, &QTcpServer::newConnection, &w, [&] {
+            if (filteredDuringWrite || !versions || versions->busyVersionId() != idV ||
+                versions->activeResourceDownloadPaths().isEmpty()) return;
+            w.refreshInstalledVersionsForTest();
+            filteredDuringWrite = launchable->findData(idV) < 0 && launchable->findData(alternateId) >= 0;
+        });
         const auto alreadyHere = runPass(QStringLiteral("T31.1c"), true, 2);
+        QObject::disconnect(rescan);
+        check(filteredDuringWrite, "T31.1c 重扫时只禁止启动正在写入前置的实例");
+        check(alreadyHere.promptCount == 2 && alreadyHere.currentAtLastPrompt == idV
+                  && launchable->currentData().toString() == idV,
+              "T31.1c 下载失败提示显示前已恢复原实例和启动选择", alreadyHere.currentAtLastPrompt);
         const auto fetched = alreadyHere.newRequests.join(QLatin1Char('\n'));
         check(fetched.contains(QStringLiteral("/dep-b.jar")) && !fetched.contains(QStringLiteral("/mod-c.jar"))
                   && !fetched.contains(QStringLiteral("/dep-b-latest.jar")) && readBytesAt(releasePath) == releaseBytes,

@@ -180,6 +180,9 @@ void MainWindow::applyInstalledVersions(const QStringList &installed,
     // **不能**改成"有任何一批下载在跑，启动按钮就整片灰掉+下拉框禁用"：那既拦不住真正
     // 危险的那一种，又把完全无关的另一种一起堵死了。
     const QSet<QString> installing = installingVersionIds();
+    const QString writing = m_versionManager->busyVersionId();
+    m_instanceFilteredByResourceDownload = !writing.isEmpty() && installed.contains(writing)
+        && !m_versionManager->activeResourceDownloadPaths().isEmpty();
     QStringList launchable;
     launchable.reserve(installed.size());
     for (const QString &id : installed) {

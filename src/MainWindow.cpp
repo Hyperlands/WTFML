@@ -1811,6 +1811,11 @@ void MainWindow::fillResourcePageGroups() {
 
 void MainWindow::onResourceDownloadFinished(const QString &label, bool success,
                                             const QString &errorMessage) {
+    // 目录监听可能恰好在写入期间重扫。失败、取消也要恢复选择器，不能等下一次目录变化。
+    // 并发请求被拒绝也会发这个信号，原批次仍在写时继续保持占用。
+    if (m_instanceFilteredByResourceDownload && m_versionManager->activeResourceDownloadPaths().isEmpty()) {
+        refreshInstalledVersions();
+    }
     if (m_resourcePage != nullptr) {
         m_resourcePage->onDownloadFinished(label, success, errorMessage);
     }

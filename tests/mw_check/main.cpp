@@ -402,6 +402,9 @@ int main(int argc, char *argv[]) {
         return g_fail == 0 ? 0 : 1;
     }
     if (app.arguments().contains(QStringLiteral("resource-detail-check"))) {
+        FakeNetwork network;
+        if (!network.start()) return 2;
+        installFakeNetworkSettings(network);
         runResourceDetailPageTests();
         runInstanceFileResourceTests();
         runDownloadFromInstanceTests();
