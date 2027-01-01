@@ -174,10 +174,11 @@ void MainWindow::finishUpdateBatch(bool success, const QString &errorMessage) {
             : m_serverRun->fileBusy(id) && !m_serverRun->isStarting(id) && !(process && process->isRunning());
         const bool ready = idle && success && !userCancelled && !run.failedSteps && !run.pathByFileName.isEmpty()
             && QFileInfo(run.pathByFileName.constBegin().value()).absolutePath() == QDir(folder).absolutePath();
-        auto *watcher = new QFutureWatcher<QString>(this);
-        connect(watcher, &QFutureWatcher<QString>::finished, this,
+        auto *watcher = new QFutureWatcher<UpdatePublishResult>(this);
+        connect(watcher, &QFutureWatcher<UpdatePublishResult>::finished, this,
                 [this, watcher, run, id, success, errorMessage, userCancelled] {
-            QString issue = watcher->result();
+            const auto publication = watcher->result();
+            QString issue = publication.problem;
             watcher->deleteLater();
             if (!run.stagedClient) m_serverRun->setFileBusy(id, false);
             if (!errorMessage.isEmpty() && !success) issue = errorMessage;
@@ -197,7 +198,9 @@ void MainWindow::finishUpdateBatch(bool success, const QString &errorMessage) {
                 result.succeeded = ok ? run.pathByFileName.values() : QStringList{};
                 result.failedSteps = ok ? 0 : run.pathByFileName.size();
                 result.lines.clear();
-                if (!(ok ? UpdateRollback::commit(id) : UpdateRollback::discard(id)))
+                // 逆序恢复也失败时仍有文件待还原，保留本批还原点供历史页重试。
+                const bool keep = ok || publication.rollbackIncomplete;
+                if (!(keep ? UpdateRollback::commit(id) : UpdateRollback::discard(id)))
                     appendLog(tr("无法整理「%1」的回滚点，请检查磁盘和文件占用。").arg(id));
                 releaseFileOperationBusy(id);
                 finishClientModUpdates(result, ok, issue, userCancelled);

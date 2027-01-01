@@ -2924,13 +2924,18 @@ private:
     /// `rawText()`（`save()` 读的就是它），这两格从搬出控制器之前起就一直只写不读。
     /// 顺着这次搬迁一起删掉。
     ServerSettingsPageController *m_serverSettings = nullptr;
+    struct UpdatePublishResult {
+        QString problem;
+        bool rollbackIncomplete = false;
+    };
+
     /// 正在跑的那一批「更新」。`label` 空 = 没有。
     ///
     /// 为什么要有它：`downloadResourceFiles()` 一次只收**一批**，而这一批里每个文件的
     /// 结果（成功 / 失败 + 原因）要一条一条记进任务账本（"不只显示总数"）。
     /// 文件名 → 步骤下标这层对应关系**只有发起那一处知道**（下载那一侧回来的就是文件名）。
     struct UpdateBatchRun {
-        std::function<QString(bool)> publishStaged;  ///< 下载完毕后校验并发布整批暂存文件。
+        std::function<UpdatePublishResult(bool)> publishStaged;  ///< 下载完毕后校验并发布整批暂存文件。
         QString label;                ///< 这一批叫什么（和 `resourceDownloadFinished` 带的是同一个）
         QString instanceId;           ///< 更新的是哪个实例
         Tasks::TaskId task = Tasks::invalidTaskId();

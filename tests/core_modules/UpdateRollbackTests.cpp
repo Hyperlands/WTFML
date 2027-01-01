@@ -49,8 +49,11 @@ void runUpdateRollbackTests() {
         QStringLiteral("mods/新加的.jar"),  // 更新新添的那个：当时**不在**
     };
     QString problem;
-    const UpdateRollback::Snapshot snapshot =
-        UpdateRollback::create(instanceDir, instanceId, relative, &problem);
+    const auto digest = [](const QByteArray &body) {
+        return QString::fromLatin1(QCryptographicHash::hash(body, QCryptographicHash::Sha1).toHex());
+    };
+    const UpdateRollback::Snapshot snapshot = UpdateRollback::create(
+        instanceDir, instanceId, relative, &problem, false, {}, {{relative.last(), digest("BRAND-NEW")}});
     check(snapshot.isValid(), "ZU1 回滚点摆成了", problem);
     check(snapshot.fileCount() == 2, "★ ZU1 清单里「当时在」的是 2 个（第三个当时不在）",
           QString::number(snapshot.fileCount()));
@@ -76,6 +79,17 @@ void runUpdateRollbackTests() {
     writeAt(shader, QByteArrayLiteral("SHADER-NEW"));
     writeAt(modsDir + QStringLiteral("/新加的.jar"), QByteArrayLiteral("BRAND-NEW"));
     {
+        auto unknown = snapshot;
+        if (unknown.isValid()) unknown.entries.last().afterSha1.clear();
+        const auto blocked = UpdateRollback::restore(unknown, instanceDir);
+        check(!blocked.ok() && blocked.restored == 0 && readAt(jei) == "JEI-2.0-NEW" &&
+                  readAt(modsDir + QStringLiteral("/新加的.jar")) == "BRAND-NEW",
+              "ZU2 新增文件缺少摘要时整批不动，保留同名文件");
+        auto wrong = snapshot;
+        if (wrong.isValid()) wrong.entries.last().afterSha1 = digest("user-file");
+        check(!UpdateRollback::restore(wrong, instanceDir).ok() &&
+                  readAt(modsDir + QStringLiteral("/新加的.jar")) == "BRAND-NEW",
+              "ZU2 新增文件仅有 afterSha1 时也要核实内容");
         const UpdateRollback::RestoreResult result =
             UpdateRollback::restore(snapshot, instanceDir);
         check(result.ok() && result.restored == 2 && result.removed == 1,
@@ -271,6 +285,48 @@ void runUpdateRollbackTests() {
               "ZU6 仅移除与本次更新摘要相符的新增前置");
     }
     {
+        const auto id = QStringLiteral("publishing");
+        const auto root = AppPaths::versionDir(id);
+        const auto name = QStringLiteral("mods/one.jar");
+        const auto added = QStringLiteral("mods/extra.jar");
+        const auto live = QDir(root).filePath(name);
+        const auto extra = QDir(root).filePath(added);
+        writeAt(live, "old");
+        QTemporaryDir stage(QDir(root).filePath(QStringLiteral(".wtfml-mod-update-XXXXXX")));
+        check(stage.isValid(), "ZU6 建立本批更新的暂存目录");
+        if (stage.isValid()) {
+            const auto before = UpdateRollback::create(root, id, {name, added}, &problem, true,
+                {{added, digest("extra")}}, {{name, digest("new")}}, 123, QDir(stage.path()).dirName());
+            const auto saved = UpdateRollback::read(id);
+            const auto original = stage.filePath(QStringLiteral("0.original"));
+            const auto update = stage.filePath(QStringLiteral("one.jar"));
+            writeAt(extra, "extra");
+            check(before.isValid() && saved.isValid() && QFile::rename(live, original),
+                  "ZU6 原件刚移出时保留可读的还原点", problem);
+            check(!UpdateRollback::restore(saved, root).ok() && !QFileInfo::exists(live) && readAt(extra) == "extra",
+                  "ZU6 单凭目标缺失和旧文件无法证明发布中断");
+            writeAt(update, "new");
+            auto stale = saved;
+            stale.stagingName.clear();
+            check(!UpdateRollback::restore(stale, root).ok() && !QFileInfo::exists(live),
+                  "ZU6 未登记此暂存目录时不能猜测归属");
+            writeAt(original, "bad");
+            check(!UpdateRollback::restore(saved, root).ok() && !QFileInfo::exists(live) && readAt(extra) == "extra",
+                  "ZU6 原件已被修改时不得恢复或清除新增前置");
+            writeAt(original, "old");
+            const auto disabled = live + QStringLiteral(".disabled");
+            writeAt(disabled, "manual");
+            check(!UpdateRollback::restore(saved, root).ok() && !QFileInfo::exists(live) &&
+                      readAt(disabled) == "manual" && readAt(extra) == "extra",
+                  "ZU6 手动禁用后即使留有暂存文件也不重新启用");
+            check(QFile::rename(disabled, disabled + QStringLiteral(".saved")), "ZU6 保留手动禁用文件供检查");
+            const auto restored = UpdateRollback::restore(saved, root);
+            check(restored.ok() && restored.restored == 1 && restored.removed == 1 &&
+                      readAt(live) == "old" && !QFileInfo::exists(extra) && UpdateRollback::consume(saved),
+                  "ZU6 发布中断后确认本批原件和新版摘要，恢复原件后撤销新增前置");
+        }
+    }
+    {
         const auto id = QStringLiteral("rolling");
         const auto root = AppPaths::versionDir(id);
         const auto name = QStringLiteral("mods/demo.jar");
@@ -328,7 +384,8 @@ void runUpdateRollbackTests() {
         const auto other = QStringLiteral("mods/other.jar");
         const auto add = QStringLiteral("mods/extra.jar");
         writeAt(QDir(root).filePath(other), "old");
-        const auto multi = UpdateRollback::create(root, id, {name, add, other}, &problem, true);
+        const auto multi = UpdateRollback::create(root, id, {name, add, other}, &problem, true,
+                                                  {{add, digest("needed")}});
         if (multi.isValid()) {
             writeAt(file, body(27));
             writeAt(QDir(root).filePath(add), "needed");

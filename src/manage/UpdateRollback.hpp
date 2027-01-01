@@ -52,7 +52,7 @@ inline constexpr qint64 kMaxBytes = 512LL * 1024 * 1024;
 struct Entry {
     /// 相对实例目录、`/` 分隔（和 `UpdatePolicy::storeKey()` 拼出来的是同一个形状）。
     QString relativePath;
-    /// **当时盘上有没有它**。false ⇒ 还原 = 把它删掉（更新新添的那一份要能收回去）。
+    /// 当时盘上有没有它。撤销时仅移除能核实内容的新增文件。
     bool existed = false;
     qint64 size = 0;
     /// 抄下来那一份的内容 sha1（小写十六进制）。`existed = false` 时可记录新增前置的预期摘要。
@@ -69,6 +69,7 @@ struct Snapshot {
     QList<Entry> entries;
     quint64 taskId = 0; ///< 关联任务历史，早期清单没有这一项。
     QString previousKey; ///< 上一份归档的随机标识。遇到缺失或损坏的记录即停止追溯。
+    QString stagingName; ///< 实例内本批次的暂存子目录名，供核实发布中断。
 
     bool isValid() const { return !dir.isEmpty() && !instanceId.isEmpty() && !entries.isEmpty(); }
     int fileCount() const {
@@ -135,7 +136,8 @@ Snapshot manifestFromJson(const QByteArray &bytes, bool *ok = nullptr);
 Snapshot create(const QString &instanceDir, const QString &instanceId,
                 const QStringList &relativePaths, QString *problemOut = nullptr,
                 bool keepPrevious = false, const QHash<QString, QString> &addedHashes = {},
-                const QHash<QString, QString> &afterHashes = {}, quint64 taskId = 0);
+                const QHash<QString, QString> &afterHashes = {}, quint64 taskId = 0,
+                const QString &stagingName = {});
 
 /// 提交时归档上一批，按时间和体积保留连续历史，最近一份即使单独超限也保留。
 ///
@@ -170,10 +172,10 @@ struct RestoreResult {
 /**
  * @brief 照着 @p snapshot 把 @p instanceDir 里的文件退回更新前。
  *
- * 逐条做：当时在的 → 从 `files/` 抄回去（**覆盖**现在那一份）；当时不在的 → 删掉。
+ * 先核对整批备份及目标。原件移出后发布中断时，可独占移回本批暂存的原件。
+ * 新增文件仅在当前内容与登记的摘要一致时移除。
  *
- * **一条失败不影响其余**：能退几条退几条，最后按 `failed` 说话（"有 3 个没能退回去"比
- * "失败了，一个都没动"诚实 —— 用户手上现在是半新半旧的，这件事必须看得见）。
+ * 预检查失败时整批不动。实际写入时先还原原件，一旦出错便保留新增前置。
  * 抄回去用的是 `QSaveFile`（目标旁写临时文件、commit 时原子替换），**不是**
  * `QFile::remove` + `QFile::copy`：后者删完目标再拷，中途断电就只剩半截，用户当前文件和
  * 回滚文件同时丢失。临时文件提交前后各照清单里记的 sha1 对一遍 —— 文件在那儿不等于它是

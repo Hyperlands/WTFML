@@ -410,12 +410,22 @@ void runUpdateCenterActionTests() {
         reopened.show();
         QApplication::processEvents();
         bool retainedFailure = false;
+        const QString laterTitle = QStringLiteral("fixture-later-download");
         if (auto *reloaded = reopened.findChild<ActivityCenterController *>()) {
             for (const auto &task : reloaded->tasks()->finished()) {
                 if (task.targetId == idV && task.title.contains(QStringLiteral("更新")) &&
                     task.state == Tasks::TaskState::Failed)
                     retainedFailure = !task.capabilities.canRetry && !task.capabilities.canRecover;
             }
+            // 模拟清理任务记录后重启，同实例的新下载拿到了旧还原点的编号。
+            const auto later = reloaded->tasks()->begin(Tasks::TaskKind::Download, laterTitle, idV);
+            auto older = saved;
+            older.taskId = later;
+            older.createdAt = reloaded->tasks()->snapshot(later).startedAt.addSecs(-1);
+            reloaded->tasks()->succeed(later);
+            if (older.isValid())
+                writeFileAt(QDir(older.dir).filePath(UpdateRollback::manifestName()), UpdateRollback::manifestToJson(older));
+            check(UpdateRollback::read(idV).taskId == later, "T38.6 模拟还原点与后续下载编号相同");
         }
         check(retainedFailure, "T38.6 重开后失败的更新仍不可作为普通下载重放");
         auto *host = reopened.ui()->overlay();
@@ -428,6 +438,13 @@ void runUpdateCenterActionTests() {
         check(history && !history->findItems(QStringLiteral("可撤销"), Qt::MatchContains).isEmpty() &&
                   !history->findItems(QStringLiteral("撤销「"), Qt::MatchContains).isEmpty(),
               "T38.6 撤销事件和新还原点在历史记录里分别保留");
+        if (history) {
+            const auto later = history->findItems(laterTitle, Qt::MatchContains);
+            const auto points = history->findItems(QStringLiteral("可撤销"), Qt::MatchContains);
+            check(later.size() == 1 && points.size() == 1 &&
+                      points.first()->data(Qt::UserRole).toString().startsWith(QStringLiteral("point-")),
+                  "T38.6 早于新任务的还原点单独显示，未挂到复用编号的下载上");
+        }
         if (ready) {
             PromptAnswerer confirm({0});
             confirm.start();

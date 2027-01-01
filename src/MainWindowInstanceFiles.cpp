@@ -347,7 +347,8 @@ void MainWindow::startInstanceUpdate(Tasks::TaskId task, const QueuedInstanceUpd
     // **动手之前**摆好，摆不成就**整个停下来**（见 UpdateRollback::create 那段：用户是
     // 看着"能退回来"这句话才按下去的，抄不出来还硬更新比没有这个功能更糟）。
     // 排到这里时已经没有提示框可弹（#160），原因写进任务和日志。
-    std::function<QString(bool)> publish;
+    std::function<UpdatePublishResult(bool)> publish;
+    QString stagingName;
     if (!server.isEmpty() || !request.addedHashes.isEmpty()) {
         // 只下载到同盘独立目录，核验整批后发布，失败按相反顺序恢复。
         auto stage = std::make_shared<QTemporaryDir>(
@@ -356,17 +357,18 @@ void MainWindow::startInstanceUpdate(Tasks::TaskId task, const QueuedInstanceUpd
             finishTask(task, false, stage->errorString());
             return;
         }
+        stagingName = QDir(stage->path()).dirName();
         for (auto &file : files) file.dir = stage->path();
         if (!server.isEmpty()) m_serverRun->setFileBusy(server, true);
         // 两端各自检查占用并持锁。客户端补前置时需要整批暂存和逆序恢复。
         const QString root = server.isEmpty() ? instanceDir : AppPaths::serverDir(server);
-        publish = [request, stage, root](bool downloaded) -> QString {
+        publish = [request, stage, root](bool downloaded) -> UpdatePublishResult {
             const auto safe = [&](const QString &path) { return RestoreJournal::ordinaryPath(root, path); };
             if (!safe(stage->path())) {
                 stage->setAutoRemove(false);
-                return tr("文件位置已变化，请刷新后重试。");
+                return {tr("文件位置已变化，请刷新后重试。")};
             }
-            if (!downloaded) return tr("更新失败");
+            if (!downloaded) return {tr("更新失败")};
             for (int i = 0; i < request.files.size(); ++i) {
                 const auto &file = request.files.at(i);
                 const QString live = request.updatedPaths.at(i);
@@ -374,13 +376,13 @@ void MainWindow::startInstanceUpdate(Tasks::TaskId task, const QueuedInstanceUpd
                 if (!safe(live) || (request.stamps.contains(live)
                         ? !matchesModFile(live, request.stamps.value(live).first, request.originalHashes.value(live))
                         : QFileInfo::exists(live) || QFileInfo::exists(live + QStringLiteral(".disabled"))))
-                    return tr("文件「%1」已变化，请刷新后重试。").arg(file.filename);
+                    return {tr("文件「%1」已变化，请刷新后重试。").arg(file.filename)};
                 if (!safe(update) || !matchesModFile(update, file.size, file.sha1))
-                    return tr("下载的「%1」未通过完整性校验，原文件未改变。").arg(file.filename);
+                    return {tr("下载的「%1」未通过完整性校验，原文件未改变。").arg(file.filename)};
             }
             // 外部脚本可以在下载或核验期间启动服务端。发布前按入队时的目录再次检查。
             if (!request.server.isEmpty() && ServerRegistry::worldLockedInDirectory(root))
-                return MainWindowUI::serverSettingsRunningNote();
+                return {MainWindowUI::serverSettingsRunningNote()};
             int saved = 0;
             QString issue;
             const auto original = [stage](int i) { return stage->filePath(QStringLiteral("%1.original").arg(i)); };
@@ -427,9 +429,9 @@ void MainWindow::startInstanceUpdate(Tasks::TaskId task, const QueuedInstanceUpd
             }
             if (!restored) {
                 stage->setAutoRemove(false);
-                return tr("部分文件未能恢复，原文件保留在「%1」。").arg(stage->path());
+                return {tr("部分文件未能恢复，原文件保留在「%1」。").arg(stage->path()), true};
             }
-            return issue;
+            return {issue};
         };
     }
     if (server.isEmpty()) {
@@ -439,7 +441,7 @@ void MainWindow::startInstanceUpdate(Tasks::TaskId task, const QueuedInstanceUpd
             afterHashes.insert(relativePaths.at(i), request.files.at(i).sha1);
         const UpdateRollback::Snapshot snapshot =
             UpdateRollback::create(instanceDir, instanceId, relativePaths, &rollbackProblem,
-                                   /*keepPrevious=*/true, request.addedHashes, afterHashes, task);
+                                   /*keepPrevious=*/true, request.addedHashes, afterHashes, task, stagingName);
         if (!snapshot.isValid()) {
             appendLog(tr("「%1」未更新，创建回滚点失败（%2）。")
                           .arg(instanceDisplayName(instanceId), rollbackProblem));

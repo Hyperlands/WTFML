@@ -1469,9 +1469,12 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
     const auto showHistory = [this, &dialog, &targetId] {
         const QString scope = Tasks::currentGameScope();
         QList<InstanceSettingsDialog::HistoryEntry> entries;
+        QHash<Tasks::TaskId, QDateTime> downloadStarts;
         for (const auto &task : m_owner->m_activityCenter->tasks()->finished()) {
             if (task.targetId != targetId || task.gameScope != scope ||
                 task.kind == Tasks::TaskKind::ServerLaunch || task.kind == Tasks::TaskKind::Java) continue;
+            if (task.kind == Tasks::TaskKind::Download && task.finishedAt.isValid())
+                downloadStarts.insert(task.id, task.startedAt);
             const QString state = MainWindowUI::taskDetailStateText(
                 ActivityCenterController::presentationState(task.state));
             const QString title = state + QStringLiteral("  ·  ") + task.title.simplified();
@@ -1511,10 +1514,14 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
                 lines << entry.relativePath;
             }
             const auto detail = lines.join(QLatin1Char('\n'));
+            // 任务历史清空后重启可能复用编号。只有创建还原点时正在运行的下载才能关联。
+            const auto started = downloadStarts.value(point.taskId);
             auto row = std::find_if(entries.begin(), entries.end(), [&](const auto &e) {
-                return point.taskId && e.key == QString::number(point.taskId) && e.time >= point.createdAt;
+                return point.taskId && started.isValid() && point.createdAt.isValid() &&
+                    started <= point.createdAt && point.createdAt <= e.time && e.key == QString::number(point.taskId);
             });
             if (row != entries.end()) {
+                downloadStarts.remove(point.taskId);
                 row->title += QStringLiteral(" · ") + status;
                 row->detail = detail + QLatin1Char('\n') + row->detail;
             } else {
