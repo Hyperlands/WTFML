@@ -23,6 +23,8 @@
 #include <QResizeEvent>
 #include <QLineEdit>
 #include <QSignalBlocker>
+#include <QScopedValueRollback>
+#include <QScrollArea>
 #include <QApplication>
 #include <QRegularExpression>
 #include <cmath>
@@ -627,7 +629,7 @@ PresetOptionsEditor::PresetOptionsEditor(QList<Entry> entries, QWidget *parent, 
         const int firstRow = newRow();
         place(*PresetOptionCatalog::find(QStringLiteral("fov")), firstRow, 0);
         if (resetAll) {
-            auto *actions = new QWidget(m_table);
+            auto *actions = new QWidget(m_table->viewport());
             auto *line = new QHBoxLayout(actions);
             line->setContentsMargins(0, 0, 4, 0);
             line->addStretch();
@@ -708,11 +710,11 @@ PresetOptionsEditor::PresetOptionsEditor(QList<Entry> entries, QWidget *parent, 
             item->setData(kFiltered, !match);
             value->setData(kFiltered, !match);
             auto *cell = m_table->cellWidget(item->row(), value->column());
-            if (inlineVanilla) {
+            if (cell && inlineVanilla) {
                 // 视图重新计算单元格几何时会重新显示单元格外壳，过滤状态由里面的控件保留。
                 auto *controls = cell->layout();
                 for (int i = 0; i < controls->count(); ++i) controls->itemAt(i)->widget()->setVisible(match);
-            } else {
+            } else if (cell) {
                 cell->setVisible(match);
             }
             if (match) matches.insert(item->row());
@@ -728,6 +730,7 @@ PresetOptionsEditor::PresetOptionsEditor(QList<Entry> entries, QWidget *parent, 
             m_table->setRowHidden(row, !matches.contains(row));
         }
         fitInlineTable();
+        if (inlineVanilla) fillVisibleRows();
     };
     connect(search, &QLineEdit::textChanged, this, filterRows);
     if (resetAll) {
@@ -782,6 +785,21 @@ void PresetOptionsEditor::reject() {
 }
 
 bool PresetOptionsEditor::eventFilter(QObject *watched, QEvent *event) {
+    if (m_presentation == Presentation::InlineVanilla) {
+        const auto type = event->type();
+        if (type == QEvent::Show && watched == m_table->viewport()) {
+            // 外层页面负责滚动。内容区移动、折叠区改变高度或窗口缩放时，补齐新露出的行。
+            for (QWidget *p = this; p; p = p->parentWidget()) {
+                if (auto *area = qobject_cast<QScrollArea *>(p)) {
+                    m_outerViewport = area->viewport();
+                    break;
+                }
+                p->installEventFilter(this);
+            }
+        }
+        if (type == QEvent::Show || type == QEvent::Resize || type == QEvent::Move)
+            fillVisibleRows();
+    }
     // 内嵌表格完整铺开，控件防护转来的滚轮和落在表格空白处的滚轮都交给页面。
     if (event->type() == QEvent::Wheel && watched == m_table->viewport() &&
         WheelForward::toScrollArea(m_table, static_cast<QWheelEvent *>(event))) {
@@ -809,15 +827,48 @@ QTableWidgetItem *PresetOptionsEditor::append(const Entry &entry, int row, int c
     value->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
     m_table->setItem(row, column, key);
     m_table->setItem(row, column + 1, value);
+    if (m_presentation != Presentation::InlineVanilla) createCell(key);
+    return key;
+}
+
+void PresetOptionsEditor::fillVisibleRows() {
+    if (m_filling || !m_table->viewport()->isVisible()) return;
+    const QScopedValueRollback<bool> filling(m_filling, true);
+    // 保留全表的行高、搜索数据和修改值，只推迟创建输入控件。上下多备两行给滚轮和 Tab。
+    const auto *view = m_table->viewport();
+    const int margin = 2 * m_table->verticalHeader()->defaultSectionSize();
+    const QRect visible = m_outerViewport
+        ? QRect(-view->mapTo(m_outerViewport, QPoint()), m_outerViewport->size()).adjusted(0, -margin, 0, margin)
+        : view->rect();
+    for (int row = 0; row < m_table->rowCount(); ++row) {
+        if (m_table->isRowHidden(row)) continue;
+        const int top = m_table->rowViewportPosition(row);
+        if (top > visible.bottom()) break;
+        if (top + m_table->rowHeight(row) <= visible.top()) continue;
+        for (int col = 0; col < m_table->columnCount(); col += 2) {
+            auto *key = m_table->item(row, col);
+            if (!key || !m_table->item(row, col + 1) || key->data(kFiltered).toBool() ||
+                m_table->cellWidget(row, col + 1)) continue;
+            createCell(key);
+        }
+    }
+}
+
+void PresetOptionsEditor::createCell(QTableWidgetItem *key) {
+    const int row = key->row();
+    const int column = key->column();
+    auto *value = m_table->item(row, column + 1);
+    const auto *spec = PresetOptionCatalog::find(key->text());
     QWidget *cell = nullptr;
     if (spec) {
-        cell = new QWidget(m_table);
+        // setCellWidget 的最终父对象是 viewport，直接建在这里可免去整行重新套用样式。
+        cell = new QWidget(m_table->viewport());
         auto *layout = new QHBoxLayout(cell);
         layout->setContentsMargins(0, 0, 0, 0);
         layout->setSpacing(4);
         layout->addWidget(createValueEditor(value, cell), 1);
         auto *reset = new QPushButton(QCoreApplication::translate("PresetOptionsEditor", "重置"), cell);
-        reset->setObjectName(QStringLiteral("presetReset_") + entry.key);
+        reset->setObjectName(QStringLiteral("presetReset_") + key->text());
         reset->setAutoDefault(false);
         Theme::markButton(reset, Theme::ButtonKind::Neutral);
         reset->setAccessibleDescription(spec->name);
@@ -831,7 +882,7 @@ QTableWidgetItem *PresetOptionsEditor::append(const Entry &entry, int row, int c
         const auto hasOverride = [this, key] {
             return m_presentation == Presentation::InlineVanilla && !key->data(Qt::UserRole).isValid();
         };
-        reset->setEnabled(canReset(entry.value) || hasOverride());
+        reset->setEnabled(canReset(value->text()) || hasOverride());
         layout->addWidget(reset);
         connect(m_table, &QTableWidget::itemChanged, reset, [key, value, reset, canReset, hasOverride](const QTableWidgetItem *changed) {
             if (changed == value || changed == key) reset->setEnabled(canReset(value->text()) || hasOverride());
@@ -842,17 +893,17 @@ QTableWidgetItem *PresetOptionsEditor::append(const Entry &entry, int row, int c
             if (m_vanillaEdits) m_vanillaEdits({{spec->key, QVariant()}});
         });
     } else {
-        cell = createValueEditor(value, m_table);
+        cell = createValueEditor(value, m_table->viewport());
     }
-    cell->setEnabled(!chooseIndividually || included);
+    cell->setEnabled(m_mode != Mode::All || key->checkState() == Qt::Checked);
     m_table->setCellWidget(row, column + 1, cell);
-    return key;
 }
 
 void PresetOptionsEditor::resetValue(QTableWidgetItem *value, const QString &initial) {
     if (value->text() == initial) return;
     value->setText(initial);
     auto *cell = m_table->cellWidget(value->row(), value->column());
+    if (!cell) return;
     auto *layout = static_cast<QHBoxLayout *>(cell->layout());
     auto *editor = layout->itemAt(0)->widget();
     if (qobject_cast<QLineEdit *>(editor)) {

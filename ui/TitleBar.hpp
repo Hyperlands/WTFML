@@ -1,9 +1,9 @@
 /**
  * @file TitleBar.hpp
- * @brief 左导航轨：顶上品牌（点 W 收展），中间五颗导航（线性图标 + 手写体标签），底下挂后台任务与工具箱。
+ * @brief 左导航轨：顶上品牌（点 W 收展），中间六颗导航，底下挂任务中心、运行状态与工具箱。
  *
  * 和窗口同一层底（不铺色块），靠选中那一格的淡主题色底分层（不画指示条）；那块底在
- * 两颗之间滑动（≤180 ms，`Anim::enabled()` 关掉就直接跳）。最小化 / 关闭不在轨上，
+ * 两颗之间滑动（≤180 ms，`Anim::enabled()` 关掉就直接跳）。HUD 和窗口控制按钮不在轨上，
  * 在 `captionStrip()` 那条透明的条上（摆在右栏最上面，高 40）。
  *
  * 轨宽 208，可折成 64 的图标轨：每次启动先是图标轨，用户点品牌标 W 收起 / 展开；窗口宽 < 1024 时强制折，
@@ -43,7 +43,7 @@ public:
     static int narrowBreakpoint();
     /// 右上那条窗口按钮条的高（顶部拖动区高）。
     static int barHeight();
-    /// 窗口按钮（最小化 / 最大化 / 关闭）的配色：主窗口这条（只有最小化和关闭，maximize 传 nullptr）和独立窗口自绘的标题条共用一份。
+    /// 窗口按钮（最小化 / 最大化 / 关闭）的配色由主窗口和独立窗口共用。
     /// 传进来的应是 `TitleBarButton`（别的按钮原样跳过）；hero = 往主页压在风景上那一档字色走了多少（0~1）。
     static void styleCaptionButtons(QAbstractButton *minimize, QAbstractButton *maximize,
                                     QAbstractButton *close, qreal hero = 0.0);
@@ -63,6 +63,7 @@ public:
     static QString defaultBrandText();
 
     QAbstractButton *minimizeButton() const { return m_minimize; }
+    QAbstractButton *maximizeButton() const;
     /// 「切换到 HUD」（最小化左边那颗，#432 A2）。
     QAbstractButton *hudButton() const { return m_hud; }
     QAbstractButton *closeButton() const { return m_close; }

@@ -564,7 +564,9 @@ ParsedBackupName parseBackupFileName(const QString &fileName, const QString &pre
 }
 
 QList<FileRecord> collectFiles(const QString &rootDir, const QStringList &excludeTop,
-                               QString *problemOut, const std::function<bool()> &cancelled) {
+                               QString *problemOut, const std::function<bool()> &cancelled,
+                               const QStringList &includeTop, int *skippedFiles) {
+    if (skippedFiles) *skippedFiles = 0;
     if (problemOut != nullptr) {
         problemOut->clear();
     }
@@ -608,6 +610,10 @@ QList<FileRecord> collectFiles(const QString &rootDir, const QStringList &exclud
             if (isLinkToElsewhere(entry)) continue;
             FileRecord record;
             record.path = frame.prefix + entry.fileName();
+            if (!includeTop.isEmpty() && !includeTop.contains(record.path.section(QLatin1Char('/'), 0, 0))) {
+                if (skippedFiles) ++*skippedFiles;
+                continue;
+            }
             record.size = entry.size();
             record.sha1 = sha1OfFile(entry.absoluteFilePath(), cancelled);
             if (record.sha1.isEmpty()) {

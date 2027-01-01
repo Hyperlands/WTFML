@@ -24,6 +24,7 @@
 namespace ModDeclarations {
 
 enum class Loader { Unknown, Fabric, Quilt, Forge, NeoForge };
+enum class RuntimeSide { Any, Client, Server };
 
 QString loaderKey(Loader loader);
 Loader loaderFromKey(const QString &key);
@@ -110,7 +111,7 @@ struct Mod {
 /// 解析一个 JAR 的声明。
 /// @param entryProblems `ZipUtil::readMetadataBatch()` 回读不动的条目（条目名 → 原因）。
 void parse(const QString &fileName, const QHash<QString, QByteArray> &entries,
-           const QHash<QString, QString> &entryProblems, Mod *mod);
+           const QHash<QString, QString> &entryProblems, Mod *mod, RuntimeSide side = RuntimeSide::Any);
 
 /// 这份声明里点名的嵌套 JAR 条目（去重，按声明顺序）。
 QStringList nestedJarEntries(const Mod &mod);
@@ -129,6 +130,7 @@ void collectEmbeddedIds(Mod *mod, const QString &archivePath, int maxDepth, int 
 /// 解析单个声明条目（嵌套 JAR 与旧版注解那两条路也用它）。
 /// @param requiredModIds 可选：这一条声明里的 required 前置。
 bool parseEntry(const QString &entryName, const QByteArray &bytes, Declaration *declaration,
-                QStringList *requiredModIds = nullptr, QStringList *requiredLoaderIds = nullptr);
+                QStringList *requiredModIds = nullptr, QStringList *requiredLoaderIds = nullptr,
+                RuntimeSide side = RuntimeSide::Any);
 
 }  // namespace ModDeclarations

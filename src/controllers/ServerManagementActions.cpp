@@ -15,6 +15,7 @@
 #include "controllers/ServerSettingsController.hpp"
 #include "controllers/ServerSettingsPageController.hpp"
 #include "controllers/ServerWorkspaceController.hpp"
+#include "controllers/ServerRunController.hpp"
 #include "controllers/ServerConsoleController.hpp"
 #include "controllers/BackupController.hpp"
 #include "controllers/InstanceUpdateCheckController.hpp"
@@ -36,6 +37,15 @@
 #include <QFileDialog>
 #include <QFileInfo>
 
+namespace {
+bool serverWorldBusy(const ServerWorkspaceController *workspace, const ServerRunController *run,
+                     const QString &id) {
+    const auto *process = workspace->process(id);
+    return run->isStarting(id) || (process && process->isRunning()) ||
+           workspace->isExternalRunning(id) || ServerRegistry::worldLockedExternally(id);
+}
+}
+
 void ServerManagementActions::refreshServerPlayers(MainWindow *owner) {
     ServerSettingsPage *page = owner->m_serverSettings->settingsPage();
     const QString serverId = owner->m_serverSettings->serverId();
@@ -45,7 +55,9 @@ void ServerManagementActions::refreshServerPlayers(MainWindow *owner) {
     const int index = qBound(0, page->playerList(), ServerPlayers::listCount() - 1);
     const auto list = static_cast<ServerPlayers::List>(index);
     // 「踢出…」只对正在跑的服务端有意义（和写名单那两颗正好相反 —— 见页面那段）。
-    page->setPlayerKickAvailable(!owner->m_serverSettings->editable());
+    const auto *process = owner->m_serverWorkspace->process(serverId);
+    page->setPlayerKickAvailable(process && process->isRunning() && !process->isConnecting() &&
+                                 !process->usesNativeConsole());
     const ServerPlayers::Content content =
         owner->m_serverSettingsController->readPlayers(serverId, list);
     QString note = MainWindowUI::serverSettingsPlayerNoteText(index, !owner->m_serverSettings->editable());
@@ -53,7 +65,7 @@ void ServerManagementActions::refreshServerPlayers(MainWindow *owner) {
         // ★ 读不懂就**什么都不摆、也不许写**：那份文件里可能还有用户自己的记录，
         //   拿空名单覆盖它比"这一页现在看不了"糟得多。
         page->setPlayerRows({});
-        page->setPlayerNote(content.problem);
+        page->setPlayerNote(content.problem, false);
         return;
     }
     if (content.entries.isEmpty()) {
@@ -405,6 +417,11 @@ void ServerManagementActions::addServerContentFiles(MainWindow *owner, const QSt
         return;
     }
     QString lockProblem;
+    if (ServerRegistry::worldLockedExternally(serverId)) {
+        InlineMessage::warning(owner->m_ui->overlay(), MainWindow::tr("外部运行"),
+                               MainWindow::tr("此服务端由外部程序运行，请先在原控制台停服。"));
+        return;
+    }
     if (!ServerWriteGuard::acquire(serverId, &lockProblem)) {
         InlineMessage::warning(owner->m_ui->overlay(), MainWindow::tr("无法添加"), lockProblem);
         return;
@@ -524,6 +541,13 @@ void ServerManagementActions::runServerCheckAction(MainWindow *owner, const QStr
     if (page == nullptr || serverId.isEmpty()) {
         return;
     }
+    if ((token == QStringLiteral("reinstall") || token == QStringLiteral("accept-eula") ||
+         token == QStringLiteral("fix-values")) &&
+        (!owner->m_serverSettings->editable() || ServerRegistry::worldLockedExternally(serverId))) {
+        InlineMessage::warning(owner->m_ui->overlay(), MainWindow::tr("当前无法修改"),
+                               MainWindowUI::serverSettingsRunningNote());
+        return;
+    }
     if (token == QStringLiteral("reinstall")) {
         // 重装是那一行行尾那颗「修复」做的同一件事（`repairServer()`）——**先收掉这一页**：
         // 这一发正站在页面自己的槽里，收掉之后用户才看得见任务中心里那一项在跑
@@ -545,23 +569,26 @@ void ServerManagementActions::runServerCheckAction(MainWindow *owner, const QStr
         return;
     }
     if (token == QStringLiteral("fix-values")) {
-        // 把文件里不合法的那几项改回表里的缺省（**只动那几项**，别的行一个字节都不碰）。
-        const ServerModel::Properties properties = ServerRegistry::readProperties(serverId);
+        if (page->hasPendingChanges()) {
+            InlineMessage::information(owner->m_ui->overlay(), page->windowTitle(),
+                                       MainWindow::tr("请先保存或放弃修改。"));
+            return;
+        }
+        // 用开页时的原文，不能让「恢复默认值」刷新保存时用于检测外部修改的哈希。
+        const QString raw = page->rawText();
+        const auto properties = ServerModel::parseProperties(raw);
+        const auto gameVersion = ServerRegistry::describe(serverId).gameVersion;
         const QList<ServerPropertiesForm::ValueProblem> problems =
-            ServerPropertiesForm::problemsIn(properties);
+            ServerPropertiesForm::problemsIn(properties, gameVersion);
         if (problems.isEmpty()) {
-            return;  // 已经自己好了（另一处改的）：什么都不做
+            return;
         }
         QStringList lines;
         for (const ServerPropertiesForm::ValueProblem &problem : problems) {
-            const ServerPropertiesForm::Field *field =
-                ServerPropertiesForm::fieldFor(problem.key);
-            if (field != nullptr) {
-                lines.append(MainWindow::tr("•「%1」：%2 → %3")
-                                 .arg(field->label, problem.value.isEmpty() ? MainWindow::tr("（空）")
-                                                                            : problem.value,
-                                      field->fallback));
-            }
+            lines.append(MainWindow::tr("•「%1」：%2 → %3")
+                             .arg(problem.label, problem.value.isEmpty() ? MainWindow::tr("（空）")
+                                                                          : problem.value,
+                                  problem.fallback));
         }
         if (!InlineMessage::question(
                 owner->m_ui->overlay(), MainWindow::tr("恢复默认值"),
@@ -571,8 +598,7 @@ void ServerManagementActions::runServerCheckAction(MainWindow *owner, const QStr
             return;
         }
         const ServerSettingsController::SaveResult result = owner->m_serverSettingsController->save(
-            serverId, owner->m_serverSettingsController->readRaw(serverId),
-            owner->m_serverSettingsController->fallbackEdits(properties));
+            serverId, raw, owner->m_serverSettingsController->fallbackEdits(properties, gameVersion));
         if (!result.ok) {
             InlineMessage::critical(owner->m_ui->overlay(), MainWindow::tr("无法修改"), result.problem);
             return;
@@ -614,8 +640,7 @@ void ServerManagementActions::backupServerWorld(MainWindow *owner, const QString
                                    MainWindow::tr("已有备份或还原任务正在进行，请结束后再试。"));
         return;
     }
-    const ServerRun::ServerProcess *process = owner->m_serverWorkspace->process(serverId);
-    if (process != nullptr && process->isRunning()) {
+    if (serverWorldBusy(owner->m_serverWorkspace, owner->m_serverRun, serverId)) {
         // 和"游戏在跑不给备份世界"同一条理由：它每隔几秒就在往存档里写，这时候抄出来的
         // 那一份可能正好截在半截写入上。
         InlineMessage::warning(owner->m_ui->overlay(), MainWindow::tr("备份世界"),
@@ -678,8 +703,7 @@ void ServerManagementActions::restoreServerWorldBackup(MainWindow *owner, const 
                                    MainWindow::tr("已有备份或还原任务正在进行，请结束后再试。"));
         return;
     }
-    const ServerRun::ServerProcess *process = owner->m_serverWorkspace->process(serverId);
-    if (process != nullptr && process->isRunning()) {
+    if (serverWorldBusy(owner->m_serverWorkspace, owner->m_serverRun, serverId)) {
         InlineMessage::warning(owner->m_ui->overlay(), MainWindow::tr("恢复备份"),
                                MainWindow::tr("服务端仍在运行。停止服务端后再还原，以免服务端保存时覆盖还原的存档。"));
         return;
@@ -716,6 +740,13 @@ void ServerManagementActions::restoreServerWorldBackup(MainWindow *owner, const 
                 .arg(worldName.isEmpty() ? serverId : worldName,
                      QDir::toNativeSeparators(zipPath)),
             MainWindow::tr("还原"), MainWindow::tr("取消"), /*defaultYes=*/false, /*destructive=*/true)) {
+        return;
+    }
+    // 读取清单和确认期间，可能切换了游戏目录或从脚本启动了服务端。
+    if (QDir(serverDir) != QDir(ServerRegistry::workingDirectory(serverId)) || owner->m_backupController->busy()) return;
+    if (serverWorldBusy(owner->m_serverWorkspace, owner->m_serverRun, serverId)) {
+        InlineMessage::warning(owner->m_ui->overlay(), MainWindow::tr("恢复备份"),
+                               MainWindow::tr("服务端仍在运行。停止服务端后再还原，以免服务端保存时覆盖还原的存档。"));
         return;
     }
     // `root`（zip 里那一层前缀）就是世界目录名 ⇒ 解到**服务端目录**底下正好落回原地。

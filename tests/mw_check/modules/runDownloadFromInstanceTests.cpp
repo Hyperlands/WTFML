@@ -16,6 +16,14 @@ void runDownloadFromInstanceTests() {
 
     FakeLookupApi api;
     check(api.start(), "T25.0 假接口服务器起来了");
+    api.extraGetReplies.insert(QStringLiteral("/v2/search"), QByteArrayLiteral(R"({"hits":[
+        {"project_id":"Target25","title":"Target25","slug":"target25","versions":["1.20.1","1.21.1"]}
+    ],"offset":0,"limit":20,"total_hits":1})"));
+    api.modrinthVersionListReply = QByteArrayLiteral(R"([
+        {"id":"other","version_number":"3","game_versions":["1.20.6"],"loaders":["fabric"]},
+        {"id":"cross","version_number":"2","game_versions":["1.20.1","1.21.1"],"loaders":["fabric","quilt"]},
+        {"id":"forge","version_number":"1","game_versions":["1.20.1","1.21.1"],"loaders":["forge"]}
+    ])");
 
     QSettings sandbox;
     const QVariant foldersBefore = sandbox.value(QStringLiteral("Launcher/Folders"));
@@ -118,6 +126,13 @@ void runDownloadFromInstanceTests() {
             }
         }
         check(modRow >= 0, "T25.1 左栏里找得到「模组」那一行");
+        auto *resultTree = ui->getDownloadResourceTree(modKey);
+        auto *source = ui->getDownloadFilterSourceCombo(modKey);
+        if (source) source->setCurrentIndex(source->findData(ResourceCatalog::sourceKey(ResourceCatalog::Source::Modrinth)));
+        if (resultTree) {
+            auto *old = new QTreeWidgetItem(resultTree);
+            old->setText(0, QStringLiteral("previous-instance"));
+        }
 
         // ---------- ② 从实例设置里点「下载新模组」 ----------
         bool openedPage = false;
@@ -248,6 +263,47 @@ void runDownloadFromInstanceTests() {
               "两个来源的键不是一套：Modrinth 是词、CurseForge 是数字）",
               filterLoader == nullptr ? QStringLiteral("<没有这一格>")
                                       : filterLoader->currentText());
+
+        const auto openResult = [&]() -> ResourceDetailPage * {
+            if (!resultTree || !pumpUntil([&] {
+                    return resultTree->topLevelItemCount() == 1 &&
+                           resultTree->topLevelItem(0)->text(0) == QStringLiteral("Target25");
+                }, 5000)) return nullptr;
+            clickDetailTreeRow(resultTree, resultTree->visualItemRect(resultTree->topLevelItem(0)).center());
+            ResourceDetailPage *detail = nullptr;
+            const bool loaded = pumpUntil([&] {
+                detail = overlay->findChild<ResourceDetailPage *>();
+                return overlay->isOpen() && detail && detail->versionRowCount() > 0;
+            }, 5000);
+            return loaded ? detail : nullptr;
+        };
+        auto *detail = openResult();
+        const auto searches = api.requests.filter(QStringLiteral("/v2/search?"));
+        check(!searches.isEmpty() && searches.last().contains(idV) && searches.last().contains(QStringLiteral("fabric")),
+              "T25.4 切换到有旧结果的分类时，用本次实例的版本和加载器重新搜索", searches.join(QLatin1Char(' ')));
+        check(detail && !detail->modSettingsSlotShown() && detail->currentChip() == QStringLiteral("1.20") &&
+                  detail->groupCount() == 3 && detail->groupTitleAt(1) == QStringLiteral("Fabric 1.20.1") &&
+                  !detail->groupExpandedAt(0) && detail->groupExpandedAt(1) && !detail->groupExpandedAt(2),
+              "T25.4 从实例下载页进入只展开精确版本和加载器的分组");
+        if (overlay->isOpen()) overlay->dismiss();
+        QApplication::processEvents();
+        auto *searchText = ui->getDownloadSearchEdit(modKey);
+        auto *searchButton = ui->getDownloadFilterSearchButton(modKey);
+        if (filterVersion && filterLoader && searchText && searchButton) {
+            filterVersion->setCurrentText({});
+            filterLoader->setCurrentIndex(filterLoader->findText(QStringLiteral("Forge")));
+            searchText->setText(QStringLiteral("1.21.1 Target25"));
+            searchButton->click();
+            searchText->setText(QStringLiteral("unsent"));
+            detail = openResult();
+            check(detail && detail->currentChip() == QStringLiteral("1.21") &&
+                      detail->groupTitleAt(0) == QStringLiteral("Forge 1.21.1") &&
+                      detail->groupExpandedAt(0) && !detail->groupExpandedAt(1),
+                  "T25.4 实例来路中手动改搜另一版本和加载器，详情跟随已提交的条件");
+            if (overlay->isOpen()) overlay->dismiss();
+            searchText->clear();
+            QApplication::processEvents();
+        }
 
         // ---------- ⑤ 点那颗返回键：回到**原来那一页** ----------
         //

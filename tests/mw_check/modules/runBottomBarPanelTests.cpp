@@ -4,6 +4,7 @@
 #include "ServerConsolePage.hpp"
 #include "ServerSettingsPage.hpp"
 #include "controllers/ServerWorkspaceController.hpp"
+#include "controllers/MainWindowViewData.hpp"
 #include "manage/InstanceMetaFile.hpp"
 #include "server/ServerProcess.hpp"
 #include "TitleBar.hpp"
@@ -191,6 +192,57 @@ void runBottomBarPanelTests() {
     check(instancesButton != nullptr && accountsButton != nullptr && manager != nullptr &&
               auth != nullptr,
           "AH0 底栏那颗运行状态按钮、主页右上那颗账号胶囊、LauncherManager、AuthManager 都找得到");
+
+    if (auto *versions = w.findChild<VersionManager *>()) {
+        RunningProcesses::Entry client;
+        client.versionId = releaseId;
+        client.accountName = QStringLiteral("Alex");
+        client.instanceNumber = 2;
+        client.sessionId = 1;
+        client.startedAtMs = 1000;
+        client.adopted = true;
+        RunningProcesses::Entry server;
+        server.kind = RunningProcesses::Entry::Kind::Server;
+        server.serverId = QStringLiteral("1");
+        server.serverConnecting = true;
+        server.adopted = true;
+        const auto snapshot = [&] {
+            return MainWindowViewData::runningGamePanelRows({client, server}, versions, Qt::black, 121000,
+                [](int) { return QStringLiteral("unrelated play time"); });
+        };
+        auto rows = snapshot();
+        check(rows.size() == 2 && rows.at(0).key == QStringLiteral("1") &&
+                  rows.at(0).title == releaseId + QStringLiteral(" #2") &&
+                  rows.at(0).processDetail == QStringLiteral("客户端 · 已接回 · Alex") &&
+                  rows.at(0).subtitle == QStringLiteral("已运行 2 分钟") &&
+                  rows.at(0).actions.at(2).tooltip.contains(QStringLiteral("latest.log")),
+              "AH0 接回的游戏标注账号与多开编号，按实际启动时间计时，日志入口指向文件");
+        check(rows.size() == 2 && rows.at(1).key == QStringLiteral("server:1") &&
+                  rows.at(1).processDetail == QStringLiteral("服务端 · 正在重连") &&
+                  rows.at(1).subtitle.isEmpty() && !rows.at(1).actions.at(0).enabled,
+              "AH0 服务端重连时保留身份，未确认起始时间不显示虚假时长，停服暂不可用");
+        server.serverForceKillAllowed = true;
+        rows = snapshot();
+        check(rows.size() == 2 && rows.at(1).actions.at(0).enabled &&
+                  rows.at(1).actions.at(0).tooltip.contains(QStringLiteral("强制结束")),
+              "AH0 后台会话超时且允许强杀时操作提示对应风险");
+        server.serverConnecting = false;
+        server.serverForceKillAllowed = false;
+        server.serverNativeConsole = true;
+        rows = snapshot();
+        check(rows.size() == 2 && rows.at(1).processDetail == QStringLiteral("服务端 · 已接回 · 系统控制台") &&
+                  rows.at(1).actions.at(0).tooltip.contains(QStringLiteral("stop")),
+              "AH0 重连原生控制台后标明操作位置");
+        server.serverNativeConsole = server.adopted = false;
+        server.serverExternal = true;
+        rows = snapshot();
+        check(rows.size() == 2 && rows.at(1).processDetail == QStringLiteral("服务端 · 外部运行") &&
+                  rows.at(1).subtitle.isEmpty() && !rows.at(1).actions.at(0).enabled &&
+                  rows.at(1).actions.at(1).enabled && !rows.at(1).actions.at(2).enabled,
+              "AH0 外部服务端仅开放设置入口，隐藏未知时长");
+    } else {
+        check(false, "AH0 可读取客户端实例信息");
+    }
 
     // 面板每次点开都是**新的一个**（关掉就 deleteLater），所以每开一次都重新捞一遍。
     //
@@ -817,6 +869,12 @@ void runBottomBarPanelTests() {
                       && rowTitle(panel, 1) == serverName,
                   "★★ AH6b 面板按启动时间混排（后起的客户端 1.20.1 在第 0 行，服务端在第 1 行）",
                   QStringLiteral("[%1] [%2]").arg(rowTitle(panel, 0), rowTitle(panel, 1)));
+            const auto detail = [panel](int index) {
+                auto *label = panel ? panel->findChild<QLabel *>(MainWindowUI::bottomBarPanelRowDetailName(index)) : nullptr;
+                return label ? label->text() : QString();
+            };
+            check(detail(0).startsWith(QStringLiteral("客户端 · ")) && detail(1) == QStringLiteral("服务端 · 运行中"),
+                  "AH6b 混排时分别标记客户端和服务端，状态独立于时长显示");
             // 行尾图标一致校验：客户端第 2 颗日志图标与服务端第 2 颗控制台图标同一图标像素
             QPushButton *cliLog = rowAction(panel, 0, 2);
             QPushButton *srvCon = rowAction(panel, 1, 2);

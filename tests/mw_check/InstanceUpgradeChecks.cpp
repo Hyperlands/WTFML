@@ -2,6 +2,7 @@
 #include "operations/CompanionCopy.hpp"
 #include "operations/InstanceUpgrade.hpp"
 #include "operations/UpgradeHistory.hpp"
+#include "presets/PresetModInstaller.hpp"
 #include "operations/FabricVersionDeclaration.hpp"
 #include "InstanceUpdateWizard.hpp"
 #include <QAbstractButton>
@@ -65,6 +66,202 @@ QByteArray read(const QString &path) {
     QFile f(path);
     return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
 }
+
+void checkPreviewVersions(const std::function<void(bool, const char *)> &check) {
+    QTemporaryDir root(QDir::temp().filePath(QStringLiteral("WTFML-upgrade-reuse-XXXXXX")));
+    QTcpServer server;
+    check(root.isValid() && server.listen(QHostAddress::LocalHost), "Start isolated upgrade plan fixture");
+    if (!root.isValid() || !server.isListening()) return;
+    const auto release = [](const QString &project, const QString &id, const QString &number) {
+        const QJsonObject file{{"filename", id + ".jar"}, {"size", 123}, {"primary", true},
+                               {"url", "https://example.invalid/" + id + ".jar"},
+                               {"hashes", QJsonObject{{"sha1", QString(40, QLatin1Char('a'))}}}};
+        return QJsonObject{{"id", id}, {"project_id", project}, {"version_number", number},
+                           {"game_versions", QJsonArray{"26.3"}}, {"loaders", QJsonArray{"fabric"}},
+                           {"files", QJsonArray{file}}, {"dependencies", QJsonArray{}}};
+    };
+    const auto older = release("AANobbMI", "tFcTKXDx", "0.9.3");
+    const auto newer = release("AANobbMI", "WpLMZKBh", "0.9.4");
+    const auto addon = release("addon", "addon-release", "1.0");
+    const auto releases = ResourceCatalog::parseVersions(QJsonDocument(QJsonArray{newer, addon}).toJson());
+    check(releases.size() == 2, "Parse exact project versions for upgrade preflight");
+    if (releases.size() != 2) return;
+    QList<QByteArray> requests;
+    QList<QPair<QPointer<QTcpSocket>, QByteArray>> held;
+    int peak = 0;
+    QObject::connect(&server, &QTcpServer::newConnection, &server, [&] {
+        while (auto *socket = server.nextPendingConnection()) {
+            QObject::connect(socket, &QTcpSocket::readyRead, socket, [&, socket] {
+                if (socket->property("replied").toBool()) return;
+                const auto request = socket->peek(socket->bytesAvailable());
+                if (!request.contains("\r\n\r\n")) return;
+                socket->setProperty("replied", true);
+                socket->readAll();
+                const auto path = request.split(' ').value(1).split('?').first();
+                requests.append(path);
+                QByteArray body = "[]";
+                if (path == "/project/AANobbMI/version")
+                    body = QJsonDocument(QJsonArray{older, newer}).toJson();
+                if (path == "/version/tFcTKXDx") body = QJsonDocument(older).toJson();
+                if (path == "/projects") body = R"([{"id":"forge-lib","title":"Forge Lib","loaders":["forge"]}])";
+                const bool batch = path.startsWith("/project/batch");
+                if (batch) {
+                    const auto id = QString::fromLatin1(path.split('/').value(2));
+                    body = QJsonDocument(QJsonArray{release(id, id + "-v", "1.0")}).toJson();
+                }
+                const auto response = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: "
+                    + QByteArray::number(body.size()) + "\r\n\r\n" + body;
+                if (batch) {
+                    held.append({QPointer<QTcpSocket>(socket), response});
+                    peak = qMax(peak, static_cast<int>(held.size()));
+                    if (held.size() < 4) return;
+                    while (!held.isEmpty()) {
+                        const auto item = held.takeLast();
+                        if (!item.first) continue;
+                        item.first->write(item.second);
+                        item.first->disconnectFromHost();
+                    }
+                    return;
+                }
+                socket->write(response);
+                socket->disconnectFromHost();
+            });
+        }
+    });
+    ResourceStore store;
+    store.setModrinthApiBaseOverride(QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort()));
+    Presets::ModReference sodium;
+    sodium.platform = "modrinth";
+    sodium.projectId = "AANobbMI";
+    sodium.versionId = "WpLMZKBh";
+    sodium.name = "Sodium";
+    auto parent = sodium;
+    parent.projectId = "addon";
+    parent.versionId = "addon-release";
+    parent.name = "Sodium addon";
+    auto selected = releases.at(0);
+    auto required = releases.at(1);
+    ResourceCatalog::Dependency dep;
+    dep.projectId = sodium.projectId;
+    dep.type = "required";
+    int processed = -1;
+    int total = -1;
+    const auto run = [&](bool allowUnlockedPreview = false) {
+        requests.clear();
+        processed = total = -1;
+        required.dependencies = {dep};
+        using Installer = Presets::PresetModInstaller;
+        auto *installer = new Installer(&store, &store);
+        installer->setPlanOnly(true);
+        installer->setPreviewVersions({{sodium.key(), selected}, {parent.key(), required}}, allowUnlockedPreview);
+        installer->setPlanProgress([&](int count, int discovered) { processed = count; total = discovered; });
+        Installer::Result result;
+        QEventLoop wait;
+        QTimer deadline;
+        deadline.setSingleShot(true);
+        QObject::connect(&deadline, &QTimer::timeout, installer, &Installer::cancel);
+        deadline.start(7000);
+        installer->start({parent, sodium}, root.path(), "26.3", "fabric", {}, [] { return false; },
+            [&](Installer::Result finished) { result = std::move(finished); wait.quit(); });
+        if (!result.planOnly) wait.exec();
+        check(result.planOnly && !result.cancelled && QDir(root.path()).isEmpty(),
+              "Plan finishes without writing or downloading any files");
+        return result;
+    };
+    auto result = run();
+    check(result.ok && requests.isEmpty() && processed == 2 && total == 2 && result.plan.download == 2,
+          "Reuse both complete pinned releases without repeating project requests");
+    selected.dependencyMetadataKnown = false;
+    result = run();
+    check(result.ok && requests == QList<QByteArray>{"/project/AANobbMI/version"} &&
+              result.plan.rows.size() == 2 && result.plan.rows.last().version.id == sodium.versionId,
+          "Missing dependencies trigger one lookup and keep selected Sodium 0.9.4 despite 0.9.3 listed first");
+    selected = releases.at(0);
+    selected.projectId = "different";
+    check(run().ok && requests == QList<QByteArray>{"/project/AANobbMI/version"},
+          "Reject a preview release belonging to another project");
+    selected = releases.at(0);
+    selected.loaders = {"forge"};
+    check(run().ok && requests == QList<QByteArray>{"/project/AANobbMI/version"},
+          "Refresh a preview release for the wrong loader");
+    selected = releases.at(0);
+    selected.files.first().sha1.clear();
+    check(run().ok && requests == QList<QByteArray>{"/project/AANobbMI/version"},
+          "Refresh a preview release without a verifiable hash");
+    selected = releases.at(0);
+    sodium.versionId.clear();
+    result = run();
+    check(result.ok && requests == QList<QByteArray>{"/project/AANobbMI/version"} &&
+              result.plan.rows.size() == 2 && result.plan.rows.last().version.id == "tFcTKXDx",
+          "An unlocked root must query the platform instead of inheriting the old preview selection");
+    result = run(true);
+    check(result.ok && requests.isEmpty() && result.plan.rows.size() == 2 &&
+              result.plan.rows.last().version.id == selected.id,
+          "Upgrade preflight reuses a complete unlocked preview without repeating the project lookup");
+    dep.versionId = "tFcTKXDx";
+    result = run(true);
+    check(result.ok && requests == QList<QByteArray>{"/project/AANobbMI/version"} &&
+              result.plan.rows.size() == 2 && result.plan.rows.last().version.id == dep.versionId &&
+              !result.plan.rows.last().pinSources.isEmpty(),
+          "An exact dependency refreshes only its unlocked target and records the pin source");
+    sodium.versionId = selected.id;
+    result = run();
+    check(!result.ok && requests.isEmpty() && !result.plan.conflicts.isEmpty(),
+          "A dependency requiring an older explicit project version blocks the plan without replacing it");
+    dep.projectId.clear();
+    result = run();
+    check(!result.ok && requests == QList<QByteArray>{"/version/tFcTKXDx"} && !result.plan.conflicts.isEmpty(),
+          "Resolve version-only dependency once and detect its conflict with selected Sodium");
+    dep.projectId = "forge-lib";
+    dep.versionId.clear();
+    required.loaders.append("forge");
+    result = run();
+    check(result.ok && requests == QList<QByteArray>{"/projects"} && result.plan.filteredDependencies.size() == 1,
+          "Loader metadata is used before fetching a Forge-only dependency for a Fabric target");
+
+    QList<Presets::ModReference> refs;
+    for (int i = 0; i < 8; ++i) {
+        auto ref = sodium;
+        ref.projectId = QStringLiteral("batch%1").arg(i);
+        ref.versionId = ref.projectId + "-v";
+        refs.append(ref);
+        if (i == 0) refs.append(ref);
+    }
+    // 每批攒齐四个请求再倒序回复。第一趟收到首个答复时取消，第二趟立即复用同一个资源服务。
+    for (const bool stop : {true, false}) {
+        using Installer = Presets::PresetModInstaller;
+        auto *installer = new Installer(&store, &store);
+        installer->setPlanOnly(true);
+        QEventLoop wait;
+        QTimer deadline;
+        deadline.setSingleShot(true);
+        QObject::connect(&deadline, &QTimer::timeout, installer, &Installer::cancel);
+        deadline.start(7000);
+        requests.clear();
+        int completions = 0;
+        processed = 0;
+        installer->setPlanProgress([&](int count, int discovered) {
+            processed = count;
+            total = discovered;
+            if (stop && count == 1) installer->cancel();
+        });
+        installer->start(refs, root.path(), "26.3", "fabric", {}, [] { return false; },
+            [&](Installer::Result finished) { ++completions; result = std::move(finished); wait.quit(); });
+        if (!completions) wait.exec();
+        if (stop) {
+            check(completions == 1 && result.cancelled && !result.ok && requests.size() == 4 &&
+                      processed == 1 && total == 8,
+                  "Cancelling a partial metadata batch stops before the next batch");
+            continue;
+        }
+        bool exact = result.plan.rows.size() == 8;
+        for (const auto &row : std::as_const(result.plan.rows))
+            exact = exact && row.version.id == row.reference.versionId && row.version.projectId == row.reference.projectId;
+        check(completions == 1 && result.ok && exact && peak == 4 && !requests.contains("/projects") &&
+                  requests.size() == 8 && processed == 8 && total == 8 && QDir(root.path()).isEmpty(),
+              "Out-of-order version replies stay bound to their project with four in flight and no duplicate queries");
+    }
+}
 }
 int runInstanceUpgradeChecks() {
     int failures = 0;
@@ -72,6 +269,7 @@ int runInstanceUpgradeChecks() {
         std::printf("%s %s\n", ok ? "PASS" : "FAIL", what);
         if (!ok) ++failures;
     };
+    checkPreviewVersions(check);
     {
         QTemporaryDir root(QDir::temp().filePath(QStringLiteral("WTFML-companion-XXXXXX")));
         check(root.isValid(), "Create isolated companion copy fixture");
@@ -525,6 +723,9 @@ int runInstanceUpgradeChecks() {
             check(waitFor(QStringLiteral("本地明确排除此版本")), "Fabric breaks.minecraft overrides a matching depends range");
             combo->setCurrentIndex(4);
             check(waitFor(QStringLiteral("本地 Minecraft 声明符合")), "Forge TOML dependency range supports the target version");
+            check(firstRow() && firstRow()->text(2).contains(QStringLiteral("META-INF/mods.toml"))
+                  && !firstRow()->text(2).contains(QStringLiteral("声明均符合")),
+                  "Forge uses mods.toml without treating an unreferenced Fabric-only child as a Forge dependency");
             combo->setCurrentIndex(5);
             check(waitFor(QStringLiteral("本地声明不支持")), "NeoForge TOML exclusive upper bound rejects the target version");
             failPlatform = false; combo->setCurrentIndex(6);
@@ -976,7 +1177,7 @@ int runInstanceUpgradeChecks() {
         const QString old = r.gameDir + "/versions/Instance";
         check(write(old + "/Instance.json", R"({"id":"Instance"})")
               && write(old + "/Instance.jar", "old-core")
-              && write(old + "/wtfml.meta", R"({"instanceId":"stable-id","name":"User name","customSetting":42})")
+              && write(old + "/wtfml.meta", R"({"instanceId":"stable-id","name":"User name","customSetting":42,"realVersion":"1.20.1","loaderName":"Quilt"})")
               && write(old + "/config/custom.cfg", "user-settings")
               && write(old + "/screenshots/picture.png", "picture")
               && write(old + "/saves/World/level.dat", "world")
@@ -994,7 +1195,22 @@ int runInstanceUpgradeChecks() {
         core.mergedJson = QJsonObject{{"id", "Target"}, {"inheritsFrom", "Instance"}, {"jar", "Instance"},
             {"mainClass", "ExampleMain"}, {"downloads", QJsonObject{{"client", QJsonObject{{"sha1",
                 QString::fromLatin1(QCryptographicHash::hash("new-core", QCryptographicHash::Sha1).toHex())}}}}}};
+        const auto estimate = InstanceUpgrade::estimateInPlaceSpace(r.gameDir, r.instanceId);
+        check(estimate.known && estimate.neededBytes == 3 * estimate.instanceBytes + 32 * 1024 * 1024,
+              "initial estimate includes the candidate, snapshot and extraction");
+        auto tight = r;
+        tight.transactionId = "tight";
+        tight.spaceBudgetBytes = estimate.neededBytes - 1;
+        check(!InstanceUpgrade::prepareAndCommit(tight, core).ok && read(old + "/Instance.jar") == "old-core",
+              "below the displayed space requirement nothing is replaced");
         const auto result = InstanceUpgrade::prepareAndCommit(r, core);
+        const auto history = UpgradeHistory::read(old);
+        check(!history.isEmpty() && history.first().sourceId == r.instanceId
+              && history.first().fromGameVersion == "1.20.1" && history.first().fromLoader == "Quilt"
+              && history.first().toGameVersion == "1.21.1" && history.first().rollbackAvailable
+              && history.first().snapshotName == QFileInfo(result.snapshotZip).fileName()
+              && history.first().copiedFiles == result.copiedFiles && result.copiedFiles >= 8,
+              "upgrade history records source metadata, file count, snapshot and rollback");
         check(result.ok && result.disabledMods == 1, "prepare and commit disables unverified old mods");
         check(read(old + "/mods/compatible.jar") == "compatible-mod"
               && !QFileInfo::exists(old + "/mods/compatible.jar.disabled"),
@@ -1010,6 +1226,20 @@ int runInstanceUpgradeChecks() {
               && read(old + "/saves/World/level.dat") == "world" && read(old + "/mods/old-mod.jar.disabled") == "mod"
               && !QFileInfo::exists(old + "/saves/Unwanted"),
               "all original user content stays and target user content is not imported");
+#ifdef Q_OS_WIN
+        HANDLE held = CreateFileW(reinterpret_cast<LPCWSTR>(QDir::toNativeSeparators(old).utf16()),
+                                  GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                                  OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+        check(held != INVALID_HANDLE_VALUE, "hold active directory without delete sharing");
+        if (held != INVALID_HANDLE_VALUE) {
+            const auto blocked = InstanceUpgrade::rollback(r);
+            CloseHandle(held);
+            InstanceUpgrade::recoverInterrupted(r.gameDir);
+            check(!blocked.ok && read(old + "/Instance.jar") == "new-core"
+                  && InstanceUpgrade::recoverableTransactions(r.gameDir, r.instanceId).contains(r.transactionId),
+                  "failed rollback does not replace the active version on next start");
+        }
+#endif
     }
     {
         // 2.1.1 副本模式：源实例保持不动，只复制一份候选并完整校验；
@@ -1204,8 +1434,30 @@ int runInstanceUpgradeChecks() {
             r5.copyRoots = {QStringLiteral("saves")};
             r5.sourceInstanceId = QStringLiteral("Source");
             const auto takenResult = InstanceUpgrade::prepareCopyAndCommit(r5, core3, source3);
-            check(!takenResult.ok && read(r3.gameDir + "/versions/Taken/keep.txt") == "keep",
+            check(!takenResult.ok && read(r3.gameDir + "/versions/Taken/keep.txt") == "keep"
+                  && !QFileInfo::exists(UpgradeHistory::historyPath(r3.gameDir + "/versions/Taken")),
                   "★★ U8 目标重名时拒绝且不动那一份");
+
+            auto savesOnly = r5;
+            savesOnly.instanceId = "OnlyWorld";
+            savesOnly.transactionId = "only-world";
+            auto withReplacement = core3;
+            withReplacement.replacements.append(InstanceUpgrade::ModReplacement{});
+            const auto copied = InstanceUpgrade::prepareCopyAndCommit(savesOnly, withReplacement, source3);
+            check(copied.ok && read(r3.gameDir + "/versions/OnlyWorld/saves/W/level.dat") == "w"
+                  && !QFileInfo::exists(r3.gameDir + "/versions/OnlyWorld/mods"),
+                  "saves-only copy ignores even an invalid pending mod replacement");
+            auto rejected = savesOnly;
+            rejected.instanceId = "Fault";
+            rejected.transactionId = "bad-publication";
+            const auto failure = InstanceUpgrade::prepareCopyAndCommit(rejected, core3, source3,
+                [&](InstanceUpgrade::Stage stage) {
+                    if (stage == InstanceUpgrade::Stage::Verify)
+                        write(r3.gameDir + "/versions/Fault/extra", "unexpected");
+                });
+            InstanceUpgrade::recoverInterrupted(r3.gameDir);
+            check(!failure.ok && read(InstanceUpgrade::transactionDir(rejected) + "/rejected/extra") == "unexpected",
+                  "quarantined files survive failure and restart");
 
             // 空间预算不足：预算 0 ⇒ 拒绝、源实例不变。
             InstanceUpgrade::Request r6{r3.gameDir, "CopyBudget",
@@ -1662,7 +1914,33 @@ int runInstanceUpgradeChecks() {
         const QString disabled = old + "/mods/kept-by-user.jar.disabled";
         check(write(dependency.stagedPath, newJarBytes) && write(disabled, newJarBytes),
               "stage a cross-platform dependency copy and an existing disabled file");
-        core.replacements = {dependency, replacement};
+        const auto custom = QStringLiteral("[钠] sodium.jar");
+        const auto metaFile = replacementScratch.path() + "/fabric.mod.json";
+        auto sodium = dependency;
+        sodium.fileName = QStringLiteral("sodium-fabric.jar");
+        sodium.stagedPath = replacementScratch.path() + "/" + sodium.fileName;
+        sodium.projectKey = QStringLiteral("modrinth:AANobbMI");
+        sodium.versionId = QStringLiteral("tFcTKXDx");
+        sodium.title = QStringLiteral("Sodium");
+        sodium.toVersion = QStringLiteral("0.9.3");
+        check(write(metaFile, R"({"schemaVersion":1,"id":"sodium","version":"0.9.3"})") &&
+              ZipUtil::createZip(sodium.stagedPath, {{QStringLiteral("fabric.mod.json"), metaFile}}),
+              "stage a real Fabric dependency JAR");
+        const auto sodiumBytes = read(sodium.stagedPath);
+        sodium.size = sodiumBytes.size();
+        sodium.sha1 = QString::fromLatin1(QCryptographicHash::hash(sodiumBytes, QCryptographicHash::Sha1).toHex());
+        check(!sodiumBytes.isEmpty() && write(old + "/mods/" + custom, sodiumBytes),
+              "prepare the same release under a custom local name");
+        core.replacements = {dependency, sodium, replacement};
+        InstanceUpgrade::Request copy{r.gameDir, "NoKeep", "no-keep", "Instance"};
+        copy.sourceInstanceId = r.instanceId;
+        copy.copyRoots = {QStringLiteral("mods")};
+        const auto copied = InstanceUpgrade::prepareCopyAndCommit(copy, core, old);
+        const auto outMods = r.gameDir + "/versions/NoKeep/mods/";
+        check(copied.ok && read(outMods + sodium.fileName) == sodiumBytes &&
+              read(outMods + custom + ".disabled") == sodiumBytes,
+              "an unkept JAR does not suppress the required dependency");
+        core.keepOldMods = {custom};
 #ifdef Q_OS_WIN
         const auto originalJarBytes = read(old + "/mods/old-mod.jar");
         const auto lockedPath = QDir::toNativeSeparators(old + "/mods/old-mod.jar").toStdWString();
@@ -1715,6 +1993,9 @@ int runInstanceUpgradeChecks() {
               "★★ replaced old JAR is gone, new JAR is present and not disabled");
         check(!QFileInfo::exists(old + "/mods/other-platform-mod.jar") && read(disabled) == newJarBytes,
               "★★ byte-identical cross-platform dependency is skipped and the disabled file is retained");
+        check(read(old + "/mods/" + custom) == sodiumBytes &&
+              !QFileInfo::exists(old + "/mods/" + sodium.fileName),
+              "preserve a matching enabled custom-named JAR without adding the same mod twice");
         QByteArray nested;
         QString nestedProblem;
         check(ZipUtil::readEntry(old + "/mods/new-mod.jar",
@@ -2164,7 +2445,7 @@ int runInstanceUpgradeChecks() {
         const auto r = fixture("space-estimate");
         const auto estimate = InstanceUpgrade::estimateInPlaceSpace(r.gameDir, r.instanceId);
         check(estimate.known && estimate.instanceBytes > 0
-                  && estimate.neededBytes >= estimate.instanceBytes * 2,
+                  && estimate.neededBytes >= estimate.instanceBytes * 3,
               "★★ in-place disk requirement is computed before the transaction starts");
         check(!InstanceUpgrade::estimateInPlaceSpace(r.gameDir, QStringLiteral("../escape")).known,
               "disk estimate refuses an unsafe instance name");

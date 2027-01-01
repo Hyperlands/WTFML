@@ -45,6 +45,7 @@
 #include <QByteArray>
 #include <QCache>
 #include <QHash>
+#include <QJsonArray>
 #include <QList>
 #include <QNetworkRequest>
 #include <QObject>
@@ -154,6 +155,8 @@ public:
     void fetchVersions(const QString &requestKey, const QString &projectId,
                        ResourceCatalog::Source source, const QString &gameVersion,
                        const QString &loader = QString(), bool allPages = false);
+    /// 关闭详情或切换平台时停止该清单的请求，并释放尚未合并的分页。
+    void cancelVersions(const QString &requestKey);
 
     /**
      * @brief 批量问"这一串文件各自该换成哪一版"。
@@ -398,8 +401,7 @@ public:
     /// 里面放一个数据成员 moc 会直接报 `Not a signal or slot declaration`。
     static constexpr int kSearchPageSize = 20;
 
-    /// Modrinth 的老项目可能有几千个版本，未筛选的版本清单会超过通用 2 MiB 元数据上限。
-    /// 仍保留明确上限，避免把异常响应无限读进内存。
+    /// 老项目可能有几千个版本。限制 Modrinth 整份清单和 CurseForge 累计分页的正文大小。
     static constexpr int kVersionListBodyLimit = 16 * 1024 * 1024;
 
 signals:
@@ -466,7 +468,7 @@ private:
     /// 解析一发版本列表回复；失败时**已经发过** versionsFinished，调用方直接 return。
     bool parseVersionsReply(const QString &requestKey, ResourceCatalog::Source source,
                             QNetworkReply *reply, const QString &jobError,
-                            QList<ResourceCatalog::VersionEntry> *out);
+                            QJsonDocument *out);
 
     /// 失败话术（**不是** 429：那条有自己唯一的一句话，见 HttpClient::throttledText）。
     /// 正文里带着接口自己那句 `description` 时把它带上 —— 实测接口报错就是这个形状，
@@ -543,8 +545,9 @@ private:
     /// 详情页那一路的「CurseForge 全量版本」翻页状态。一把钥匙一格，取消/换资源时
     /// 随 `m_replies` 一起摘掉。
     struct VersionsPageRun {
-        QList<ResourceCatalog::VersionEntry> merged;
-        int nextIndex = 0;
+        QJsonArray files;  ///< 含服务端包，跨页的父子文件等取完后一起匹配。
+        qint64 bodyBytes = 0;
+        int total = -1;
         int pages = 0;
     };
     QHash<QString, VersionsPageRun> m_versionsPages;

@@ -69,19 +69,13 @@
 #include "ConfigFileEditorPage.hpp"
 #include "InstanceFilesPage.hpp"
 #include "MainWindowUI.hpp"
-#include "MemorySlider.hpp"
+#include "MemoryControls.hpp"
 #include "VersionIcons.hpp"
 // 第 1 格那个世界设置。头文件那边已经 include 了它（进参是个嵌套类型），
 // 这一句是给"这一份 .cpp 自己用得上它的完整定义"留的。
 #include "WorldSettingsPage.hpp"
 #include "VersionTreeDelegate.hpp"
 
-/// 数字框的宽度。和设置页那两个用同一个值 —— 同一个"内存 MB 数"在两处宽度不一样
-/// 会显得像是两种东西。
-constexpr int kMemorySpinWidth = 120;
-/// 「最大内存」那一行那根条的最短宽度。比设置页那份（260）窄一点：这一页那一格左边还占着
-/// 档位下拉框，条再要 260 就得把数字框挤出门外了。
-constexpr int kMemorySliderMinWidth = 120;  // 只是下限，宽时照样拉满；英文左栏宽时右栏要缩得下
 /// 「窗口大小」那一行**两个**数字框各自的宽度。比上面那个窄：这一行右边那两个框是并排的，
 /// 每个都 120 就得 240 + 那个 × + 档位下拉框，整行会被挤出门外；而这里填的是四位像素数，
 /// 80 已经能把「7680」连框一起摆下。
@@ -160,10 +154,11 @@ void InstanceSettingsDialog::setupLaunchPage(const GlobalValues &global, const Q
     {
         // 分配方式：三档一颗下拉框（没有「跟随全局 / 自定义」那一对 —— 它自己就是那一对）。
         QVBoxLayout *cellLayout = nullptr;
-        QWidget *cell = addTitledRow(grid, row, tr("分配方式"), this, &cellLayout);
+        QWidget *cell = addTitledRow(grid, row, tr("内存分配"), this, &cellLayout);
         row += 2;
         m_memoryModeCombo = new QComboBox(cell);
         m_memoryModeCombo->setObjectName(memoryModeComboName());
+        m_memoryModeCombo->setAccessibleName(tr("内存分配"));
         // 三项的**顺序就是下标**：`memoryModeFollowIndex()` / `memoryModeAutoIndex()` /
         // `memoryModeManualIndex()`。那三个函数是档位的唯一出处，这里只是把它们摆成
         // `addItem()` 的先后。
@@ -180,50 +175,50 @@ void InstanceSettingsDialog::setupLaunchPage(const GlobalValues &global, const Q
         m_memoryModeHint->setText(memoryBoundHint());
         m_memoryModeHint->setVisible(global.memoryFollowsGlobal);
         cellLayout->addWidget(m_memoryModeHint);
-        // 档位一变，内存那两行的可用性跟着变。
-        connect(m_memoryModeCombo, &QComboBox::currentIndexChanged, this,
-                &InstanceSettingsDialog::refreshHints);
+        connect(m_memoryModeCombo, &QComboBox::currentIndexChanged, this, [this](int mode) {
+            m_memoryModeChanged = true;
+            if (mode == memoryModeManualIndex() && !m_manualMemoryMb) {
+                m_manualMemoryMb = qBound(m_memoryMaxSlider->minimumMb(), m_memoryMaxSpin->value(),
+                                          m_memoryMaxSlider->maximumMb());
+            }
+            refreshHints();
+        });
     }
     {
-        QWidget *cell = addOverrideRow(grid, row, xmxField(), tr("最大内存"),
-                                       tr("当前实例的最大内存。"));
+        QVBoxLayout *cellLayout = nullptr;
+        QWidget *cell = addTitledRow(grid, row, tr("最大内存"), this, &cellLayout);
         row += 2;
-        m_xmxFollowCell = cell;
-        auto *choiceRow = choiceRowOf(xmxField());
-        // 这一格和设置页那一行一样：**一根条 + 一个数字框**（PCL 那种拖着改的手感）。
-        // 条占满剩下的宽度，数字框窄窄一条 —— 顺序也是这个，条在左边。
-        // 上限是**这台机器的物理内存**（调用方算好放在 global 里），不是写死的
-        // 65536。两页用同一个上限：让一个实例填出比整机内存还大的数，启动时只会拿到一句
-        // JVM 的内存分配错误，而界面上从头到尾没有一个字拦得住它。
-        // `<= 0` 是"调用方没给"（只验结构的构造点），退回内置上限。
+        auto *line = new QWidget(cell);
+        line->setObjectName(choiceRowName(xmxField()));
+        auto *choiceRow = new QHBoxLayout(line);
+        choiceRow->setContentsMargins(0, 0, 0, 0);
+        cellLayout->addWidget(line);
         const int memoryCapMb = m_global.memoryCapMb > 0 ? m_global.memoryCapMb
                                                          : MainWindowUI::memoryLimitMaxMb();
-        m_memoryMaxSlider = new MemorySlider(cell);
+        m_memoryMaxSlider = new MemorySlider(line);
         m_memoryMaxSlider->setObjectName(memoryMaxSliderName());
-        m_memoryMaxSlider->setRangeMb(MainWindowUI::memoryMaxMinMb(), memoryCapMb);
-        m_memoryMaxSlider->setMinimumWidth(kMemorySliderMinWidth);
-        // 没有焦点时滚轮也会改值（见 MainWindowUI.hpp 里的 WheelGuard）。
-        WheelGuard::install(m_memoryMaxSlider);
-        choiceRow->addWidget(m_memoryMaxSlider, 1);
-        m_memoryMaxSpin = new QSpinBox(cell);
+        m_memoryMaxSpin = new QSpinBox(line);
         m_memoryMaxSpin->setObjectName(memoryMaxSpinName());
-        m_memoryMaxSpin->setRange(MainWindowUI::memoryMaxMinMb(), memoryCapMb);
-        m_memoryMaxSpin->setSingleStep(MainWindowUI::memoryStepMb());
-        m_memoryMaxSpin->setSuffix(QStringLiteral(" MB"));
-        // 和设置页那两个内存数字框同一份滚轮防护（见 MainWindowUI.hpp 里的 WheelGuard）：
-        // 数字框在没有焦点时也吃滚轮，改完界面上看不出来，下次启动用的就是那个被滚出来的数。
-        WheelGuard::install(m_memoryMaxSpin);
-        m_memoryMaxSpin->setFixedWidth(kMemorySpinWidth);
-        choiceRow->addWidget(m_memoryMaxSpin);
+        MemoryControls::addTo(choiceRow, m_memoryMaxSlider, m_memoryMaxSpin, memoryCapMb, tr("最大内存"));
+        m_memoryHint = new QLabel(cell);
+        m_memoryHint->setObjectName(followHintName(xmxField()));
+        m_memoryHint->setWordWrap(true);
+        m_memoryHint->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        auto font = m_memoryHint->font();
+        font.setPixelSize(Theme::textSize(Theme::TextRole::Caption));
+        m_memoryHint->setFont(font);
+        m_memoryHint->setProperty(Theme::textRolePropertyName().toUtf8().constData(), Theme::secondaryTextRoleValue());
+        cellLayout->addWidget(m_memoryHint);
 
-        // 条和数字框是同一个值的两半 ⇒ 双向同步，各自挡掉回头那一发（不挡就会来回弹）。
         connect(m_memoryMaxSlider, &QSlider::valueChanged, this, [this]() {
-            const QSignalBlocker block(m_memoryMaxSpin);
-            m_memoryMaxSpin->setValue(m_memoryMaxSlider->valueMb());
+            if (memoryModeIndex() != memoryModeManualIndex()) return;
+            m_manualMemoryMb = m_memoryMaxSlider->valueMb();
+            refreshMemoryControls();
         });
-        connect(m_memoryMaxSpin, QOverload<int>::of(&QSpinBox::valueChanged), this, [this]() {
-            const QSignalBlocker block(m_memoryMaxSlider);
-            m_memoryMaxSlider->setValueMb(m_memoryMaxSpin->value());
+        connect(m_memoryMaxSpin, &QSpinBox::valueChanged, this, [this](int mb) {
+            if (memoryModeIndex() != memoryModeManualIndex()) return;
+            m_manualMemoryMb = mb;
+            refreshMemoryControls();
         });
 
         // 「改了就写」这一页是**每一发都写盘**的（判据在 `ui/InstanceSettingsSignature` 那一层），
@@ -258,7 +253,7 @@ void InstanceSettingsDialog::setupLaunchPage(const GlobalValues &global, const Q
         m_memoryMinSpin->setSuffix(QStringLiteral(" MB"));
         // 同上：滚轮防护（见 MainWindowUI.hpp 里的 WheelGuard）。
         WheelGuard::install(m_memoryMinSpin);
-        m_memoryMinSpin->setFixedWidth(kMemorySpinWidth);
+        m_memoryMinSpin->setFixedWidth(MainWindowPageLayout::kMemorySpinWidth);
         choiceRow->addWidget(m_memoryMinSpin);
         // 连**标题**一起藏。只藏下面那一格的话，表上会留下孤零零一个「最小内存」（底下
         // 空一块），看着像界面坏了 —— 藏的是"这一行"，不是"这一行里的控件"。
@@ -610,26 +605,14 @@ void InstanceSettingsDialog::applyLaunchValues(const Override &current, const Gl
     m_javaPathEdit->setPlaceholderText(current.autoJava || global.autoJava ? tr("自动选择") : global.javaPath);
     m_javaPathEdit->setCursorPosition(0);
 
-    // 分配方式：有值就停在那一档（true = 自动、false = 手动），没值停在「跟随全局」。
-    // 挡信号：这一发是**灌值**，不是用户改的（和下面窗口模式那一格同一个理由）。
+    // 旧记录只设 Xmx 时，启动器按手动分配处理。换档前仍保留原记录的字段组合。
+    m_manualMemoryMb = current.xmx;
+    m_memoryModeChanged = false;
     {
         const QSignalBlocker blockMode(m_memoryModeCombo);
-        m_memoryModeCombo->setCurrentIndex(!current.autoMemory.has_value()
-                                               ? memoryModeFollowIndex()
-                                               : (*current.autoMemory ? memoryModeAutoIndex()
-                                                                      : memoryModeManualIndex()));
-    }
-
-    setChoiceCustom(xmxField(), current.xmx.has_value());
-    m_memoryMaxSpin->setValue(current.xmx.value_or(global.xmx));
-    // 条那半边也要摆过来：数字框本来就已经是这个值时上面那一句不发信号，光靠同步那条线
-    // 等不到（条会停在上一次那一格上）—— 一进这一页看见的条和数字框就不是一个数。
-    // 挡信号：这一发是**灌值**，不是用户改的 —— 不挡的话它会顺手报一次"值变了"
-    // （条自己接的那条线，见上面那段），而那时候 `m_lastSignature` 还是空的，
-    // 于是打开这一页本身就等于替用户写了一次盘。
-    {
-        const QSignalBlocker blockSlider(m_memoryMaxSlider);
-        m_memoryMaxSlider->setValueMb(m_memoryMaxSpin->value());
+        m_memoryModeCombo->setCurrentIndex(current.autoMemory.value_or(false) ? memoryModeAutoIndex()
+            : current.autoMemory.has_value() || current.xmx.has_value() ? memoryModeManualIndex()
+                                                                      : memoryModeFollowIndex());
     }
 
     setChoiceCustom(xmsField(), current.xms.has_value());

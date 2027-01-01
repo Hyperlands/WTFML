@@ -1,8 +1,18 @@
 #include "Support.hpp"
+#include "controllers/ServerSettingsController.hpp"
+#include "controllers/ServerWorkspaceController.hpp"
+#include "server/ServerRegistry.hpp"
 #include "util/DirectorySessionLock.hpp"
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QLockFile>
+#include <QPointer>
+#ifdef Q_OS_WIN
+#include <io.h>
+#elif defined(Q_OS_LINUX)
+#include <fcntl.h>
+#endif
+
 void runServerProcessTests() {
     const QString exe = QCoreApplication::applicationFilePath();
     check(!exe.isEmpty() && QFileInfo::exists(exe),
@@ -10,6 +20,123 @@ void runServerProcessTests() {
 
     QTemporaryDir dir;
     check(dir.isValid(), "T41.0 一个临时工作目录建出来了");
+    if (!dir.isValid()) return;
+#if defined(Q_OS_WIN) || (defined(Q_OS_LINUX) && defined(F_OFD_SETLK))
+    {
+        const QString previous = AppPaths::minecraftDirOverride();
+        AppPaths::setMinecraftDir(dir.filePath(QStringLiteral("external")));
+        const QString id = QStringLiteral("outside");
+        const QDir root(AppPaths::serverDir(id));
+        QTcpServer other;
+        check(other.listen(QHostAddress::LocalHost, 0), "T41 用本地监听模拟其他程序占用服务端端口");
+        const auto props = root.filePath(QStringLiteral("server.properties"));
+        const auto port = QByteArrayLiteral("server-port=") + QByteArray::number(other.serverPort()) + '\n';
+        writeFileAt(root.filePath(QStringLiteral("server.jar")), {});
+        writeFileAt(props, port + "level-name=world\n");
+        check(!ServerRegistry::worldLockedExternally(id), "T41 仅端口被占用不算外部运行");
+
+        QFile lock(root.filePath(QStringLiteral("custom/session.lock")));
+        writeFileAt(lock.fileName(), QByteArray::fromHex("e29883"));
+        const bool opened = lock.open(QIODevice::ReadWrite | QIODevice::ExistingOnly);
+#ifdef Q_OS_WIN
+        const auto handle = opened ? reinterpret_cast<HANDLE>(_get_osfhandle(lock.handle())) : INVALID_HANDLE_VALUE;
+        OVERLAPPED offset{};
+        const bool locked = handle != INVALID_HANDLE_VALUE && LockFileEx(handle,
+            LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, MAXDWORD, 0x7fffffffu, &offset);
+#else
+        // 进程内用独立文件描述的锁，让另一次打开文件后的 F_GETLK 也能检测冲突。
+        struct flock range{};
+        range.l_type = F_WRLCK;
+        range.l_whence = SEEK_SET;
+        const bool locked = opened && fcntl(lock.handle(), F_OFD_SETLK, &range) == 0;
+#endif
+        check(locked && !ServerRegistry::worldLockedExternally(id), "T41 其他世界持锁不算启动世界在用");
+        writeFileAt(props, port + "level-name=custom\n");
+        check(locked && ServerRegistry::worldLockedExternally(id), "T41 识别自定义启动世界的独占锁");
+        ServerWorkspaceController workspace;
+        const ServerSettingsController settings(&workspace);
+        const QString raw = settings.readRaw(id);
+        const auto saved = settings.save(id, raw, {{QStringLiteral("motd"), QStringLiteral("test")}});
+        check(!saved.ok && saved.problem.contains(QStringLiteral("原控制台")) && settings.readRaw(id) == raw,
+              "T41 第一次后台扫描前写入也会核对占用，外部服务端配置保持原样");
+        workspace.restoreManaged({id});
+        check(locked && pumpUntil([&] { return workspace.externalServerIds().contains(id); }, 12000) &&
+                  workspace.runningServerIds().isEmpty() && !workspace.process(id),
+              "T41 外部服务端仅显示状态，不接管进程");
+#ifdef Q_OS_WIN
+        if (locked) UnlockFileEx(handle, 0, MAXDWORD, 0x7fffffffu, &offset);
+#endif
+        lock.close();
+        check(QFileInfo::exists(lock.fileName()) && !ServerRegistry::worldLockedExternally(id) &&
+                  pumpUntil([&] { return workspace.externalServerIds().isEmpty(); }, 12000),
+              "T41 解锁后自动移除外部服务端，残留文件和端口占用不影响判断");
+        AppPaths::setMinecraftDir(previous);
+    }
+#endif
+    {
+        const QString previous = AppPaths::minecraftDirOverride();
+        const QString first = QDir(dir.path()).filePath(QStringLiteral("first"));
+        const QString other = QDir(dir.path()).filePath(QStringLiteral("second"));
+        const QString id = QStringLiteral("same-name");
+        AppPaths::setMinecraftDir(first);
+        const QString path = AppPaths::serverDir(id);
+        check(QDir().mkpath(path), "T41 首个游戏目录有独立的服务端");
+        const QString endpoint = QStringLiteral("wtfml-server-v1-") + DirectorySessionLock::keyFor(path);
+        QLockFile lease(QDir(DirectorySessionLock::lockDirectory()).filePath(endpoint + QStringLiteral(".lock")));
+        QLocalServer host;
+        host.setSocketOptions(QLocalServer::UserAccessOption);
+        int clients = 0;
+        QPointer<QLocalSocket> peer;
+        QObject::connect(&host, &QLocalServer::newConnection, &host, [&] {
+            while (auto *client = host.nextPendingConnection()) {
+                ++clients;
+                peer = client;
+                const QJsonObject state{{QStringLiteral("type"), QStringLiteral("state")},
+                                        {QStringLiteral("status"), int(ServerModel::Status::Starting)},
+                                        {QStringLiteral("startedAt"), 12345}};
+                client->write(QJsonDocument(state).toJson(QJsonDocument::Compact) + '\n');
+            }
+        });
+        check(lease.tryLock(0) && host.listen(DirectorySessionLock::socketEndpoint(endpoint)),
+              "T41 模拟仍在启动中的后台服务端");
+        int notifications = 0;
+        bool lostWithoutExit = false;
+        ServerWorkspaceController workspace;
+        QObject::connect(&workspace, &ServerWorkspaceController::connectionChanged, &workspace,
+                         [&](const QString &changed) {
+                             ++notifications;
+                             auto *process = workspace.process(changed);
+                             if (process && !process->isManaged()) lostWithoutExit = true;
+                         });
+        workspace.restoreManaged(ServerRegistry::serverIds());
+        const auto confirmed = [&] {
+            auto *server = workspace.process(id);
+            return server && server->wasReattached() && !server->isConnecting() && server->startedAtMs() == 12345;
+        };
+        check(workspace.runningServerIds() == QStringList{id} && workspace.process(id)->isConnecting() &&
+                  !workspace.process(id)->requestStop() && !workspace.process(id)->sendCommand(QStringLiteral("list")) &&
+                  pumpUntil(confirmed, 3000) && notifications >= 2,
+              "T41 无需打开服务端列表即可接回，确认前拒绝停止和输入，首帧仍为启动中也刷新面板");
+        workspace.restoreManaged(ServerRegistry::serverIds());
+        check(clients == 1 && confirmed(), "T41 重复刷新不新增控制台连接");
+        if (peer) peer->abort();
+        check(pumpUntil([&] { return clients == 2 && confirmed(); }, 3000) && notifications >= 4,
+              "T41 断线后恢复到同一服务端，重新报告连接状态");
+        AppPaths::setMinecraftDir(other);
+        check(QDir().mkpath(AppPaths::serverDir(id)), "T41 第二个目录存在同名服务端");
+        workspace.restoreManaged(ServerRegistry::serverIds());
+        check(workspace.runningServerIds().isEmpty() && !workspace.process(id) && lease.isLocked(),
+              "T41 切换目录不串用同名服务端，也不停止原后台会话");
+        AppPaths::setMinecraftDir(first);
+        workspace.restoreManaged(ServerRegistry::serverIds());
+        check(pumpUntil(confirmed, 3000), "T41 切回原目录后能再次接回服务端");
+        host.close();
+        lease.unlock();
+        if (peer) peer->abort();
+        check(pumpUntil([&] { return workspace.runningServerIds().isEmpty() && lostWithoutExit; }, 2500),
+              "T41 后台异常离线并释放目录锁后，通知前台结束等待并移除已结束会话");
+        AppPaths::setMinecraftDir(previous);
+    }
     {
         // 模拟旧的托管进程，第一条连接接通却不发首帧，第二条才回报运行状态。
         const QString endpoint = QStringLiteral("wtfml-server-v1-") + DirectorySessionLock::keyFor(dir.path());
@@ -43,6 +170,7 @@ void runServerProcessTests() {
         ServerRun::ServerProcess reopened;
         check(reopened.attachManaged(id, path) &&
                   pumpUntil([&] { return reopened.status() == ServerModel::Status::Running; }, 8000) &&
+                  reopened.wasReattached() && !reopened.isConnecting() && reopened.startedAtMs() > 0 &&
                   reopened.logLines().join(QLatin1Char('\n')).contains(QStringLiteral("Preparing level")),
               "A fresh launcher connection restores running state and previous console output");
         check(reopened.sendCommand(QStringLiteral("say after reconnect")) &&

@@ -33,6 +33,7 @@
 #include "util/StorageAvailability.hpp"
 
 #include <algorithm>
+#include <limits>
 
 // Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN)
@@ -376,6 +377,7 @@ SessionRecord sessionRecordFromJson(const QJsonObject &object) {
     record.processId = object.value(QStringLiteral("processId")).toInteger();
     record.createdAtMs = object.value(QStringLiteral("createdAtMs")).toInteger();
     record.startedAtMs = object.value(QStringLiteral("startedAtMs")).toInteger();
+    if (record.startedAtMs <= 0) record.startedAtMs = record.createdAtMs;
     record.versionId = object.value(QStringLiteral("versionId")).toString();
     record.displayName = object.value(QStringLiteral("displayName")).toString();
     record.accountName = object.value(QStringLiteral("accountName")).toString();
@@ -452,8 +454,31 @@ qint64 fileTimeToMs(const FILETIME &time) {
     return qint64(ticks / 10000) - 11644473600000LL;
 }
 
-/// 进程的创建时间（Unix 毫秒）；读不到返回 0 —— 读不到就记不了账，接回时也没有判据。
-qint64 processCreationMs(qint64 pid) {
+QString processImage(HANDLE process) {
+    wchar_t buffer[32768];
+    DWORD size = 32768;
+    if (!QueryFullProcessImageNameW(process, 0, buffer, &size)) return {};
+    return QDir::fromNativeSeparators(QString::fromWCharArray(buffer, int(size)));
+}
+
+/// 旧记录可能用了短文件名或目录链接。常见情况只比较字符串，路径不同时才解析本地别名。
+bool sameSessionPath(const QString &saved, const QString &current) {
+    const auto left = QDir::cleanPath(QDir::fromNativeSeparators(saved));
+    const auto right = QDir::cleanPath(QDir::fromNativeSeparators(current));
+    if (left.isEmpty() || right.isEmpty()) return false;
+    if (left.compare(right, Qt::CaseInsensitive) == 0) return true;
+    const auto localDrive = [](const QString &path) {
+        if (path.size() < 3 || path.at(1) != QLatin1Char(':') || path.at(2) != QLatin1Char('/')) return false;
+        const auto root = QDir::toNativeSeparators(path.left(3)).toStdWString();
+        return GetDriveTypeW(root.c_str()) == DRIVE_FIXED;
+    };
+    if (!localDrive(left) || !localDrive(right)) return false;
+    const auto resolved = InstanceFiles::canonicalPath(left);
+    return !resolved.isEmpty() && resolved.compare(InstanceFiles::canonicalPath(right), Qt::CaseInsensitive) == 0;
+}
+
+/// 同一进程句柄取创建时间和实际映像，包装器、路径别名等情况下启动参数不一定是最终路径。
+qint64 processCreationMs(qint64 pid, QString &program) {
     if (pid <= 0) {
         return 0;
     }
@@ -463,6 +488,8 @@ qint64 processCreationMs(qint64 pid) {
     }
     FILETIME creation{}, exited{}, kernel{}, user{};
     const bool ok = GetProcessTimes(handle, &creation, &exited, &kernel, &user) != 0;
+    const QString image = processImage(handle);
+    if (!image.isEmpty()) program = image;
     CloseHandle(handle);
     return ok ? fileTimeToMs(creation) : 0;
 }
@@ -475,7 +502,11 @@ struct VerifiedProcess {
 
 VerifiedProcess openVerified(const SessionRecord &record) {
     VerifiedProcess verified;
-    if (record.processId <= 0 || record.createdAtMs <= 0) {
+    if (record.processId <= 0 || record.processId > (std::numeric_limits<DWORD>::max)() ||
+        record.processId == QCoreApplication::applicationPid() || record.createdAtMs <= 0 ||
+        record.program.isEmpty() || record.program.contains(QChar::Null) || record.gameDir.contains(QChar::Null) ||
+        !QDir::isAbsolutePath(QDir::fromNativeSeparators(record.gameDir)) ||
+        !InstanceFiles::validatePathSegment(record.versionId).isEmpty()) {
         return verified;
     }
     const DWORD pid = static_cast<DWORD>(record.processId);
@@ -498,24 +529,19 @@ VerifiedProcess openVerified(const SessionRecord &record) {
         reject();  // 创建时间对不上：这个进程号已经被别的进程用了
         return verified;
     }
-    if (WaitForSingleObject(handle, 0) == WAIT_OBJECT_0) {
-        reject();  // 进程已经退了
+    if (WaitForSingleObject(handle, 0) != WAIT_TIMEOUT) {
+        reject();  // 已退出或无法确认仍在运行
         return verified;
     }
-    if (!record.program.isEmpty()) {
-        // 第三道：映像得是当初那个程序。只比**文件名**、不比整条路径 —— 同一个文件在盘上
-        // 可以有长短名、大小写两种写法，整条路径比对会把好端端的进程判成"不是它"。
-        // 读不到映像名（权限不够）时不当对不上：创建时间已经对上了，那一道足够认人。
-        wchar_t buffer[4096];
-        DWORD size = 4096;
-        if (QueryFullProcessImageNameW(handle, 0, buffer, &size) != 0) {
-            const QString image = QString::fromWCharArray(buffer, int(size));
-            if (QFileInfo(image).fileName().compare(QFileInfo(record.program).fileName(),
-                                                     Qt::CaseInsensitive) != 0) {
-                reject();  // 同一个进程号、同一个创建时间，但不是当初那个程序
-                return verified;
-            }
-        }
+    // 旧版可能只记了包装器的命令名。仍需确认它指向运行中进程的完整路径。
+    QString program = QDir::fromNativeSeparators(record.program);
+    if (!QDir::isAbsolutePath(program)) {
+        program = InstanceFiles::validatePathSegment(program).isEmpty()
+            ? QStandardPaths::findExecutable(program) : QString();
+    }
+    if (!sameSessionPath(program, processImage(handle))) {
+        reject();
+        return verified;
     }
     verified.handle = handle;
     verified.canTerminate = canTerminate;
@@ -1913,7 +1939,8 @@ void LauncherManager::rememberSessionRecord(int sessionId, const QString &progra
     }
     SessionRecord record;
     record.processId = it->info.processId;
-    record.createdAtMs = processCreationMs(record.processId);
+    record.program = program;
+    record.createdAtMs = processCreationMs(record.processId, record.program);
     if (record.createdAtMs <= 0) {
         // 读不到创建时间就记不了账：接回时没有判据，宁可不记（那一份重开后就是看不见的）。
         qWarning() << "读不到游戏进程的创建时间，这一趟不记会话账。PID:" << record.processId; // i18n-ignore
@@ -1925,7 +1952,6 @@ void LauncherManager::rememberSessionRecord(int sessionId, const QString &progra
     record.accountName = it->info.accountName;
     record.accountUuid = it->info.accountUuid;
     record.gameDir = AppPaths::minecraftDir();
-    record.program = program;
     record.xmxMb = it->info.xmxMb;
     // 这一趟带了环境变量（游戏内提问的桥接端口与令牌）就把整张表加密记下来：重开启动器、
     // 接回这一局之后桥要按**当初那个端口与令牌**回去听，模组才连得上（见 restoreSession）。
@@ -2022,18 +2048,20 @@ int LauncherManager::adoptRecordedSessions() {
     if (records.isEmpty()) {
         return 0;
     }
-    const QString gameDir = QDir::cleanPath(AppPaths::minecraftDir());
+    const QString gameDir = AppPaths::minecraftDir();
     QList<SessionRecord> kept;
     QList<QPair<SessionRecord, VerifiedProcess>> candidates;
+    QSet<qint64> verifiedPids;
     for (const SessionRecord &record : records) {
+        // 只按已核实的活进程去重。失效记录即使排在前面，也不能挡住同 PID 的有效会话。
+        if (verifiedPids.contains(record.processId)) continue;
         const VerifiedProcess verified = openVerified(record);
         if (verified.handle == nullptr) {
             continue;  // 进程没了、进程号被复用、或者根本不是当初那个程序：这条记录当场作废
         }
+        verifiedPids.insert(record.processId);
         kept.append(record);
-        // 同一个目录在盘上有大小写两种写法（用户自己加的那一条、盘符大小写），Windows 认的是
-        // 同一条路径 —— 按大小写不敏感比，和 FolderManager 判"是不是同一个文件夹"用同一把尺。
-        if (QDir::cleanPath(record.gameDir).compare(gameDir, Qt::CaseInsensitive) != 0) {
+        if (!sameSessionPath(record.gameDir, gameDir)) {
             CloseHandle(verified.handle);  // 别的游戏目录起的：账留着，等用户切过去再接
             continue;
         }
@@ -2069,18 +2097,6 @@ int LauncherManager::adoptRecordedSessions() {
     QList<int> restored;
     for (const auto &candidate : candidates) {
         const SessionRecord &record = candidate.first;
-        bool duplicate = false;
-        for (auto it = m_sessions.constBegin(); it != m_sessions.constEnd(); ++it) {
-            if (it->recordProcessId == record.processId &&
-                it->recordCreatedAtMs == record.createdAtMs) {
-                duplicate = true;
-                break;
-            }
-        }
-        if (duplicate) {
-            CloseHandle(candidate.second.handle);  // 账上同一个进程写了两条：只认一份
-            continue;
-        }
         if (m_nextSessionId <= 0) {
             m_nextSessionId = 1;
         }

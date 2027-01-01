@@ -782,6 +782,10 @@ void runCopyAndSavePageTests() {
             if (page == nullptr) {
                 return;
             }
+            check(!page->worldSettingsPage() && !page->existingFilesPage(QStringLiteral("save")) &&
+                      !page->existingFilesPage(QStringLiteral("config")) &&
+                      !page->existingFilesPage(QStringLiteral("resourcepack")),
+                  "T27.6 打开概览不提前构造存档、配置和资源包列表");
             InstanceFilesPage *saves = page->filesPage(QStringLiteral("save"));
             if (saves == nullptr) {
                 return;

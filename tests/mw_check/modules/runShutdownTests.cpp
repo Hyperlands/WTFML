@@ -1,5 +1,7 @@
 #include "Support.hpp"
 #include "GameLogWindow.hpp"
+#include "ServerConsolePage.hpp"
+#include "controllers/ServerConsoleController.hpp"
 #include "agent/AgentSettings.hpp"
 #include "agent/GameBridge.hpp"
 #include "controllers/BackupController.hpp"
@@ -145,6 +147,29 @@ void runShutdownTests() {
     writeFileAt(AppPaths::versionDir(idV) + QStringLiteral("/mods/假模组.jar"),
                 QByteArrayLiteral("T43-FAKE-JAR"));
 
+    // 看实际弹出的正文和按钮，避免只凭点击下标就认定「退出」和「关主窗」一致。
+    const auto closeWithPrompt = [](MainWindow &window, int choice, const QString &kept) {
+        PromptAnswerer answerer({choice});
+        answerer.start();
+        window.close();
+        answerer.stop();
+        QApplication::processEvents();
+        const auto prompt = answerer.answered.value(0);
+        const bool keeping = !kept.isEmpty();
+        const QString action = keeping ? QStringLiteral("关闭主窗口") : QStringLiteral("退出启动器");
+        check(answerer.answered.size() == 1 && prompt.title == QStringLiteral("仍有程序正在运行") &&
+                  prompt.buttons == QStringList{action, QStringLiteral("取消")} && prompt.defaultButton == 1,
+              QStringLiteral("T43 关窗只问一次，操作为「%1」，默认取消").arg(action), prompt.buttons.join(u'、'));
+        check(prompt.text.contains(action + QStringLiteral("后，以下程序会继续运行。")) &&
+                  prompt.text.contains(QStringLiteral("后台运行")) == keeping &&
+                  prompt.text.contains(QStringLiteral("打开完整界面")) == keeping &&
+                  prompt.text.contains(QStringLiteral("游戏日志窗口")) == kept.contains(QStringLiteral("游戏日志窗口")) &&
+                  prompt.text.contains(QStringLiteral("服务端控制台")) == kept.contains(QStringLiteral("服务端控制台")),
+              QStringLiteral("T43 关窗说明与保留的实时窗口一致（%1）").arg(keeping ? kept : QStringLiteral("无")),
+              prompt.text);
+        return prompt.text;
+    };
+
     // ---------- ①② 关窗：没人在跑就一句话都不问；游戏在跑才问，而且默认那一边是「取消」 ----------
     qint64 holderPid = 0;
     {
@@ -190,16 +215,10 @@ void runShutdownTests() {
             }
 
             // 默认那一边：回车 = 取消 ⇒ `event->ignore()`，窗口不关、游戏照跑。
-            answerNextPrompt(1);
-            w.close();
-            QApplication::processEvents();
+            const auto text = closeWithPrompt(w, 1, {});
             check(w.isVisible() && manager->runningGames().size() == 1 &&
-                      g_modalTitle == QStringLiteral("仍有程序正在运行"),
-                  "★ T43.2 游戏在跑时关窗**先问一句**（标题就是它），默认那一边是「取消」⇒ "
-                  "窗口没关、游戏照跑",
-                  QStringLiteral("「%1」· 在跑 %2 份")
-                      .arg(g_modalTitle)
-                      .arg(manager->runningGames().size()));
+                      text.contains(idV) && !text.contains(QStringLiteral("服务端")),
+                  "T43.2 只列出正在运行的游戏，取消后主窗口和会话都保留", text);
 
             // 换成「关掉启动器」：窗口关掉，而游戏**被交出去**（会话表空了）。
             g_modalTitle.clear();
@@ -241,6 +260,15 @@ void runShutdownTests() {
                                  {QStringLiteral("--fake-server"), QStringLiteral("normal")}, 4000);
             check(pumpUntil([server] { return server->status() == ServerModel::Status::Running; }, 8000),
                   "T43.2b 前提：托管服务端正在运行");
+            auto *consoles = window.findChild<ServerConsoleController *>();
+            if (consoles) consoles->open(serverId);
+            QPointer<ServerConsolePage> console;
+            for (auto *top : QApplication::topLevelWidgets()) {
+                auto *candidate = qobject_cast<ServerConsolePage *>(top);
+                if (candidate && candidate->isVisible()) console = candidate;
+            }
+            auto *back = console ? console->findChild<QPushButton *>(QStringLiteral("serverConsoleOpenLauncher")) : nullptr;
+            check(console && back && !back->isVisible(), "T43.2b 主窗打开时控制台不显示返回按钮");
             EffectiveJavaSettings holderSettings;
             holderSettings.javaPath = QCoreApplication::applicationFilePath();
             const int session = manager->startGame(
@@ -253,16 +281,16 @@ void runShutdownTests() {
             check(log && log->isVisible(), "T43.2b 前提：游戏的实时日志已经打开");
 
             // 先答「取消」：这一趟**不该**立「保留实时日志」的旗子 —— 立了的话之后再也开不出日志窗。
-            answerNextPrompt(1);
-            window.close();
-            QApplication::processEvents();
+            const auto text = closeWithPrompt(window, 1, QStringLiteral("游戏日志窗口和服务端控制台"));
+            check(text.contains(idV) && text.contains(serverId),
+                  "T43.2b 同时列出游戏和托管服务端的名称", text);
             check(window.isVisible() && !sessions->isKeepingLiveLogs(),
                   "T43.2b 关窗被取消时「保留实时日志」不立旗子",
                   QStringLiteral("windowVisible=%1 keeping=%2")
                       .arg(window.isVisible())
                       .arg(sessions->isKeepingLiveLogs()));
 
-            // 再答「继续关闭」：窗口关掉、会话**留着**（进程没交出去）、日志窗留着。
+            // 再答「关闭主窗口」：会话和实时窗口都留着。
             answerNextPrompt(0);
             window.close();
             QApplication::processEvents();
@@ -281,6 +309,9 @@ void runShutdownTests() {
                       .arg(processAlive(liveLogPid)));
 
             // 关窗之后游戏才出的那两行：日志窗要接着收到（会话没交出去）。
+            check(console && console->isVisible() && console->testAttribute(Qt::WA_QuitOnClose) &&
+                      back && back->isVisible() && server->isRunning(),
+                  "T43.2b 同时保留实时日志与控制台，原服务端连接仍在");
             writeFileAt(AppPaths::versionDir(idV) + QStringLiteral("/wtfml-live-log-continue"), "go");
             check(pumpUntil([&] {
                       return log && log->allLogText().contains(QStringLiteral("game stdout after launcher closes")) &&
@@ -301,6 +332,35 @@ void runShutdownTests() {
                       return server->status() == ServerModel::Status::Running &&
                              runLabel->text() == MainWindowUI::runStateRunningCountText(2);
                   }, 8000), "T43.2b 重开的主窗口将游戏和仍在运行的服务端一并计数");
+            // 只剩内置控制台，另一份启动器发来的唤回请求仍要回到原来的主窗口。
+            if (console && back && log) {
+                log->close();
+                QApplication::processEvents();
+                const auto channel = root.filePath(QStringLiteral("WTFML-console-handoff"));
+                check(LauncherInstance::listen({channel}, [guard = QPointer<MainWindow>(&window)](const QString &file) {
+                    if (guard) guard->showFromAnotherInstance(file);
+                }), "T43.2b 为控制台唤回测试创建独立通道");
+                closeWithPrompt(window, 0, QStringLiteral("服务端控制台"));
+                check(!window.isVisible() && console && console->isVisible() && sessions->isKeepingLiveLogs() &&
+                          manager->session(session).processId == liveLogPid,
+                      "T43.2b 只留控制台也保留原游戏会话");
+                std::atomic<bool> finished{false};
+                bool answered = false;
+                ShowRequestThread client(channel, {}, &finished, &answered);
+                client.start();
+                pumpUntil([&] { return finished.load() && window.isVisible(); }, 6000);
+                client.wait();
+                check(answered && window.isVisible() && console && console->isVisible() &&
+                          !console->testAttribute(Qt::WA_QuitOnClose) && !back->isVisible() &&
+                          manager->runningGames().size() == 1 && workspace->runningServerIds().size() == 1,
+                      "T43.2b 第二份启动器唤回主窗口，控制台身份未变，游戏和服务端各一份");
+                if (window.isVisible() && console) {
+                    answerNextPrompt(0);
+                    window.close();
+                    if (console && back->isVisible()) back->click();
+                    check(window.isVisible() && !sessions->isKeepingLiveLogs(), "T43.2b 控制台能独立唤回主窗口");
+                }
+            }
             check(server->requestStop(), "T43.2b 恢复连接后仍可正常停止服务端");
             check(pumpUntil([server, runLabel] {
                       return !server->isRunning() &&
@@ -320,9 +380,12 @@ void runShutdownTests() {
             }
             check(viewer && viewer->isVisible(), "T43.2b 前提：日志文件查看器开着");
 
-            answerNextPrompt(0);
-            window.close();
-            QApplication::processEvents();
+            closeWithPrompt(window, 1, {});
+            check(window.isVisible() && viewer && viewer->isVisible(),
+                  "T43.2b 文件查看器不算实时窗口，取消退出后仍可查看文件");
+            sessions->openGameLogForSession(session);
+            log = sessions->gameLogWindow(session);
+            closeWithPrompt(window, 0, QStringLiteral("游戏日志窗口"));
             check(!viewer || !viewer->isVisible(),
                   "T43.2b 关主窗时收掉不再实时的日志窗（文件查看器）");
             if (log) log->close();
@@ -520,6 +583,44 @@ void runShutdownTests() {
     }
     check(bothAlive, "T43.5 关窗之后那两个游戏进程还活着");
 
+    // 把损坏记录放在真记录前。先验证身份再去重，避免错误记录抢占同 PID 的有效会话。
+    qint64 firstCreation = 0;
+    if (bothAlive) {
+        QFile ledger(AppPaths::gameSessionRecordsPath());
+        const bool opened = ledger.open(QIODevice::ReadOnly);
+        auto json = opened ? QJsonDocument::fromJson(ledger.readAll()).object() : QJsonObject();
+        ledger.close();
+        auto records = json.value(QStringLiteral("records")).toArray();
+        check(records.size() == 2, "T43.5 夹具开了两份，账上也只有两份");
+        if (records.size() == 2) {
+            auto valid = records.at(0).toObject();
+            firstCreation = valid.value(QStringLiteral("createdAtMs")).toInteger();
+            valid.remove(QStringLiteral("startedAtMs"));
+            valid.insert(QStringLiteral("gameDir"), QDir::toNativeSeparators(root.path().toUpper()));
+            records.replace(0, valid);
+            records.append(valid);
+            auto wrongImage = valid;
+            wrongImage.insert(QStringLiteral("program"),
+                              QDir(root.path()).filePath(QFileInfo(QCoreApplication::applicationFilePath()).fileName()));
+            wrongImage.insert(QStringLiteral("displayName"), QStringLiteral("wrong-image"));
+            records.prepend(wrongImage);
+            auto missingImage = valid;
+            missingImage.remove(QStringLiteral("program"));
+            missingImage.insert(QStringLiteral("displayName"), QStringLiteral("missing-image"));
+            records.prepend(missingImage);
+            auto overflow = valid;
+            overflow.insert(QStringLiteral("processId"), adoptPids.at(0) + (qint64(1) << 32));
+            records.prepend(overflow);
+            auto unsafe = valid;
+            unsafe.insert(QStringLiteral("versionId"), QStringLiteral("../other"));
+            records.prepend(unsafe);
+            json.insert(QStringLiteral("records"), records);
+            const auto bytes = QJsonDocument(json).toJson();
+            check(ledger.open(QIODevice::WriteOnly) && ledger.write(bytes) == bytes.size(),
+                  "T43.5 写入重复、越界、缺少映像和同名不同路径的隔离记录");
+        }
+    }
+
     // ⑤ 重开：两份都接回来，多开序号按启动时间排（先起的 #1）。
     {
         MainWindow w;
@@ -532,6 +633,12 @@ void runShutdownTests() {
               "★ T43.5 重开启动器后两份都接回来了（运行状态不再为空）",
               QStringLiteral("在跑 %1 份").arg(games.size()));
         if (games.size() == 2) {
+            check(games.at(0).versionId == idV && games.at(0).displayName == QStringLiteral("1.98.1") &&
+                      games.at(0).startedAtMs == firstCreation && firstCreation > 0,
+                  "T43.5 忽略无效会话，目录拼写差异仍可接回，缺启动时间时使用创建时间");
+            check(manager->adoptRecordedSessions() == 0 && manager->runningCount() == 2 &&
+                      manager->recordedStartTimes().size() == 2,
+                  "T43.5 重复恢复不重复计数，账上仅保留两条有效记录");
             check(games.at(0).processId == adoptPids.at(0) && games.at(1).processId == adoptPids.at(1),
                   "★ T43.5 接回来的顺序按启动时间（先起的会话号在前）");
             check(games.at(0).instanceNumbered && games.at(0).instanceNumber == 1 &&

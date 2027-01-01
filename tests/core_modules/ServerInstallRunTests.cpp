@@ -1,7 +1,146 @@
 #include "Support.hpp"
+#include "server/ServerVersionProbe.hpp"
+#include <QNetworkProxy>
+
+namespace {
+void checkServerVersionProbe() {
+    const QByteArray valid = R"({"id":"26.4.1-rc-4","downloads":{"server":{"url":"https://example.invalid/server.jar"}}})";
+    MinecraftVersion version;
+    version.id = QStringLiteral("26.4.1-rc-4");
+    auto local = QJsonDocument::fromJson(valid).object();
+    check(!ServerInstallRun::hasServerMetadata(local, QStringLiteral("26.3")),
+          "ZY8 本地 JSON 标明另一个版本时不能用来安装");
+    local.remove(QStringLiteral("id"));
+    check(ServerInstallRun::hasServerMetadata(local, version.id),
+          "ZY8 保留对省略 id 的旧本地文件的支持");
+    version.url = QStringLiteral("https://piston-meta.mojang.com/v1/packages/%1/%2.json")
+                      .arg(synth::sha1Of(valid), version.id);
+    const QString mirror = DownloadManager::mirrorVersionJsonUrl(version.id);
+    DownloadManager downloads;
+    downloads.setUseMirror(false);
+    const bool restricted = RegionPolicy::restricted();
+    check(downloads.serverVersionJsonUrls(version) ==
+              (restricted ? QStringList{version.url} : QStringList{version.url, mirror}),
+          "ZY8 官方优先时，地区允许才添加镜像备用地址");
+    downloads.setUseMirror(true);
+    check(downloads.serverVersionJsonUrls(version) ==
+              (restricted ? QStringList{version.url} : QStringList{mirror, version.url}),
+          "ZY8 镜像优先时保留原清单地址，受限时只走官方");
+    MinecraftVersion custom = version;
+    custom.url = QStringLiteral("https://piston-meta.mojang.com.example.invalid/version.json");
+    check(downloads.serverVersionJsonUrls(custom) == QStringList{custom.url},
+          "ZY8 非官方主机不添加镜像");
+    downloads.setVersionManifestUrlOverride(QStringLiteral("http://127.0.0.1/manifest"));
+    check(downloads.serverVersionJsonUrls(version) == QStringList{version.url},
+          "ZY8 自定义清单不添加公网备用地址");
+    downloads.setVersionManifestUrlOverride({});
+    downloads.demoteMirrorForSlowDownload(QUrl(mirror).host());
+    check(downloads.serverVersionJsonUrls(version) == QStringList{version.url},
+          "ZY8 降级中的镜像不参与探测");
+
+    FakeIconServer first, backup;
+    QTcpServer stalled;
+    const bool ready = first.start() && backup.start() && stalled.listen(QHostAddress::LocalHost, 0);
+    check(ready, "ZY8 两个本地 HTTP 源和一个无响应端口就绪");
+    if (!ready) return;
+    const auto url = [](const QTcpServer &server) {
+        return QStringLiteral("http://127.0.0.1:%1/version.json").arg(server.serverPort());
+    };
+    const QString primary = url(first.server), alternate = url(backup.server), slow = url(stalled);
+    backup.body = valid;
+    struct Result {
+        QJsonObject object;
+        QString error;
+        int calls = 0;
+        int switches = 0;
+    };
+    const auto probe = [](const MinecraftVersion &entry, const QStringList &urls, int timeout = 2000) {
+        Result result;
+        QEventLoop loop;
+        QNetworkAccessManager network;
+        network.setProxy(QNetworkProxy::NoProxy);
+        new ServerInstallRun::ServerVersionProbe(&loop, &network, entry, urls,
+            [&](const QJsonDocument &doc, const QString &error) {
+                ++result.calls;
+                result.object = doc.object();
+                result.error = error;
+                loop.quit();
+            }, timeout, [&] { ++result.switches; });
+        QTimer::singleShot(5000, &loop, &QEventLoop::quit);
+        loop.exec();
+        return result;
+    };
+    const auto success = [](const Result &result) {
+        return result.calls == 1 && result.error.isEmpty() &&
+               ServerInstall::vanillaServerDownload(result.object).ok();
+    };
+    first.body = valid;
+    check(success(probe(version, {primary, alternate})) && first.requests == 1 && backup.requests == 0,
+          "ZY8 主源可用时只发一条请求");
+    first.body.append(' ');
+    check(success(probe(version, {primary, alternate})) && backup.requests == 1,
+          "ZY8 版本正确但原始字节校验失败，换源后再核对");
+    first.status = 503;
+    check(success(probe(version, {primary, alternate})) && backup.requests == 2,
+          "ZY8 HTTP 失败自动切换到备用源");
+    first.status = 200;
+    const auto timeout = probe(version, {slow}, 200);
+    check(timeout.calls == 1 && timeout.object.isEmpty() && timeout.error.contains(QStringLiteral("超时")) &&
+              !timeout.error.contains(QStringLiteral("取消")),
+          "ZY8 到达截止时间按超时提示", timeout.error);
+    const auto recovered = probe(version, {slow, alternate}, 500);
+    check(success(recovered) && recovered.switches == 1 && backup.requests == 3,
+          "ZY8 主源超时，备用源仍能完成");
+    backup.body = first.body;
+    const auto mismatch = probe(version, {primary, alternate});
+    check(mismatch.calls == 1 && mismatch.object.isEmpty() &&
+              mismatch.error.contains(QStringLiteral("备用源")) && backup.requests == 4,
+          "ZY8 两个源都不匹配时只报一次失败，备用源也要核对原始摘要", mismatch.error);
+    first.body = R"({"id":"26.3","downloads":{}})";
+    const auto wrongId = probe(custom, {primary});
+    check(wrongId.calls == 1 && wrongId.object.isEmpty() && !wrongId.error.isEmpty(),
+          "ZY8 无摘要时仍拒收其他版本");
+    first.body = R"({"id":"26.4.1-rc-4"})";
+    check(!probe(custom, {primary}).error.isEmpty(), "ZY8 缺少 downloads 的响应不能缓存成无服务端");
+    first.body = R"({"id":"26.4.1-rc-4","downloads":{"server":{"url":"file:///server.jar"}}})";
+    check(!probe(custom, {primary}).error.isEmpty(), "ZY8 拒绝版本信息中无效的服务端下载地址");
+    first.body = QByteArrayLiteral("<html>bad gateway</html>");
+    check(!probe(custom, {primary}).error.isEmpty(), "ZY8 HTTP 200 但正文无效时不能当作无服务端");
+    first.body = QByteArray(DownloadManager::kMaxVersionMetadataBytes + 1, ' ');
+    const auto oversized = probe(custom, {primary});
+    check(oversized.calls == 1 && oversized.error.contains(QStringLiteral("字节上限")),
+          "ZY8 超限中止明确提示大小限制", oversized.error);
+    first.body = R"({"id":"26.4.1-rc-4","downloads":{}})";
+    const auto ancient = probe(custom, {primary, alternate});
+    check(ancient.calls == 1 && ancient.error.isEmpty() && !ancient.object.isEmpty() &&
+              backup.requests == 4, "ZY8 确实无服务端的版本不换源");
+
+    QTcpServer pending;
+    if (!pending.listen(QHostAddress::LocalHost, 0)) {
+        check(false, "ZY8 取消测试端口就绪");
+        return;
+    }
+    QNetworkAccessManager network;
+    network.setProxy(QNetworkProxy::NoProxy);
+    QEventLoop loop;
+    bool completed = false, cancelled = false;
+    QPointer<ServerInstallRun::ServerVersionProbe> job = new ServerInstallRun::ServerVersionProbe(
+        &loop, &network, version, {url(pending), alternate},
+        [&](const QJsonDocument &, const QString &) { completed = true; }, 500);
+    QObject::connect(&pending, &QTcpServer::newConnection, &loop, [&] {
+        cancelled = true;
+        delete job.data();
+        QTimer::singleShot(100, &loop, &QEventLoop::quit);
+    });
+    QTimer::singleShot(1500, &loop, &QEventLoop::quit);
+    loop.exec();
+    check(cancelled && !completed && backup.requests == 4, "ZY8 离页销毁作业后不换源、不回调");
+}
+}  // namespace
 
 void runServerInstallRunTests() {
     section("ZY. 服务端安装那四段：还差哪一份元数据 / 取回来怎么读");
+    checkServerVersionProbe();
 
     // ---------- ZY0. 哪一档这一轮接没接 ----------
     {

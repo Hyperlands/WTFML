@@ -300,8 +300,10 @@ public:
         if (stableOut != nullptr) *stableOut = QList<bool>{true};
         return true;
     }
-    bool upgradeInspect(const QString &instanceId, QJsonObject *data, QString *problem) override {
+    bool upgradeInspect(const QString &instanceId, const QString &targetId,
+                        QJsonObject *data, QString *problem) override {
         Q_UNUSED(instanceId);
+        Q_UNUSED(targetId);
         Q_UNUSED(problem);
         *data = QJsonObject{};
         return true;

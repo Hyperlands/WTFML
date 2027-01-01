@@ -164,6 +164,8 @@ public:
         /// 在它不被主页选中时生效。由调用方按 `MainWindow::memoryFollowsSettings()` 填。
         bool memoryFollowsGlobal = false;
         bool autoJava = false;
+        /// 全局设置页同算法的预估值。启动时才计入模组和整合包的需求。
+        int suggestedMemoryMb = 0;
     };
 
     /**
@@ -654,6 +656,8 @@ public:
 
     /// 给验证工程用的访问器：某一页那个文件列表控件（键见 filePageKeys()）。
     InstanceFilesPage *filesPage(const QString &key);
+    /// 只查已有列表。实例改名时不为更新按钮而创建隐藏页。
+    InstanceFilesPage *existingFilesPage(const QString &key) const { return m_filesPages.value(key); }
     QList<QWidget *> shortcutButtons() const { return m_shortcutButtons; }
     QTreeWidget *serverTree() const { return m_serverTree; }
     QLabel *serverNotice() const { return m_serverNotice; }
@@ -789,8 +793,7 @@ public:
     /// 灌内容（`openConfigEditor()`），不再重新连。所以**接回来的时候不要把它当
     /// 一次性的**（那会连第二遍，于是保存一次写两个盘）。
     ///
-    /// NOTE: 读它之前先确认这一页开着没有 —— 没开的话它一样在（构造时就建了），只是
-    /// 没露脸。这和"资源详情页那一个对象建一次留着"是同一条规矩。
+    /// 访问时会创建配置页。只为接线时等 filePageBuilt()。
     ConfigFileEditorPage *configFilePage() const {
         const_cast<InstanceSettingsDialog *>(this)->ensureFilePage(QStringLiteral("config"));
         return m_configEditor;
@@ -1599,7 +1602,7 @@ public:
     }
     /// 自动档下两行内存数字框的提示（也是它们被禁用的原因）。
     static QString memoryAutoDisabledHint() {
-        return QCoreApplication::translate("InstanceSettingsDialog", "自动分配内存时，手动设置不生效。");
+        return QCoreApplication::translate("InstanceSettingsDialog", "显示的是预估值。启动时根据可用内存、模组数量和整合包要求重新计算。");
     }
     /// 高级选项那个折叠按钮上的字。默认折叠 —— 里面两项都是"改错了会让游戏起不来"
     /// 的东西，不该一打开对话框就摆在眼前。
@@ -1648,9 +1651,13 @@ signals:
     /// 给"要在某一页的控件上接线"的调用方用：页是懒建的，开页那一刻 `findChild()` 摸到的
     /// 是空的，只能等这一发。**只在建出来那一次发**，切回来不再发。
     void pageBuilt(const QString &key);
+    /// 文件页的列表和编辑器均已就绪。每页只发一次，晚于创建外壳的 pageBuilt()。
+    void filePageBuilt(const QString &key, InstanceFilesPage *files);
     /// 升级页模组检查表里 @p file 那一行的处理方式被用户改了（新值已写进 `upgradeModOverrides`）。
     /// 「Fabric API」那一行（#167）靠它让升级页目标栏那一格跟上。
     void upgradeModChoiceChanged(const QString &file);
+    /// 在方案确认页接受精确前置建议，回到同一份兼容性检查结果中更新目标文件。
+    void upgradeReleaseChosen(const QString &file, const QString &projectKey, const QVariant &release);
     void resourcePackPageEntered();
     /// 文件管理页重新扫描目录后通知控制器更新资源识别和图标。
     void filePagesRefreshed();
@@ -2144,6 +2151,7 @@ private:
 
     /// 「分配方式」那一行现在停在第几档（启动页还没建出来 = 跟随全局那一档）。
     int memoryModeIndex() const;
+    void refreshMemoryControls();
 
     /// 摆某一项的档位（`custom` = true 就是「自定义」）。**不发任何信号**。
     ///
@@ -2546,6 +2554,9 @@ private:
     QComboBox *m_javaRuntimeCombo = nullptr;
     QComboBox *m_memoryModeCombo = nullptr;
     QLabel *m_memoryModeHint = nullptr;
+    QLabel *m_memoryHint = nullptr;
+    std::optional<int> m_manualMemoryMb;
+    bool m_memoryModeChanged = false;
     QSpinBox *m_memoryMaxSpin = nullptr;
     MemorySlider *m_memoryMaxSlider = nullptr;
     QSpinBox *m_memoryMinSpin = nullptr;
@@ -2585,13 +2596,11 @@ private:
 
     /// 每一项的档位下拉框，键是那个 field（`javaPathField()` 那一组）。
     ///
-    /// 七行长得一模一样，写成表就不必再维护那条 if 链。存在成员里（而不是每次
+    /// 同类行写成表就不必再维护那条 if 链。存在成员里（而不是每次
     /// findChild）是因为 refreshHints() 每次信号都要读它们算"有效值"，而那是按键
     /// 最频繁的一条路。
     QHash<QString, QComboBox *> m_choiceCombos;
-    /// 「最大内存」「最小内存」两行那一格的容器 —— 自动档下整行禁用，
-    /// 禁用的是这两个容器（连同里面的档位下拉框），不是只禁数字框。
-    QWidget *m_xmxFollowCell = nullptr;
+    /// 保留原有的隐藏最小内存设置。
     QWidget *m_xmsFollowCell = nullptr;
     /// 每一项在「自定义」状态下那句话（选「跟随全局」时说的是"当前全局是哪个值"，
     /// 两种形态都由 refreshHints() 写进同一个 QLabel）。

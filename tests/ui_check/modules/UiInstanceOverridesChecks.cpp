@@ -1,6 +1,8 @@
 #include "Support.hpp"
 #include "InstanceSettingsSignature.hpp"
 #include "InstanceSettingsPageChoices.hpp"
+#include "MainWindowPageLayout.hpp"
+#include "MemorySlider.hpp"
 int UiInstanceOverridesChecks() {
 
     // ------------------------------------------------------------------
@@ -8,8 +10,7 @@ int UiInstanceOverridesChecks() {
     // （写进 wtfml.meta、失败弹窗）在 MainWindow 里，mw_check 的 U 段验它不渗进全局，
     // 而"这份值合起来会变成什么"由 verify 的 R 段钉住（resolveJavaSettings）。
     //
-    // 驱动方式就是它和其它对话框的那条约定：**控件的值就是结果**，没有内部影子状态，
-    // 所以这里摆完控件直接读 override()，不用走 exec()（模态窗在 offscreen 里驱不动）。
+    // 设置控件后直接读 override()，额外检查内存手动值在切换模式后仍然保留。
     {
         using Dlg = InstanceSettingsDialog;
         // 「实例名」那一格的初值取的是**目录名**（构造的第二个实参），不是标题上那个显示名。
@@ -24,6 +25,7 @@ int UiInstanceOverridesChecks() {
             g.xmx = 4096;
             g.xms = 1024;
             g.autoMemory = false;
+            g.suggestedMemoryMb = 5632;
             g.extraJvmArgs = QStringLiteral("-XX:+UseG1GC");
             return g;
         }();
@@ -1188,7 +1190,7 @@ int UiInstanceOverridesChecks() {
             // 启动包装器那一行在「高级选项」里，和其他行同一个形状 —— 它也是一个
             // 两项的档位下拉框 + 一格控件，所以一起数进来（少它一条，"以后新加一项会不会
             // 悄悄漏掉档位"那件事就没有断言盯着）。
-            const QStringList fields = {Dlg::javaPathField(),      Dlg::xmxField(),
+            const QStringList fields = {Dlg::javaPathField(),
                                         Dlg::xmsField(),           Dlg::extraJvmArgsField(),
                                         Dlg::windowModeField(),    Dlg::windowWidthField(),
                                         Dlg::launchWrapperField()};
@@ -1210,14 +1212,16 @@ int UiInstanceOverridesChecks() {
             }
             check(allChoices,
                   "★★ U1 各项均支持跟随全局与自定义，Java 另有自动与版本选择",
-                  wrong.isEmpty() ? QStringLiteral("七项都是")
+                  wrong.isEmpty() ? QStringLiteral("各项均符合")
                                   : wrong.join(QStringLiteral(" / ")));
             const QList<QRadioButton *> leftoverRadios = dialog.findChildren<QRadioButton *>();
             check(leftoverRadios.isEmpty(),
                   "★★ U1 这一整页里**一个单选框都不剩**（用户原话「所有单选框换成下拉的」）",
                   QStringLiteral("还剩 %1 颗").arg(leftoverRadios.size()));
-            check(allRows,
-                  "★★ U1 那七项「档位那一格」的 objectName 没变（choiceRowName() 照样找得回来）");
+            check(allRows && dialog.findChild<QWidget *>(Dlg::choiceRowName(Dlg::xmxField())),
+                  "★★ U1 启动设置各行的 objectName 保留");
+            check(!choiceCombo(dialog, Dlg::xmxField()),
+                  "U1 最大内存只需选择一次分配方式");
             check(choiceText(dialog, Dlg::javaPathField(), 1) == Dlg::tr("自动选择"),
                   "U1 Java 列表提供独立自动选择");
             check(lineEditOf(dialog, Dlg::javaPathEditName()) != nullptr &&
@@ -1397,7 +1401,7 @@ int UiInstanceOverridesChecks() {
             dialog.showPage(Dlg::launchCategoryKey());
             dialog.showPage(Dlg::overviewCategoryKey());
             setChoice(dialog, Dlg::javaPathField(), true);
-            setChoice(dialog, Dlg::xmxField(), true);
+            dialog.findChild<QComboBox *>(Dlg::memoryModeComboName())->setCurrentIndex(Dlg::memoryModeManualIndex());
             setChoice(dialog, Dlg::extraJvmArgsField(), true);
             lineEditOf(dialog, Dlg::javaPathEditName())->setText(QStringLiteral("D:/jdk8/java.exe"));
             dialog.findChild<QSpinBox *>(Dlg::memoryMaxSpinName())->setValue(8192);
@@ -1408,8 +1412,8 @@ int UiInstanceOverridesChecks() {
                       ov.xmx.has_value() && *ov.xmx == 8192 && ov.extraJvmArgs.has_value() &&
                       *ov.extraJvmArgs == QStringLiteral("-Xss2M"),
                   "U3 三项自定义的值都读出来了");
-            check(!ov.xms.has_value() && !ov.autoMemory.has_value(),
-                  "U3 没切「自定义」的那两项一个值都不给（跟随全局 = 键不存在）");
+            check(!ov.xms.has_value() && ov.autoMemory == false,
+                  "U3 手动分配只写入最大内存和手动模式");
             check(hintOf(dialog, Dlg::xmxField()) !=
                       Dlg::followHint(QStringLiteral("4096 MB")),
                   "U3 切了自定义之后那行不再写「跟随全局（当前 …）」",
@@ -1458,6 +1462,7 @@ int UiInstanceOverridesChecks() {
             auto *maxSpin = dialog.findChild<QSpinBox *>(Dlg::memoryMaxSpinName());
             auto *minSpin = dialog.findChild<QSpinBox *>(Dlg::memoryMinSpinName());
             auto *mode = dialog.findChild<QComboBox *>(Dlg::memoryModeComboName());
+            auto *slider = dynamic_cast<MemorySlider *>(dialog.findChild<QSlider *>(Dlg::memoryMaxSliderName()));
             check(mode != nullptr && mode->count() == 3 &&
                       mode->itemText(Dlg::memoryModeFollowIndex()) == Dlg::memoryModeFollowText() &&
                       mode->itemText(Dlg::memoryModeAutoIndex()) == Dlg::memoryModeAutoText() &&
@@ -1466,21 +1471,27 @@ int UiInstanceOverridesChecks() {
                   mode != nullptr ? QStringLiteral("%1 项").arg(mode->count())
                                   : QStringLiteral("<没找到>"));
             check(mode != nullptr && mode->currentIndex() == Dlg::memoryModeFollowIndex() &&
-                      !dialog.effectiveAutoMemory() && !maxSpin->isEnabled() && !minSpin->isEnabled(),
-                  "U5 默认跟随全局：全局是手动档，最大内存那一格又是「跟随全局」⇒ 两行内存禁用");
+                      !dialog.effectiveAutoMemory() && !maxSpin->isEnabled() && !minSpin->isEnabled() &&
+                      slider && !slider->isEnabled() && slider->valueMb() == global.xmx &&
+                      !slider->hasAutoValue() && maxSpin->value() == global.xmx,
+                  "U5 跟随手动全局时显示全局值，实例内存只读");
             check(!dialog.override().autoMemory.has_value(),
                   "U5 跟随全局不往覆盖里写 autoMemory");
-            // 手动分配：覆盖里写 false；最大内存切「自定义」之后两行才活。
             mode->setCurrentIndex(Dlg::memoryModeManualIndex());
             check(!dialog.effectiveAutoMemory() &&
                       dialog.override().autoMemory.has_value() && !*dialog.override().autoMemory,
                   "U5 手动分配：覆盖里写 autoMemory = false");
-            setChoice(dialog, Dlg::xmxField(), true);
-            check(maxSpin->isEnabled() && minSpin->isEnabled(),
-                  "U5 手动分配 + 最大内存切「自定义」之后两行内存可用");
+            check(maxSpin->isEnabled() && minSpin->isEnabled() && slider && slider->isEnabled() &&
+                      maxSpin->singleStep() == MainWindowUI::memoryStepMb() &&
+                      maxSpin->minimumWidth() == MainWindowPageLayout::kMemorySpinWidth &&
+                      maxSpin->minimum() == MainWindowUI::memoryMaxMinMb() && maxSpin->suffix() == QStringLiteral(" MB"),
+                  "U5 手动分配立即可编辑，步长、输入框宽度、下限和单位与全局相同");
+            if (slider) slider->setValueMb(3072);
+            check(maxSpin->value() == 3072 && dialog.override().xmx == 3072,
+                  "U5 拖动滑条同步输入框和实例设置");
             maxSpin->setValue(2048);
             const Dlg::Override ov = dialog.override();
-            check(ov.xmx.has_value() && *ov.xmx == 2048 && ov.autoMemory.has_value() &&
+            check(slider && slider->valueMb() == 2048 && ov.xmx == 2048 && ov.autoMemory.has_value() &&
                       !*ov.autoMemory,
                   "U5 自定义的 Xmx 与手动档一起读出来",
                   ov.xmx.has_value() ? QString::number(*ov.xmx) : QStringLiteral("<无>"));
@@ -1488,12 +1499,20 @@ int UiInstanceOverridesChecks() {
             mode->setCurrentIndex(Dlg::memoryModeAutoIndex());
             const Dlg::Override autoOv = dialog.override();
             check(dialog.effectiveAutoMemory() && !maxSpin->isEnabled() && !minSpin->isEnabled() &&
+                      slider && !slider->isEnabled() && slider->autoValueMb() == global.suggestedMemoryMb &&
+                      maxSpin->value() == global.suggestedMemoryMb &&
                       autoOv.autoMemory.has_value() && *autoOv.autoMemory &&
                       !autoOv.xmx.has_value() && !autoOv.xms.has_value(),
                   "★ U5 自动分配：两行内存禁用，覆盖里只写 autoMemory = true（Xmx / Xms 不写）");
             check(hintOf(dialog, Dlg::xmxField()) == Dlg::memoryAutoDisabledHint(),
                   "U5 而且那行说明了为什么（自动档下这两个数按系统内存现算）",
                   hintOf(dialog, Dlg::xmxField()));
+            mode->setCurrentIndex(Dlg::memoryModeFollowIndex());
+            check(!dialog.override().xmx && !dialog.override().autoMemory && maxSpin->value() == global.xmx,
+                  "U5 恢复跟随时清除内存覆盖");
+            mode->setCurrentIndex(Dlg::memoryModeManualIndex());
+            check(slider && !slider->hasAutoValue() && maxSpin->value() == 2048 && dialog.override().xmx == 2048,
+                  "U5 返回手动档保留手动值，不拿预估值覆盖");
 
             // 全局是自动档 + 跟随全局：跟着全局走，这一页的条和数字框禁用。
             Dlg::GlobalValues autoGlobal = global;
@@ -1507,6 +1526,7 @@ int UiInstanceOverridesChecks() {
                 autoDialog.findChild<QSpinBox *>(Dlg::memoryMaxSpinName());
             check(autoDialog.effectiveAutoMemory() &&
                       autoMaxSpin != nullptr && !autoMaxSpin->isEnabled() &&
+                      autoMaxSpin->value() == autoGlobal.suggestedMemoryMb &&
                       !autoDialog.override().autoMemory.has_value(),
                   "U5 全局自动档 + 跟随全局 ⇒ 这一页的条和数字框禁用（不往覆盖里写 autoMemory）");
             check(hintOf(autoDialog, Dlg::xmxField()) == Dlg::memoryAutoDisabledHint(),
@@ -1727,27 +1747,23 @@ int UiInstanceOverridesChecks() {
                       QStringLiteral("D:/实例自己的/java.exe"),
                   "U8 控件里填的是覆盖值",
                   lineEditOf(dialog, Dlg::javaPathEditName())->text());
-            check(isFollow(dialog, Dlg::xmxField()),
-                  "U8 没有覆盖的那一项停在「跟随全局」上");
+            check(!dialog.override().xmx,
+                  "U8 旧实例只指定手动模式，打开设置不会写入最大内存");
             check(dialog.findChild<QSpinBox *>(Dlg::memoryMaxSpinName())->value() == 4096,
                   "U8 而且它的起点是**全局的有效值**（用户是想微调，不是想从头填）",
                   QString::number(dialog.findChild<QSpinBox *>(Dlg::memoryMaxSpinName())->value()));
 
             // `current.autoMemory = false`：分配方式停在「手动分配」，全局是自动档也不跟着走。
-            // 手动档下最大内存那一格是「跟随全局」⇒ 条和数字框仍灰（要填数先点「自定义」）。
             auto *mode = dialog.findChild<QComboBox *>(Dlg::memoryModeComboName());
             check(mode != nullptr && mode->currentIndex() == Dlg::memoryModeManualIndex() &&
                       !dialog.effectiveAutoMemory(),
                   "★ U8 盘上的 autoMemory = false ⇒ 停在「手动分配」（全局是自动档也不跟）");
-            check(!dialog.findChild<QSpinBox *>(Dlg::memoryMaxSpinName())->isEnabled() &&
-                      !dialog.findChild<QSpinBox *>(Dlg::memoryMinSpinName())->isEnabled(),
-                  "U8 手动档 + 最大内存「跟随全局」⇒ 两行内存禁用（拖了也落不了值）");
-            setChoice(dialog, Dlg::xmxField(), true);
-            check(dialog.findChild<QSpinBox *>(Dlg::memoryMaxSpinName())->isEnabled(),
-                  "U8 手动档下切「自定义」就能填");
+            auto *maxSpin = dialog.findChild<QSpinBox *>(Dlg::memoryMaxSpinName());
+            maxSpin->setValue(1789);
+            check(maxSpin->isEnabled() && dialog.override().xmx == 1789,
+                  "U8 旧版手动档可直接填入非整步长的精确值");
             // 分配方式摆回「跟随全局」再读：全局是自动档 ⇒ 两行禁用，覆盖里不再有 autoMemory。
             mode->setCurrentIndex(Dlg::memoryModeFollowIndex());
-            setChoice(dialog, Dlg::xmxField(), false);
             const Dlg::Override back = dialog.override();
             check(dialog.effectiveAutoMemory() &&
                       !dialog.findChild<QSpinBox *>(Dlg::memoryMaxSpinName())->isEnabled() &&
@@ -1789,7 +1805,7 @@ int UiInstanceOverridesChecks() {
             // 就是概览，这一节里量几何的那些判据都是在那上面量的。
             dialog.showPage(Dlg::launchCategoryKey());
             dialog.showPage(Dlg::overviewCategoryKey());
-                setChoice(dialog, Dlg::xmxField(), true);
+                dialog.findChild<QComboBox *>(Dlg::memoryModeComboName())->setCurrentIndex(Dlg::memoryModeManualIndex());
                 return dialog.findChild<QSpinBox *>(Dlg::memoryMaxSpinName())->maximum();
             };
             check(maxOf(8192) == 8192, "U8b 调用方给了上限就用它", QString::number(maxOf(8192)));

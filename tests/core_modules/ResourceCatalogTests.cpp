@@ -68,6 +68,12 @@ void runResourceCatalogTests() {
         const auto jei = index.match(Source::Modrinth, {}, {}, QStringLiteral("Just Enough Items (JEI)"));
         check(jei.entry && jei.entry->id == 49 && jei.entry->wikiUrl().endsWith(QStringLiteral("/49.html")),
               "MC encyclopedia name matching accepts platform aliases in parentheses");
+        const auto aliases = index.match(Source::Modrinth, {}, {}, QStringLiteral("Ｊust   Enough ITEMS (JEI物品管理器)"));
+        check(aliases.entry && aliases.entry->id == 49 && !aliases.projectIdentity &&
+                  !index.match(Source::Modrinth, {}, {}, QStringLiteral("Same (fork)")).entry &&
+                  !index.match(Source::Modrinth, {}, {}, QStringLiteral("Sodium and Create")).entry &&
+                  !index.match(Source::Modrinth, {}, {}, QStringLiteral("钠 (fork)")).entry,
+              "Partial matches normalize both aliases, reject conflicting projects and skip short names");
         check(ModNameIndex::projectUrl(Source::Modrinth,
                   QStringLiteral("https://modrinth.com@unrelated.invalid/mod/sodium")).isEmpty(),
               "Local mod table accepts only HTTPS project pages from the named platform");

@@ -196,17 +196,15 @@ void MainWindow::updateBottomBar() {
     updateBottomBarTaskSummary();
 
     // ---------- 右：当前实例运行状态 ----------
-    // 运行状态单独一个函数（和中间那格 `updateBottomBarTaskSummary()` 对称）。
-    // 理由不是"函数太长"：红那一档现在看的是**账本**（账上还有没有没处理的异常退出），
-    // 而账本每变一次都会来一发信号 —— 一发信号就重画整条底栏（连头像、账号名一起）是浪费，
-    // 也把"这事儿归谁刷新"弄糊了。拆开之后：账本变 ⇒ 只叫这一格和中间那一格。
+    // 进程状态独立于任务进度，整页刷新和会话变化时才需要更新。
     updateBottomBarRunState();
 }
 
 QList<RunningProcesses::Entry> MainWindow::runningProcessEntries() const {
     const QList<LauncherManager::GameSession> games = m_launcherManager->runningGames();
-    const QStringList runningServers =
+    QStringList runningServers =
         m_serverWorkspace != nullptr ? m_serverWorkspace->runningServerIds() : QStringList();
+    if (m_serverWorkspace) runningServers.append(m_serverWorkspace->externalServerIds());
     QList<RunningProcesses::Entry> entries;
     entries.reserve(games.size() + runningServers.size());
     for (const LauncherManager::GameSession &game : games) {
@@ -225,15 +223,18 @@ QList<RunningProcesses::Entry> MainWindow::runningProcessEntries() const {
     }
     for (const QString &serverId : runningServers) {
         const ServerRegistry::Entry desc = ServerRegistry::describe(serverId);
-        const ServerRun::ServerProcess *process = m_serverWorkspace->process(serverId);
         RunningProcesses::Entry entry;
         entry.kind = RunningProcesses::Entry::Kind::Server;
         entry.key = RunningProcesses::makeServerKey(serverId);
-        qint64 startedAtMs = m_serverRun != nullptr ? m_serverRun->startedAtMs(serverId) : 0;
-        if (startedAtMs <= 0 && process != nullptr) {
-            startedAtMs = process->startedAtMs();
-        }
-        entry.startedAtMs = startedAtMs;
+        entry.serverExternal = m_serverWorkspace->isExternalRunning(serverId);
+        const auto *process = entry.serverExternal ? nullptr : m_serverWorkspace->process(serverId);
+        const qint64 startedAtMs = process ? process->startedAtMs() : 0;
+        entry.adopted = process && process->wasReattached();
+        entry.startedAtMs = process && startedAtMs <= 0 && !entry.adopted && m_serverRun
+            ? m_serverRun->startedAtMs(serverId) : startedAtMs;
+        entry.serverConnecting = process && process->isConnecting();
+        entry.serverStarting = process && process->status() == ServerModel::Status::Starting;
+        entry.serverNativeConsole = process && process->usesNativeConsole();
         entry.serverId = serverId;
         entry.displayName = desc.name.isEmpty() ? serverId : desc.name;
         entry.serverFlavor = desc.flavor;
@@ -250,8 +251,6 @@ QList<RunningProcesses::Entry> MainWindow::runningProcessEntries() const {
 /// 只显示两种状态：「未运行」（灰）与「%1 个进程运行中」（绿，客户端与服务端合计）；
 /// 启动与崩溃提示交由任务中心处理。
 void MainWindow::updateBottomBarRunState() {
-    // 与底栏使用同一份进程事实；队列刷新避免删除正在发 clicked 的行内按钮。
-    m_ui->refreshTaskCenterPanel();
     QLabel *runStateLabel = m_ui->getRunStateLabel();
     QLabel *runStateDetailLabel = m_ui->getRunStateDetailLabel();
     QLabel *runStateMarkLabel = m_ui->getRunStateMarkLabel();

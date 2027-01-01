@@ -32,7 +32,8 @@
  * 【窗口里其余的空白处】没有人接的左键按下一路冒泡到窗口，在这里 `startSystemMove()`（系统拖窗，
  * 贴边吸附照常），双击 = 最大化 / 还原。
  *
- * 【自己拖窗】`setOwnMove(true)`（主窗口用）：不进系统的移动过程。Windows 的贴靠（拖到边 / 角吸成半屏、四分之一屏，
+ * 【自己拖窗】`setOwnMove(true)`（主窗口用）：普通大小时不进系统的移动过程，最大化后由系统处理拖动还原。
+ * Windows 的贴靠（拖到边 / 角吸成半屏、四分之一屏，
  * 拖到顶出贴靠布局浮条）都发生在系统接管的那个移动循环里，进去的路有两条：命中测试回 `HTCAPTION`、`startSystemMove()`。
  * 这个模式两条都不走：拖拽区的命中测试交还客户区，按住空白处改由一个 8 ms 的定时器按鼠标位移 `SetWindowPos`
  * 搬窗口（只改位置不改大小，跨 DPI 屏时按新旧 DPI 之比换算偏移，窗口不跳位），松手即停，窗口停在松手的地方。
@@ -68,7 +69,7 @@ public:
     QWidget *strip() const { return m_strip; }
     /// 再加一条拖拽区（导航轨顶上的品牌那一格）。
     void addDragStrip(QWidget *strip);
-    /// 自己拖窗、不进系统移动过程（见文件头【自己拖窗】）：没有贴靠、没有贴靠布局浮条、拖到顶也不最大化。默认关。
+    /// 普通大小时自己拖窗（见文件头【自己拖窗】），避免贴靠、贴靠布局浮条和拖到顶自动最大化。默认关。
     void setOwnMove(bool enabled) { m_ownMove = enabled; }
     bool ownMove() const { return m_ownMove; }
 

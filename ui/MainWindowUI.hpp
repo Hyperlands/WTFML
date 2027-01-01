@@ -1893,6 +1893,8 @@ public:
         /// 账号弹层：整行就是一颗按钮（「管理账号与皮肤」「登录」），点了按动作 0 回报。
         bool menuItem = false;
         std::function<QString()> liveSubtitle;
+        /// 进程类型、连接状态与玩家名单独占一行，长时长不会挤掉重连状态。
+        QString processDetail;
     };
     /// 「点开面板时去哪要这几行」和「行里的按钮被点了」。那个 bool：true = 右边那块
     /// （账号），false = 左边那块（实例）。动作回调里的 key 就是那一行的 PanelRow::key
@@ -1971,9 +1973,9 @@ public:
     static bool ensureWindowOnScreen(QWidget *window, QSize fallbackSize = QSize());
     /// 启动时套用上次记住的大小；@p saved 为空 = 没记过，按默认开。
     static void restoreWindowSize(QWidget *window, QSize saved);
-    /// 「恢复默认」：全屏时先还原，再改成默认大小、在当前屏幕可用区居中。
+    /// 「恢复默认」：最大化或全屏时先还原，再改成默认大小、在当前屏幕可用区居中。
     static void resetWindowSize(QWidget *window);
-    /// 已经是默认大小且没全屏（「恢复默认」这时置灰）。
+    /// 普通窗口已经是默认大小（「恢复默认」这时置灰）。
     static bool isDefaultWindowSize(const QWidget *window);
     /// 窗口大小一变（改大小、最小化 / 还原）就叫一次 handler（MainWindow 节流落盘最后一次正常尺寸）。
     void setWindowSizeHandler(const std::function<void()> &handler) { m_windowSizeHandler = handler; }
@@ -2011,6 +2013,9 @@ public:
     }
     static QString bottomBarPanelRowSubtitleName(int index) {
         return QStringLiteral("bottomBarPanelRowSubtitle%1").arg(index);
+    }
+    static QString bottomBarPanelRowDetailName(int index) {
+        return QStringLiteral("bottomBarPanelRowDetail%1").arg(index);
     }
     static QString bottomBarPanelRowActionName(int index, int action) {
         return QStringLiteral("bottomBarPanelRowAction%1_%2").arg(index).arg(action);
@@ -2060,8 +2065,7 @@ public:
     static QString bottomBarPanelLogText() { return QCoreApplication::translate("MainWindowUI", "日志"); }
     /// 左面板里每行那句「跑了多久」。
     ///
-    /// 精确到**分钟**是刻意的：面板是弹出来那一刻的一张快照，开着的这几秒里不会自己重画
-    /// （见 MainWindowUI 里 BottomBarPanel 那段），写成"3 分 12 秒"过两秒就成假的了。
+    /// 无游玩计时时按分钟显示，面板打开时持续更新。
     ///
     /// NOTE: 放在这里（而不是 MainWindow 里当一个文件级函数）是为了让它**能被验**：
     /// 四档话术（不到 1 分钟 / N 分钟 / N 小时 M 分钟 / N 天 M 小时）各是一句用户
@@ -2073,7 +2077,7 @@ public:
     /// 面板里那一列文字的宽度上限（像素）。**要封顶**：面板的宽度是"内容多宽就多宽"
     /// （popUp() 里 adjustSize()），长实例名会长到把面板顶出窗口 —— 超出去的部分由
     /// 那一行自己截成省略号（ElidedLabel）。
-    static int bottomBarPanelTextWidth() { return 180; }
+    static int bottomBarPanelTextWidth() { return 248; }
     /// 行首那个图标的边长（像素）。和底栏头像一个量级，比字大一号。
     static int bottomBarPanelIconSize() { return 24; }
     /// 行尾图标按钮的边长，包含图形和周围的点击范围。
@@ -3905,10 +3909,7 @@ public:
     /// 问一句，一律走它，别再 `new` 一个对话框出来（见 OverlayHost.hpp 开头那段）。
     OverlayHost *overlay() const { return overlayHost; }
 
-    /// 顶上那条自己画的标题栏（草方块 + 那五个字母 + 四颗导航按钮 + 最小化/关闭）。
-    /// **它不在覆盖层的范围里** —— 覆盖层挂在 tabWidget 上，条在 tabWidget 上面那一行
-    /// （见 setupUi 里的 addWidget 顺序）。四颗导航按钮就是"四个功能"的入口，标签栏
-    /// 自己藏起来了（`setupUi` 里 `tabWidget->tabBar()->hide()`）。
+    /// 主窗口的导航轨与标题栏按钮位于 tabWidget 之外，打开整页覆盖层时仍可操作。
     TitleBar *titleBar() const { return bar; }
     /// 外框那一份（把系统的标题栏去掉、客户区铺满整窗、条上哪一片能拖）。`MainWindow::nativeEvent()`
     /// 转给它的 handleNativeEvent()，`setupUi` 之外没有任何人碰它。

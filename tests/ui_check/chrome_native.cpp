@@ -11,6 +11,7 @@
 
 #include <QCoreApplication>
 #include <QGuiApplication>
+#include <QScreen>
 #include <QStringList>
 #include <QWidget>
 #include <QWindow>
@@ -28,7 +29,10 @@ HWND hwndOf(QWidget *window) {
 POINT screenPoint(QWidget *window, const QPoint &local) {
     const qreal dpr = window->windowHandle()->devicePixelRatio();
     const QPoint global = window->mapToGlobal(local);
-    return POINT{qRound(global.x() * dpr), qRound(global.y() * dpr)};
+    // Windows 上 Qt 只缩放屏内偏移，副屏的桌面原点仍是原生像素。
+    const QPoint origin = window->screen()->geometry().topLeft();
+    const QPoint physical = origin + (global - origin) * dpr;
+    return POINT{physical.x(), physical.y()};
 }
 }  // namespace
 

@@ -8,14 +8,18 @@
 namespace UpgradeReport {
 
 QList<Bucket> buckets() {
-    return {Bucket::Compatible, Bucket::Unknown, Bucket::Failed, Bucket::Incompatible,
-            Bucket::MissingDependency};
+    return {Bucket::Compatible, Bucket::Replaceable, Bucket::NoRelease, Bucket::Unknown,
+            Bucket::Failed, Bucket::Incompatible, Bucket::MissingDependency};
 }
 
 QString bucketTitle(Bucket bucket) {
     switch (bucket) {
     case Bucket::Compatible:
-        return QCoreApplication::translate("UpgradeReport", "正常兼容");
+        return QCoreApplication::translate("UpgradeReport", "当前文件可直接使用");
+    case Bucket::Replaceable:
+        return QCoreApplication::translate("UpgradeReport", "有适配版，建议替换");
+    case Bucket::NoRelease:
+        return QCoreApplication::translate("UpgradeReport", "未找到适配版");
     case Bucket::Unknown:
         return QCoreApplication::translate("UpgradeReport", "无法确认");
     case Bucket::Failed:
@@ -93,6 +97,8 @@ Bucket bucketForStateText(const QString &state, const QString &basis) {
 
 Bucket bucketForAssessmentClass(const QString &key) {
     if (key == QStringLiteral("compatible")) return Bucket::Compatible;
+    if (key == QStringLiteral("replaceable")) return Bucket::Replaceable;
+    if (key == QStringLiteral("no-release")) return Bucket::NoRelease;
     if (key == QStringLiteral("incompatible")) return Bucket::Incompatible;
     if (key == QStringLiteral("missing")) return Bucket::MissingDependency;
     if (key == QStringLiteral("failed")) return Bucket::Failed;
@@ -108,12 +114,34 @@ QList<Row> fromAssessmentRows(const QList<QStringList> &rows) {
         }
         Row row;
         row.name = raw.value(0);
-        row.detail = raw.value(2).isEmpty() ? raw.value(1) : raw.value(2);
+        const QString state = raw.value(1).trimmed();
+        const QString basis = raw.value(2).trimmed();
+        const QString choice = raw.value(4);
+        const QString version = raw.value(6).trimmed();
         const QString assessed = raw.value(7);
-        row.bucket = assessed.isEmpty() ? bucketForStateText(raw.value(1), raw.value(2))
+        row.bucket = assessed.isEmpty() ? bucketForStateText(state, basis)
                                         : bucketForAssessmentClass(assessed);
         // 新增的那一项（第 9 格 "add"，#167 Fabric API）可以不装，不算「必要内容」。
         row.required = raw.value(8) != QStringLiteral("add");
+        // 平台适配版与当前 JAR 的声明可能不同。分行保留两种结论及原始依据，便于复核和搜索。
+        QStringList details;
+        if (choice == QStringLiteral("replace") && !version.isEmpty()) {
+            details.append((row.required ? QCoreApplication::translate("UpgradeReport", "建议替换为 %1")
+                                         : QCoreApplication::translate("UpgradeReport", "可选安装 %1")).arg(version));
+        } else if (choice == QStringLiteral("keep")) {
+            details.append(QCoreApplication::translate("UpgradeReport", "建议保留当前文件"));
+        } else if (choice == QStringLiteral("disable")) {
+            details.append(QCoreApplication::translate("UpgradeReport", "建议禁用并保留文件"));
+        } else if (choice == QStringLiteral("review")) {
+            details.append(QCoreApplication::translate("UpgradeReport", "请核对后选择处理方式"));
+        } else if (choice == QStringLiteral("skip")) {
+            details.append(QCoreApplication::translate("UpgradeReport", "可跳过安装"));
+        }
+        if (!version.isEmpty() && choice != QStringLiteral("replace") && !state.contains(version))
+            details.append(QCoreApplication::translate("UpgradeReport", "平台版本 %1").arg(version));
+        if (!state.isEmpty()) details.append(state);
+        if (!basis.isEmpty() && basis != state) details.append(basis);
+        row.detail = details.join(QLatin1Char('\n'));
         out.append(row);
     }
     return out;
@@ -122,7 +150,7 @@ QList<Row> fromAssessmentRows(const QList<QStringList> &rows) {
 int unresolvedRequired(const QList<Row> &rows) {
     int count = 0;
     for (const Row &row : rows) {
-        if (row.required && row.bucket != Bucket::Compatible) {
+        if (row.required && row.bucket != Bucket::Compatible && row.bucket != Bucket::Replaceable) {
             ++count;
         }
     }

@@ -129,8 +129,6 @@ QStringList warnings(const Plan &plan) {
 
 QString categoryKeyForPlannerKey(const QString &plannerKey) {
     if (plannerKey == QStringLiteral("structure")) {
-        // 规范里的「原理图」按真实目录还包括 `schematics/`；那一段的路径统一属于后续 U4，
-        // 这里先把现有的 `structures/` 认成同一类，别让它在界面上消失。
         return QStringLiteral("schematics");
     }
     if (plannerKey == QStringLiteral("defaultconfigs")) {
@@ -229,6 +227,7 @@ QStringList selectedRoots(const Plan &plan) {
             out.append(QStringLiteral("screenshots"));
         } else if (key == QStringLiteral("schematics")) {
             out.append(QStringLiteral("structures"));
+            out.append(QStringLiteral("schematics"));
         } else if (key == QStringLiteral("servers")) {
             out.append(QStringLiteral("servers.dat"));
         }

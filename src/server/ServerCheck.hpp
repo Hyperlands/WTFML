@@ -299,9 +299,9 @@ inline QList<Finding> inspect(const Facts &facts) {
     if (!facts.unknownKeys.isEmpty()) {
         findings.append(Finding{
             Severity::Info,
-            QCoreApplication::translate("ServerCheck", "配置包含 %1 项无法通过表单编辑的设置")
+            QCoreApplication::translate("ServerCheck", "配置包含 %1 项自定义属性")
                 .arg(facts.unknownKeys.size()),
-            QCoreApplication::translate("ServerCheck", "以下设置（%1）可在「原始文本」中编辑。" "保存表单时将保留其原值。")
+            QCoreApplication::translate("ServerCheck", "可在「常用设置 → 其他属性」中编辑这些键，如 %1。未编辑的值会保留。")
                 .arg(facts.unknownKeys.mid(0, 6).join(QCoreApplication::translate("ServerCheck", "、"))),
             Action::None});
     }

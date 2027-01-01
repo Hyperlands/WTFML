@@ -7,6 +7,7 @@
 #include <QPlainTextEdit>
 #include <QProcess>
 #include <QScrollBar>
+#include <QSignalBlocker>
 #include <QTableWidget>
 #include <QThread>
 // Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
@@ -15,10 +16,138 @@
 #endif
 #include "controllers/InstanceFileController.hpp"
 #include "controllers/InstancePagesController.hpp"
+#include "controllers/InstanceUpdateFlow.hpp"
 #include "GameLogWindow.hpp"
 #include "InstanceUpgradePage.hpp"
 #include "UpgradeReportDialog.hpp"
+
+namespace {
+// 用真向导和本地空版本列表覆盖三个状态：等待、查不到锁定版本、改为保留文件。
+void checkUpgradeWizardLayout(MainWindow &owner, const QString &id) {
+    InstanceSettingsDialog page(id, id, {}, {}, {}, true);
+    InstanceUpdateFlow::attach(&owner, &page, id);
+    page.showPage(QStringLiteral("upgrade"));
+    auto *wizard = page.findChild<QWizard *>("instanceUpdateWizard");
+    auto *game = page.findChild<QComboBox *>("instanceUpdateGame");
+    auto *loader = page.findChild<QComboBox *>("instanceUpdateLoader");
+    auto *version = page.findChild<QComboBox *>("instanceUpdateLoaderVersion");
+    auto *note = page.findChild<QLabel *>("instanceUpdatePreflightNote");
+    auto *blocked = page.findChild<QTreeWidget *>("instanceUpdatePreflightRows");
+    auto *retry = page.findChild<QPushButton *>("instanceUpdateRetryPreflight");
+    auto *changes = page.findChild<QPlainTextEdit *>("instanceUpdateChanges");
+    auto *summary = page.findChild<QScrollArea *>("instanceUpdateConfirmationScroll");
+    if (!wizard || !game || !loader || !version || !note || !blocked || !retry || !changes || !summary) {
+        check(false, "T20.14 更新确认页及预检控件完整");
+        return;
+    }
+    // 启动时异步返回的清单不覆盖夹具目标。选定版本与加载器后让版本号变化触发评估。
+    if (auto *versions = owner.findChild<VersionManager *>())
+        QObject::disconnect(versions, &VersionManager::versionsFetched, &page, nullptr);
+    const QString target = QStringLiteral("26.3");
+    {
+        const QSignalBlocker blockGame(game), blockLoader(loader);
+        game->addItem(target, target);
+        game->setCurrentIndex(game->count() - 1);
+        loader->setCurrentIndex(loader->findData(QStringLiteral("fabric")));
+    }
+    version->addItem(QStringLiteral("0.20.1"), QStringLiteral("0.20.1"));
+    version->setCurrentIndex(version->count() - 1);
+    const QString jar = QStringLiteral("fixture-fabric-26.2.jar");
+    const QVariantMap replacement{{"platform", "modrinth"}, {"projectKey", "modrinth:layout01"},
+                                  {"projectId", "layout01"}, {"versionId", "missing1"},
+                                  {"title", "Fixture"}, {"oldFile", jar}, {"fileName", "fixture-26.3.jar"}};
+    page.setProperty("upgradeModReplacements", QVariantMap{{jar, replacement}});
+    QList<QStringList> rows{{"Fixture", "update", "target", jar, "replace", "compatible", "fixture-26.3.jar"}};
+    for (int i = 0; i < 48; ++i) {
+        const auto file = QStringLiteral("very-long-mod-file-name-26.3-fabric-0.20.1-%1.jar").arg(i);
+        rows.append({file, "compatible", "target", file, "keep", "compatible"});
+    }
+    page.setUpgradeModChecks(rows, QString());
+    page.setProperty("upgradeAssessmentReady", true);
+    auto *next = wizard->button(QWizard::NextButton);
+    const auto openConfirmation = [&] {
+        emit page.updateWizardRequested();
+        if (!pumpUntil([&] { return wizard->isVisible() && wizard->currentId() == 0 && next->isEnabled(); }, 3000))
+            return false;
+        next->click();
+        // 先处理布局，再让假接口返回。即使回环地址瞬间应答也能量到等待中的那一帧。
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
+        return wizard->currentId() == 1;
+    };
+    const auto bounds = [wizard](QWidget *widget) {
+        return QRect(widget->mapTo(wizard, QPoint()), widget->size());
+    };
+    const auto readable = [&] {
+        const auto message = bounds(note);
+        const auto preview = bounds(changes);
+        const auto left = bounds(summary);
+        const auto footer = bounds(next);
+        return note->isVisible() && !note->text().isEmpty() && note->height() >= note->heightForWidth(note->width())
+            && wizard->rect().contains(message) && wizard->rect().contains(footer)
+            && message.bottom() < qMin(preview.top(), left.top()) && !preview.intersects(left)
+            && qMax(preview.bottom(), left.bottom()) < footer.top()
+            && changes->viewport()->height() >= changes->fontMetrics().height()
+            && changes->verticalScrollBar()->maximum() > 0;
+    };
+    const auto waiting = [&] {
+        return !next->isEnabled() && !blocked->isVisible() && !retry->isVisible()
+            && note->text().contains(QStringLiteral("0/1")) && readable();
+    };
+    const auto needsChoice = [&] {
+        return blocked->isVisible() && blocked->topLevelItemCount() == 1 && retry->isVisible();
+    };
+    const auto details = [&] {
+        return QStringLiteral("%1 · step=%2 note=%3/%4 preview=%5 scroll=%6 rows=%7")
+            .arg(note->text()).arg(wizard->currentId()).arg(note->height()).arg(note->heightForWidth(note->width()))
+            .arg(changes->viewport()->height()).arg(changes->verticalScrollBar()->maximum())
+            .arg(blocked->topLevelItemCount());
+    };
+    wizard->resize(720, 520);
+    const bool opened = openConfirmation();
+    check(opened && waiting(),
+          "T20.14 确认页等待时进度可见，长清单单独滚动，空表头隐藏，开始按钮禁用", details());
+    if (!opened) return;
+    if (QCoreApplication::arguments().contains(QStringLiteral("upgrade-wizard-check"))) {
+        const auto preview = qEnvironmentVariable("WTFML_UPDATE_PREVIEW");
+        if (!preview.isEmpty()) {
+            QFile image(preview);
+            check(image.open(QIODevice::WriteOnly | QIODevice::NewOnly) && wizard->grab().save(&image, "PNG"),
+                  "T20.14 保存预检等待时的确认页截图", preview);
+        }
+    }
+    const bool failed = pumpUntil(needsChoice, 5000);
+    wizard->resize(640, 460);
+    QApplication::processEvents();
+    check(failed && !next->isEnabled() && readable() && !bounds(note).intersects(bounds(retry))
+              && bounds(note).bottom() < bounds(blocked).top() && bounds(blocked).bottom() < bounds(changes).top(),
+          "T20.14 小窗预检失败时能重试，提示、表格、变更和底栏各自可见", details());
+    if (!failed) return;
+    retry->click();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
+    check(waiting(), "T20.14 重新检查时收起旧结果，禁止开始更新", details());
+    wizard->reject();
+    const bool resumed = !wizard->isVisible() && openConfirmation() && waiting() && pumpUntil(needsChoice, 5000);
+    auto *choice = resumed ? qobject_cast<QComboBox *>(blocked->itemWidget(blocked->topLevelItem(0), 2)) : nullptr;
+    check(choice && choice->isVisible(), "T20.14 关闭等待中的向导，重开后能重新检查并改选", details());
+    if (!choice) return;
+    choice->setCurrentIndex(choice->findData(true));
+    check(pumpUntil([&] { return next->isEnabled() && !blocked->isVisible() && readable(); }, 3000),
+          "T20.14 改为保留后空表收起，开始更新可用", note->text());
+    wizard->reject();
+    check(!wizard->isVisible() && openConfirmation() && next->isEnabled() && !blocked->isVisible() && readable(),
+          "T20.14 关闭再打开仍能确认，不复用上一次的阻塞表头", note->text());
+    wizard->reject();
+}
+} // namespace
+
 void runInstanceFilesPagesTests() {
+    if (QCoreApplication::arguments().contains(QStringLiteral("upgrade-wizard-check"))) {
+        const QString id = QStringLiteral("1.20.1");
+        makeInstalledVersion(QDir(AppPaths::versionsDir()), id);
+        MainWindow window;
+        checkUpgradeWizardLayout(window, id);
+        return;
+    }
     const QString originalDir = AppPaths::minecraftDir();
     QTemporaryDir root;
     check(root.isValid(), "T20.0 临时数据根目录建出来了");
@@ -305,6 +434,7 @@ void runInstanceFilesPagesTests() {
         MainWindow w;
         w.show();
         QApplication::processEvents();
+        checkUpgradeWizardLayout(w, idV);
 
         // ---------- ① instanceFileDirs：六页各看哪个目录 ----------
         {

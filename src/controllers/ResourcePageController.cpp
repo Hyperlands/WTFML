@@ -1,6 +1,7 @@
 #include "controllers/ResourceInstallController.hpp"
 #include "util/RegionPolicy.hpp"
 #include "controllers/ResourcePageController.hpp"
+#include "controllers/ResourceSearchController.hpp"
 #include "TextMarks.hpp"
 
 #include <QApplication>
@@ -25,6 +26,14 @@
 #include "util/AppPaths.hpp"
 
 using namespace MainWindowViewData;
+
+namespace {
+QString seriesForTarget(const QString &version) {
+    if (version.isEmpty()) return {};
+    const QString series = ResourceCatalog::gameVersionSeriesOf(version);
+    return series.isEmpty() ? ResourceCatalog::otherSeriesKey() : series;
+}
+}  // namespace
 
 ResourcePageController::ResourcePageController(MainWindow *owner) : QObject(owner), m_owner(*owner) {}
 
@@ -86,6 +95,17 @@ void ResourcePageController::setup() {
             });
 }
 
+void ResourcePageController::selectInitialFilters(DetailSource from) {
+    const auto filters = m_owner.m_resourceSearch->detailFilters(
+        m_state.kind, m_state.instanceId, from == DetailSource::Download);
+    m_state.preselectedGameVersion = filters.gameVersion;
+    m_state.preferredLoader = filters.loader;
+    m_state.chip = seriesForTarget(filters.gameVersion);
+    m_state.showSnapshots = ResourceCatalog::isSnapshotGameVersion(filters.gameVersion);
+    m_page->setShowSnapshots(m_state.showSnapshots);
+    applyChips();
+}
+
 void ResourcePageController::applyChips() {
     // 第一颗是「全部」（key 空串 = 不筛）。其余每一颗的 key **和文字是同一串** ——
     // 这一排上没有"显示名"这回事（游戏版本号本身就是用户在界面上要找的那个东西）。
@@ -124,14 +144,10 @@ void ResourcePageController::applyChips() {
 void ResourcePageController::refreshVersions() {
     m_state.loaded = false;
     m_page->setLoading(tr("正在读取版本列表…"));
-    // 详情页要的是**整份**版本清单：CurseForge 的 `/files` 默认只回第一页 50 条，
-    // 不翻页的话按游戏版本筛选后只剩第一页里的那几条（Sodium 26.2 只剩 2 条）。
-    // 从实例模组页进入时把已知的游戏版本和加载器交给接口，让镜像先在服务端过滤，
-    // 避免为了一份只显示 26.4 的详情串行翻过几百个无关版本。
-    const QString gameVersion = m_state.preselectedGameVersion;
-    const QString loader = gameVersion.isEmpty() ? QString() : m_state.preferredLoader;
+    // 详情页的「全部」、系列和快照都从同一份清单生成。接口提前按实例筛选会丢掉
+    // 其他版本和加载器的发布，切换筛选也找不回来。CurseForge 仍需逐页取全。
     m_owner.m_resourceStore->fetchVersions(m_state.requestKey, m_state.projectId, m_state.source,
-                                          gameVersion, loader, /*allPages=*/true);
+                                          {}, {}, /*allPages=*/true);
 }
 
 void ResourcePageController::selectVersionSource(const QString &key) {
@@ -139,6 +155,7 @@ void ResourcePageController::selectVersionSource(const QString &key) {
     const auto found = std::find_if(m_versionSources.cbegin(), m_versionSources.cend(),
         [&key](const auto &hit) { return ResourceCatalog::sourceKey(hit.source) == key; });
     if (found == m_versionSources.cend()) return;
+    if (!m_state.loaded) m_owner.m_resourceStore->cancelVersions(m_state.requestKey);
     m_state.source = found->source;
     m_state.projectId = found->projectId;
     m_state.iconKey = found->iconCacheId();
@@ -196,28 +213,15 @@ bool ResourcePageController::open(const QString &iconKey, const QString &kindKey
         return false;
     }
 
-    // 这一次说的是哪个资源、列的是哪一份。**开页之前就要摆好**：下面那一句一摆上去就
-    // 返回调用方了，收页之后要读的这些字段得在那一刻就已经是这一份。
+    // 页面复用，条件、请求和前置记录只在本次打开期间有效。
+    m_state = State{};
     m_state.open = true;
     m_state.kind = kind;
     m_state.source = hit->source;
     m_state.projectId = hit->projectId;
     m_state.iconKey = iconKey;
     m_state.title = hit->title;
-    m_state.chip.clear();
-    m_state.keepVersionFilter = false;
-    m_state.showSnapshots = false;
-    m_state.versions.clear();
-    m_state.loaded = false;
-    // 前置名字"这一页问过谁"跟着新页从头算（R3）：上一个资源问不着的那几个号不该让
-    // 这一个资源的前置也问不出来。
-    m_state.dependencyAskedIds.clear();
-    m_state.dependencyRequestKey.clear();
-    // 服务端包那一发同理：换了一个资源，上一个资源还在飞的那一发回来时不该当成这一页的。
-    m_state.serverPackRequestKey.clear();
-    m_state.serverPackVersionId.clear();
-    // 钥匙里游戏版本和加载器都空 = **不筛**（"这个资源一共发过哪些版本"）。
-    // 这也正是它和树那条路的钥匙不会撞的原因：树上那把一定带着一个游戏版本号。
+    m_state.instanceId = instanceId;
     m_state.requestKey = ResourceCatalog::versionsRequestKey(
         hit->projectId, QString(), QString(), hit->source);
 
@@ -284,50 +288,11 @@ bool ResourcePageController::open(const QString &iconKey, const QString &kindKey
         sources.append({ResourceCatalog::sourceKey(source.source), ResourceCatalog::sourceLabel(source.source)});
     page->setVersionSources(sources, ResourceCatalog::sourceKey(hit->source));
 
-    // ---------- 从某个实例进来的那一次：预选到**那个实例的**版本 / 加载器----------
-    //
-    // 从某个实例点进来时，三件事一起落到这儿：版本预选到当前实例对应的那个、
-    // 对应加载器的版本排前面、资源包同理（展示为对应版本适用的）：
-    // ① chip 预选到那个实例的游戏版本 ⇒ 底下那一份版本列表**只列适用于那个版本的**
-    // （筛就是 `versionsForGameVersion()`，本来就是每按一颗 chip 做一次的事）；
-    // ② 分组时把那个实例的加载器的组排到前面（`groupVersions()` 的 `preferredLoader`）；
-    // ③ 预选**存进 `m_state`**：勾「显示快照版」那一下要把 chip 那一排整个重摆，
-    // 那时还得知道"按着的是哪一个"，不然用户拨一下勾选框就被甩回「全部」了。
-    //
-    // NOTE: 那两份值是**现在**读的（`instanceGameVersion` 读盘）。开页这一下只读一次，
-    // 一点问题没有；**别**把它挪进 `fillGroups()` 那种每按一颗 chip 就
-    // 跑一遍的路径（那是每按一下读一次盘）。
-    // NOTE: 加载器要从**显示名**（「Fabric」/「NeoForge」）换算成**小写那一套**
-    // （`VersionGroup::loader` 的写法），换算在下面那个 helper 里 —— 直接递显示名进去
-    // 会一个字都比不上，症状是"排在前面"永久不生效而屏幕上一点异常都没有。
-    m_state.instanceId = instanceId;
-    m_state.preferredLoader.clear();
-    m_state.preselectedGameVersion.clear();
-    if (!instanceId.isEmpty()) {
-        m_state.preferredLoader = loaderGroupKey(
-            instanceLoaderName(m_owner.m_versionManager->displayParts(instanceId), m_owner.m_versionManager, nullptr));
-        // 顶排预选到实例版本的**大版本**（`1.20.1` → `1.20`）。这个资源压根没声明那个大版本
-        // （顶排没有那一颗）时，setChips 会纠正成「全部」，和用户自己点了一颗表里没有的 chip 一样。
-        m_state.preselectedGameVersion = m_owner.m_versionManager->instanceGameVersion(instanceId);
-        const QString series =
-            ResourceCatalog::gameVersionSeriesOf(m_state.preselectedGameVersion);
-        m_state.chip = series.isEmpty() && !m_state.preselectedGameVersion.isEmpty()
-                         ? ResourceCatalog::otherSeriesKey()
-                         : series;
-    }
-    m_state.showSnapshots = ResourceCatalog::isSnapshotGameVersion(m_state.preselectedGameVersion);
-    page->setShowSnapshots(m_state.showSnapshots);
-    applyChips();
-
-    // 详情页复用，按本次来路更新「模组设置」入口。上面已按实例版本预选过滤条件。
+    selectInitialFilters(from);
     page->setModSettingsSlot(from == DetailSource::InstanceFiles && kind == ResourceCatalog::Kind::Mod);
     // 图标是异步来的：先清掉上一次那一张（不然会留着上一个资源的图标，比空着糟），
     // 那一格的位置照旧留着，图回来时整张卡不会往左跳一下。
     page->setIcon(QPixmap());
-    // 中间那一行也**每次开页清一次**（同上：这一页是建一次留着的，不清就留着上一个
-    // 资源的"要装的前置"，而那一行看着像是这个资源的）。
-    m_state.dependencies.clear();
-    m_state.dependencyRequestKey.clear();
     page->setDependencies(QString());
 
     // 图标：列表那几行早就为这一条要过了（见 fillResourceHitRows 最后那句），内存/盘上
@@ -344,6 +309,7 @@ bool ResourcePageController::open(const QString &iconKey, const QString &kindKey
     if (!overlay->showPage(page, page->titleText())) {
         // 摆不上去（布局还没搭好那种）：这一趟就当没开。状态原样落回去，和没进来一样。
         m_state.open = false;
+        m_owner.m_resourceStore->cancelVersions(m_state.requestKey);
         return false;
     }
     // 收页钩子：所有收页路（返回箭头 / Esc / 页上那颗「模组设置」/ `dismiss()` /
@@ -360,6 +326,9 @@ bool ResourcePageController::open(const QString &iconKey, const QString &kindKey
                 return;
             }
             m_state.open = false;
+            if (!m_state.loaded && m_owner.m_resourceStore) {
+                m_owner.m_resourceStore->cancelVersions(m_state.requestKey);
+            }
             m_state.dependencyAskedIds.clear();
             if (onClosed) {
                 onClosed(page->result());
@@ -399,57 +368,35 @@ void ResourcePageController::fillGroups(bool positionInitialVersion) {
     if (!m_state.open || m_page == nullptr || !m_state.loaded) {
         return;
     }
-    // 这一页当下摆在**最上面那一版**（= 用户一眼看到、最可能点的那一条）。下面那一段
-    // 版本列表中间那一行说的是"这一版要装的前置"，而"这一版"
-    // 指的就是它。取的是**分组之后**的最前一条（`groupVersions` 把新游戏版本那一组摆在
-    // 最前、组内也是新的在前），不是 filtered 的第一条 —— 两条在"筛了某一档"时能不一样。
-    // NOTE: 存的是**一份拷贝**不是指针：`groupVersions()` 那一串是这一句里的临时表，
-    // 指着它出了这个 for 就是悬空的（而这一页的状态要活到下一次刷）。
-    ResourceCatalog::VersionEntry topmost;
-    bool hasTopmost = false;
-
-    // 筛（看的是这一版**声明过**的每一个游戏版本，不是它落在哪个组里 —— 那条规矩和它的
-    // 坑都在 versionsForGameVersion 的注释里），再按「游戏版本 + 加载器」分组。
-    // 两步**分开**：合并了就是上面那条坑（筛 1.20.1 会漏掉一半支持它的版本）。
-    const QList<ResourceCatalog::VersionEntry> filtered = ResourceCatalog::versionsForSeries(
-        m_state.versions, m_state.chip, m_state.showSnapshots);
-    // 从实例进来时：声明过实例那个细版本的组摊开，其余组收起。看的是组里条目声明过的版本，
-    // 不是组头写的那个（一条同时支持 1.20.1 / 1.20.2 的文件落在 1.20.2 那一组）。
-    const QString pre = m_state.preselectedGameVersion;
-    const QString preFolded = ResourceCatalog::majorGameVersionOf(pre);
-    const auto declaresPreselected = [&](const ResourceCatalog::VersionEntry &entry) {
-        for (const QString &declared : entry.gameVersions) {
-            if (declared == pre ||
-                (!m_state.showSnapshots && ResourceCatalog::majorGameVersionOf(declared) == preFolded)) {
-                return true;
-            }
-        }
-        return false;
-    };
+    const QString &target = m_state.preselectedGameVersion;
+    const bool isMod = m_state.kind == ResourceCatalog::Kind::Mod;
+    // 「全部」和主动切换到其他系列只用于浏览，不展开另一系列的跨版本文件。
+    const bool matchTarget = !target.isEmpty() && m_state.chip == seriesForTarget(target);
+    const QString targetTitle = m_state.showSnapshots ? target : ResourceCatalog::majorGameVersionOf(target);
+    const auto grouped = ResourceCatalog::groupVersions(m_state.versions, m_state.showSnapshots,
+                                                        m_state.preferredLoader, m_state.chip, target);
     QList<ResourceDetail::Group> groups;
+    groups.reserve(grouped.size());
     int initialGroup = -1;
-    int bestMatch = -1;
+    const ResourceCatalog::VersionEntry *preview = nullptr;
     // 服务端包只存在于 CurseForge 的整合包上（Modrinth 没有这个概念，整格恒空）。
     const bool offersServerPacks = m_state.kind == ResourceCatalog::Kind::Modpack &&
                                    m_state.source == ResourceCatalog::Source::CurseForge;
-    // 第三个参数 = 从实例进来时那个实例的加载器（**小写**，见 loaderGroupKey）：同一个游戏
-    // 版本里把它的组排到前面（要求「对应的模组加载器的版本放在前面」）。不是从实例
-    // 进来的那一次是空串 = 照旧按固定的 fabric/forge/neoforge/quilt 次序。
-    for (const ResourceCatalog::VersionGroup &group :
-         ResourceCatalog::groupVersions(filtered, m_state.showSnapshots,
-                                        m_state.preferredLoader)) {
+    for (const auto &group : grouped) {
         ResourceDetail::Group out;
-        // 组头写的是**这一条落在哪个游戏版本下**（分组规则见 groupVersions）。和上面选的
-        // 那一档不一致是正常的（一条支持两档的版本落在新的那一档下），**不加**「（所选
-        // 版本）」那种后缀：每一组都挂一句一样的话，那一句就不是信息了。
         out.title = group.title();
-        for (const ResourceCatalog::VersionEntry &entry : group.versions) {
-            if (!pre.isEmpty() && declaresPreselected(entry)) {
+        // 同一细版本的首选加载器已排在前面。模组只展开匹配的那一组，找不到时允许通用组。
+        const bool loaderMatches = !isMod || (initialGroup < 0 &&
+            (m_state.preferredLoader.isEmpty() || group.loader.isEmpty() || group.loader == m_state.preferredLoader));
+        const bool candidate = matchTarget && group.gameVersion == targetTitle && loaderMatches;
+        for (const auto &entry : group.versions) {
+            // 组头可能折叠了预发布版本，只有精确声明过目标版本才算匹配。
+            if (candidate && !out.expanded && entry.gameVersions.contains(target)) {
                 out.expanded = true;
-            }
-            if (!hasTopmost) {
-                topmost = entry;
-                hasTopmost = true;
+                if (!preview) {
+                    initialGroup = int(groups.size());
+                    preview = &entry;
+                }
             }
             ResourceDetail::Row row;
             row.key = entry.id;
@@ -480,23 +427,12 @@ void ResourcePageController::fillGroups(bool positionInitialVersion) {
                 out.rows.append(packRow);
             }
         }
-        if (positionInitialVersion && out.expanded) {
-            const bool exactGroup = group.gameVersion == (m_state.showSnapshots ? pre : preFolded);
-            const bool matchingLoader = !m_state.preferredLoader.isEmpty() &&
-                                        group.loader == m_state.preferredLoader;
-            const int match = (matchingLoader ? 2 : 0) + (exactGroup ? 1 : 0);
-            if (match > bestMatch) {
-                bestMatch = match;
-                initialGroup = static_cast<int>(groups.size());
-            }
-        }
-        groups.append(out);
+        groups.append(std::move(out));
     }
-    // 中间那一行（"这一版要装的前置"）跟着**这一次摆上去的那一份**走 —— 列表空的（下面
-    // 两种空）就整个收起来：那时候屏幕上一条版本都没有，"这一版"指的是哪一版就说不清了。
-    m_state.dependencies =
-        hasTopmost ? ModDependencies::displayedRequiredDependencies(topmost)
-                   : QList<ResourceCatalog::Dependency>();
+    // 没有匹配项时，不把其他加载器或其他细版本的前置显示成目标实例所需的前置。
+    if (!preview && !matchTarget && !grouped.isEmpty()) preview = &grouped.first().versions.first();
+    m_state.dependencies.clear();
+    if (preview) m_state.dependencies = ModDependencies::displayedRequiredDependencies(*preview);
     updateDependencies();
 
     if (groups.isEmpty()) {
@@ -509,7 +445,7 @@ void ResourcePageController::fillGroups(bool positionInitialVersion) {
         }
         return;
     }
-    m_page->setGroups(groups, initialGroup);
+    m_page->setGroups(groups, positionInitialVersion ? initialGroup : -1);
 }
 
 void ResourcePageController::updateDependencies() {

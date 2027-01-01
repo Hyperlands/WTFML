@@ -75,6 +75,13 @@ MultiplayerController::MultiplayerController(MainWindow *owner)
                 if (id == m_serverId && (status == ServerModel::Status::Running || status == ServerModel::Status::Starting))
                     m_page->setServerStopped(false);
             });
+    connect(owner->m_serverWorkspace, &ServerWorkspaceController::externalStateChanged, this,
+            [this](const QString &id) {
+                syncServers();
+                if (id == m_serverId)
+                    m_page->setServerStopped(!m_owner.m_serverWorkspace->isExternalRunning(id) &&
+                                             !m_owner.m_serverWorkspace->runningServerIds().contains(id));
+            });
     // 排队处理：要等 ServerRunController 先判完会不会自动重启。
     connect(owner->m_serverWorkspace, &ServerWorkspaceController::exited, this,
             [this](const QString &id, int) { onServerExited(id); }, Qt::QueuedConnection);
@@ -402,7 +409,7 @@ QList<MultiplayerPage::Server> MultiplayerController::servers() const {
                           .join(QLatin1Char(' '))
                           .trimmed();
         server.port = Network::NetworkServerLink::readServerPort(ServerRegistry::workingDirectory(id), nullptr);
-        server.running = running.contains(id);
+        server.running = running.contains(id) || m_owner.m_serverWorkspace->isExternalRunning(id);
         // 文件里没写时按游戏缺省（开启）算。
         server.onlineMode = ServerPropertiesForm::valueOf(ServerRegistry::readProperties(id),
                                                           *ServerPropertiesForm::fieldFor(QStringLiteral("online-mode")))
@@ -635,7 +642,8 @@ void MultiplayerController::setSharedServer(const QString &serverId) {
     }
     const QString name = ServerRegistry::readMeta(serverId).name;
     m_page->setSharedServer(name.isEmpty() ? serverId : name);
-    m_page->setServerStopped(!m_owner.m_serverWorkspace->runningServerIds().contains(serverId));
+    m_page->setServerStopped(!m_owner.m_serverWorkspace->runningServerIds().contains(serverId) &&
+                             !m_owner.m_serverWorkspace->isExternalRunning(serverId));
 }
 
 void MultiplayerController::onServerExited(const QString &serverId) {

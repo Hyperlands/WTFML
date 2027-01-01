@@ -321,6 +321,7 @@ void ResourceStore::abortAll() {
     // 还收到已经没人要的回调。
     const QList<RequestBudget::ControlGet *> replies = m_replies.values();
     m_replies.clear();
+    m_versionsPages.clear();
     // 批次那几发也要掐（它们是**独立**的一张表，见 m_latestRuns 那段）—— 少掐这一处的
     // 症状是"窗口关了之后那几个回调还会回来"，而那时候 `this` 已经被析构了。
     const QList<LatestRun> latestRuns = m_latestRuns.values();
@@ -436,15 +437,7 @@ void ResourceStore::search(const QString &requestKey, ResourceCatalog::Kind kind
     // 接口根地址**两条路都递**：CurseForge 那一侧 key 空不空、走镜像还是
     // 官方，都在 curseForgeApiBase() 里一处判；Modrinth 那一侧就是我们手上这一份 override
     // （空 = 官方那一份，见 setModrinthApiBaseOverride）。
-    QString searchText = query.trimmed();
-    QString searchVersion = gameVersion;
-    static const QRegularExpression versionPrefix(
-        QStringLiteral(R"(\A(\d+\.\d+(?:\.\d+)?)\s+(\S.*)\z)"));
-    const auto prefix = versionPrefix.match(searchText);
-    if (prefix.hasMatch() && (searchVersion.isEmpty() || prefix.captured(1) == searchVersion)) {
-        searchVersion = prefix.captured(1);
-        searchText = prefix.captured(2);
-    }
+    const auto [searchText, searchVersion] = ResourceCatalog::parseSearchInput(query, gameVersion);
     ResourceCatalog::SearchResult result;
     result.searchTerms = matchPartialNames
         ? ResourceCatalog::interactiveSearchTerms(kind, searchText)
@@ -742,7 +735,7 @@ void ResourceStore::fetchCurseForgeServerPack(const QString &requestKey, const Q
 
 bool ResourceStore::parseVersionsReply(const QString &requestKey, ResourceCatalog::Source source,
                                        QNetworkReply *reply, const QString &jobError,
-                                       QList<ResourceCatalog::VersionEntry> *out) {
+                                       QJsonDocument *out) {
     const QString what = QCoreApplication::translate("ResourceStore", "读取版本列表");
     if (reply == nullptr) {
         emit versionsFinished(requestKey, QList<ResourceCatalog::VersionEntry>(),
@@ -784,15 +777,19 @@ bool ResourceStore::parseVersionsReply(const QString &requestKey, ResourceCatalo
                               QCoreApplication::translate("ResourceStore", "版本列表无法解析（接口返回的内容不是版本清单）"));
         return false;
     }
-    *out = ResourceCatalog::parseVersions(body);
+    *out = document;
     return true;
+}
+
+void ResourceStore::cancelVersions(const QString &requestKey) {
+    delete m_replies.take(requestKey);
+    m_versionsPages.remove(requestKey);
 }
 
 void ResourceStore::fetchVersions(const QString &requestKey, const QString &projectId,
                                   ResourceCatalog::Source source, const QString &gameVersion,
                                   const QString &loader, bool allPages) {
-    delete m_replies.take(requestKey);
-    m_versionsPages.remove(requestKey);
+    cancelVersions(requestKey);
 
     const bool isCurseForge = source == ResourceCatalog::Source::CurseForge;
     const QString apiBase = isCurseForge ? curseForgeApiBase() : m_modrinthApiBaseOverride;
@@ -805,15 +802,15 @@ void ResourceStore::fetchVersions(const QString &requestKey, const QString &proj
                                                          apiBase);
         startResourceGet(requestKey, resourceRequest(url, headers),
                          [this, requestKey, source](QNetworkReply *reply, const QString &jobError) {
-            QList<ResourceCatalog::VersionEntry> page;
+            QJsonDocument page;
             if (parseVersionsReply(requestKey, source, reply, jobError, &page)) {
-                emit versionsFinished(requestKey, page, QString());
+                emit versionsFinished(requestKey, ResourceCatalog::parseVersionDocument(page), QString());
             }
                          }, false, kVersionListBodyLimit);
         return;
     }
 
-    // CurseForge 的 `/files` 默认只回 50 条；详情页要的是"这个项目的全部版本"。
+    // CurseForge 的 /files 默认只回 50 条。详情页和下载树展开的版本行要取完各自的清单。
     // 一页一页问，全部回来才发一次 versionsFinished —— 别让调用方看到半份列表。
     m_versionsPages.insert(requestKey, VersionsPageRun());
     requestVersionsPage(requestKey, projectId, source, gameVersion, loader, apiBase);
@@ -824,7 +821,9 @@ void ResourceStore::requestVersionsPage(const QString &requestKey, const QString
                                         const QString &gameVersion, const QString &loader,
                                         const QString &apiBase) {
     constexpr int kPageSize = 50;
-    constexpr int kMaxPages = 40;  // 防服务端异常时无限翻页（2000 个版本已经远超真实数据）
+    // 有些镜像会缩短每页长度。能核对总数时允许多取几页，仍限制总请求数和累计正文。
+    constexpr int kMaxPagesWithTotal = 100;
+    constexpr int kMaxPagesWithoutTotal = 40;
     const auto run = m_versionsPages.find(requestKey);
     if (run == m_versionsPages.end()) {
         return;  // 已经被取消 / 被同一把钥匙的新请求换掉了
@@ -834,36 +833,50 @@ void ResourceStore::requestVersionsPage(const QString &requestKey, const QString
         isCurseForge ? apiKeyHeaders(m_curseForgeApiKey)
                      : QList<QPair<QByteArray, QByteArray>>();
     const QString url = ResourceCatalog::versionsUrl(projectId, gameVersion, loader, source,
-                                                     apiBase, run->nextIndex, kPageSize);
+                                                     apiBase, int(run->files.size()), kPageSize);
     startResourceGet(
         requestKey, resourceRequest(url, headers),
         [this, requestKey, projectId, source, gameVersion, loader, apiBase](QNetworkReply *reply,
                                                                            const QString &jobError) {
-            QList<ResourceCatalog::VersionEntry> page;
+            QJsonDocument page;
             auto run = m_versionsPages.find(requestKey);
             if (run == m_versionsPages.end()) {
                 return;  // 迟到的回包：这一把钥匙已经换了一趟
             }
             // 先摘状态再解析/发信号：错误信号和完成信号都会让接的人有机会立刻在同一把
             // 钥匙上开新的一发；那时候这一格已经被清掉，不能再去动旧迭代器。
-            VersionsPageRun current = run.value();
+            VersionsPageRun current = std::move(run.value());
             m_versionsPages.erase(run);
+            if (reply) current.bodyBytes += reply->bytesAvailable();
             if (!parseVersionsReply(requestKey, source, reply, jobError, &page)) {
                 return;
             }
-            current.merged.append(page);
-            current.nextIndex += page.size();
+            // 接口按原始文件计数。先过滤服务端包会把满页误判为末页，还会拆散跨页的父子文件。
+            const auto data = page.object().value(QStringLiteral("data")).toArray();
+            const auto pagination = page.object().value(QStringLiteral("pagination")).toObject();
+            const int offset = int(current.files.size());
+            const int index = pagination.value(QStringLiteral("index")).toInt(offset);
+            current.total = pagination.value(QStringLiteral("totalCount")).toInt(current.total);
+            const int pageSize = pagination.value(QStringLiteral("pageSize")).toInt(kPageSize);
+            const bool knownTotal = current.total >= offset + data.size();
+            const bool hasMore = knownTotal ? offset + data.size() < current.total
+                                            : data.size() >= (pageSize > 0 ? pageSize : kPageSize);
+            const int maxPages = knownTotal ? kMaxPagesWithTotal : kMaxPagesWithoutTotal;
             ++current.pages;
-            if (!page.isEmpty() && page.size() >= kPageSize && current.pages < kMaxPages) {
-                m_versionsPages.insert(requestKey, current);
+            if (index != offset || current.bodyBytes > kVersionListBodyLimit ||
+                (hasMore && (data.isEmpty() || current.pages >= maxPages))) {
+                emit versionsFinished(requestKey, {}, QCoreApplication::translate(
+                    "ResourceStore", "未能获取完整的版本列表，请重试或切换来源。"));
+                return;
+            }
+            for (const auto &file : data) current.files.append(file);
+            if (hasMore) {
+                m_versionsPages.insert(requestKey, std::move(current));
                 requestVersionsPage(requestKey, projectId, source, gameVersion, loader, apiBase);
                 return;
             }
-            // 每一页各自按发布日期排过（`parseVersions()`），拼起来**不一定**还是全局倒序
-            // —— 接口分页的次序不是契约。合并完再排一次（`versionsNewestFirst()`，#349），
-            // 详情页组里的行序才和不翻页那条路是同一句。
-            emit versionsFinished(requestKey,
-                                  ResourceCatalog::versionsNewestFirst(current.merged), QString());
+            const QJsonDocument merged(QJsonObject{{QStringLiteral("data"), current.files}});
+            emit versionsFinished(requestKey, ResourceCatalog::parseVersionDocument(merged), QString());
         });
 }
 

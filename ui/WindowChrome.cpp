@@ -485,7 +485,7 @@ bool WindowChrome::handleNativeEvent(void *message, qintptr *result) {
             *result = DefWindowProcW(msg->hwnd, msg->message, msg->wParam, msg->lParam);
             return true;
         }
-        if (!m_ownMove || m_inSizeMove) return false;
+        if (!m_ownMove || m_inSizeMove || IsZoomed(msg->hwnd) || m_window->isMaximized()) return false;
         auto *pos = reinterpret_cast<WINDOWPOS *>(msg->lParam);
         if ((pos->flags & SWP_NOSIZE) != 0 || (pos->flags & 0x80000) == 0 || IsIconic(msg->hwnd)) return false;
         pos->flags |= SWP_NOSIZE | SWP_NOMOVE;
@@ -525,8 +525,8 @@ bool WindowChrome::handleNativeEvent(void *message, qintptr *result) {
             }
         }
         // 2) 拖拽区的空白处 = HTCAPTION（系统拖窗、贴边吸附都白拿）；子控件那一格不认。
-        // 自己拖窗的窗口不回 HTCAPTION（那会进系统移动循环、带出贴靠），交还客户区，由 handleBlankPress 搬。
-        if (m_ownMove) return false;
+        // 普通主窗口继续自己拖。最大化后让系统处理标题栏的拖动还原和双击，保留正常窗口的几何。
+        if (m_ownMove && !IsZoomed(msg->hwnd)) return false;
         const QPoint local = hitTestPoint(message);
         QList<QWidget *> strips;
         if (m_strip != nullptr) strips.append(m_strip);
@@ -602,14 +602,12 @@ bool WindowChrome::handleBlankPress(QEvent *event) {
                           (global - m_blankPos).manhattanLength() <= QApplication::startDragDistance()));
     if (second) {
         m_blankClock.invalidate();
-        if (m_window->windowFlags() & Qt::WindowMaximizeButtonHint) {
-            m_window->isMaximized() ? m_window->showNormal() : m_window->showMaximized();
-        }
+        m_window->isMaximized() ? m_window->showNormal() : m_window->showMaximized();
         return true;
     }
     m_blankClock.restart();
     m_blankPos = global;
-    if (m_ownMove) {
+    if (m_ownMove && !m_window->isMaximized()) {
         beginOwnMove();
     } else {
         m_window->windowHandle()->startSystemMove();
@@ -648,7 +646,8 @@ void WindowChrome::stepOwnMove() {
     // 左键松开（含系统按键互换）、窗口没了、最小化 = 收手。窗口留在松手的地方。
     const int button = GetSystemMetrics(SM_SWAPBUTTON) != 0 ? VK_RBUTTON : VK_LBUTTON;
     POINT cursor{};
-    if (hwnd == nullptr || (GetAsyncKeyState(button) & 0x8000) == 0 || IsIconic(hwnd) || !GetCursorPos(&cursor)) {
+    if (hwnd == nullptr || (GetAsyncKeyState(button) & 0x8000) == 0 || IsIconic(hwnd) || IsZoomed(hwnd) ||
+        !GetCursorPos(&cursor)) {
         m_moveTimer->stop();
         return;
     }
@@ -680,6 +679,8 @@ bool WindowChrome::eventFilter(QObject *watched, QEvent *event) {
             applyFrame();
             break;
         case QEvent::WindowStateChange:
+            m_blankClock.invalidate();
+            if (m_moveTimer != nullptr) m_moveTimer->stop();
             if (m_frameApplyPending) applyFrame();
             break;
         default:
@@ -695,9 +696,10 @@ QPoint WindowChrome::hitTestPoint(void *message) const {
     const MSG *msg = static_cast<const MSG *>(message);
     QWindow *win = m_window->windowHandle();
     const qreal dpr = win != nullptr ? win->devicePixelRatio() : 1.0;
-    // WM_NCHITTEST 的 lParam 是物理屏幕坐标（per-monitor v2），Qt 这边全是逻辑坐标。
-    const QPoint logicalGlobal(qRound(GET_X_LPARAM(msg->lParam) / dpr), qRound(GET_Y_LPARAM(msg->lParam) / dpr));
-    return m_window->mapFromGlobal(logicalGlobal);
+    // 混合 DPI 下副屏原点不随本窗口的比例缩放。先减去原生客户区原点，再换算控件坐标。
+    POINT p{GET_X_LPARAM(msg->lParam), GET_Y_LPARAM(msg->lParam)};
+    if (!ScreenToClient(msg->hwnd, &p)) return QPoint(-1, -1);
+    return QPoint(qRound(p.x / dpr), qRound(p.y / dpr));
 #else
     Q_UNUSED(message);
     return QPoint();

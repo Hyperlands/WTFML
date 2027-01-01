@@ -53,8 +53,7 @@
 #include "download/DownloadManager.hpp"
 #include "download/FabricApi.hpp"
 #include "download/ServerInstall.hpp"
-#include "net/ControlGet.hpp"
-#include "net/HttpClient.hpp"
+#include "server/ServerVersionProbe.hpp"
 #include "server/ServerInstallRun.hpp"
 #include "server/ServerModel.hpp"
 #include "server/ServerProcess.hpp"
@@ -74,12 +73,9 @@
 #include <QFileInfo>
 #include <QFutureWatcher>
 #include <QJsonDocument>
-#include <QJsonParseError>
 #include <QLayout>
 #include <QLineEdit>
 #include <QNetworkAccessManager>
-#include <QNetworkReply>
-#include <QNetworkRequest>
 #include <QProcess>
 #include <QPushButton>
 #include <QScopedValueRollback>
@@ -141,7 +137,7 @@ ServerFilterButton filterTypeForFlavor(ServerInstall::Flavor flavor) {
 }
 
 void fillServerRow(QTreeWidgetItem *item, const ServerRegistry::Entry &entry,
-                   const ServerRun::ServerProcess *process, bool starting) {
+                   const ServerRun::ServerProcess *process, bool starting, bool external) {
     const auto processStatus = process ? process->status()
         : (entry.installed ? ServerModel::Status::Ready : ServerModel::Status::NotInstalled);
     const auto status = starting && processStatus != ServerModel::Status::Stopping
@@ -153,7 +149,7 @@ void fillServerRow(QTreeWidgetItem *item, const ServerRegistry::Entry &entry,
     QString typeAndVersion = (flavor + QLatin1Char(' ') + version).trimmed();
     if (!entry.buildId.isEmpty()) typeAndVersion += QStringLiteral(" #%1").arg(entry.buildId);
     item->setData(0, kServerTypeRole, static_cast<int>(filterTypeForFlavor(entry.flavor)));
-    item->setData(0, kServerRunningRole, running || status == ServerModel::Status::Starting);
+    item->setData(0, kServerRunningRole, external || running || status == ServerModel::Status::Starting);
     item->setData(0, kServerSearchRole,
                   QStringList{entry.name, entry.serverId, entry.gameVersion, loaderVersion, typeAndVersion});
 
@@ -162,7 +158,7 @@ void fillServerRow(QTreeWidgetItem *item, const ServerRegistry::Entry &entry,
     if (!entry.gameVersion.isEmpty() && entry.gameVersion != version) {
         facts << MainWindow::tr("Minecraft %1").arg(entry.gameVersion);
     }
-    facts << ServerModel::statusName(status);
+    facts << (external ? MainWindow::tr("外部运行") : ServerModel::statusName(status));
     item->setText(0, entry.name);
     item->setData(0, ListRowDelegate::SubtitleRole, facts.join(QStringLiteral(" · ")));
     item->setData(0, ListRowDelegate::MetaRole, typeAndVersion);
@@ -176,7 +172,11 @@ void fillServerRow(QTreeWidgetItem *item, const ServerRegistry::Entry &entry,
     ListRowDelegate::LaunchKind kind = ListRowDelegate::LaunchKind::Start;
     QString text = MainWindowUI::serverStartText();
     QString launchTip = MainWindow::tr("启动服务端");
-    if (status == ServerModel::Status::Starting) {
+    if (external) {
+        kind = ListRowDelegate::LaunchKind::Busy;
+        text = MainWindow::tr("外部运行");
+        launchTip = MainWindow::tr("此服务端由外部程序运行，请先在原控制台停服。");
+    } else if (status == ServerModel::Status::Starting) {
         kind = ListRowDelegate::LaunchKind::Busy;
         text = ServerModel::statusName(status);
         launchTip = text;
@@ -233,7 +233,8 @@ void MainWindow::refreshServerList() {
         if (cover.isNull()) cover = VersionIcons::isoBlock(VersionIcons::isoBlockKindFor(entry.serverId), 48);
         item->setData(0, ListRowDelegate::CoverRole, QIcon(cover));
         item->setSizeHint(0, rowSize);
-        fillServerRow(item, entry, m_serverWorkspace->process(entry.serverId), m_serverRun->isStarting(entry.serverId));
+        fillServerRow(item, entry, m_serverWorkspace->process(entry.serverId), m_serverRun->isStarting(entry.serverId),
+                      m_serverWorkspace->isExternalRunning(entry.serverId));
         if (entry.serverId == keepId) preferred = item;
     }
     tree->setCurrentItem(preferred);
@@ -454,6 +455,24 @@ void MainWindow::fallbackToServerVersionList(const QString &title, const QString
     }
 }
 
+QJsonObject MainWindow::knownServerVersionJson(const QString &version, QString *manifestUrl) const {
+    const QJsonObject local = m_versionManager->getVersionJson(version);
+    if (ServerInstallRun::hasServerMetadata(local, version)) return local;
+
+    if (const auto *downloads = m_versionManager->downloads()) {
+        for (const auto &entry : downloads->getAvailableVersions()) {
+            if (entry.id != version) continue;
+            if (manifestUrl) *manifestUrl = entry.url;
+            const auto cached = m_probedServerVersionJsons.constFind(version);
+            if (cached != m_probedServerVersionJsons.cend() && cached->first == entry.url) {
+                return cached->second;
+            }
+            break;
+        }
+    }
+    return {};
+}
+
 void MainWindow::openServerPageForGameVersion(const QString &gameVersion) {
     if (m_ui == nullptr) {
         return;
@@ -474,24 +493,11 @@ void MainWindow::openServerPageForGameVersion(const QString &gameVersion) {
         return;
     }
 
-    const QJsonObject localJson = m_versionManager->getVersionJson(version);
-    if (!localJson.isEmpty()) {
-        if (ServerInstall::vanillaServerDownload(localJson).ok()) {
-            m_serverAvailabilityCache.insert(version, true);
-            showNewServerForm(version, true);
-            return;
-        }
-        if (localJson.contains(QStringLiteral("downloads"))) {
-            m_serverAvailabilityCache.insert(version, false);
-            fallbackToServerVersionList(
-                tr("暂无对应服务端"),
-                tr("版本 %1 暂无对应的服务端，已返回服务端版本列表。").arg(version));
-            return;
-        }
-    }
-
-    if (m_serverAvailabilityCache.contains(version)) {
-        if (m_serverAvailabilityCache.value(version)) {
+    MinecraftVersion selected;
+    selected.id = version;
+    const auto known = knownServerVersionJson(version, &selected.url);
+    if (!known.isEmpty()) {
+        if (ServerInstall::vanillaServerDownload(known).ok()) {
             showNewServerForm(version, true);
             return;
         }
@@ -501,19 +507,12 @@ void MainWindow::openServerPageForGameVersion(const QString &gameVersion) {
         return;
     }
 
-    QString officialUrl;
-    if (DownloadManager *downloads = m_versionManager->downloads()) {
-        for (const MinecraftVersion &entry : downloads->getAvailableVersions()) {
-            if (entry.id == version) {
-                officialUrl = entry.url;
-                break;
-            }
-        }
-    }
-    if (officialUrl.isEmpty()) {
+    DownloadManager *downloads = m_versionManager->downloads();
+    if (!downloads || selected.url.isEmpty()) {
         fallbackToServerVersionList(
-            tr("暂无对应服务端"),
-            tr("版本 %1 暂无对应的服务端，已返回服务端版本列表。").arg(version));
+            tr("无法确认服务端"),
+            QCoreApplication::translate("ServerInstallController", "版本清单中无版本 %1。").arg(version),
+            /*isWarning=*/true);
         return;
     }
 
@@ -528,77 +527,21 @@ void MainWindow::openServerPageForGameVersion(const QString &gameVersion) {
     stack->setCurrentIndex(MainWindowUI::downloadServerFormIndex());
     LoadingState::begin(formHost, tr("正在检查 %1 服务端…").arg(version));
 
-    const QUrl parsedOfficial(officialUrl);
-    const bool isLocalTest = parsedOfficial.host() == QLatin1String("127.0.0.1") ||
-                             parsedOfficial.host() == QLatin1String("localhost");
-    DownloadManager *downloads = m_versionManager->downloads();
-    const bool useMirrorFirst =
-        !isLocalTest && downloads != nullptr && downloads->mirrorPreferred();
-    const QString firstUrl =
-        useMirrorFirst ? DownloadManager::mirrorVersionJsonUrl(version) : officialUrl;
-    const QString fallbackUrl = useMirrorFirst ? officialUrl : QString();
-    startServerVersionProbe(version, firstUrl, fallbackUrl, generation);
-}
-
-void MainWindow::startServerVersionProbe(const QString &version, const QString &url,
-                                         const QString &fallbackUrl, int generation) {
-    if (m_serverProbeNetwork == nullptr || generation != m_serverProbeGeneration) {
-        return;
-    }
-    QNetworkRequest request{QUrl(url)};
-    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
-                         QNetworkRequest::NoLessSafeRedirectPolicy);
-    m_serverProbeRequest = RequestBudget::ControlGet::start(
-        this, m_serverProbeNetwork, request, HttpClient::kDefaultTimeoutMs,
-        [this, version, fallbackUrl, generation](QNetworkReply *reply, const QString &jobError) {
-            if (generation != m_serverProbeGeneration) {
-                if (reply != nullptr) {
-                    reply->deleteLater();
-                }
-                return;
-            }
+    m_serverProbeRequest = new ServerInstallRun::ServerVersionProbe(
+        this, m_serverProbeNetwork, selected, downloads->serverVersionJsonUrls(selected),
+        [this, version, url = selected.url, generation](const QJsonDocument &doc, const QString &error) {
+            if (generation != m_serverProbeGeneration) return;
             m_serverProbeRequest = nullptr;
-            QByteArray payload;
-            QString errorText = jobError;
-            bool ok = false;
-            if (reply != nullptr) {
-                ok = reply->error() == QNetworkReply::NoError;
-                if (ok) {
-                    payload = reply->readAll();
-                } else {
-                    errorText = reply->errorString();
-                }
-                reply->deleteLater();
-            }
-            if (!ok) {
-                if (!fallbackUrl.isEmpty()) {
-                    startServerVersionProbe(version, fallbackUrl, QString(), generation);
-                    return;
-                }
+            if (!error.isEmpty()) {
                 fallbackToServerVersionList(
                     tr("无法确认服务端"),
-                    tr("未能获取 %1 的版本信息：%2").arg(version, errorText),
-                    /*isWarning=*/true);
-                return;
-            }
-            QJsonParseError parseError;
-            const QJsonDocument doc = QJsonDocument::fromJson(payload, &parseError);
-            if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
-                if (!fallbackUrl.isEmpty()) {
-                    startServerVersionProbe(version, fallbackUrl, QString(), generation);
-                    return;
-                }
-                fallbackToServerVersionList(
-                    tr("无法确认服务端"),
-                    tr("未能解析 %1 的版本信息。").arg(version),
+                    tr("未能获取 %1 的版本信息：%2").arg(version, error),
                     /*isWarning=*/true);
                 return;
             }
             const QJsonObject obj = doc.object();
-            m_probedServerVersionJsons.insert(version, obj);
-            const bool hasServer = ServerInstall::vanillaServerDownload(obj).ok();
-            m_serverAvailabilityCache.insert(version, hasServer);
-            if (!hasServer) {
+            m_probedServerVersionJsons.insert(version, {url, obj});
+            if (!ServerInstall::vanillaServerDownload(obj).ok()) {
                 fallbackToServerVersionList(
                     tr("暂无对应服务端"),
                     tr("版本 %1 暂无对应的服务端，已返回服务端版本列表。").arg(version));
@@ -606,6 +549,10 @@ void MainWindow::startServerVersionProbe(const QString &version, const QString &
             }
             LoadingState::finish(m_ui->getServerFormHost());
             showNewServerForm(version, true);
+        }, HttpClient::kDefaultTimeoutMs, [this, version, generation] {
+            if (generation == m_serverProbeGeneration) {
+                LoadingState::begin(m_ui->getServerFormHost(), tr("正在通过备用源检查 %1 服务端…").arg(version));
+            }
         });
 }
 
@@ -757,6 +704,10 @@ Tasks::TaskId MainWindow::installServer(const QString &serverId, const ServerIns
             finishTask(id, false, reason);
             return;
         }
+        if (m_serverWorkspace->runningServerIds().contains(serverId) || ServerRegistry::worldLockedExternally(serverId)) {
+            finishTask(id, false, tr("请先停止服务端，再修复启动文件。"));
+            return;
+        }
         m_serverInstallTaskId = id;
         m_serverInstallStepCount = stepCount;
         m_activityCenter->tasks()->setStepState(id, 0, Tasks::TaskStepState::Running);
@@ -883,6 +834,10 @@ void MainWindow::activateServerRow(const QString &serverId) {
 }
 
 void MainWindow::openServerConsole(const QString &serverId) {
+    if (m_serverWorkspace->isExternalRunning(serverId)) {
+        InlineMessage::information(m_ui->overlay(), tr("外部运行"), tr("请在原控制台查看输出和输入命令。"));
+        return;
+    }
     // 兼容入口：服务端菜单和 ConnectionsController 按这个名字调用。
     m_serverConsole->open(serverId);
 }
@@ -908,6 +863,10 @@ void MainWindow::openServerFolder(const QString &serverId) {
 
 void MainWindow::repairServer(const QString &serverId) {
     if (serverId.isEmpty()) {
+        return;
+    }
+    if (m_serverWorkspace->isExternalRunning(serverId) || ServerRegistry::worldLockedExternally(serverId)) {
+        InlineMessage::warning(m_ui->overlay(), tr("服务端正在运行"), tr("请先停止服务端，再修复启动文件。"));
         return;
     }
     const ServerModel::Info info = ServerRegistry::readMeta(serverId);
@@ -937,7 +896,7 @@ void MainWindow::removeServer(const QString &serverId) {
         return;
     }
     const ServerRun::ServerProcess *process = m_serverWorkspace->process(serverId);
-    if (process != nullptr && process->isRunning()) {
+    if ((process && process->isRunning()) || ServerRegistry::worldLockedExternally(serverId)) {
         // 跑着的进程还开着这个目录里的文件（世界那几份是它自己在写），先让它停下。
         InlineMessage::warning(m_ui->overlay(), tr("服务端正在运行"),
                                tr("服务端正在运行，请停止运行后再删除。"));
@@ -963,7 +922,12 @@ void MainWindow::removeServer(const QString &serverId) {
         tr("将删除服务端「%1」（含存档、模组与配置）。文件将移至回收站。\n\n确定删除？")
             .arg(shown),
         tr("删除"), tr("取消"), false, true);
-    if (!go) {
+    if (!go || entry.dirPath != ServerRegistry::workingDirectory(serverId)) {
+        return;
+    }
+    if (m_serverWorkspace->runningServerIds().contains(serverId) || m_serverRun->isStarting(serverId) ||
+        m_serverRun->fileBusy(serverId) || ServerRegistry::worldLockedExternally(serverId)) {
+        InlineMessage::warning(m_ui->overlay(), tr("暂时无法删除"), tr("服务端正在使用中，请稍后再试。"));
         return;
     }
     QString problem;
@@ -1064,7 +1028,8 @@ void MainWindow::changeServerContentFiles(const QStringList &paths, ServerFileAc
         return m_serverSettings->isShowing(id) && m_serverSettings->editable()
             && m_serverSettings->settingsPage() == page && int(kind) == page->contentKind()
             && folder == serverContentFolder() && !m_serverRun->fileBusy(id)
-            && !m_serverRun->isStarting(id) && !(process && process->isRunning());
+            && !m_serverRun->isStarting(id) && !(process && process->isRunning())
+            && !m_serverWorkspace->isExternalRunning(id) && !ServerRegistry::worldLockedExternally(id);
     };
     const auto blocked = [this](const QString &why) {
         InlineMessage::warning(m_ui->overlay(), tr("当前无法修改"), why);
@@ -1275,7 +1240,8 @@ void MainWindow::updateServerRow(const QString &serverId) {
     if (item == nullptr) {
         return;  // 这一行已经不在列表里了（删掉了 / 还没重扫出来）
     }
-    fillServerRow(item, ServerRegistry::describe(serverId), m_serverWorkspace->process(serverId), m_serverRun->isStarting(serverId));
+    fillServerRow(item, ServerRegistry::describe(serverId), m_serverWorkspace->process(serverId),
+                  m_serverRun->isStarting(serverId), m_serverWorkspace->isExternalRunning(serverId));
     applyServerListFilters();
 }
 

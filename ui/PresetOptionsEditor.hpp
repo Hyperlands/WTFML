@@ -2,6 +2,7 @@
 #include <QDialog>
 #include <QList>
 #include <QHash>
+#include <QPointer>
 #include <QVariant>
 #include <functional>
 class QTableWidget;
@@ -19,6 +20,8 @@ public:
     void reject() override;
 private:
     QTableWidgetItem *append(const Entry &entry, int row, int column, bool included = true);
+    void createCell(QTableWidgetItem *key);
+    void fillVisibleRows();
     QWidget *createValueEditor(QTableWidgetItem *value, QWidget *parent);
     void resetValue(QTableWidgetItem *value, const QString &initial);
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -27,5 +30,7 @@ private:
     QTableWidget *m_table;
     QList<QTableWidgetItem *> m_options;
     QList<QTableWidgetItem *> m_groups;
+    QPointer<QWidget> m_outerViewport;
+    bool m_filling = false;
     std::function<void(const QVariantMap &)> m_vanillaEdits;
 };

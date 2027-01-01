@@ -13,17 +13,23 @@ int runUpgradeReportTests(const QString &) {
     using UpgradeReport::Row;
 
     const QList<Bucket> all = UpgradeReport::buckets();
-    check(all.size() == 5, "UR1 兼容性报告分五组", QString::number(all.size()));
+    check(all.size() == 7, "UR1 兼容性报告分七组", QString::number(all.size()));
     check(UpgradeReport::foldedByDefault(Bucket::Compatible)
+              && !UpgradeReport::foldedByDefault(Bucket::Replaceable)
+              && !UpgradeReport::foldedByDefault(Bucket::NoRelease)
               && !UpgradeReport::foldedByDefault(Bucket::Unknown)
               && !UpgradeReport::foldedByDefault(Bucket::Failed),
-          "UR1 只有「正常兼容」默认折起来");
+          "UR1 只有可直接使用的项目默认折起来");
 
     QList<Row> rows;
     rows.append({QStringLiteral("Fabric API"), QStringLiteral("本地声明与目标发行版一致"),
                  Bucket::Compatible, true});
-    rows.append({QStringLiteral("Sodium"), QStringLiteral("目标版本没有发行版"),
+    rows.append({QStringLiteral("Sodium"), QStringLiteral("本地声明不支持"),
                  Bucket::Incompatible, true});
+    rows.append({QStringLiteral("Forge Config API Port"), QStringLiteral("建议替换为 26.3.1"),
+                 Bucket::Replaceable, true});
+    rows.append({QStringLiteral("Legacy"), QStringLiteral("平台未找到适配版"),
+                 Bucket::NoRelease, true});
     rows.append({QStringLiteral("Iris"), QStringLiteral("查询超时"), Bucket::Failed, false});
     rows.append({QStringLiteral("Mystery"), QStringLiteral("认不出是什么"), Bucket::Unknown,
                  false});
@@ -33,13 +39,14 @@ int runUpgradeReportTests(const QString &) {
     const QHash<Bucket, int> counts = UpgradeReport::counts(rows);
     check(counts.value(Bucket::Compatible) == 1 && counts.value(Bucket::Incompatible) == 1
               && counts.value(Bucket::Failed) == 1 && counts.value(Bucket::Unknown) == 1
+              && counts.value(Bucket::Replaceable) == 1 && counts.value(Bucket::NoRelease) == 1
               && counts.value(Bucket::MissingDependency) == 1,
           "UR2 每组各一条");
 
     const QList<Row> folded = UpgradeReport::filtered(rows, {}, false, Bucket::Compatible, false);
-    check(folded.size() == 4, "UR3 收起正常项之后剩四条", QString::number(folded.size()));
-    check(UpgradeReport::filtered(rows, {}, false, Bucket::Compatible, true).size() == 5,
-          "UR3 展开之后五条都在");
+    check(folded.size() == 6, "UR3 收起可直接使用项之后保留其他六组", QString::number(folded.size()));
+    check(UpgradeReport::filtered(rows, {}, false, Bucket::Compatible, true).size() == 7,
+          "UR3 展开之后七条都在");
 
     const QList<Row> searched = UpgradeReport::filtered(rows, QStringLiteral("sod"), false,
                                                          Bucket::Compatible, true);
@@ -53,14 +60,14 @@ int runUpgradeReportTests(const QString &) {
     check(onlyFailed.size() == 1 && onlyFailed.first().bucket == Bucket::Failed,
           "UR5 只看某一组");
 
-    check(UpgradeReport::unresolvedRequired(rows) == 2,
-          "UR6 必要项里未处理的两条（不兼容 + 缺前置），可选的不算",
+    check(UpgradeReport::unresolvedRequired(rows) == 3,
+          "UR6 未找到适配版、不兼容和缺前置需要处理，可替换和可选项不计入",
           QString::number(UpgradeReport::unresolvedRequired(rows)));
     check(!UpgradeReport::bucketTitle(Bucket::Compatible).isEmpty()
               && UpgradeReport::bucketTitle(Bucket::MissingDependency) != UpgradeReport::bucketTitle(Bucket::Incompatible),
-          "UR6 五组各有自己的标题");
+          "UR6 不兼容和缺前置分组有各自的标题");
 
-    // UR7：评估层那句状态 → 五组（关键词归一，顺序是"先判死、再判缺、再判失败、最后才算兼容"）。
+    // UR7：旧报告只有状态时，按关键词归一。
     check(UpgradeReport::bucketForStateText(QStringLiteral("本地声明不支持"), QString())
               == Bucket::Incompatible,
           "UR7 「本地声明不支持」归不兼容");
@@ -81,6 +88,9 @@ int runUpgradeReportTests(const QString &) {
     check(UpgradeReport::bucketForAssessmentClass(QStringLiteral("compatible"))
               == UpgradeReport::Bucket::Compatible,
           "UR8 compatible → 正常");
+    check(UpgradeReport::bucketForAssessmentClass(QStringLiteral("replaceable")) == Bucket::Replaceable &&
+              UpgradeReport::bucketForAssessmentClass(QStringLiteral("no-release")) == Bucket::NoRelease,
+          "UR8 建议替换与平台未找到发行版有独立分类");
     check(UpgradeReport::bucketForAssessmentClass(QStringLiteral("incompatible"))
               == UpgradeReport::Bucket::Incompatible,
           "UR8 incompatible → 不兼容");
@@ -135,7 +145,7 @@ int runUpgradeReportTests(const QString &) {
         check(rows.at(1).bucket == UpgradeReport::Bucket::Incompatible,
               "UR10 明确不支持 → 不兼容");
         check(rows.at(2).bucket == UpgradeReport::Bucket::Compatible,
-              "UR10 有目标发行版 → 正常");
+              "UR10 当前文件声明符合，建议保留");
         check(rows.at(0).detail.contains(QStringLiteral("嵌套 JAR 未完整枚举")),
               "UR10 依据原样带过去");
     }
@@ -156,6 +166,27 @@ int runUpgradeReportTests(const QString &) {
               "UR11 新增行不算必要内容，已有模组照旧算");
         check(UpgradeReport::unresolvedRequired(rows) == 1, "UR11 待处理只数已有模组那一项",
               QString::number(UpgradeReport::unresolvedRequired(rows)));
+    }
+
+    {
+        const auto report = UpgradeReport::fromAssessmentRows({
+            {"Sodium", "平台有目标发行版 0.9.4\n当前文件不支持", "depends.minecraft ~26.2",
+             "sodium.jar", "replace", {}, "0.9.4", "replaceable"},
+            {"Legacy", "平台未找到适配版\n当前文件无法确认", "mcmod.info",
+             "legacy.jar", "review", {}, {}, "no-release"},
+            {"Fabric API", "平台有目标发行版", {}, ":fabric-api", "replace", {}, "1.2", "replaceable", "add"}
+        });
+        check(report.size() == 3 && report.at(0).bucket == Bucket::Replaceable &&
+                  report.at(0).detail.contains("建议替换为 0.9.4") &&
+                  report.at(0).detail.contains("平台有目标发行版") &&
+                  report.at(0).detail.contains("当前文件不支持") && report.at(0).detail.contains("~26.2"),
+              "UR12 同行展示建议、平台版本、当前文件结论和声明依据");
+        check(report.size() == 3 && report.at(1).bucket == Bucket::NoRelease &&
+                  report.at(2).detail.contains("可选安装 1.2") && UpgradeReport::unresolvedRequired(report) == 1,
+              "UR12 查不到发行版不判不兼容，新增可选项也不提示替换旧文件");
+        for (const auto &query : {QStringLiteral("0.9.4"), QStringLiteral("~26.2"), QStringLiteral("当前文件不支持")})
+            check(UpgradeReport::filtered(report, query, true, Bucket::Replaceable, false).size() == 1,
+                  "UR12 可检索适配版、当前文件判断及本地依据", query);
     }
 
     return g_failures == 0 ? 0 : 1;

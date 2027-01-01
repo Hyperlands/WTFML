@@ -770,6 +770,51 @@ void runModInstallPlanTests() {
               QStringLiteral("rows=%1 download=%2").arg(apiRows).arg(plan.download));
     }
 
+    // 显式根项目同时也是前置。接口把旧发行版排在前面，处理顺序不能改变用户选择。
+    {
+        auto request = base;
+        request.gameVersion = QStringLiteral("26.3");
+        auto sodium = makeReference("AANobbMI", "Sodium");
+        sodium.versionId = "WpLMZKBh";
+        auto newer = makeVersion(sodium.versionId, {"26.3"}, {"fabric"});
+        newer.versionNumber = "0.9.4";
+        auto older = makeVersion("tFcTKXDx", {"26.3"}, {"fabric"});
+        older.versionNumber = "0.9.3";
+        auto dep = makeDependency(sodium.projectId, "required");
+        const auto parent = makeReference("PARENT", "Sodium addon");
+        const auto parentInput = [&] {
+            return makeInput(parent, {makeVersion("addon", {"26.3"}, {"fabric"}, {dep})});
+        };
+        const auto root = makeInput(sodium, {older, newer});
+        request.references = {parentInput(), root};
+        request.dependencyAnswers[sodium.key()] = {older, newer};
+        for (int pass = 0; pass < 2; ++pass) {
+            const auto plan = Presets::planModInstall(request);
+            const auto *row = findRow(plan, sodium.key());
+            check(plan.ok && plan.download == 2 && row && !row->fromDependency &&
+                      row->version.id == sodium.versionId && row->version.versionNumber == "0.9.4",
+                  "PM14 Sodium 无论先作为前置还是先作为显式项目出现，均保留预览的 0.9.4");
+            request.references.swapItemsAt(0, 1);
+        }
+        dep.versionId = older.id;
+        request.references = {parentInput(), root};
+        auto plan = Presets::planModInstall(request);
+        const auto *row = findRow(plan, sodium.key());
+        const auto *addon = findRow(plan, parent.key());
+        check(!plan.ok && row && row->version.id == newer.id && addon && addon->isFailure() &&
+                  addon->problem.contains(older.id) && addon->problem.contains(newer.id),
+              "PM14 必要前置钉住 Sodium 旧版时，保留已选版本并指出要求旧版的父项");
+        dep.versionId = newer.id;
+        request.references = {parentInput(), root};
+        check(Presets::planModInstall(request).ok, "PM14 前置与显式发行版完全一致时放行");
+        auto duplicate = sodium;
+        duplicate.versionId = older.id;
+        request.references = {makeInput(duplicate, {older, newer}), root};
+        plan = Presets::planModInstall(request);
+        check(!plan.ok && plan.download == 0 && !plan.conflicts.isEmpty(),
+              "PM14 同项目锁定两个不同版本时拒绝按顺序静默择一");
+    }
+
     // ---------- PM12 落盘校验 ----------
     {
         const QByteArray payload = QByteArrayLiteral("wtfml-verify-download");

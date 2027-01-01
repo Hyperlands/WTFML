@@ -71,6 +71,7 @@ QJsonValue quiltRange(const QJsonArray &list, const QString &id, QString *proble
     QStringList ranges;
     for (const QJsonValue &value : list) {
         const QJsonObject entry = value.toObject();
+        if (entry.value(QStringLiteral("optional")).toBool() || entry.contains(QStringLiteral("unless"))) continue;
         if (entry.value(QStringLiteral("id")).toString() != id) continue;
         const QJsonValue versions = entry.value(QStringLiteral("versions"));
         if (versions.isString()) {
@@ -99,7 +100,8 @@ void collectQuiltDependencies(const QJsonArray &list, QStringList *modIds,
                               QList<ModDeclarations::RequiredDependency> *dependencies) {
     for (const QJsonValue &value : list) {
         const QJsonObject entry = value.toObject();
-        const QString id = entry.value(QStringLiteral("id")).toString();
+        if (entry.value(QStringLiteral("optional")).toBool() || entry.contains(QStringLiteral("unless"))) continue;
+        const QString id = value.isString() ? value.toString() : entry.value(QStringLiteral("id")).toString();
         if (id.isEmpty() || isLoaderId(id)) continue;
         if (modIds != nullptr && !modIds->contains(id)) modIds->append(id);
         appendRequiredDependency(dependencies, id,
@@ -115,11 +117,12 @@ struct TomlRequirements {
     QJsonValue java;
     QStringList requiredModIds;
     QList<ModDeclarations::RequiredDependency> requiredDependencies;
+    QHash<QString, QString> incompatible;
     QString problem;
 };
 
 TomlRequirements tomlRequirements(const QByteArray &bytes, const QString &loaderId,
-                                  QStringList *loaderIds) {
+                                  QStringList *loaderIds, ModDeclarations::RuntimeSide runtime) {
     TomlRequirements result;
     const QString text = QString::fromUtf8(bytes);
     auto blocks = QRegularExpression(QStringLiteral(
@@ -133,13 +136,25 @@ TomlRequirements tomlRequirements(const QByteArray &bytes, const QString &loader
         if (!id.hasMatch()) continue;
         const auto type = QRegularExpression(QStringLiteral("(?m)^\\s*type\\s*=\\s*[\"']([^\"']+)[\"']"))
                               .match(block);
-        if (type.hasMatch() && type.captured(1) != QStringLiteral("required")) continue;
+        const bool incompatible = type.captured(1) == QStringLiteral("incompatible");
+        if (type.hasMatch() && !incompatible && type.captured(1) != QStringLiteral("required")) continue;
+        // side 限定的是这一条依赖，并非整个模组。
+        if (runtime != ModDeclarations::RuntimeSide::Any) {
+            static const QRegularExpression sideRe(QStringLiteral("(?m)^\\s*side\\s*=\\s*[\"']([^\"']+)[\"']"));
+            const QString side = sideRe.match(block).captured(1).toUpper();
+            if ((runtime == ModDeclarations::RuntimeSide::Client && side == QStringLiteral("SERVER")) ||
+                (runtime == ModDeclarations::RuntimeSide::Server && side == QStringLiteral("CLIENT"))) continue;
+        }
         const auto mandatory = QRegularExpression(
             QStringLiteral("(?m)^\\s*mandatory\\s*=\\s*(true|false)")).match(block);
         if (mandatory.hasMatch() && mandatory.captured(1) == QStringLiteral("false")) continue;
         const QString key = id.captured(1).trimmed();
         const auto range = QRegularExpression(
             QStringLiteral("(?m)^\\s*versionRange\\s*=\\s*[\"']([^\"']+)[\"']")).match(block);
+        if (incompatible) {
+            if (range.hasMatch()) result.incompatible.insert(key.toLower(), range.captured(1).trimmed());
+            continue;
+        }
         if (!range.hasMatch()) {
             result.problem = QCoreApplication::translate("ModDeclarations",
                                                           "依赖块缺少 versionRange");
@@ -231,7 +246,7 @@ bool Mod::hasUsableDeclaration() const {
 }
 
 bool parseEntry(const QString &entryName, const QByteArray &bytes, Declaration *declaration,
-                QStringList *requiredModIds, QStringList *requiredLoaderIds) {
+                QStringList *requiredModIds, QStringList *requiredLoaderIds, RuntimeSide side) {
     if (declaration == nullptr) return false;
     *declaration = Declaration{};
     declaration->loader = loaderForEntry(entryName);
@@ -301,7 +316,21 @@ bool parseEntry(const QString &entryName, const QByteArray &bytes, Declaration *
             env == QStringLiteral("*")) {
             declaration->environment = env;
         }
-        const QJsonArray depends = object.value(QStringLiteral("depends")).toArray();
+        // 标准 Quilt 声明在 quilt_loader 下，旧包的根级字段只在对应键缺失时回退。
+        const QJsonObject quilt = object.value(QStringLiteral("quilt_loader")).toObject();
+        const auto list = [&](const QString &key) {
+            return (quilt.contains(key) ? quilt : object).value(key).toArray();
+        };
+        const QJsonArray depends = list(QStringLiteral("depends"));
+        const QJsonArray breaks = list(QStringLiteral("breaks"));
+        for (const QJsonValue &value : list(QStringLiteral("provides"))) {
+            const QString id = value.isString() ? value.toString() : value.toObject().value(QStringLiteral("id")).toString();
+            if (!id.isEmpty() && !declaration->providedIds.contains(id)) declaration->providedIds.append(id);
+        }
+        for (const QJsonValue &value : list(QStringLiteral("jars"))) {
+            const QString path = value.isString() ? value.toString() : value.toObject().value(QStringLiteral("file")).toString();
+            if (!path.isEmpty() && !declaration->nestedJarEntries.contains(path)) declaration->nestedJarEntries.append(path);
+        }
         QString problem;
         declaration->game = quiltRange(depends, QStringLiteral("minecraft"), &problem);
         declaration->basis += QStringLiteral(" / depends[minecraft]");
@@ -310,16 +339,16 @@ bool parseEntry(const QString &entryName, const QByteArray &bytes, Declaration *
             declaration->basis + QStringLiteral(" / quilt_loader");
         declaration->javaRange = quiltRange(depends, QStringLiteral("java"), &problem);
         declaration->javaBasis = declaration->basis + QStringLiteral(" / java");
-        declaration->breaks =
-            quiltRange(object.value(QStringLiteral("breaks")).toArray(),
-                       QStringLiteral("minecraft"), &problem);
-        for (const QJsonValue &value : object.value(QStringLiteral("breaks")).toArray()) {
+        declaration->breaks = quiltRange(breaks, QStringLiteral("minecraft"), &problem);
+        for (const QJsonValue &value : breaks) {
             const QJsonObject entry = value.toObject();
-            const QString id = entry.value(QStringLiteral("id")).toString().trimmed().toLower();
+            if (entry.contains(QStringLiteral("unless"))) continue;
+            const QString id = (value.isString() ? value.toString() : entry.value(QStringLiteral("id")).toString()).trimmed().toLower();
             if (id.isEmpty() || id == QStringLiteral("minecraft")) continue;
             // 同一个 id 写了两条时只留第一条，不替用户挑哪一条是真的。
             if (declaration->breaksById.contains(id)) continue;
-            declaration->breaksById.insert(id, dependencyRangeText(entry.value(QStringLiteral("versions"))));
+            declaration->breaksById.insert(id, entry.contains(QStringLiteral("versions"))
+                ? dependencyRangeText(entry.value(QStringLiteral("versions"))) : QStringLiteral("*"));
         }
         declaration->problem = problem;
         collectQuiltDependencies(depends, requiredModIds, &declaration->requiredDependencies);
@@ -348,7 +377,8 @@ bool parseEntry(const QString &entryName, const QByteArray &bytes, Declaration *
             const QString loaderId = loader == Loader::NeoForge ? QStringLiteral("neoforge")
                                                                 : QStringLiteral("forge");
             const TomlRequirements requirements =
-                tomlRequirements(bytes, loaderId, requiredLoaderIds);
+                tomlRequirements(bytes, loaderId, requiredLoaderIds, side);
+            declaration->breaksById = requirements.incompatible;
             declaration->game = requirements.game;
             declaration->basis += QStringLiteral(" / minecraft.versionRange");
             declaration->loaderRange = requirements.loader;
@@ -426,7 +456,7 @@ bool parseEntry(const QString &entryName, const QByteArray &bytes, Declaration *
 }
 
 void parse(const QString &fileName, const QHash<QString, QByteArray> &entries,
-           const QHash<QString, QString> &entryProblems, Mod *mod) {
+           const QHash<QString, QString> &entryProblems, Mod *mod, RuntimeSide side) {
     if (mod == nullptr) return;
     *mod = Mod{};
     mod->fileName = fileName;
@@ -441,7 +471,7 @@ void parse(const QString &fileName, const QHash<QString, QByteArray> &entries,
     const auto parseJson = [&](const QString &entry) {
         Declaration declaration;
         if (!parseEntry(entry, entries.value(entry), &declaration, &mod->requiredModIds,
-                        &mod->requiredLoaderIds)) {
+                        &mod->requiredLoaderIds, side)) {
             mod->declarations.append(declaration);
             return;
         }
@@ -480,20 +510,25 @@ void parse(const QString &fileName, const QHash<QString, QByteArray> &entries,
         }
         if (!entries.contains(entry)) continue;
         parseJson(entry);
-        // `[[mods]]` 段里的 modId / version / displayName（只取第一段）。
+        // 首项用来展示，其余 [[mods]] 同样可满足前置。
         const QString text = QString::fromUtf8(entries.value(entry));
         static const QRegularExpression modsBlock(
             QStringLiteral("(?ms)^\\s*\\[\\[mods\\]\\]\\s*(.*?)(?=^\\s*\\[\\[|\\z)"));
-        const auto mods = modsBlock.match(text);
-        if (mods.hasMatch()) {
-            const QString block = mods.captured(1);
+        auto mods = modsBlock.globalMatch(text);
+        while (mods.hasNext()) {
+            const QString block = mods.next().captured(1);
             const auto value = [&block](const QString &key) {
                 const auto match = QRegularExpression(
                     QStringLiteral("(?m)^\\s*%1\\s*=\\s*[\"']([^\"']*)[\"']").arg(key))
                                        .match(block);
                 return match.hasMatch() ? match.captured(1) : QString();
             };
-            if (mod->modId.isEmpty()) mod->modId = value(QStringLiteral("modId"));
+            const QString id = value(QStringLiteral("modId"));
+            if (mod->modId.isEmpty()) mod->modId = id;
+            if (!id.isEmpty() && id != mod->modId && !mod->providedIds.contains(id)) {
+                mod->providedIds.append(id);
+                mod->providedVersions.insert(id.toLower(), value(QStringLiteral("version")));
+            }
             if (mod->version.isEmpty()) mod->version = value(QStringLiteral("version"));
             if (mod->name.isEmpty()) mod->name = value(QStringLiteral("displayName"));
         }

@@ -66,11 +66,14 @@ QString endpointFor(const QString &root);
 /// —— 没握锁却应答转交，等于替别人的锁做了主。
 bool listen(const QStringList &roots, std::function<void(const QString &file)> onShow);
 
+/// 真正退出前停止应答。目录锁仍然持有到收尾工作全部完成。
+void stopListening();
+
 /// 请持有 @p root 那把锁的那一份把界面摆出来。
 ///
 /// @param file 要转交给对方的关联文件（没有就传空串）。
 /// @param ownerPid Windows 上要获得前台权限的持锁进程；0 表示不转交。
-/// @param timeoutMs 每一步（连接 / 写 / 等应答）各等这么久。
+/// @param timeoutMs 每趟尝试中连接、写入与应答共用的等待时间。
 /// @param attempts 连不上或没应答时重试几趟（对方可能正卡在启动半路，通道还没起来）。
 /// @return 对方答上来了（真的会把窗口摆出来）回 true；连不上、答不上都回 false。
 bool requestShow(const QString &root, const QString &file, qint64 ownerPid = 0,

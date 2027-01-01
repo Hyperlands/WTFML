@@ -4,6 +4,11 @@
 #include "controllers/ServerSettingsController.hpp"
 #include "controllers/ServerConsoleController.hpp"
 #include "ServerConsolePage.hpp"
+#include "GameLogWindow.hpp"
+#include "ToggleSwitch.hpp"
+#include <QTextBlock>
+#include <QTextBlockFormat>
+#include <cstdio>
 #include "controllers/ServerWorkspaceController.hpp"
 #include "controllers/UpgradeAssessment.hpp"
 #include "download/ResourceStore.hpp"
@@ -68,6 +73,7 @@ void runServerSettingsPageTests() {
                                                 "online-mode=false\n"
                                                 "level-name=world\n"
                                                 "accepts-transfers=false\n"
+                                                "custom-plugin-option=untouched\n"
                                                 "view-distance=10\n");
     {
         QFile props(ServerRegistry::propertiesPath(serverId));
@@ -268,6 +274,34 @@ void runServerSettingsPageTests() {
                 QFile file(latest);
                 check(file.open(QIODevice::ReadOnly) && file.readAll().contains("private-value"),
                       "T42 脱敏不改写原始日志");
+                const QString warning = QStringLiteral("[16:02:56] [Server thread/WARN] [test]: warning");
+                const QString failure = QStringLiteral("[16:02:57] [Server thread/FATAL] [test]: failure");
+                const QString sample = warning + QStringLiteral("\n    at org.example.Server.run\n") + failure;
+                page->setLogText(sample, true);
+                const auto firstLine = preview->document()->firstBlock();
+                const bool colors = QSettings().value(QStringLiteral("Look/LogColors"), true).toBool();
+                check(preview->toPlainText() == sample && preview->isReadOnly()
+                          && preview->lineWrapMode() == QPlainTextEdit::NoWrap
+                          && firstLine.blockFormat().background() == firstLine.next().blockFormat().background()
+                          && (!colors || firstLine.next().next().blockFormat().background().color()
+                              == GameLogWindow::levelBackground(GameLogWindow::LogLevel::Fatal, preview->palette())),
+                      "T42 日志按级别着色，堆栈继承上一行级别，原文和缩进保留");
+                const QString large = (warning + QLatin1Char('\n') + failure + QLatin1Char('\n')).repeated(4000);
+                QElapsedTimer timer;
+                timer.start();
+                page->setLogText(large, true);
+                const qint64 initialMs = timer.elapsed();
+                const bool partial = preview->blockCount() < 8000;
+                const bool complete = pumpUntil([&] { return preview->blockCount() == 8001; }, 8000);
+                std::printf("Server log 8000 lines: initial ms %lld total ms %lld\n",
+                            static_cast<long long>(initialMs), static_cast<long long>(timer.elapsed()));
+                check(partial && complete && preview->toPlainText() == large,
+                      "T42 大日志分批渲染且完整保留换行");
+                page->setLogText(large, true);
+                page->setLogText(warning, true);
+                QApplication::processEvents();
+                check(preview->toPlainText() == warning && exportLog->isEnabled(),
+                      "T42 中途改选后不再插入前一份日志");
             }
         }
         selectSection(Section::Launch);
@@ -459,9 +493,13 @@ void runServerSettingsPageTests() {
             worldSelector->setCurrentIndex(worldSelector->findData(QStringLiteral("world")));
         }
         selectSection(Section::Common);
-        auto *extra = textFieldOf(QStringLiteral("accepts-transfers"));
-        check(extra && extra->text() == QStringLiteral("false"),
-              "T42 其他属性出现在设置表单");
+        const auto transferToggle = [page] {
+            return page->findChild<ToggleSwitch *>(MainWindowUI::serverSettingsFieldName(QStringLiteral("accepts-transfers")));
+        };
+        auto *extra = transferToggle();
+        check(extra && !extra->isChecked() && extra->accessibleName() == QStringLiteral("接受转服")
+                  && !extra->accessibleDescription().isEmpty() && textFieldOf(QStringLiteral("custom-plugin-option")),
+              "T42 已知额外属性有中文开关和说明，第三方属性仍可编辑");
 
         // ---------- ② 表单改一格 → 保存带亮 → 保存 → 盘上只动了那一行 ----------
         textFieldOf(QStringLiteral("motd"))->setText(QStringLiteral("新的说明"));
@@ -493,8 +531,8 @@ void runServerSettingsPageTests() {
                   !save->isEnabled(),
               "★★ T42.2 存完那一行小字换成「已保存」、按钮又灭了（按过就没了）",
               saveNote->text());
-        extra = textFieldOf(QStringLiteral("accepts-transfers"));
-        if (extra) extra->setText(QStringLiteral("true"));
+        extra = transferToggle();
+        if (extra) extra->setChecked(true);
 
         // ---------- ③ 切到「原始文本」：表单那笔改动**已经合进文本**了 ----------
         // 这一步量的是"两页看到的不是两份东西"（见 `mergeServerSettingsEdits`）。
@@ -630,6 +668,20 @@ void runServerSettingsPageTests() {
                       "「加一个人…」亮着、那行小字说着这是哪份文件",
                       playerNote->text());
                 const QDir serverDir(ServerRegistry::describe(serverId).dirPath);
+                const QString listPath = serverDir.filePath(QStringLiteral("whitelist.json"));
+                const QByteArray damaged = QByteArrayLiteral("[{\"name\":\"Alex\"}\n{\"name\":\"Steve\"}]");
+                writeFileAt(listPath, damaged);
+                auto *reload = page->findChild<QPushButton *>(QStringLiteral("serverPlayersRefresh"));
+                if (reload) reload->click();
+                QFile listFile(listPath);
+                check(reload && !playerAdd->isEnabled() && !playerRemove->isEnabled()
+                          && playerNote->text().contains(QStringLiteral("逗号"))
+                          && listFile.open(QIODevice::ReadOnly) && listFile.readAll() == damaged,
+                      "T42 损坏的名单保留原文件并锁住编辑");
+                listFile.close();
+                writeFileAt(listPath, QByteArrayLiteral("[]"));
+                if (reload) reload->click();
+                check(playerAdd->isEnabled(), "T42 名单修好后刷新即可添加");
                 const auto readList = [&serverDir](ServerPlayers::List list) {
                     QFile file(serverDir.filePath(ServerPlayers::fileName(list)));
                     if (!file.open(QIODevice::ReadOnly)) {
@@ -717,7 +769,7 @@ void runServerSettingsPageTests() {
                 process->start(serverId, serverRunDir.path(),
                                QCoreApplication::applicationFilePath(),
                                {QStringLiteral("--fake-server"), QStringLiteral("normal")}, 4000);
-                const auto *runningExtra = textFieldOf(QStringLiteral("accepts-transfers"));
+                const auto *runningExtra = transferToggle();
                 check(worldSelector && !worldSelector->isEnabled() && !worldEditor->isEnabled() &&
                           rawEdit->isReadOnly() && runningExtra && !runningExtra->isEnabled(),
                       "T42 进程进入启动中即锁定世界选择、存档编辑和全部属性");
@@ -1171,6 +1223,94 @@ void runServerSettingsPageTests() {
                   "T42 切换到插件服仅列出插件 JAR，清除模组更新状态");
             w.ui()->overlay()->dismiss();
         }
+    }
+    {
+        auto legacy = info;
+        legacy.name = QStringLiteral("T42-Vanilla1122");
+        legacy.gameVersion = QStringLiteral("1.12.2");
+        const QString id = legacy.name;
+        const bool created = ServerRegistry::createServer(id, legacy, &problem);
+        check(created, "T42 在隔离目录创建 1.12.2 配置", problem);
+        if (created) {
+            writeFileAt(AppPaths::serverDir(id) + QStringLiteral("/server.jar"), "server");
+            const auto path = ServerRegistry::propertiesPath(id);
+            writeFileAt(path, "#legacy\r\ndifficulty=1\r\ngamemode=0\nlevel-type=DEFAULT");
+            QMetaObject::invokeMethod(&w, "openServerSettingsPage", Qt::DirectConnection, Q_ARG(QString, id));
+            auto *page = w.ui()->overlay()->findChild<ServerSettingsPage *>();
+            auto *save = page ? page->findChild<QPushButton *>(MainWindowUI::serverSettingsSaveButtonName()) : nullptr;
+            const auto choice = [page](const QString &key) {
+                return page ? page->findChild<QComboBox *>(MainWindowUI::serverSettingsFieldName(key)) : nullptr;
+            };
+            auto *difficulty = choice(QStringLiteral("difficulty"));
+            auto *mode = choice(QStringLiteral("gamemode"));
+            check(save && difficulty && mode && difficulty->currentIndex() == 1 && mode->currentIndex() == 0 &&
+                      difficulty->currentData() == QStringLiteral("1") && mode->currentData() == QStringLiteral("0") &&
+                      !page->hasPendingChanges(), "T42 1.12.2 难度与模式按数字读入，打开设置不产生修改");
+            if (save && difficulty && mode) {
+                page->setSection(ServerSettingsPage::Section::Common);
+                difficulty->setCurrentIndex(3);
+                mode->setCurrentIndex(1);
+                save->click();
+                const QByteArray expected("#legacy\r\ndifficulty=3\r\ngamemode=1\nlevel-type=DEFAULT");
+                QFile file(path);
+                check(file.open(QIODevice::ReadOnly) && file.readAll() == expected && !page->hasPendingChanges(),
+                      "T42 1.12.2 表单保存只改两个数字，保留混合行尾与其他属性");
+                file.close();
+                const auto external = expected + QByteArrayLiteral("\n#external");
+                writeFileAt(path, external);
+                page->actionRequested(QStringLiteral("fix-values"));
+                page->setFieldValue(QStringLiteral("motd"), QStringLiteral("local"));
+                PromptAnswerer conflict({0});
+                conflict.start();
+                save->click();
+                conflict.stop();
+                check(conflict.answered.size() == 1 && page->hasPendingChanges() &&
+                          file.open(QIODevice::ReadOnly) && file.readAll() == external,
+                      "T42 恢复默认值不会重置外部修改检查，保存冲突时两份改动都保留");
+                if (auto *revert = page->findChild<QPushButton *>(MainWindowUI::serverSettingsRevertButtonName()))
+                    revert->click();
+            }
+            w.ui()->overlay()->dismiss();
+        }
+    }
+    if (workspace) {
+        auto *consoles = w.findChild<ServerConsoleController *>();
+        auto *server = workspace->ensureProcess(serverId);
+        server->start(serverId, serverDir, QCoreApplication::applicationFilePath(),
+                      {QStringLiteral("--fake-server"), QStringLiteral("never")}, 200);
+        const bool ready = pumpUntil([&] { return server->status() == ServerModel::Status::Running; }, 5000);
+        if (consoles && ready) consoles->open(serverId);
+        QPointer<ServerConsolePage> console;
+        for (QWidget *window : QApplication::topLevelWidgets()) {
+            if (auto *page = qobject_cast<ServerConsolePage *>(window); page && page->isVisible()) {
+                console = page;
+                break;
+            }
+        }
+        check(ready && console && server->requestStop() &&
+                  pumpUntil([&] { return server->forceKillAllowed(); }, 3000),
+              "T42 服务端超出保存宽限期后允许请求强制结束");
+        if (console && server->forceKillAllowed()) {
+            w.hide();
+            PromptAnswerer cancel({1});
+            cancel.start();
+            console->forceKillRequested();
+            cancel.stop();
+            check(w.isVisible() && cancel.answered.size() == 1 && cancel.answered.first().defaultButton == 1 &&
+                      server->isRunning() && !server->wasForceKilled(),
+                  "T42 从独立控制台强制结束会唤回主窗，默认取消且保留服务端");
+            PromptAnswerer confirm({0});
+            confirm.start();
+            if (console) console->forceKillRequested();
+            confirm.stop();
+            check(confirm.answered.size() == 1 && pumpUntil([&] { return !server->isRunning(); }, 5000) &&
+                      server->wasForceKilled(), "T42 明确确认后才结束同一服务端");
+        }
+        if (server->isRunning()) {
+            server->forceKill();
+            pumpUntil([&] { return !server->isRunning(); }, 5000);
+        }
+        if (consoles) consoles->closeAll();
     }
     w.close();
     QApplication::processEvents();

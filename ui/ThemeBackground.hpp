@@ -16,8 +16,7 @@
  *
  * 【缓存】
  *
- * 两级，都挂在控件自己身上（**没有全局缓存**：带图的那两块一共就两个实例，全局表反而
- * 要在"主题换了""用户换图了"几处各记得去清）：
+ * 可见期间保留两级缓存，隐藏时交还原图和缩放图。再次显示可从 Theme 的共享缓存取原图。
  * - `m_source`：解出来的原图。判据是 `路径|文件大小|修改时间` 这一串 —— 用户把同一个
  * 路径下的文件换成另一张时，光看路径是不知道的；
  * - `m_scaled`：按**当前控件尺寸**缩好的那一张。尺寸变一次重算一次（拖窗口时每帧一次，
@@ -49,6 +48,7 @@ public:
 
 protected:
     void paintEvent(QPaintEvent *event) override;
+    void hideEvent(QHideEvent *event) override;
 
 private:
     /// 这一块现在那一张**源图**（`Theme::partImage(m_part)` 指的）。没设 / 读不出来 = 空。

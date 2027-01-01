@@ -374,7 +374,8 @@ public:
     /// 摆好位置、照一张新的、露头。`target` = 要抬的那一块（`liftTarget()` 算的）。
     /// `underlay`：先把这一块**换页前后都不变的那层底**（祖先们自己画的那一笔，含整窗磨砂）
     /// 原样写回去盖住正在长出来的新页面（换页用）；false = 只画内容，底下照常透出来（浮层淡出用）。
-    void start(QWidget *target, bool underlay) {
+    quint64 start(QWidget *target, bool underlay) {
+        ++m_generation;
         m_target = target;
         m_underlay = underlay;
         // 有底板时每一帧都把整块像素（连 alpha）写满，不必每帧重画下面被盖住的整页。
@@ -399,6 +400,21 @@ public:
         ensureSnapshot();
         show();
         raise();
+        return m_generation;
+    }
+
+    // 只复用幕布控件。下次动画会重拍，保留上一页的两张快照没有用途。
+    void finish() {
+        QObject::disconnect(m_heroLink);
+        m_target.clear();
+        m_content = {};
+        m_plate = {};
+        hide();
+    }
+
+    void finishIfCurrent(quint64 generation) {
+        // 收尾排在下一轮事件循环。连续切页时，新动画可能已经复用了同一块幕布。
+        if (generation == m_generation) finish();
     }
 
     /// 这一帧长什么样。`shift` = 内容往下挪多少（逻辑像素），`opacity` = 整块多不透。
@@ -522,6 +538,7 @@ private:
         return target != nullptr ? underlayRegionOf(target, target->rect(), false, phaseOffset) : QImage();
     }
 
+    quint64 m_generation = 0;
     QPointer<QWidget> m_target;   ///< 要抬的那一块（照它、也按它的尺寸定位）。
     QImage m_content;             ///< 起手照的那一张内容（定住，不含底）。
     QImage m_plate;               ///< 它底下那层底（含整窗磨砂的着色层，连 alpha）。
@@ -1136,6 +1153,9 @@ public:
             timer->deleteLater();
         }
         m_settling = false;
+        m_plate = {};
+        m_children = {};
+        m_below = {};
         hide();
     }
 
@@ -1270,6 +1290,13 @@ private:
         return m_curtain;
     }
 
+    auto finishFor(quint64 generation) {
+        // 和换页相同，上一轮的延迟收尾不能清掉下一轮的快照。
+        return [self = QPointer<TreeExpansionAnimator>(this), generation] {
+            if (self && self->m_generation == generation && self->m_curtain) self->m_curtain->stopAndHide();
+        };
+    }
+
     void cancelActive() {
         ++m_generation;
         m_lazyPending = false;
@@ -1352,10 +1379,7 @@ private:
             const QImage children = captureTreeRows(m_view, QRect(0, savedAnchorY, nowVp->width(), newSpan));
             curtain->setSettling(false);
             curtain->prepareDrawer(curtainRect, plate, children, below, savedOldSpan, newSpan);
-            runProgress(curtain, curtain, 0.0, 1.0, Anim::expandMs(), 0,
-                        [c = QPointer<TreeExpandCurtain>(curtain)] {
-                            if (c != nullptr) c->stopAndHide();
-                        },
+            runProgress(curtain, curtain, 0.0, 1.0, Anim::expandMs(), 0, finishFor(gen),
                         [c = QPointer<TreeExpandCurtain>(curtain)](qreal t) {
                             if (c != nullptr) c->setProgress(t);
                         });
@@ -1426,10 +1450,7 @@ private:
             m_curtain->setCapturing(false);
             m_curtain->setSettling(false);
             m_curtain->prepareDrawer(curtainRect, plate, children, beforeBelow, 0, delta);
-            runProgress(m_curtain, m_curtain, 0.0, 1.0, Anim::expandMs(), 0,
-                        [c = QPointer<TreeExpandCurtain>(m_curtain)] {
-                            if (c != nullptr) c->stopAndHide();
-                        },
+            runProgress(m_curtain, m_curtain, 0.0, 1.0, Anim::expandMs(), 0, finishFor(gen),
                         [c = QPointer<TreeExpandCurtain>(m_curtain)](qreal t) {
                             if (c != nullptr) c->setProgress(t);
                         });
@@ -1522,10 +1543,7 @@ private:
                 m_curtain->setSettling(false);
                 m_curtain->prepareDrawer(curtainRect, plate, children, nowBelow, clampedDelta, 0);
             }
-            runProgress(m_curtain, m_curtain, 0.0, 1.0, Anim::collapseMs(), 0,
-                        [c = QPointer<TreeExpandCurtain>(m_curtain)] {
-                            if (c != nullptr) c->stopAndHide();
-                        },
+            runProgress(m_curtain, m_curtain, 0.0, 1.0, Anim::collapseMs(), 0, finishFor(gen),
                         [c = QPointer<TreeExpandCurtain>(m_curtain)](qreal t) {
                             if (c != nullptr) c->setProgress(t);
                         });
@@ -1663,7 +1681,7 @@ void pageAppear(QWidget *widget, bool blendFinalFrame) {
     }
     const qreal rise = pageRiseDistance();
     const qreal from = pageStartOpacity();
-    curtain->start(lift, true);
+    const auto generation = curtain->start(lift, true);
     // 第一帧就摆到"还没进来"的样子：`pageStartOpacity()` 那么透 + 往下 `rise` 那么多
     // （幕布里是整块往下挪着画，所以多出来的那一条在**上面**、被裁掉的是下面那一条）。
     curtain->setFrame(rise, from);
@@ -1672,10 +1690,8 @@ void pageAppear(QWidget *widget, bool blendFinalFrame) {
     // Page transitions follow elapsed time: dropped frames must not stretch a
     // 250 ms transition into a visible stall while a large list is laid out.
     runProgress(curtain, curtain, 0.0, 1.0, appearMs(), 0,
-                [c = QPointer<QWidget>(curtain)]() {
-                    if (c != nullptr) {
-                        c->hide();
-                    }
+                [c = QPointer<PageCurtain>(curtain), generation]() {
+                    if (c != nullptr) c->finishIfCurrent(generation);
                 },
                 [curtain, rise, from, blendFinalFrame](qreal t) {
                     // Movement uses ease-out; a gentler opacity ramp keeps the fade visible
@@ -1689,7 +1705,8 @@ void pageAppear(QWidget *widget, bool blendFinalFrame) {
 
 void finishPageAppear(QWidget *widget) {
     if (widget == nullptr) return;
-    QWidget *curtain = widget->findChild<QWidget *>(QLatin1String(kCurtainName), Qt::FindDirectChildrenOnly);
+    auto *curtain = dynamic_cast<PageCurtain *>(
+        widget->findChild<QWidget *>(QLatin1String(kCurtainName), Qt::FindDirectChildrenOnly));
     if (curtain == nullptr) return;
     for (QVariantAnimation *running : curtain->findChildren<QVariantAnimation *>()) {
         running->stop();
@@ -1699,7 +1716,7 @@ void finishPageAppear(QWidget *widget) {
         stepping->stop();
         stepping->deleteLater();
     }
-    curtain->hide();
+    curtain->finish();
 }
 
 

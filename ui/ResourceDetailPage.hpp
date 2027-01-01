@@ -37,6 +37,8 @@
 #include <QColor>
 #include <QDialog>
 #include <QList>
+#include <QPair>
+#include <QPersistentModelIndex>
 #include <QPixmap>
 #include <QString>
 #include <QStringList>
@@ -268,6 +270,7 @@ private:
     void rebuildChips();
     void applyChipChecked(const QString &key);
     void fillGroups(const QList<ResourceDetail::Group> &groups);
+    void positionPendingGroup();
     void showPlaceholder(const QString &text);
     void onChipClicked(QPushButton *button);
     void onRowActivated(QTreeWidgetItem *item);
@@ -303,6 +306,7 @@ private:
     /// 当前资源是否有实例配置入口。
     bool m_modSettingsShown = false;
     QTreeWidget *m_list = nullptr;
+    QPersistentModelIndex m_pendingGroup;  ///< 实际显示时定位一次。换清单或手动操作后失效。
 
     ResourceDetail::Header m_header;
     QList<ResourceDetail::Chip> m_chips;

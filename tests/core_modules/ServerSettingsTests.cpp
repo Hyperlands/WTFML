@@ -384,6 +384,86 @@ void runServerSettingsTests() {
               norm.value(QStringLiteral("pvp")));
     }
 
+    // 数字枚举由服务端版本和原始格式共同决定，表单显示、保存、诊断使用同一套映射。
+    {
+        using namespace ServerPropertiesForm;
+        const QString old = QStringLiteral("1.12.2");
+        const QString modern = QStringLiteral("1.21.4");
+        const QString difficulty = QStringLiteral("difficulty");
+        const QString mode = QStringLiteral("gamemode");
+        const QString raw = QStringLiteral("#Minecraft server properties\r\n"
+                                           "difficulty = 1\r\ngamemode=0\r\n"
+                                           "  example.key : \\u0061\\:b  ");
+        auto legacy = ServerModel::parseProperties(raw);
+        check(legacy.toString() == raw && problemsIn(legacy, old).isEmpty() && problemsIn(legacy).isEmpty(),
+              "ZV3 旧版数字难度和游戏模式不报错，注释、转义、缩进和末行保持不变");
+        const auto legacyFields = fieldsFor(legacy, old);
+        const auto namedFields = fieldsFor({}, modern);
+        for (const auto &field : legacyFields) {
+            if (field.key != mode && field.key != difficulty) continue;
+            const auto *named = fieldFor(field.key);
+            bool complete = named && named->choices.size() == 4 && field.choices.size() == 4;
+            for (int i = 0; complete && i < 4; ++i) {
+                const auto number = QString::number(i);
+                const auto name = named->choices.at(i);
+                QString encoded;
+                complete = field.choices.at(i).token == number && field.choices.at(i).name == name.name &&
+                           accepts(field, name.token, &encoded, nullptr) && encoded == number &&
+                           accepts(field, number, &encoded, nullptr) && encoded == number;
+            }
+            check(complete && valueOf(legacy, field) == field.fallback,
+                  "ZV3 下拉框显示中文名，四个数字与规范名称逐一对应", field.key);
+        }
+        check(applyEdits(legacy, {{difficulty, QStringLiteral("hard")}, {mode, QStringLiteral("1")}}, old) == 2 &&
+                  legacy.toString() == QStringLiteral("#Minecraft server properties\r\n"
+                                                       "difficulty=3\r\ngamemode=1\r\n"
+                                                       "  example.key : \\u0061\\:b  "),
+              "ZV3 1.12.2 调整难度和游戏模式只改对应数字，额外属性字节不变", legacy.toString());
+        check(applyEdits(legacy, {{mode, QStringLiteral("4")}, {difficulty, QStringLiteral("-1")}}, old) == 0,
+              "ZV3 超出 0 到 3 的数字不写入");
+        const auto broken = ServerModel::parseProperties(QStringLiteral("difficulty=9\ngamemode=unknown\n"));
+        const auto problems = problemsIn(broken, old);
+        check(problems.size() == 2 && problems.value(0).fallback == QStringLiteral("1") &&
+                  problems.value(1).fallback == QStringLiteral("0"),
+              "ZV3 旧版值异常时恢复默认也只写数字");
+        auto blank = ServerModel::parseProperties(QString());
+        const Values edits{{mode, QStringLiteral("spectator")}, {difficulty, QStringLiteral("normal")}};
+        applyEdits(blank, edits, old);
+        check(blank.toString() == QStringLiteral("gamemode=3\ndifficulty=2\n"),
+              "ZV3 旧版首启前没有属性文件，按版本生成数字");
+        auto current = ServerModel::parseProperties(QStringLiteral("gamemode=survival\ndifficulty=easy\n"));
+        applyEdits(current, edits, modern);
+        check(current.toString() == QStringLiteral("gamemode=spectator\ndifficulty=normal\n") &&
+                  valuesOf(current, namedFields).contains(qMakePair(mode, QStringLiteral("spectator"))),
+              "ZV3 新版默认使用名称，不受旧服切换影响");
+        auto mixed = ServerModel::parseProperties(QStringLiteral("gamemode=0\ndifficulty=easy\n"));
+        applyEdits(mixed, edits);
+        check(mixed.toString() == QStringLiteral("gamemode=3\ndifficulty=normal\n"),
+              "ZV3 未识别版本时分别沿用已有数值或名称");
+        auto one = ServerModel::parseProperties(QStringLiteral("difficulty=1\r\nmotd=test"));
+        applyEdits(one, {{mode, QStringLiteral("creative")}});
+        check(one.toString() == QStringLiteral("difficulty=1\r\nmotd=test\r\ngamemode=1"),
+              "ZV3 未识别版本且缺少一项时参考另一项的数字写法，保留文件行尾习惯");
+        const auto unknown = ServerModel::parseProperties(QStringLiteral("gamemode=0\ndifficulty=99\n"));
+        const auto invalid = problemsIn(unknown);
+        check(invalid.size() == 1 && invalid.first().key == difficulty && invalid.first().fallback == QStringLiteral("1"),
+              "ZV3 版本未知且难度损坏时，按游戏模式使用的数字格式恢复");
+        const auto extras = ServerModel::parseProperties(QStringLiteral(
+            "generator-settings=\nop-permission-level=4\nenable-query=false\nprevent-proxy-connections=false\n"
+            "max-world-size=29999984\nlevel-type=DEFAULT\nenable-rcon=false\nforce-gamemode=false\n"
+            "server-ip=\nnetwork-compression-threshold=256\nmax-build-height=256\nspawn-npcs=true\n"
+            "spawn-animals=true\nsnooper-enabled=true\nmax-tick-time=60000\ngenerate-structures=true\n"
+            "custom-mod-key=true\n"));
+        int described = 0;
+        for (const auto &key : extraKeys(extras)) {
+            if (const auto *field = extraFieldFor(key); field && !field->label.isEmpty() &&
+                    field->label != key && !field->hint.isEmpty()) ++described;
+        }
+        check(described == 16 && unknownKeys(extras) == QStringList{QStringLiteral("custom-mod-key")} &&
+                  extraFieldFor(QStringLiteral("enable-query"))->isSwitch,
+              "ZV3 旧版 16 个其他属性均有说明，只有自定义键保留原名");
+    }
+
     // ---------- ZV4. `problemsIn` / `duplicateKeys` / `unknownKeys` / `worldDirName` ----------
     {
         // 只查**文件里真写着的**项：缺省值按定义就是合法的，报出来只会制造噪音。

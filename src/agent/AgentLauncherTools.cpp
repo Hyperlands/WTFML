@@ -298,9 +298,9 @@ QList<AgentToolSpec> AgentLauncherTools::specs() {
                                     stringField(QStringLiteral("string"), 64)}})));
     list.append(spec(QStringLiteral("upgrade.inspect"),
                      QCoreApplication::translate("AgentLauncherTools", "升级检查"),
-                     QStringLiteral("只读：列出可升级到的目标与兼容性结论，不执行升级。"  // i18n-ignore
-                                    "默认每个目标只回 id、游戏版本、加载器与兼容性代码；"  // i18n-ignore
-                                    "要兼容性说明传 detail=full，或用 targetId 只看一个目标。"),  // i18n-ignore
+                     QStringLiteral("只读：列出最多 40 个已安装的其他本地实例。detail=full 带兼容性说明，"  // i18n-ignore
+                                    "targetId 可精确查全部本地实例。列表缺项不能判定升级向导不支持该版本。"  // i18n-ignore
+                                    "复查升级失败请用报告中的版本参数调用 upgrade.preflight。"),  // i18n-ignore
                      AgentRisk::ReadOnly,
                      objectSchema({}, {{QStringLiteral("targetId"),
                                         stringField(QStringLiteral("string"), 64)},
@@ -313,7 +313,8 @@ QList<AgentToolSpec> AgentLauncherTools::specs() {
                                     "返回可解 / 不可解与原因；不下载、不写盘。"  // i18n-ignore
                                     "行里带 pinnedVersionId / pinnedBy 的，是被父发行版的精确前置要求锁在这一版"  // i18n-ignore
                                     "（可能不是平台最新版）；升级向导的预览按这份结果回写并锁定，不要让用户再去挑版本。"  // i18n-ignore
-                                    "可传已有本地实例 targetId，或直接传 gameVersion（及可选 loader / loaderVersion）预检原地升级。"  // i18n-ignore
+                                    "复查升级报告或生成副本时直接传 gameVersion、loader、loaderVersion，省略 targetId。"  // i18n-ignore
+                                    "targetId 只认另一份已安装的本地实例 ID，不能拼接版本和加载器来猜。"  // i18n-ignore
                                     "平台查询只发模组文件的 SHA-1，不发文件名。"),  // i18n-ignore
                      AgentRisk::NetworkRead,
                      objectSchema({},

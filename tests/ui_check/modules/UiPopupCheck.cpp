@@ -2006,6 +2006,14 @@ int UiPopupCheck(QApplication &app) {
                 return nullptr;
             };
 
+            {
+                QWidget unopened(&host, Qt::Popup);
+                Popups::preparePopup(&unopened);
+                unopened.resize(160, 80);
+                unopened.close();
+                expect(!findTopGhost(), "关闭从未显示过的下拉弹层不创建动画窗口");
+            }
+
             // 7a) PopMenu 打开有淡入过渡，收起有残影淡出，收起中再点锚点不重开，播完后可重开
             {
                 auto *menu = new AgentPageParts::PopMenu(&host, QStringLiteral("animPopMenu"), 200);

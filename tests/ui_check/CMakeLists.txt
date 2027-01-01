@@ -9,7 +9,7 @@ set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 
 find_package(Qt6 REQUIRED COMPONENTS Widgets)
-# Qt 6.8 的 Gui 包已导出私有目标，新版 Qt 使用独立的 GuiPrivate 包。
+# Qt 6.8 随 Gui 导出私有目标，较新版本将其拆成独立组件。
 if(NOT TARGET Qt6::GuiPrivate)
     find_package(Qt6 REQUIRED COMPONENTS GuiPrivate)
 endif()

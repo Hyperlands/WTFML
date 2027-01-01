@@ -48,6 +48,13 @@ public:
     void announceForceKill(const QString &serverId, int seconds);
     void forget(const QString &serverId);
     void closeAll();
+    bool hasLiveConsole(const QString &serverId) const;
+    /// 主窗关闭时只保留可见且仍有输出的内置控制台。
+    bool keepLiveConsolesOnClose();
+    void resumeLiveConsoles();
+
+signals:
+    void openLauncherRequested();
 
 private:
     void openInternal(const QString &serverId, bool automatic);

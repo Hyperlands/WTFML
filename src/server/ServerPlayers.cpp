@@ -98,8 +98,24 @@ Content parse(List list, const QByteArray &json) {
     const QJsonDocument document = QJsonDocument::fromJson(json, &error);
     if (error.error != QJsonParseError::NoError) {
         content.ok = false;
-        content.problem = QCoreApplication::translate("ServerPlayers", "%1 无法解析（%2）；未修改该文件。")
-                              .arg(fileName(list), error.errorString());
+        // Qt 的偏移量按 UTF-8 字节计，显示行号时不带出名单中的姓名、UUID 或 IP。
+        const auto offset = qBound(qsizetype(0), qsizetype(error.offset), json.size());
+        const auto line = QByteArrayView(json).first(offset).count('\n') + 1;
+        QString hint;
+        switch (error.error) {
+        case QJsonParseError::MissingValueSeparator:
+            hint = QCoreApplication::translate("ServerPlayers", "检查相邻记录之间是否缺少英文逗号。");
+            break;
+        case QJsonParseError::MissingNameSeparator:
+            hint = QCoreApplication::translate("ServerPlayers", "检查字段名后是否缺少英文冒号。");
+            break;
+        default:
+            hint = QCoreApplication::translate("ServerPlayers", "检查括号、引号和逗号是否正确。");
+            break;
+        }
+        content.problem = QCoreApplication::translate("ServerPlayers",
+            "%1 第 %2 行附近的 JSON 格式有误。%3修正后刷新名单。启动器未修改该文件。")
+            .arg(fileName(list)).arg(line).arg(hint);
         return content;
     }
     if (!document.isArray()) {

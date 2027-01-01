@@ -35,6 +35,7 @@
 #include "../util/AppPaths.hpp"
 #include "ServerModel.hpp"
 #include "ServerInstallRun.hpp"
+#include "ServerVersionProbe.hpp"
 #include "ServerRegistry.hpp"
 #include "download/DownloadCheckpoint.hpp"
 #include "download/FabricApi.hpp"
@@ -290,18 +291,12 @@ void ServerInstallController::beginResolve() {
         this, m_network, request, HttpClient::kDefaultTimeoutMs,
         [this, url](QNetworkReply *reply, const QString &jobError) {
             m_metadataReply = nullptr;
-            if (reply == nullptr) {
-                onMetadataReady(QByteArray(),
-                                QCoreApplication::translate("ServerInstallController", "获取 %1 失败：%2")
-                                    .arg(url, jobError));
-                return;
-            }
-            const QByteArray payload = reply->readAll();
-            const QString problem =
-                reply->error() == QNetworkReply::NoError
-                    ? QString()
-                    : QCoreApplication::translate("ServerInstallController", "获取 %1 失败：%2").arg(reply->url().toString(), reply->errorString());
-            reply->deleteLater();
+            const QString error = metadataError(reply, jobError);
+            const QByteArray payload = reply && error.isEmpty() ? reply->readAll() : QByteArray{};
+            const QString problem = error.isEmpty() ? QString()
+                : QCoreApplication::translate("ServerInstallController", "获取 %1 失败：%2")
+                      .arg(url, error);
+            if (reply) reply->deleteLater();
             if (m_cancelling) {
                 return;  // 取消那条路自己会收尾，这里什么都不做
             }
@@ -331,9 +326,9 @@ void ServerInstallController::onVersionManifest(QNetworkReply *reply, const QStr
         fail(QCoreApplication::translate("ServerInstallController", "获取版本清单失败：%1").arg(jobError));
         return;
     }
-    const QByteArray payload = reply->readAll();
-    const QString networkProblem = reply->errorString();
-    const bool ok = reply->error() == QNetworkReply::NoError;
+    const QString networkProblem = metadataError(reply, jobError);
+    const bool ok = networkProblem.isEmpty();
+    const QByteArray payload = ok ? reply->readAll() : QByteArray{};
     const QUrl attempted = reply->request().url();
     reply->deleteLater();
     if (m_cancelling) {
@@ -375,32 +370,20 @@ void ServerInstallController::onVersionManifest(QNetworkReply *reply, const QStr
         return;
     }
 
-    // 镜像那一支是按版本号拼的（见 mirrorVersionJsonUrl），走官方那条时才用清单给的那一条。
-    const QString url = m_downloads->mirrorPreferred()
-                            ? DownloadManager::mirrorVersionJsonUrl(m_request.gameVersion)
-                            : officialUrl;
-    QNetworkRequest request{QUrl(url)};
-    m_metadataReply = RequestBudget::ControlGet::start(
-        this, m_network, request, HttpClient::kDefaultTimeoutMs,
-        [this](QNetworkReply *inner, const QString &jobError) {
+    MinecraftVersion version;
+    version.id = m_request.gameVersion;
+    version.url = officialUrl;
+    m_metadataReply = new ServerVersionProbe(
+        this, m_network, version, m_downloads->serverVersionJsonUrls(version),
+        [this](const QJsonDocument &doc, const QString &error) {
             m_metadataReply = nullptr;
-            if (inner == nullptr) {
-                onMetadataReady(QByteArray(),
-                                QCoreApplication::translate("ServerInstallController", "获取 %1 的版本信息失败：%2")
-                                    .arg(m_request.gameVersion, jobError));
+            if (m_cancelling) return;
+            if (!error.isEmpty()) {
+                onMetadataReady({}, QCoreApplication::translate("ServerInstallController",
+                    "获取 %1 的版本信息失败：%2").arg(m_request.gameVersion, error));
                 return;
             }
-            const QByteArray bytes = inner->readAll();
-            const QString problem =
-                inner->error() == QNetworkReply::NoError
-                    ? QString()
-                    : QCoreApplication::translate("ServerInstallController", "获取 %1 的版本信息失败：%2")
-                          .arg(m_request.gameVersion, inner->errorString());
-            inner->deleteLater();
-            if (m_cancelling) {
-                return;
-            }
-            onMetadataReady(problem.isEmpty() ? bytes : QByteArray(), problem);
+            onMetadataReady(doc.toJson(QJsonDocument::Compact), {});
         });
 }
 
@@ -713,7 +696,7 @@ void ServerInstallController::finishWith(Outcome outcome, const QString &errorSu
     }
     // 元数据作业一起掐掉：删作业 = 排队的字节不发、在飞的中止、也不回调
     // （取消那条路的收场由 `finishWith()` 自己发 `finished()`）。
-    delete m_metadataReply;
+    delete m_metadataReply.data();
     m_metadataReply = nullptr;
     // 附件那几条连线只在这一趟里用（下载器是共用的，留着的话下一趟会接两遍）。
     if (m_downloads != nullptr) {

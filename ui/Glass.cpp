@@ -12,6 +12,8 @@
 
 #include <QApplication>
 #include <QEvent>
+#include <QFileInfo>
+#include <QFutureWatcher>
 #include <QOperatingSystemVersion>
 #include <QPainter>
 #include <QImageReader>
@@ -21,9 +23,11 @@
 #include <QTimer>
 #include <QVariantAnimation>
 #include <QEasingCurve>
+#include <QtConcurrent/QtConcurrentRun>
 
 #include <cmath>
 #include <optional>
+#include <utility>
 
 // Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
@@ -41,7 +45,8 @@ namespace {
 constexpr int kDebounceMs = 120;
 /// 模糊在 1/8 尺寸上做，放大回来约等于 26 px 高斯（半径 3 时）。
 constexpr int kDownscale = 8;
-/// 主页场景左沿渐隐进导航轨的宽度（逻辑像素）。
+// 连续调节模糊程度、导航轨宽度和窗口尺寸时复用解码结果，停下后只保留绘制成品。
+constexpr int kSourceIdleMs = 1000;
 
 QPointer<Backdrop> &activeBackdrop() {
     static QPointer<Backdrop> backdrop;
@@ -475,6 +480,10 @@ Backdrop::Backdrop(QWidget *parent) : QWidget(parent) {
     m_debounce = new QTimer(this);
     m_debounce->setSingleShot(true);
     m_debounce->setInterval(kDebounceMs);
+    m_sourceExpiry = new QTimer(this);
+    m_sourceExpiry->setSingleShot(true);
+    m_sourceExpiry->setInterval(kSourceIdleMs);
+    connect(m_sourceExpiry, &QTimer::timeout, this, [this] { m_source = {}; });
     connect(m_debounce, &QTimer::timeout, this, [this] {
         rebuildNow();
         update();
@@ -495,7 +504,8 @@ Backdrop::Backdrop(QWidget *parent) : QWidget(parent) {
         emit heroOpacityChanged(m_heroOpacity);
     });
     Theme::follow(this, [this] {
-        rebuildNow();
+        if (isVisible() && !window()->isMinimized()) rebuildNow();
+        else releaseImageCache();
         update();
     });
 }
@@ -533,12 +543,14 @@ bool Backdrop::eventFilter(QObject *watched, QEvent *event) {
         default:
             break;
         }
+    } else if (watched == window() && event->type() == QEvent::DevicePixelRatioChange) {
+        scheduleRebuild();
     } else if (watched == window() && event->type() == QEvent::WindowStateChange &&
                (window()->windowState() & Qt::WindowMinimized)) {
         // 系统最小化会给子控件发 spontaneous hideEvent，不能依赖普通隐藏分支。
-        // 最小化期间不会绘制主窗口，背景图和模糊副本可以安全释放，恢复时按需重建。
+        // 留一张有大小上限的风景预览，恢复首帧不用等整张图解码。
         m_painted = false;
-        releaseImageCache();
+        releaseImageCache(true);
     }
     return QWidget::eventFilter(watched, event);
 }
@@ -597,7 +609,7 @@ void Backdrop::hideEvent(QHideEvent *event) {
     // 窗口真的收起来了（不是最小化）：下次露面先按终值画，不在露面那一刻淡一次。
     if (!event->spontaneous()) {
         m_painted = false;
-        releaseImageCache();
+        releaseImageCache(true);
     }
 }
 
@@ -618,37 +630,26 @@ QColor Backdrop::tint() const {
     return base;
 }
 
+static QImage decodeScene(const QString &path, const QSize &decodeSize) {
+    QImageReader reader(path);
+    reader.setAutoTransform(true);
+    const QSize sourceSize = reader.size();
+    // 只在解码时缩小。窄长的小图交给画笔裁切放大，避免分配远比窗口大的中间图。
+    if (sourceSize.width() > decodeSize.width() && sourceSize.height() > decodeSize.height())
+        reader.setScaledSize(sourceSize.scaled(decodeSize, Qt::KeepAspectRatioByExpanding));
+    return reader.read();
+}
+
 QImage Backdrop::sourceImage(const QSize &decodeSize) {
-    const Theme::PartImage custom = Theme::partImage(Theme::Part::PageBackground);
+    m_sourceExpiry->start();
+    if (!m_source.isNull() && m_sourceTarget.width() >= decodeSize.width() &&
+        m_sourceTarget.height() >= decodeSize.height())
+        return m_source;
+    m_sourceTarget = decodeSize;
+    const auto custom = Theme::partImage(Theme::Part::PageBackground);
     const QString builtIn = QStringLiteral(":/assets/scenes/%1.jpg").arg(sceneId());
-    const QString path = custom.isSet() ? custom.path : builtIn;
-    const QSize target = decodeSize.isValid()
-        ? QSize(qMax(1, decodeSize.width()), qMax(1, decodeSize.height())) : QSize();
-    if (path != m_sourceKey || m_source.isNull() ||
-        (target.isValid() && (m_source.width() < target.width() || m_source.height() < target.height()))) {
-        m_sourceKey = path;
-        // 解码走 `Theme::cachedImage()`：页面底（`ThemeBackground`）铺的常常就是同一张图，
-        // 各解一遍等于同一份文件解两三次。
-        QImageReader reader(path);
-        reader.setAutoTransform(true);
-        if (target.isValid()) {
-            const QSize sourceSize = reader.size();
-            reader.setScaledSize(sourceSize.isValid()
-                ? sourceSize.scaled(target, Qt::KeepAspectRatioByExpanding) : target);
-        }
-        m_source = reader.read();
-        // 用户那张读不出来（拔了 U 盘之类）：退回主题自带的风景，不报错。
-        if (m_source.isNull() && custom.isSet()) {
-            QImageReader fallback(builtIn);
-            fallback.setAutoTransform(true);
-            if (target.isValid()) {
-                const QSize sourceSize = fallback.size();
-                fallback.setScaledSize(sourceSize.isValid()
-                    ? sourceSize.scaled(target, Qt::KeepAspectRatioByExpanding) : target);
-            }
-            m_source = fallback.read();
-        }
-    }
+    m_source = custom.isSet() ? decodeScene(custom.path, decodeSize) : QImage();
+    if (m_source.isNull()) m_source = decodeScene(builtIn, decodeSize);
     return m_source;
 }
 
@@ -657,7 +658,18 @@ void Backdrop::rebuildNow() {
     const qreal dpr = devicePixelRatioF();
     const QSize device = (QSizeF(size()) * dpr).toSize();
     if (device.isEmpty()) return;
-    const QImage source = sourceImage(device);
+    // 先检查成品的键。原图过期后普通切页仍然可以命中缓存，避免每次切页都重新解码。
+    const auto custom = Theme::partImage(Theme::Part::PageBackground);
+    QString sourceKey = sceneId();
+    if (custom.isSet()) {
+        const QFileInfo info(custom.path);
+        sourceKey += QLatin1Char('|') + custom.path + QLatin1Char('|') + QString::number(info.size()) +
+                     QLatin1Char('|') + QString::number(info.lastModified().toMSecsSinceEpoch());
+    }
+    if (m_sourceKey != sourceKey) {
+        m_sourceKey = sourceKey;
+        m_source = {};
+    }
     const Theme::Tokens t = Theme::tokens();
     const bool dark = darkTokens();
 
@@ -666,42 +678,20 @@ void Backdrop::rebuildNow() {
     const QString frostKey = m_sourceKey + QLatin1Char('|') + QString::number(device.width()) + QLatin1Char('x') +
                              QString::number(device.height()) + QLatin1Char('|') + t.page.name() +
                              QLatin1Char('|') + QString::number(blurRadius);
-    if (frostKey != m_frostKey || m_frost.isNull()) {
+    if (frostKey != m_frostKey || m_frostSmall.isNull()) {
         m_frostKey = frostKey;
         const QSize smallSize(qMax(1, device.width() / kDownscale), qMax(1, device.height() / kDownscale));
-        QImage frost = boxBlur(coverScaled(source, smallSize, t.page), blurRadius);
+        QImage frost = boxBlur(coverScaled(sourceImage(device), smallSize, t.page), blurRadius);
         processFrost(frost, t.page, dark ? 0.35 : 0.3, dark ? 1.05 : 1.15);
         extremes(frost, frost.rect(), &m_darkest, &m_brightest);
         m_frostSmall = frost;
-        m_frost = QPixmap::fromImage(frost.scaled(device, Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
-        m_frost.setDevicePixelRatio(dpr);
-        m_frostSize = size();
     }
     rebuildHero();
 }
 
-void Backdrop::rebuildHero() {
-    // 不在主页（风景没露）也备好这一张：导航轨品牌标按「任一页」取色要量它（colorsUnderAnyPage）。
-    if (m_hero == nullptr || m_hero->window() != window()) return;
-    const QRect hero = rect();
-    if (hero.isEmpty()) return;
-    const qreal dpr = devicePixelRatioF();
-    const QSize device = (QSizeF(hero.size()) * dpr).toSize();
-    const Theme::Tokens t = Theme::tokens();
-    const QWidget *rail = findChild<QWidget *>(QStringLiteral("titleBar"));
-    // 雾只在亮主题有；深色主题不把轨宽放进键里，折叠动画时不必每帧重画整张图。
-    const int railWidth = t.railFog > 0 && rail != nullptr && rail->isVisible() ? rail->width() : 0;
-    const QString key = m_sourceKey + QLatin1Char('|') + QString::number(device.width()) + QLatin1Char('x') +
-                        QString::number(device.height()) + QLatin1Char('|') + t.heroVeil.name() +
-                        QLatin1Char('|') + QString::number(t.heroTop) + QLatin1Char('|') +
-                        QString::number(t.heroScrim) + QLatin1Char('|') + QString::number(t.railFog) +
-                        QLatin1Char('|') + QString::number(railWidth);
-    if (key == m_heroKey && !m_heroPixmap.isNull()) {
-        m_heroCacheRect = hero;
-        return;
-    }
-    m_heroKey = key;
-    QImage sharp = coverScaled(sourceImage(device), device, t.page).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+// 同步首绘和后台恢复共用配方。这里只接收值，不访问窗口或全局主题状态。
+static QImage composeHero(const QImage &source, QSize device, qreal dpr, const Theme::Tokens &t, int railWidth) {
+    QImage sharp = coverScaled(source, device, t.page).convertToFormat(QImage::Format_ARGB32_Premultiplied);
     {
         // 设计稿 tokens.md 第 4 节：四层 hero-veil 色渐变压暗角（左侧线性、底部线性、左上径向
         // 压标题、启动区径向），亮主题再在导航轨下加一层雾。逻辑像素按 dpr 换算。
@@ -745,17 +735,71 @@ void Backdrop::rebuildHero() {
             fog.setColorAt(1.0, veil(0));
             p.fillRect(QRectF(0, 0, railWidth * dpr, h), fog);
         }
-        m_heroSmall = sharp.scaled(qMax(1, device.width() / kDownscale), qMax(1, device.height() / kDownscale),
-                                   Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
     }
-    m_heroPixmap = QPixmap::fromImage(sharp);
+    return sharp;
+}
+
+void Backdrop::rebuildHero() {
+    // 不在主页（风景没露）也备好这一张：导航轨品牌标按「任一页」取色要量它（colorsUnderAnyPage）。
+    if (!isVisible() || window()->isMinimized() || !m_hero || m_hero->window() != window()) return;
+    const QRect hero = rect();
+    if (hero.isEmpty()) return;
+    if (!m_heroPixmap.isNull() && m_debounce->isActive() && m_heroCacheRect != hero) return;
+    const qreal dpr = devicePixelRatioF();
+    const QSize device = (QSizeF(hero.size()) * dpr).toSize();
+    const Theme::Tokens t = Theme::tokens();
+    const QWidget *rail = findChild<QWidget *>(QStringLiteral("titleBar"));
+    // 雾只在亮主题有；深色主题不把轨宽放进键里，折叠动画时不必每帧重画整张图。
+    const int railWidth = t.railFog > 0 && rail != nullptr && rail->isVisible() ? rail->width() : 0;
+    const QString key = m_sourceKey + QLatin1Char('|') + QString::number(device.width()) + QLatin1Char('x') +
+                        QString::number(device.height()) + QLatin1Char('|') + QString::number(dpr) +
+                        QLatin1Char('|') + t.page.name() + QLatin1Char('|') + t.heroVeil.name() +
+                        QLatin1Char('|') + QString::number(t.heroTop) + QLatin1Char('|') +
+                        QString::number(t.heroScrim) + QLatin1Char('|') + QString::number(t.railFog) +
+                        QLatin1Char('|') + QString::number(railWidth);
+    if (!m_heroPixmap.isNull() && key == m_heroKey) {
+        m_heroCacheRect = hero;
+        if (m_heroPixmap.size() == device || m_restore) return;
+        // 只有内置背景会留下预览。先让首帧和输入通过，线程池只处理 QImage。
+        const QString path = QStringLiteral(":/assets/scenes/%1.jpg").arg(m_sourceKey);
+        auto *job = new QFutureWatcher<QImage>(this);
+        m_restore = job;
+        connect(job, &QFutureWatcher<QImage>::finished, this, [this, job, key, dpr] {
+            job->deleteLater();
+            if (m_restore != job) return;
+            m_restore = nullptr;
+            if (m_heroKey != key || !isVisible() || window()->isMinimized()) return;
+            m_heroPixmap = QPixmap::fromImage(job->result());
+            m_heroPixmap.setDevicePixelRatio(dpr);
+            update();
+        });
+        job->setFuture(QtConcurrent::run([path, device, dpr, t, railWidth] {
+            return composeHero(decodeScene(path, device), device, dpr, t, railWidth);
+        }));
+        return;
+    }
+    m_restore = nullptr;
+    m_heroKey = key;
+    QImage sharp = composeHero(sourceImage(device), device, dpr, t, railWidth);
+    m_heroSmall = sharp.scaled(qMax(1, device.width() / kDownscale), qMax(1, device.height() / kDownscale),
+                               Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    m_heroPixmap = QPixmap::fromImage(std::move(sharp));
     m_heroPixmap.setDevicePixelRatio(dpr);
     m_heroCacheRect = hero;
 }
 
-void Backdrop::releaseImageCache() {
+void Backdrop::releaseImageCache(bool keepPreview) {
+    m_debounce->stop();
+    m_sourceExpiry->stop();
     m_source = {};
-    m_frost = {};
+    // 仅为内置图保留至多 2.5 MiB 的预览及原来的取色小图。自定义文件可能被替换或移走。
+    if (keepPreview && !m_heroPixmap.isNull() && m_sourceKey == sceneId()) {
+        const QSize limit(1024, 640);
+        if (m_heroPixmap.width() > limit.width() || m_heroPixmap.height() > limit.height())
+            m_heroPixmap = m_heroPixmap.scaled(limit, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        return;
+    }
+    m_restore = nullptr;
     m_frostSmall = {};
     m_heroPixmap = {};
     m_heroSmall = {};
@@ -795,7 +839,7 @@ QList<QColor> Backdrop::colorsUnderAnyPage(const QWidget *widget) const {
 
 /// 主页清晰风景（含暗角）在 `widget` 那一块的最暗 / 最亮；还没备好图时为空。
 QList<QColor> Backdrop::sceneColorsUnder(const QWidget *widget) const {
-    const QRect hero = m_heroCacheRect;
+    const QRect hero = rect();
     if (m_heroSmall.isNull() || hero.isEmpty()) return {};
     const QRect area = QRect(widget->mapTo(this, QPoint()), widget->size()).translated(-hero.topLeft());
     const qreal sx = qreal(m_heroSmall.width()) / hero.width();
@@ -816,10 +860,10 @@ QList<QColor> Backdrop::frostColorsUnder(const QWidget *widget, bool local) cons
     QColor layer = Theme::tokens().page;
     layer.setAlphaF(minimumTintAlpha(layer, bodyInks(), range, tintStrength() / 100.0));
     QList<QColor> under = range;
-    if (local && m == Mode::Scene && !m_frostSmall.isNull() && !m_frostSize.isEmpty()) {
+    if (local && m == Mode::Scene && !m_frostSmall.isNull() && !size().isEmpty()) {
         const QRect area(widget->mapTo(this, QPoint()), widget->size());
-        const qreal sx = qreal(m_frostSmall.width()) / m_frostSize.width();
-        const qreal sy = qreal(m_frostSmall.height()) / m_frostSize.height();
+        const qreal sx = qreal(m_frostSmall.width()) / width();
+        const qreal sy = qreal(m_frostSmall.height()) / height();
         QColor darkest(Qt::white), brightest(Qt::black);
         extremes(m_frostSmall,
                  QRect(qFloor(area.left() * sx), qFloor(area.top() * sy), qCeil(area.width() * sx) + 1,
@@ -833,7 +877,8 @@ QList<QColor> Backdrop::frostColorsUnder(const QWidget *widget, bool local) cons
 }
 
 void Backdrop::scheduleRebuild() {
-    if (m_frost.isNull()) {
+    if (!isVisible() || window()->isMinimized()) return;
+    if (m_frostSmall.isNull()) {
         rebuildNow();
     } else {
         m_debounce->start();
@@ -850,40 +895,44 @@ void Backdrop::paintBase(QPainter &painter, const QWidget *target, bool toPixmap
     // 按同一扇窗里的位置算：浮层（GlassPopover）是窗口的直接孩子，不在本控件底下。
     const QRect area(target->mapTo(target->window(), QPoint(0, 0)) - mapTo(window(), QPoint(0, 0)), target->size());
     const QRect local(QPoint(0, 0), target->size());
+    const bool drawHero = withHero && m_heroOpacity > 0.0 && sceneShown();
+    if (drawHero) {
+        if (m_sourceKey.isEmpty()) rebuildNow();
+        else rebuildHero();
+    }
+    // 清晰图由不透明底色合成。全部盖住磨砂底时，只画这一层。
+    const bool covered = drawHero && !m_heroPixmap.isNull() && m_heroOpacity == 1.0 &&
+                         painter.opacity() == 1.0 && rect().contains(area);
     const Mode m = effectiveMode();
-    if (m == Mode::Solid) {
+    if (!covered && m == Mode::Solid) {
         painter.fillRect(local, Theme::tokens().page);
-    } else if ((m == Mode::Acrylic || m == Mode::Mica) && !toPixmap) {
+    } else if (!covered && (m == Mode::Acrylic || m == Mode::Mica) && !toPixmap) {
         painter.save();
         painter.setCompositionMode(QPainter::CompositionMode_Source);
         painter.fillRect(local, tint());
         painter.restore();
-    } else {
-        if (m_frost.isNull()) rebuildNow();
-        const qreal sx = qreal(m_frost.width()) / qMax(1, width());
-        const qreal sy = qreal(m_frost.height()) / qMax(1, height());
+    } else if (!covered) {
+        if (m_frostSmall.isNull()) rebuildNow();
+        const qreal sx = qreal(m_frostSmall.width()) / qMax(1, width());
+        const qreal sy = qreal(m_frostSmall.height()) / qMax(1, height());
         const QRectF source(area.x() * sx, area.y() * sy, area.width() * sx, area.height() * sy);
         painter.save();
         painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
-        painter.drawPixmap(QRectF(local), m_frost, source);
+        painter.drawImage(QRectF(local), m_frostSmall, source);
         QColor layer = Theme::tokens().page;
         layer.setAlphaF(minimumTintAlpha(layer, bodyInks(), {m_darkest, m_brightest}, tintStrength() / 100.0));
         painter.fillRect(local, layer);
         painter.restore();
     }
-    // 和 paintEvent() 末尾那一笔同一张图、同一个不透明度，按 target 那一块裁出来。
-    if (withHero && m_heroOpacity > 0.0 && sceneShown()) {
-        rebuildHero();
-        if (!m_heroPixmap.isNull()) {
-            const qreal hx = qreal(m_heroPixmap.width()) / qMax(1, width());
-            const qreal hy = qreal(m_heroPixmap.height()) / qMax(1, height());
-            painter.save();
-            painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
-            painter.setOpacity(painter.opacity() * m_heroOpacity);
-            painter.drawPixmap(QRectF(local), m_heroPixmap,
-                               QRectF(area.x() * hx, area.y() * hy, area.width() * hx, area.height() * hy));
-            painter.restore();
-        }
+    if (drawHero && !m_heroPixmap.isNull()) {
+        const qreal hx = qreal(m_heroPixmap.width()) / qMax(1, width());
+        const qreal hy = qreal(m_heroPixmap.height()) / qMax(1, height());
+        painter.save();
+        painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
+        painter.setOpacity(painter.opacity() * m_heroOpacity);
+        painter.drawPixmap(QRectF(local), m_heroPixmap,
+                           QRectF(area.x() * hx, area.y() * hy, area.width() * hx, area.height() * hy));
+        painter.restore();
     }
 }
 
@@ -902,10 +951,10 @@ void Backdrop::paintScene(QPainter &painter, const QRect &rect) {
         painter.restore();
         return;
     }
-    if (m_frost.isNull()) rebuildNow();
+    if (m_frostSmall.isNull()) rebuildNow();
     painter.save();
     painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
-    painter.drawPixmap(rect, m_frost, m_frost.rect());
+    painter.drawImage(rect, m_frostSmall);
     QColor layer = Theme::tokens().page;
     layer.setAlphaF(minimumTintAlpha(layer, bodyInks(), {m_darkest, m_brightest}, tintStrength() / 100.0));
     painter.fillRect(rect, layer);
@@ -914,36 +963,9 @@ void Backdrop::paintScene(QPainter &painter, const QRect &rect) {
 
 void Backdrop::paintEvent(QPaintEvent *) {
     QPainter painter(this);
-    const Mode m = effectiveMode();
-    // `grab()` 往 QPixmap 里画（屏上那一趟重定向到的是 backing store 的 QImage）——
-    // DWM 那一层拍不进位图，这一趟按风景底画。
+    // 抓图时 DWM 背板不可见，改用同一张磨砂风景。
     const QPaintDevice *redirect = redirected(nullptr);
-    const bool toPixmap = redirect != nullptr && redirect->devType() == QInternal::Pixmap;
-    if (m == Mode::Solid) {
-        painter.fillRect(rect(), Theme::tokens().page);
-    } else if ((m == Mode::Acrylic || m == Mode::Mica) && !toPixmap) {
-        // 系统背板在 DWM 那一层；这里只换掉窗口里的像素（Source：连 alpha 一起写）。
-        painter.setCompositionMode(QPainter::CompositionMode_Source);
-        painter.fillRect(rect(), tint());
-        painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
-    } else {
-        if (m_frost.isNull()) rebuildNow();
-        painter.setRenderHint(QPainter::SmoothPixmapTransform, m_frostSize != size());
-        painter.drawPixmap(rect(), m_frost, m_frost.rect());
-        QColor layer = Theme::tokens().page;
-        layer.setAlphaF(minimumTintAlpha(layer, bodyInks(), {m_darkest, m_brightest}, tintStrength() / 100.0));
-        painter.fillRect(rect(), layer);
-    }
-    // 风景铺满整窗（heroRect() == rect()）。淡出时 heroRect() 已经空了：rebuildHero() 不动缓存，
-    // 拿上一张接着淡完。
-    if (m_heroOpacity > 0.0 && sceneShown()) {
-        rebuildHero();  // 键没变时立刻返回（尺寸、主题、导航轨宽都在键里）
-        if (!m_heroPixmap.isNull()) {
-            painter.setRenderHint(QPainter::SmoothPixmapTransform, m_heroCacheRect.size() != size());
-            painter.setOpacity(m_heroOpacity);
-            painter.drawPixmap(rect(), m_heroPixmap, m_heroPixmap.rect());
-        }
-    }
+    paintBase(painter, this, redirect && redirect->devType() == QInternal::Pixmap, true);
     if (!m_painted && m_deferHero) {
         m_deferHero = false;
         // 首帧已经画了（磨砂 + 没有风景）：下一轮事件循环起雾散，不占首帧。

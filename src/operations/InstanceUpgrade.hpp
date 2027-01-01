@@ -87,11 +87,11 @@ QString transactionDir(const Request &request);
 QString candidateDir(const Request &request);
 QString dependentInstanceProblem(const QString &gameDir, const QString &instanceId);
 
-/// 原地升级前的磁盘需求：完整快照（压缩后最多一份实例体积）+ 校验时解开的副本（一份实例体积）。
+/// 原地升级前的磁盘需求：候选目录、完整快照和解压校验各按一份实例体积计算。
 struct SpaceEstimate {
     bool known = false;          ///< 实例目录走得通、算得出（遇链接 / 读不动时为 false）
     qint64 instanceBytes = 0;    ///< 实例目录里普通文件的字节数合计
-    qint64 neededBytes = 0;      ///< 快照 + 校验副本 + 余量
+    qint64 neededBytes = 0;      ///< 候选 + 快照 + 校验副本 + 余量
     qint64 availableBytes = -1;  ///< 目标卷可用；-1 = 问不出来
 };
 /// 走一遍实例目录只算大小（不算哈希、不碰任何文件内容），给界面在开始前把需求告诉用户。

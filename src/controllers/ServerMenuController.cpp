@@ -19,6 +19,12 @@
 #include <QMenu>
 #include <QTreeWidget>
 
+namespace {
+bool readOnlyAction(MainWindowUI::ServerMenuAction action) {
+    return action == MainWindowUI::ServerMenuAction::Folder || action == MainWindowUI::ServerMenuAction::Settings;
+}
+}
+
 ServerMenuController::ServerMenuController(MainWindow *owner)
     : QObject(owner), m_owner(*owner) {}
 
@@ -60,8 +66,10 @@ void ServerMenuController::showFor(const QString &serverId, const QPoint &global
                                    const QRect &anchorGlobal, QWidget *replayHost) {
     const ServerRun::ServerProcess *process = m_owner.m_serverWorkspace->process(serverId);
     const bool running = process != nullptr && process->isRunning();
+    const bool external = !running && (m_owner.m_serverWorkspace->isExternalRunning(serverId) ||
+                                       ServerRegistry::worldLockedExternally(serverId));
 
-    const bool repairShown = showsRepair(serverId);
+    const bool repairShown = !external && showsRepair(serverId);
 
     QMenu menu(&m_owner);
     if (anchorGlobal.isValid()) {
@@ -69,6 +77,7 @@ void ServerMenuController::showFor(const QString &serverId, const QPoint &global
     }
     for (int i = 0; i < MainWindowUI::serverMenuActionCount(); ++i) {
         const auto action = static_cast<MainWindowUI::ServerMenuAction>(i);
+        if (external && !readOnlyAction(action)) continue;
         // 用不上的那几项**不摆**（而不是摆一颗灰的）：
         // 装好了就没有「修复」（附带文件有缺的除外）；没在跑就没有「强制结束」—— 摆一颗永远点不动的项，
         // 比不摆它更容易让人以为界面坏了。
@@ -106,7 +115,15 @@ void ServerMenuController::showFor(const QString &serverId, const QPoint &global
 }
 
 void ServerMenuController::run(const QString &serverId, int action) {
-    switch (static_cast<MainWindowUI::ServerMenuAction>(action)) {
+    const auto selected = static_cast<MainWindowUI::ServerMenuAction>(action);
+    const auto *process = m_owner.m_serverWorkspace->process(serverId);
+    if (!readOnlyAction(selected) && !(process && process->isRunning()) &&
+        (m_owner.m_serverWorkspace->isExternalRunning(serverId) || ServerRegistry::worldLockedExternally(serverId))) {
+        InlineMessage::information(m_owner.m_ui->overlay(), MainWindow::tr("外部运行"),
+                                   MainWindow::tr("此服务端由外部程序运行，请先在原控制台停服。"));
+        return;
+    }
+    switch (selected) {
     case MainWindowUI::ServerMenuAction::Console:
         m_owner.openServerConsole(serverId);
         break;

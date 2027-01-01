@@ -7,6 +7,7 @@
  */
 
 #include "DownloadManager.hpp"
+#include "VersionMetadata.hpp"
 #include "../net/DownloadRequest.hpp"
 #include "../util/RegionPolicy.hpp"
 #include <limits>
@@ -114,35 +115,6 @@ constexpr int kStallStrikesToDemote = 2;
 /// 慢但在动的（≥ 1 KB/s）让它慢慢下完。
 constexpr qint64 kStallMinBytesPerTickRange = 4 * 1024;
 constexpr int kStallStrikesToDemoteRange = 6;
-
-/// 从**官方**那条版本 json 的地址里取出 sha1。
-///
-/// 官方那条的形状是 `https://piston-meta.mojang.com/v1/packages/<sha1>/<id>.json`，
-/// 也就是从末尾往前找**第一个正好 40 位十六进制的路径段** —— 不写死"倒数第二段"：
-/// 末尾段的形状（`1.20.1.json` 还是别的）不值得当成约定。
-/// 找不到合适的那一段（镜像自拼的地址、地址形状变了、空串）就返回空串，
-/// 调用方按"没有期望值 → 不核 sha1"处理（和下载其它文件时 expectedSha1 为空一个口径）。
-QString sha1FromVersionUrl(const QString &url) {
-    const QStringList segments = url.split(QLatin1Char('/'), Qt::SkipEmptyParts);
-    for (int i = segments.size() - 1; i >= 0; --i) {
-        const QString candidate = segments.at(i);
-        if (candidate.size() != 40) {
-            continue;
-        }
-        bool looksLikeSha1 = true;
-        for (const QChar &ch : candidate) {
-            const QChar lower = ch.toLower();
-            if (!ch.isDigit() && (lower < QLatin1Char('a') || lower > QLatin1Char('f'))) {
-                looksLikeSha1 = false;
-                break;
-            }
-        }
-        if (looksLikeSha1) {
-            return candidate.toLower();
-        }
-    }
-    return QString();
-}
 
 /// 这个目标路径**应该**是一个 zip（jar 就是 zip）。只认后缀，因为这是唯一还能从"我们要
 /// 往哪儿写"推出内容的判据。
@@ -684,24 +656,15 @@ void DownloadManager::fetchVersionJson(const QString &versionId,
             QNetworkReply *reply = DownloadRequest::send(networkManager, request);
             limitVersionMetadataReply(reply);
             reply->setProperty("wtfmlStartMs", m_clock.elapsed());
+            MetadataJob job;
+            job.label = QStringLiteral("version_json");
+            job.expectedId = versionId;
+            job.expectedSha1 = VersionMetadata::sha1FromVersionUrl(version.url);
             if (DownloadDiag::enabled()) {
                 DownloadDiag::line(QStringLiteral("version-json send id=%1 url=%2 expectedSha1=%3")
                                        .arg(versionId, DownloadDiag::safeUrl(effectiveUrl),
-                                            sha1FromVersionUrl(version.url).isEmpty()
-                                                ? QStringLiteral("-")
-                                                : sha1FromVersionUrl(version.url)));
+                                            job.expectedSha1.isEmpty() ? QStringLiteral("-") : job.expectedSha1));
             }
-            // 和版本清单同理：元数据作业，不计进那套计数、但要被看门狗看着（无条件）。
-            MetadataJob job;
-            job.label = QStringLiteral("version_json");
-            // 这一条该是哪个版本、以及它该是什么字节 —— 官方那条 URL 就是
-            // `.../v1/packages/<sha1>/<id>.json`，两样都在里面。**下载完要核**（见
-            // onVersionJsonReplyFinished）：这条 json 决定用哪个 Java、读哪个资源索引，
-            // 半份或者别的版本那份会让游戏起不来，而那种失败现场看不出原因。
-            // NOTE: 镜像那条路由是自己拿版本号拼的（不带 sha1），所以镜像下 sha1 为空
-            // = 不核 sha1，但 id 照样核。
-            job.expectedId = versionId;
-            job.expectedSha1 = sha1FromVersionUrl(version.url);
             job.inspection = std::move(inspection);
             m_metadataReplies[reply] = job;
             // 和版本清单同理：镜像这条路由会 302 到一条只有几百字节每秒的链子上，
@@ -2218,27 +2181,8 @@ void DownloadManager::onVersionJsonReplyFinished() {
         // 别的版本那一份，都会让游戏起不来，而且现场看不出原因（"版本信息缺失"都算不上，
         // 它是一个能解析的、错的 json）。姊妹路径资源索引一直是核 SHA1 的，这里对齐。
         QString problem;
-        if (!job.expectedSha1.isEmpty()) {
-            const QString actual = QString::fromLatin1(
-                QCryptographicHash::hash(bytes, QCryptographicHash::Sha1).toHex());
-            if (actual != job.expectedSha1) {
-                problem = QCoreApplication::translate("DownloadManager", "SHA-1 校验失败（预期 %1，实际 %2）")
-                              .arg(job.expectedSha1, actual);
-            }
-        }
-        QJsonParseError parseError;
-        const QJsonDocument json = QJsonDocument::fromJson(bytes, &parseError);
-        if (problem.isEmpty() && parseError.error != QJsonParseError::NoError) {
-            problem = QCoreApplication::translate("DownloadManager", "不是合法的 JSON：%1").arg(parseError.errorString());
-        }
-        if (problem.isEmpty() && !job.expectedId.isEmpty()) {
-            const QString id = json.object().value(QStringLiteral("id")).toString();
-            if (id != job.expectedId) {
-                problem = QCoreApplication::translate("DownloadManager", "其中记录的版本号是「%1」，取的是「%2」")
-                              .arg(id.isEmpty() ? QCoreApplication::translate("DownloadManager", "（无此字段）") : id,
-                                   job.expectedId);
-            }
-        }
+        const QJsonDocument json =
+            VersionMetadata::parse(bytes, job.expectedId, job.expectedSha1, problem);
         if (problem.isEmpty()) {
             result = json.object();
             if (!job.inspection) parseVersionJson(json);

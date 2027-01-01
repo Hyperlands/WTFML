@@ -24,6 +24,7 @@
 #include <QWidget>
 
 class QVariantAnimation;
+template<typename T> class QFutureWatcher;
 
 class QApplication;
 class QPainter;
@@ -170,8 +171,8 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
-    QImage sourceImage(const QSize &decodeSize = {});
-    void releaseImageCache();
+    QImage sourceImage(const QSize &decodeSize);
+    void releaseImageCache(bool keepPreview = false);
     void scheduleRebuild();
     QRect heroRect() const;
     void rebuildHero();
@@ -179,14 +180,15 @@ private:
     QList<QColor> frostColorsUnder(const QWidget *widget, bool local) const;
 
     QTimer *m_debounce = nullptr;
+    QTimer *m_sourceExpiry = nullptr;
     QPointer<QWidget> m_hero;
     QString m_sourceKey;
     QImage m_source;
-    QPixmap m_frost;       // 风景底：模糊 + 混色后的整窗图
-    QSize m_frostSize;
-    QImage m_frostSmall;   // 风景底缩小版（量某一块底下的明暗）
+    QSize m_sourceTarget;
+    QImage m_frostSmall;   // 磨砂绘制和取色共用，按需放大
     QString m_frostKey;
     QPixmap m_heroPixmap;  // 主页场景：清晰图 + 暗角 + 左沿渐隐
+    QFutureWatcher<QImage> *m_restore = nullptr;
     QImage m_heroSmall;    // 主页场景缩小版（量标题底下的明暗）
     QRect m_heroCacheRect;
     bool m_heroCovered = false;

@@ -673,6 +673,46 @@ void runResourceDetailTests() {
             check(std::any_of(visibleGroups.cbegin(), visibleGroups.cend(), [&ids](const auto &group) {
                       return group.gameVersion == QStringLiteral("25w46a") && ids(group.versions) == "e,g";
                   }), "Z8h 勾选后显示 25w46a 分组和对应文件");
+            const auto older = ResourceCatalog::groupVersions(entries, false, {}, QStringLiteral("1.20"));
+            check(older.size() == 2 && older.last().gameVersion == QStringLiteral("1.20.1") &&
+                      ids(older.last().versions) == "b,g" &&
+                      older.last().versions.first().gameVersions == entries.at(1).gameVersions,
+                  "Z8h 选中旧系列后，跨系列文件归入该系列，原版号声明完整保留");
+            const auto other = ResourceCatalog::groupVersions(entries, true, {}, ResourceCatalog::otherSeriesKey());
+            check(other.size() == 2 && std::any_of(other.cbegin(), other.cend(), [&ids](const auto &group) {
+                      return group.gameVersion == QStringLiteral("25w46a") && ids(group.versions) == "e,g";
+                  }), "Z8h 其他系列仅按无所属系列的声明分组");
+        }
+
+        {
+            // 故意打乱发布时间和支持版本的顺序。最新发布与当前实例可用的最新发布不同。
+            const auto releases = ResourceCatalog::parseVersions(QByteArrayLiteral(R"([
+                {"id":"multi","date_published":"2026-09-19T00:00:00Z","version_number":"5.5.85",
+                 "game_versions":["26.3","26.1.2","26.1","26.2"],"loaders":["fabric","quilt"]},
+                {"id":"new","date_published":"2026-12-23T00:00:00Z","version_number":"5.5.98",
+                 "game_versions":["26.4.1","26.4"],"loaders":["fabric"]},
+                {"id":"old","date_published":"2026-06-18T00:00:00Z","version_number":"5.5.57",
+                 "game_versions":["26.1","26.2"],"loaders":["fabric"]}
+            ])"));
+            const QString fabric = QStringLiteral("fabric");
+            const QString current = QStringLiteral("26.1");
+            const auto selected = ResourceCatalog::groupVersions(releases, false, fabric, current, current);
+            check(selected.size() == 1 && selected.first().gameVersion == current &&
+                      selected.first().versions.size() == 2 &&
+                      selected.first().versions.first().id == QStringLiteral("multi"),
+                  "Z8h 同时声明多个系列和细版本时，当前实例按精确版本分组，组内按发布时间排序");
+            const auto next = ResourceCatalog::groupVersions(releases, false, fabric, QStringLiteral("26.4"), current);
+            check(next.size() == 1 && next.first().gameVersion == QStringLiteral("26.4.1") &&
+                      next.first().versions.size() == 1 && next.first().versions.first().id == QStringLiteral("new"),
+                  "Z8h 切换到其他系列可见只支持该系列的最新发布");
+            const auto all = ResourceCatalog::groupVersions(releases, false, fabric, {}, current);
+            check(all.size() == 3 && all.first().gameVersion == QStringLiteral("26.4.1") &&
+                      all.at(1).gameVersion == QStringLiteral("26.3") && all.last().gameVersion == QStringLiteral("26.2"),
+                  "Z8h 全部仍按各文件的最新声明分组，每个文件仅出现一次");
+            const auto quilt = ResourceCatalog::groupVersions(releases, false, QStringLiteral("quilt"), current, current);
+            check(quilt.size() == 2 && quilt.first().loader == QStringLiteral("quilt") &&
+                      quilt.last().loader == fabric && quilt.first().versions.first().loaders.size() == 2,
+                  "Z8h 多加载器文件优先归入实例加载器，不隐藏其他加载器文件");
         }
 
         // ---- ：真清单说了算 ----

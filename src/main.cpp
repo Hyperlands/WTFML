@@ -19,6 +19,7 @@
 #include <QTextStream>
 #include <QRecursiveMutex>
 #include <QMutexLocker>
+#include <cstdio>
 #include "util/StartupAcceptance.hpp"
 #include "util/Elevation.hpp"
 
@@ -134,8 +135,10 @@ void installFileLog() {
         } else if (!state.gaveUp) {
             state.pending.append(line);
         }
-        const QByteArray raw = line.toUtf8();
-        std::fprintf(stderr, "%s\n", raw.constData());
+        // MinGW 的格式化输出会逐字节写入重定向的 stderr。批量检查文件时按整行写。
+        QByteArray raw = line.toUtf8();
+        raw.append('\n');
+        std::fwrite(raw.constData(), 1, static_cast<size_t>(raw.size()), stderr);
         std::fflush(stderr);
     });
 }
@@ -381,6 +384,8 @@ int main(int argc, char *argv[]) {
         }
     }
     QString lockProblem;
+    QElapsedTimer handoff;
+    constexpr int handoffWaitMs = 4000;
     for (;;) {
         QString failedRoot;
         if (!DirectorySessionLock::acquire(startupFolders.currentFolder(), &lockProblem)) {
@@ -395,8 +400,18 @@ int main(int argc, char *argv[]) {
         // 另一份启动器还活着：先请它把界面摆出来（主窗关掉、只剩日志窗时它能把窗口叫回来）。
         // 对方答上来了这一份就直接退出 —— 不建窗口、不碰盘，锁一个字节都不动。
         const LauncherInstance::Owner owner = LauncherInstance::lockOwner(failedRoot);
-        if (owner.known && owner.alive &&
-            LauncherInstance::requestShow(failedRoot, externalFile, owner.pid)) return 0;
+        if (owner.known && owner.alive) {
+            // 取锁早于建窗，退出时则先停监听再放锁。通道尚不可用时重新取锁和核对持有者，
+            // 让正在启动的进程有时间应答，也让已经决定退出的进程正常交还目录。
+            if (!handoff.isValid()) handoff.start();
+            const int remaining = handoffWaitMs - int(handoff.elapsed());
+            if (remaining > 0 && LauncherInstance::requestShow(failedRoot, externalFile, owner.pid, remaining, 1))
+                return 0;
+            if (remaining > 0) continue;
+        } else if (handoff.isValid() && !owner.known && handoff.elapsed() < handoffWaitMs) {
+            // 两次检查之间原进程可能刚好移除了锁文件。
+            continue;
+        }
 
         Theme::setSpec(Theme::load());
         Theme::apply(app);

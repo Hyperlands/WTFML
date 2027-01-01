@@ -89,6 +89,12 @@ void runInstanceFileResourceTests() {
 
     const QString packProject = QStringLiteral("PACKPROJ");
     const QString modProject = QStringLiteral("MODPROJX");
+    // 本地接口按项目号返回固定清单，需单独检查请求条件，防止真实站点在返回前删掉其他发行版。
+    const auto requestedWholeProject = [&api](const QString &project) {
+        const auto requests = api.requests.filter(QStringLiteral("/project/%1/version").arg(project));
+        return !requests.isEmpty() && !requests.last().contains(QStringLiteral("game_versions=")) &&
+               !requests.last().contains(QStringLiteral("loaders="));
+    };
     const QString packTitle = QStringLiteral("材质包甲");
     const QString modTitle = QStringLiteral("模组甲");
     // `POST /v2/version_files`：哈希 → 项目号。**只映射那两个认得出的**；第三个文件
@@ -129,18 +135,16 @@ void runInstanceFileResourceTests() {
         modProject.toUtf8() + QByteArrayLiteral("\",\"title\":\"") + modTitle.toUtf8() +
         QByteArrayLiteral("\",\"slug\":\"mod-a\",\"description\":\"一个模组\","
                           "\"game_versions\":[\"1.21.1\"],\"loaders\":[\"fabric\"]}]");
-    // `GET /v2/project/<项目号>/version`：详情页底下那一份版本列表。三条版本、**两个游戏
-    // 版本**（一条只支持 1.21.1 —— 它必须在预选到 1.20.1 之后**从列表里消失**）、
-    // **两个加载器**（1.20.1 上一条 neoforge 一条 fabric —— 实例报的是 NeoForge，那一条
-    // 那一组必须排在前面）。
+    // 两个系列、两个加载器。第一条跨系列，最后一条仅在切换到 1.21 或「全部」后出现。
     api.modrinthVersionListReply = QByteArrayLiteral(
         "[{\"id\":\"VNEO\",\"version_number\":\"9.0.0-neo\",\"date_published\":\"2026-09-01T00:00:00Z\","
-        "\"game_versions\":[\"1.20.1\"],\"loaders\":[\"neoforge\"]},"
+        "\"game_versions\":[\"1.20.1\",\"1.20.6\",\"1.21.1\"],\"loaders\":[\"neoforge\"],"
+        "\"dependencies\":[{\"project_id\":\"MODPROJX\",\"dependency_type\":\"required\"}]},"
         "{\"id\":\"VFAB\",\"version_number\":\"9.0.0-fab\",\"date_published\":\"2026-09-01T00:00:00Z\","
         "\"game_versions\":[\"1.20.1\"],\"loaders\":[\"fabric\"]},"
-        // 1.20（不是 1.20.1）：同属 1.20 大版本但细版本不是实例那个 ⇒ 这一组默认收着。
+        // 同系列更高细版本排在实例分组前，但不应抢走它的前置说明。
         "{\"id\":\"VMID\",\"version_number\":\"8.0.0-fab\",\"date_published\":\"2026-01-01T00:00:00Z\","
-        "\"game_versions\":[\"1.20\"],\"loaders\":[\"fabric\"]},"
+        "\"game_versions\":[\"1.20.6\"],\"loaders\":[\"fabric\"]},"
         "{\"id\":\"VOLD\",\"version_number\":\"1.0.0-fab\",\"date_published\":\"2025-01-01T00:00:00Z\","
         "\"game_versions\":[\"1.21.1\"],\"loaders\":[\"fabric\"]}]");
     // CurseForge 那一支也要**答得上话**（每一趟都会发那一发）：空结果、没有未匹配的。
@@ -376,7 +380,7 @@ void runInstanceFileResourceTests() {
             int chipCount = 0;
             int versionRows = -1;
             int groups = -1;
-            QString firstGroupTitle;
+            QString firstInstanceGroupTitle;
             QList<bool> expanded;               // 每个文件分组摊没摊开
         };
         // 补，要求：「上一步中，点击下载界面返回后应该退回到实例设置而
@@ -456,10 +460,36 @@ void runInstanceFileResourceTests() {
                 probe.chipCount = detail->chips().size();
                 probe.versionRows = detail->versionRowCount();
                 probe.groups = detail->groupCount();
-                probe.firstGroupTitle = detail->groupTitleAt(0);
+                probe.firstInstanceGroupTitle = detail->groupTitleAt(1);
                 for (int g = 0; g < detail->groupCount(); ++g) {
                     probe.expanded.append(detail->groupExpandedAt(g));
                 }
+                const auto selectSeries = [detail](const QString &series) {
+                    for (int i = 0; i < detail->chips().size(); ++i) {
+                        if (detail->chipKeyAt(i) == series) {
+                            detail->chips().at(i)->click();
+                            return;
+                        }
+                    }
+                };
+                check(detail->groupTitleAt(0) == QStringLiteral("Fabric 1.20.6") &&
+                          !detail->dependenciesText().isEmpty(),
+                      "T24.5 前置跟随展开的实例版本，忽略列表第一组的其他细版本");
+                selectSeries(QStringLiteral("1.21"));
+                check(detail->currentChip() == QStringLiteral("1.21") && detail->versionRowCount() == 2 &&
+                          detail->groupTitleAt(0).endsWith(QStringLiteral("1.21.1")) &&
+                          !detail->groupExpandedAt(0) && !detail->groupExpandedAt(1),
+                      "T24.5 切换系列能看到跨系列文件和仅新系列支持的文件");
+                selectSeries(QStringLiteral("1.20"));
+                auto *snapshots = detail->findChild<QCheckBox *>(ResourceDetailPage::showSnapshotsCheckBoxName());
+                if (snapshots) snapshots->click();
+                check(snapshots && snapshots->isChecked() && detail->currentChip() == QStringLiteral("1.20") &&
+                          detail->groupExpandedAt(1) && !detail->dependenciesText().isEmpty(),
+                      "T24.5 切回实例系列并切换快照后，前置仍跟随实例分组");
+                if (snapshots) snapshots->click();
+                if (!detail->chips().isEmpty()) detail->chips().first()->click();
+                check(detail->currentChip().isEmpty() && detail->versionRowCount() == 4,
+                      "T24.5 全部恢复完整清单，不重复列出跨系列资源包");
             }
             // 收这一页（= 用户按返回）之后，**紧接着**排下一发去量"退回到哪儿了"。
             QTimer::singleShot(0, [&inspectReturn] { inspectReturn(); });
@@ -495,17 +525,15 @@ void runInstanceFileResourceTests() {
         //
         // 要求：「点开某个模组等的时候将版本自动选到当前实例对应的那个，对应的模组加载器
         // 的版本放在前面，资源包等同理，展示为对应版本适用的」。这一趟点的是**资源包**，实例
-        // 报的是 1.20.1 / NeoForge；假接口给的版本清单里三条版本、两个游戏版本、两个加载器。
+        // 报的是 1.20.1 / NeoForge。清单里四条发布、两个系列、两个加载器。
         //
         // 四条判据合起来才是用户那半句话，少一条都还差一截：
         // ① chip 那一排摆的是这个资源**声明过**的那几档（表在这一页上，不是凭空的）；
         // ② 按着的是**实例那个版本**（"自动选到当前实例对应的那个"）；
         // ③ 底下只剩**适用于它**的那些（"展示为对应版本适用的" —— 只支持 1.21.1 的那一条
         // 必须不在了，不然"筛"这件事等于没发生）；
-        // ④ 它的加载器那一组**排在最前**（"对应的模组加载器的版本放在前面"）。
-        //
-        // 备注：`chipCount == 3` 就是【全部 + 1.20.1 + 1.21.1】。写死这个数是有意的 ——
-        // 它同时钉住了「声明表里两条版本号 ⇒ 两颗 chip」（不是三条、也不是一颗）。
+        // ④ 在同一细版本下，实例加载器排在最前。
+        check(requestedWholeProject(packProject), "T24.5 实例资源包详情请求不附带实例版本和加载器");
         check(probe.chipCount == 3, "★★ T24.5 前提：chip 那一排是**这个资源声明过的那几档**"
                                     "（全部 + 声明表里那两个版本号）",
               QStringLiteral("一共 %1 颗").arg(probe.chipCount));
@@ -518,18 +546,15 @@ void runInstanceFileResourceTests() {
               "★★ T24.5 底下剩的**只有属于这个大版本的**（用户原话「展示为对应版本适用的」）"
               "—— 夹具里那条只支持 1.21.1 的必须已经被筛掉（1.20 那一档下三组三条）",
               QStringLiteral("行数：%1 组数：%2").arg(probe.versionRows).arg(probe.groups));
-        check(probe.expanded == QList<bool>({true, true, false}),
+        check(probe.expanded == QList<bool>({false, true, true}),
               "★★ T24.5 文件分组默认收着，**只有细版本正好是实例那个版本（1.20.1）的两组摊开**，"
-              "同属 1.20 的「Fabric 1.20」仍收着",
+              "同属 1.20 的「Fabric 1.20.6」仍收着",
               QStringLiteral("展开状态：%1 %2 %3")
                   .arg(probe.expanded.value(0))
                   .arg(probe.expanded.value(1))
                   .arg(probe.expanded.value(2)));
-        check(probe.firstGroupTitle == instanceLoader + QLatin1Char(' ') + idV,
-              "★★ T24.5 而**实例那个加载器的那一组排在最前**（用户原话「对应的模组加载器的版本"
-              "放在前面」）—— 夹具里同一个游戏版本下 neoforge 排在 fabric **后面**，所以这一条"
-              "真红了就说明排序没生效，而屏幕上一点异常都没有",
-              QStringLiteral("第一组：%1").arg(probe.firstGroupTitle));
+        check(probe.firstInstanceGroupTitle == instanceLoader + QLatin1Char(' ') + idV,
+              "T24.5 同一细版本中实例加载器 NeoForge 排在 Fabric 前面", probe.firstInstanceGroupTitle);
 
         // 那一发要等产品排到下一轮的那一下跑完才落得下来（见 inspectReturn 那段）。
         pumpUntil([&returned] { return returned.ran; }, 5000);
@@ -585,10 +610,9 @@ void runInstanceFileResourceTests() {
         // 按返回退回实例设置），因为模组和资源包走的就是同一条路。多量的只有**右上角那一
         // 格** —— 那儿的判据是"来路 + 这一条是个模组"两样都要，非走这一趟量不出来。
         //
-        // 版本列表那一发在这里**换成空表**：上面资源包那一趟的夹具是这个
-        // 项目号的版本，留在那儿会让模组那一页底下摆着"资源包的版本"—— 这一节不比那几行，
-        // 可一份摆错门的夹具迟早会骗到某一条断言。
-        api.modrinthVersionListReply = QByteArrayLiteral("[]");
+        // 实例没有适配文件时也要能浏览其他版本，等接口返回再检查回退到「全部」。
+        api.modrinthVersionListReply = QByteArrayLiteral(R"([{"id":"NEW","version_number":"2.0",
+            "game_versions":["1.21.1"],"loaders":["fabric"]}])");
         bool modClickableAgain = false;
         {
             // 开页**不阻塞**了（`showPage()`），所以这一段是"开完页当场跑"的普通函数体。
@@ -703,6 +727,9 @@ void runInstanceFileResourceTests() {
                 overlay->findChild<QLabel *>(OverlayHost::overlayTitleLabelName());
             modProbe.header = titleLabel != nullptr ? titleLabel->text() : QString();
             if (detail != nullptr) {
+                check(pumpUntil([detail] { return detail->versionRowCount() == 1; }, 5000) &&
+                          detail->groupTitleAt(0) == QStringLiteral("Fabric 1.21.1"),
+                      "T24.7 当前实例无适配文件时，详情仍能展示其他版本的模组");
                 modProbe.chip = detail->currentChip();
                 modProbe.slotShown = detail->modSettingsSlotShown();
                 if (QPushButton *button = detail->modSettingsButton()) {
@@ -746,6 +773,7 @@ void runInstanceFileResourceTests() {
               modProbe.modButtonText);
         check(modProbe.modButtonEnabled,
               "★★ T24.7 模组设置已接通配置文件管理，按钮可用");
+        check(requestedWholeProject(modProject), "T24.7 实例模组详情不在接口端按实例过滤");
         check(modProbe.chip.isEmpty(),
               "★★ T24.7 反例：模组这一条的声明表里**没有**实例那个版本号 ⇒ chip 停在「全部」"
               "（换算不出来时不猜 —— 和用户自己点了一颗表里没有的 chip 是同一个结果）。"

@@ -15,7 +15,8 @@
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QLockFile>
-#include <QSet>
+#include <QHash>
+#include <QPointer>
 #include <QThread>
 #include <QTimer>
 
@@ -43,8 +44,8 @@ constexpr auto kShownReply = "shown";
 /// 本进程已经起过通道的端点名。**同一把锁只起一条**：`listen()` 会在启动时调一次、
 /// 切换游戏文件夹时再调一次（那把锁是新握上的，见 `ConnectionsController` 里那段），
 /// 同一个名字起第二次只会撞上自己。服务端只在主线程上起，这张表不锁。
-QSet<QString> &listeningEndpoints() {
-    static QSet<QString> endpoints;
+QHash<QString, QPointer<QLocalServer>> &listeningEndpoints() {
+    static QHash<QString, QPointer<QLocalServer>> endpoints;
     return endpoints;
 }
 
@@ -127,7 +128,7 @@ bool listen(const QStringList &roots, std::function<void(const QString &file)> o
     for (const QString &root : roots) {
         if (root.trimmed().isEmpty()) continue;
         const QString name = endpointFor(root);
-        if (listeningEndpoints().contains(name)) {
+        if (listeningEndpoints().value(name)) {
             any = true;  // 这一条已经在听了（重复调用），算成功
             continue;
         }
@@ -142,7 +143,11 @@ bool listen(const QStringList &roots, std::function<void(const QString &file)> o
                 // 只发半帧或一直不读回执的客户端也不能长期占用连接。
                 QTimer::singleShot(5000, socket, &QLocalSocket::abort);
                 // 线上只认一个动作；认不出的帧、没换行的帧、超长的帧一律掐掉这条连接。
-                const auto consume = [socket, onShow] {
+                const auto consume = [server, socket, onShow] {
+                    if (!server->isListening()) {
+                        socket->abort();
+                        return;
+                    }
                     if (!socket->canReadLine()) {
                         if (socket->bytesAvailable() >= kFrameMaxBytes) socket->abort();
                         return;
@@ -162,10 +167,16 @@ bool listen(const QStringList &roots, std::function<void(const QString &file)> o
                         return;
                     }
                     const QString file = frame.value(QStringLiteral("file")).toString();
-                    // 摆窗口这件事排到下一轮事件循环：别在对方的读事件里直接开窗。
-                    QTimer::singleShot(0, QCoreApplication::instance(), [onShow, file] { onShow(file); });
-                    socket->write(shownFrame());
-                    socket->flush();
+                    // 等到可以唤回的这一轮才应答。若此间开始退出，交给新进程重新取锁。
+                    QTimer::singleShot(0, socket, [server, socket, onShow, file] {
+                        if (!server->isListening() || socket->state() != QLocalSocket::ConnectedState) {
+                            socket->abort();
+                            return;
+                        }
+                        socket->write(shownFrame());
+                        socket->flush();
+                        onShow(file);
+                    });
                 };
                 QObject::connect(socket, &QLocalSocket::readyRead, socket, consume);
                 // 帧可能已经在我们接上之前就到了：接完立刻收一次。
@@ -178,11 +189,21 @@ bool listen(const QStringList &roots, std::function<void(const QString &file)> o
             delete server;
             continue;
         }
-        listeningEndpoints().insert(name);
+        listeningEndpoints().insert(name, server);
         any = true;
         if (server->hasPendingConnections()) acceptClients();
     }
     return any;
+}
+
+void stopListening() {
+    const auto endpoints = listeningEndpoints();
+    listeningEndpoints().clear();
+    for (const auto &server : endpoints) {
+        if (!server) continue;
+        server->close();
+        server->deleteLater();
+    }
 }
 
 bool requestShow(const QString &root, const QString &file, qint64 ownerPid, int timeoutMs, int attempts) {
@@ -198,6 +219,7 @@ bool requestShow(const QString &root, const QString &file, qint64 ownerPid, int 
     if (frame.size() > kFrameMaxBytes) return false;
     const int rounds = attempts > 0 ? attempts : 1;
     for (int attempt = 0; attempt < rounds; ++attempt) {
+        const QDeadlineTimer deadline(timeoutMs);
         QLocalSocket socket;
         socket.setReadBufferSize(kFrameMaxBytes);
         socket.connectToServer(name);
@@ -206,13 +228,13 @@ bool requestShow(const QString &root, const QString &file, qint64 ownerPid, int 
             continue;
         }
         if (socket.write(frame) != frame.size() ||
-            (socket.bytesToWrite() > 0 && !socket.waitForBytesWritten(timeoutMs) && socket.bytesToWrite() > 0)) {
+            (socket.bytesToWrite() > 0 && !socket.waitForBytesWritten(int(deadline.remainingTime())) &&
+             socket.bytesToWrite() > 0)) {
             socket.abort();
             continue;
         }
         // 对方答一句才算数：连得上却不答话（主线程卡死）不能当成"转交成功"。
         // 等待写完成时回执可能已经到达。先读缓冲，分段应答也共用同一份超时预算。
-        const QDeadlineTimer deadline(timeoutMs);
         while (!socket.canReadLine() && socket.bytesAvailable() < kFrameMaxBytes &&
                socket.state() == QLocalSocket::ConnectedState && !deadline.hasExpired()) {
             if (!socket.waitForReadyRead(int(deadline.remainingTime()))) break;

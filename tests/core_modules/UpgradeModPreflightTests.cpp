@@ -4,7 +4,9 @@
  */
 #include "Support.hpp"
 
+#include "operations/ModDeclarations.hpp"
 #include "operations/UpgradeModPreflight.hpp"
+#include "util/ZipUtil.hpp"
 
 namespace {
 
@@ -174,6 +176,9 @@ void runUpgradeModPreflightTests() {
                                                  QStringLiteral("[钠] sodium.jar"),
                                                  QStringLiteral("Sodium"));
         sodiumInfo.insert(QStringLiteral("versionId"), QStringLiteral("ptevCkYt"));
+        sodiumInfo.insert(QStringLiteral("fileName"), QStringLiteral("preview.jar"));
+        sodiumInfo.insert(QStringLiteral("sha1"), QString(40, QLatin1Char('f')));
+        sodiumInfo.insert(QStringLiteral("size"), 111);
         QVariantMap irisInfo = makeReplacement(QStringLiteral("modrinth:YL57xq9U"),
                                                QStringLiteral("iris.jar"), QStringLiteral("Iris"));
         irisInfo.insert(QStringLiteral("versionId"), QStringLiteral("gxZWWnKH"));
@@ -197,6 +202,10 @@ void runUpgradeModPreflightTests() {
         check(verdict.notes.size() == 1 && verdict.notes.first().contains(QStringLiteral("Iris"))
                   && verdict.notes.first().contains(QStringLiteral("xJZxADzI")),
               "UPF6 被前置锁改选的行要说一声", verdict.notes.value(0));
+        sodiumInfo.insert(QStringLiteral("lockVersion"), true);
+        check(!UpgradeModPreflight::judge(plan, {QStringLiteral("[钠] sodium.jar")},
+            {{QStringLiteral("[钠] sodium.jar"), sodiumInfo}}).ok,
+              "UPF6 不能按前置要求覆盖用户明确锁定的版本");
     }
 
     // ---- 预览里已经锁死的那一行（`lockVersion`）不回写 ----
@@ -233,6 +242,13 @@ void runUpgradeModPreflightTests() {
             plan, {QStringLiteral("[钠] sodium.jar")}, {{QStringLiteral("[钠] sodium.jar"), info}});
         check(verdict.ok && verdict.resolved.size() == 1 && verdict.notes.isEmpty(),
               "UPF9 预检写回的锁定在下一趟预检里保持，不退回平台最新版");
+        plan.rows.first().version.id = QStringLiteral("ptevCkYt");
+        plan.rows.first().file.filename = QStringLiteral("newer.jar");
+        const auto released = UpgradeModPreflight::judge(
+            plan, {QStringLiteral("[钠] sodium.jar")}, {{QStringLiteral("[钠] sodium.jar"), info}});
+        check(released.ok && released.resolved.size() == 1 &&
+                  released.resolved.first().versionId == QStringLiteral("ptevCkYt"),
+              "UPF9 去掉要求旧版的前置后可解除先前的自动锁定");
     }
 
     // ---- 失败行与前置行不回写 ----
@@ -253,5 +269,225 @@ void runUpgradeModPreflightTests() {
         const auto verdict = UpgradeModPreflight::judge(plan, {QStringLiteral("zoomify.jar")}, replacements);
         check(!verdict.ok && verdict.resolved.isEmpty(),
               "UPF8 失败行与前置行不写回预览");
+    }
+
+    {
+        ResourceCatalog::VersionEntry release;
+        release.id = QStringLiteral("alpha");
+        release.gameVersions = {QStringLiteral("1.21.4")};
+        release.loaders = {QStringLiteral("fabric")};
+        ResourceCatalog::FileEntry file;
+        file.url = QStringLiteral("https://example.invalid/a.jar");
+        file.filename = QStringLiteral("a.jar");
+        file.sha1 = QString(40, QLatin1Char('a'));
+        file.size = 100;
+        release.files.append(file);
+        const QString game = release.gameVersions.first();
+        const QString loader = release.loaders.first();
+        check(UpgradeModPreflight::matchesRelease(release, game, loader) &&
+              !UpgradeModPreflight::matchesRelease(release, game, {}) &&
+              !UpgradeModPreflight::matchesRelease(release, game, QStringLiteral("forge")) &&
+              !UpgradeModPreflight::matchesRelease(release, QStringLiteral("1.21"), loader),
+              "UPF10 批量与逐项查询使用同一个游戏版本与加载器条件");
+        release.files.first().filename = QStringLiteral("../a.jar");
+        check(!UpgradeModPreflight::matchesRelease(release, game, loader), "UPF10 拒绝越界文件名");
+        auto info = makeReplacement(QStringLiteral("modrinth:a"), file.filename, QStringLiteral("A"));
+        info.insert(QStringLiteral("versionId"), release.id);
+        info.insert(QStringLiteral("fileName"), file.filename);
+        info.insert(QStringLiteral("size"), file.size);
+        info.insert(QStringLiteral("sha1"), file.sha1);
+        const auto fingerprint = [&]() {
+            return UpgradeModPreflight::fingerprint(QStringLiteral("src"), game, loader, {}, {file.filename},
+                                                    {}, {{file.filename, info}});
+        };
+        const QString first = fingerprint();
+        info.insert(QStringLiteral("versionId"), QStringLiteral("beta"));
+        const QString second = fingerprint();
+        info.insert(QStringLiteral("sha1"), QString(40, QLatin1Char('b')));
+        check(first != second && second != fingerprint(), "UPF10 更换发行版或同名文件内容时不复用旧预检");
+        Presets::ModInstallPlan plan;
+        plan.ok = true;
+        auto row = makeRow(QStringLiteral("modrinth:a"), QStringLiteral("A"), Presets::ModInstallStatus::Download);
+        row.file = file;
+        row.version.id = release.id;
+        plan.rows.append(row);
+        const auto verdict = [&]() {
+            return UpgradeModPreflight::judge(plan, {file.filename}, {{file.filename, info}});
+        };
+        check(!verdict().ok, "UPF10 拒绝与预览不符的下载");
+        info.insert(QStringLiteral("versionId"), release.id);
+        check(!verdict().ok, "UPF10 同一发行版的散列变化时不放行");
+        info.insert(QStringLiteral("sha1"), file.sha1);
+        check(verdict().ok, "UPF10 放行与预览一致的下载");
+        const auto unlocked = fingerprint();
+        info.insert(QStringLiteral("lockVersion"), true);
+        check(unlocked != fingerprint(), "UPF10 同版本手动锁定与自动选择不共用预检结果");
+        info.insert(QStringLiteral("planResolved"), true);
+        check(unlocked == fingerprint(), "UPF10 同版本自动写回不触发再次预检");
+        plan.rows.clear();
+        check(!verdict().ok, "UPF10 计划漏掉已选项目时不放行");
+    }
+    {
+        ModDeclarations::Declaration declaration;
+        const QByteArray quilt = R"({"quilt_loader":{"depends":[{"id":"minecraft","versions":"1.21"},
+            {"id":"lib","versions":">=1"},{"id":"optional","optional":true}],
+            "breaks":["blocked"],"provides":["alias"],"jars":["nested.jar"]}})";
+        check(ModDeclarations::parseEntry(QStringLiteral("quilt.mod.json"), quilt, &declaration) &&
+              declaration.game.toString() == QStringLiteral("1.21") &&
+              declaration.requiredDependencies.size() == 1 &&
+              declaration.breaksById.contains(QStringLiteral("blocked")) &&
+              declaration.providedIds.contains(QStringLiteral("alias")) &&
+              declaration.nestedJarEntries.contains(QStringLiteral("nested.jar")),
+              "UPF11 Quilt 读取 quilt_loader 下的声明并忽略可选前置");
+        const QByteArray forge = R"toml([[dependencies.test]]
+modId="server_lib"
+mandatory=true
+versionRange="[1,)"
+side="SERVER"
+[[dependencies.test]]
+modId="common_lib"
+mandatory=true
+versionRange="[1,)"
+side="BOTH"
+)toml";
+        ModDeclarations::parseEntry(QStringLiteral("META-INF/mods.toml"), forge, &declaration,
+                                    nullptr, nullptr, ModDeclarations::RuntimeSide::Client);
+        check(declaration.requiredDependencies.size() == 1 &&
+              declaration.requiredDependencies.first().id == QStringLiteral("common_lib"),
+              "UPF11 Forge 的服务端专用依赖不拦客户端");
+    }
+    {
+        QTemporaryDir root;
+        QString issue;
+        const QString loader = QStringLiteral("fabric");
+        const QString source = root.filePath(QStringLiteral("fabric.mod.json"));
+        const QString main = root.filePath(QStringLiteral("mods/main.jar"));
+        const QString lib = root.filePath(QStringLiteral("mods/lib.jar"));
+        const auto jar = [&](const QString &path, const QByteArray &json) {
+            writeFileAt(source, json);
+            return ZipUtil::createZip(path, {{QStringLiteral("fabric.mod.json"), source}}, &issue);
+        };
+        const auto valid = [&]() { return UpgradeModPreflight::validateCandidate(root.path(), loader, &issue); };
+        const QString disabled = lib + QStringLiteral(".disabled");
+        const bool made = root.isValid() &&
+            jar(main, R"({"id":"main","version":"1","depends":{"alias":">=2"},"breaks":{"bad":"*"}})") &&
+            jar(disabled, R"({"id":"lib","version":"2","provides":["alias"]})");
+        check(made, "UPF12 在临时副本写入本地声明", issue);
+        if (!made) return;
+        check(!valid() && issue.contains(QStringLiteral("alias")), "UPF12 禁用文件不满足前置", issue);
+        check(QFile::rename(disabled, lib) && valid(), "UPF12 已启用的别名可满足前置", issue);
+        check(jar(root.filePath(QStringLiteral("mods/bad.jar")), R"({"id":"bad","version":"3"})") &&
+              !valid() && issue.contains(QStringLiteral("bad")), "UPF12 识别明确的 breaks", issue);
+        check(QFile::copy(main, root.filePath(QStringLiteral("mods/duplicate.jar"))) &&
+              !valid() && issue.contains(QStringLiteral("duplicate.jar")) && issue.contains(QStringLiteral("main.jar")),
+              "UPF12 两个已启用顶层文件重复时提供两份文件名", issue);
+    }
+    {
+        Presets::ModInstallRequest request;
+        request.gameVersion = QStringLiteral("26.3");
+        request.loader = QStringLiteral("fabric");
+        QVariantMap replacements;
+        const auto add = [&](const QString &name, const QString &project, const QString &release) {
+            Presets::ModResolveInput input;
+            auto &ref = input.reference;
+            ref.name = name;
+            ref.platform = QStringLiteral("modrinth");
+            ref.projectId = project;
+            ref.versionId = release;
+            input.queried = true;
+            ResourceCatalog::VersionEntry version;
+            version.id = release;
+            version.projectId = project;
+            version.gameVersions = {request.gameVersion};
+            version.loaders = {request.loader};
+            version.dependencyMetadataKnown = true;
+            const QString file = name + QStringLiteral(".jar");
+            version.files.append(ResourceCatalog::FileEntry{QStringLiteral("https://example.invalid/") + file,
+                                                            file, 123, QString(40, QLatin1Char('a')), true, {}});
+            input.versions.append(version);
+            request.references.append(input);
+            auto info = makeReplacement(ref.key(), file, name);
+            info.insert(QStringLiteral("platform"), ref.platform);
+            info.insert(QStringLiteral("projectId"), project);
+            info.insert(QStringLiteral("versionId"), release);
+            replacements.insert(file, info);
+            return file;
+        };
+        const auto iris = add(QStringLiteral("Iris"), QStringLiteral("YL57xq9U"), QStringLiteral("Iris263A"));
+        const auto sodium = add(QStringLiteral("Sodium"), QStringLiteral("AANobbMI"), QStringLiteral("WpLMZKBh"));
+        const ResourceCatalog::Dependency pin{QStringLiteral("AANobbMI"), QStringLiteral("tFcTKXDx"),
+                                              QStringLiteral("required")};
+        request.references.first().versions.first().dependencies = {pin};
+        const auto failed = Presets::planModInstall(request);
+        check(!failed.ok && failed.rows.size() == 2 && !failed.rows.first().version.dependencies.isEmpty(),
+              "UPF13 Fabric 26.3 的 Iris 与 Sodium 精确版本冲突保留依赖声明");
+        if (failed.rows.size() != 2 || failed.rows.first().version.dependencies.isEmpty()) return;
+        auto plan = failed;
+        auto selected = replacements.keys();
+        const auto suggest = [&]() {
+            return UpgradeModPreflight::versionConflicts(plan, selected, replacements);
+        };
+        plan.conflicts.clear();
+        plan.rows.first().problem.clear();
+        const auto suggestions = suggest();
+        check(suggestions.size() == 1 && suggestions.first().rowKey == sodium &&
+              suggestions.first().projectKey == QStringLiteral("modrinth:AANobbMI") &&
+              suggestions.first().versionId == pin.versionId &&
+              suggestions.first().requiredBy == QStringList{QStringLiteral("Iris")} &&
+              plan.rows.last().version.id == QStringLiteral("WpLMZKBh"),
+              "UPF13 不解析报错文字，只建议手动把 Sodium 0.9.4 换到 Iris 要求的 0.9.3");
+        plan.rows.first().reference.versionId.clear();
+        check(suggest().size() == 1, "UPF13 未锁定的父项与预览一致时仍可建议替换已锁定前置");
+
+        auto &dep = plan.rows.first().version.dependencies.first();
+        dep.projectId.clear();
+        check(suggest().isEmpty(), "UPF13 只给发行版号时等待项目反查");
+        dep.projectId = pin.projectId;
+        check(suggest().size() == 1, "UPF13 反查补齐项目号后可以建议");
+        for (const auto &type : {QStringLiteral("optional"), QStringLiteral("embedded"),
+                                 QStringLiteral("incompatible")}) {
+            dep.type = type;
+            check(suggest().isEmpty(), "UPF13 只接受必要前置", type);
+        }
+        dep.type = pin.type;
+        dep.versionId = QStringLiteral("WpLMZKBh");
+        check(suggest().isEmpty(), "UPF13 已经匹配的版本无须改选");
+        dep.versionId = QStringLiteral("../bad");
+        check(suggest().isEmpty(), "UPF13 不提供非法发行版号");
+        dep.versionId = QStringLiteral("Iris263A");
+        check(suggest().isEmpty(), "UPF13 同一发行版号归属不同项目时不建议");
+
+        plan = failed;
+        selected = {iris};
+        check(suggest().isEmpty(), "UPF14 不建议更改保留或禁用的文件");
+        selected = {iris, sodium, sodium};
+        check(suggest().isEmpty(), "UPF14 已选项目重复时不猜行键");
+        selected = {iris, sodium};
+        plan.rows.last().fromDependency = true;
+        check(suggest().isEmpty(), "UPF14 不改自动加入的前置");
+        plan = failed;
+        const auto original = replacements.value(sodium).toMap();
+        for (const auto &field : {QStringLiteral("platform"), QStringLiteral("projectId"), QStringLiteral("versionId")}) {
+            auto stale = original;
+            stale.insert(field, QStringLiteral("different"));
+            replacements.insert(sodium, stale);
+            check(suggest().isEmpty(), "UPF14 平台、项目或所选版本与计划不符时不建议", field);
+        }
+        auto added = original;
+        added.insert(QStringLiteral("oldFile"), QString());
+        replacements.insert(sodium, added);
+        check(suggest().size() == 1, "UPF14 用户选中的新增项也能改选");
+
+        add(QStringLiteral("Other"), QStringLiteral("OtherMod"), QStringLiteral("Other263"));
+        request.references.last().versions.first().dependencies = {pin, pin};
+        selected = replacements.keys();
+        plan = Presets::planModInstall(request);
+        const auto combined = suggest();
+        check(combined.size() == 1 && combined.first().requiredBy ==
+              QStringList{QStringLiteral("Iris"), QStringLiteral("Other")},
+              "UPF15 多个项目要求相同发行版时合并来源并去重");
+        request.references.last().versions.first().dependencies.last().versionId = QStringLiteral("OtherPin");
+        plan = Presets::planModInstall(request);
+        check(suggest().isEmpty(), "UPF15 同一项目存在互斥的精确要求时不推荐任一版本");
     }
 }

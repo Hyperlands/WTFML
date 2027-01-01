@@ -661,6 +661,8 @@ void TitleBar::changeEvent(QEvent *event) {
     QWidget::changeEvent(event);
 }
 
+QAbstractButton *TitleBar::maximizeButton() const { return m_maximize; }
+
 void TitleBar::syncMaximizeButton() {
     if (m_maximize == nullptr) return;
     const bool maximized = window()->isMaximized();
@@ -694,8 +696,12 @@ bool TitleBar::eventFilter(QObject *watched, QEvent *event) {
             if (narrow != m_narrow) {
                 const bool wasCollapsed = isCollapsed();
                 m_narrow = narrow;
-                if (wasCollapsed != isCollapsed()) applyWidth(isVisible());
-                else layoutForWidth(width());
+                // 窗口跨过窄屏阈值时立即重排，避免还原到小窗后展开轨仍在挤压页面。
+                // 手动点 W 的动画仍由 setCollapsed 控制。
+                // 点 W 开始收起时，逻辑上已经折叠，实际宽度还可能在过渡中。
+                m_widthAnimation->stop();
+                layoutForWidth(isCollapsed() ? kRailMiniWidth : kRailWidth);
+                if (wasCollapsed != isCollapsed()) emit collapsedChanged(isCollapsed());
             }
         }
     }

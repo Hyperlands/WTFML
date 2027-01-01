@@ -141,15 +141,15 @@ void MainWindow::continueOpenDownloadCategory(int row, const QString &categoryKe
     if (categories == nullptr) {
         return;
     }
-    categories->setCurrentRow(row);
-    // 已经在那一行上时 `setCurrentRow()` **不发** currentRowChanged（Qt 只在"变了"
-    // 的时候才发），而"第一次进这一页才去搜一次"那一发正挂在它身上 ⇒ 这里补一次。
-    // 同一条路、同一个函数，重复调用是安全的（它自己判"树上已经有东西就不动"）。
     ResourceCatalog::Kind kind = ResourceCatalog::Kind::Mod;
     const bool known = ResourceCatalog::kindFromCategoryKey(categoryKey, &kind);
     if (cameFromInstance && known) {
+        // 切换分类会立即发起搜索。先填本次实例的条件，再刷新，避免沿用上次的结果。
         fillDownloadFiltersFromInstance(kind, origin.instanceId);
+        refreshDownloadCategory(row);
+        return;
     }
+    categories->setCurrentRow(row);
     if (known) {
         ensureResourcePageLoaded(kind);
     }
@@ -162,11 +162,9 @@ void MainWindow::fillDownloadFiltersFromInstance(ResourceCatalog::Kind kind,
     // 可输入的），所以写也要写进"字"里：`setCurrentText()` 两样都写了（有那一项就选中它、
     // 没有就把字填进编辑框）—— 那个实例的版本号在在线清单里通常有，可万一没有（离线装
     // 的自定义版本），填进去照样是对的，而那正是这一格该显示的东西。
-    const QString gameVersion = m_versionManager->instanceGameVersion(instanceId);
-    if (!gameVersion.isEmpty()) {
-        if (QComboBox *versionCombo = m_ui->getDownloadFilterVersionCombo(key)) {
-            versionCombo->setCurrentText(gameVersion);
-        }
+    const auto filters = m_resourceSearch->detailFilters(kind, instanceId, /*fromSearch=*/false);
+    if (QComboBox *versionCombo = m_ui->getDownloadFilterVersionCombo(key)) {
+        versionCombo->setCurrentText(filters.gameVersion);
     }
     // 加载器那一格**只有模组页有**（别的页 getDownloadFilterLoaderCombo 回空指针）。
     //
@@ -174,14 +172,9 @@ void MainWindow::fillDownloadFiltersFromInstance(ResourceCatalog::Kind kind,
     // 两个来源的键**不是一套**（Modrinth 是词、CurseForge 是数字，见 loaderOptions），
     // 而文字两边一模一样 —— 按 data 认的话，用户把来源换成 CurseForge 之后这一格就再也
     // 填不上了（而且不报错、看不出来）。
-    QString loaderName;
-    if (m_versionManager->instanceModLoader(instanceId, &loaderName) && !loaderName.isEmpty()) {
-        if (QComboBox *loaderCombo = m_ui->getDownloadFilterLoaderCombo(key)) {
-            const int index = loaderCombo->findText(loaderName);
-            if (index >= 0) {
-                loaderCombo->setCurrentIndex(index);
-            }
-        }
+    if (QComboBox *loaderCombo = m_ui->getDownloadFilterLoaderCombo(key)) {
+        const int index = loaderCombo->findText(filters.loader, Qt::MatchFixedString);
+        loaderCombo->setCurrentIndex(index >= 0 ? index : 0);
     }
 }
 

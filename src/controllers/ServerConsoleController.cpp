@@ -35,7 +35,7 @@ void ServerConsoleController::onServerStateChanged(const QString &serverId,
     if (behavior == ServerConsoleBehavior::Manual) return;
     if (status == ServerModel::Status::Starting) {
         const auto *process = m_workspace->process(serverId);
-        if (process && !process->usesNativeConsole()) openInternal(serverId, true);
+        if (process && !process->usesNativeConsole() && !process->wasReattached()) openInternal(serverId, true);
         return;
     }
     if (behavior == ServerConsoleBehavior::AutoOpenAndClose &&
@@ -73,6 +73,7 @@ void ServerConsoleController::openInternal(const QString &serverId, bool automat
         page->setServerName(entry.name.isEmpty() ? serverId : entry.name);
         if (process) page->setLog(process->logLines());
         m_windows.insert(serverId, page);
+        connect(page, &ServerConsolePage::openLauncherRequested, this, &ServerConsoleController::openLauncherRequested);
         connect(page, &QDialog::finished, this, [this, serverId, page] {
             if (m_windows.value(serverId).data() == page) m_windows.remove(serverId);
         });
@@ -113,10 +114,11 @@ void ServerConsoleController::refresh() {
             continue;
         }
         const bool stopping = status == ServerModel::Status::Stopping;
-        page->setStatusText(ServerModel::statusName(status));
-        page->setStopAvailable(running && !stopping);
+        const bool connecting = running && process->isConnecting() && process->wasReattached();
+        page->setStatusText(connecting ? QObject::tr("正在重连") : ServerModel::statusName(status));
+        page->setStopAvailable(running && !stopping && !connecting);
         page->setForceKillAvailable(process && process->forceKillAllowed());
-        page->setCommandAvailable(running && !stopping);
+        page->setCommandAvailable(running && !stopping && !connecting);
     }
 }
 
@@ -148,6 +150,32 @@ void ServerConsoleController::forget(const QString &serverId) {
 void ServerConsoleController::closeAll() {
     const auto ids = m_windows.keys();
     for (const auto &id : ids) forget(id);
+}
+
+bool ServerConsoleController::hasLiveConsole(const QString &serverId) const {
+    const auto page = m_windows.value(serverId);
+    const auto *process = m_workspace->process(serverId);
+    return page && page->isVisible() && process && process->isRunning() && !process->usesNativeConsole();
+}
+
+bool ServerConsoleController::keepLiveConsolesOnClose() {
+    bool keep = false;
+    const auto ids = m_windows.keys();
+    for (const auto &id : ids) {
+        if (!hasLiveConsole(id)) {
+            forget(id);
+            continue;
+        }
+        m_windows.value(id)->setLauncherClosed(true);
+        keep = true;
+    }
+    return keep;
+}
+
+void ServerConsoleController::resumeLiveConsoles() {
+    for (const auto &page : std::as_const(m_windows)) {
+        if (page) page->setLauncherClosed(false);
+    }
 }
 
 void ServerConsoleController::exportLog(ServerConsolePage *page, const QString &serverId) {

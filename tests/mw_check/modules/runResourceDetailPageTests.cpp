@@ -14,20 +14,43 @@ void runResourceDetailPageTests() {
             group.expanded = i == 16;
             ResourceDetail::Row row;
             row.title = QStringLiteral("version");
-            group.rows.append(row);
+            group.rows.fill(row, 30);
             groups.append(group);
         }
         page.setGroups(groups, 16);
         auto *tree = page.versionList();
+        const auto badgeAt = [tree](int group, int row) {
+            const auto *root = tree->topLevelItem(group);
+            const auto *item = root ? root->child(row) : nullptr;
+            return item ? item->data(0, MainWindowUI::rowIconRole()).value<QPixmap>() : QPixmap();
+        };
+        check(page.versionRowCount() == 1050 && page.groupExpandedAt(16) && !badgeAt(0, 0).isNull() &&
+                  badgeAt(0, 0).cacheKey() == badgeAt(34, 29).cacheKey(),
+              "千条版本批量挂载后保留展开状态，首尾相同渠道共用徽标");
         check(pumpUntil([&] {
             return tree->itemAt(QPoint(30, 2)) == tree->topLevelItem(16);
         }, 3000), "详情版本组在列表布局完成后定位到视口顶部");
         page.setGroups(groups, 16);
         page.setGroups(groups);
-        tree->scrollToTop();
         QApplication::processEvents();
         check(tree->itemAt(QPoint(30, 2)) == tree->topLevelItem(0),
               "详情分组重建后不执行上一份列表的延迟定位");
+        page.hide();
+        page.setGroups(groups, 16);
+        QApplication::processEvents();
+        page.show();
+        check(pumpUntil([&] {
+            return tree->itemAt(QPoint(30, 2)) == tree->topLevelItem(16);
+        }, 3000), "隐藏时加载完的详情在重新显示后定位一次");
+        tree->scrollToTop();
+        page.hide();
+        page.show();
+        QApplication::processEvents();
+        check(tree->itemAt(QPoint(30, 2)) == tree->topLevelItem(0), "再次显示详情保留手动滚动位置");
+        page.setGroups(groups, 16);
+        tree->topLevelItem(0)->setExpanded(true);
+        QApplication::processEvents();
+        check(tree->itemAt(QPoint(30, 2)) == tree->topLevelItem(0), "用户先展开其他分组时取消延迟定位");
     }
     {
         // 服务端包那一行：它紧跟在客户端那一行下面、方块不是渠道色、点它发的是**另一条信号**。
@@ -90,12 +113,13 @@ void runResourceDetailPageTests() {
     }
     FakeResourceApi api;
     check(api.start(), "ZJ0 本地假接口起来了");
-    // 两张资源：名字和游戏版本**都不一样** —— 第 ② 条要的就是"点第二行不会开成第一行"。
+    // 搜索索引和文件清单刻意不同，下载树按索引生成，详情的筛选项按实际文件生成。
     api.searchBody = QByteArrayLiteral(
         "{\"data\":[{\"id\":1546263,\"name\":\"Arizona\",\"slug\":\"arizona\","
         "\"summary\":\"一句简介\",\"downloadCount\":642,"
         "\"authors\":[{\"name\":\"birdmuncher\"}],\"categories\":[{\"name\":\"Technology\"}],"
-        "\"latestFilesIndexes\":[{\"gameVersion\":\"1.21.1\",\"modLoader\":4},"
+        "\"latestFilesIndexes\":[{\"gameVersion\":\"26.2\",\"modLoader\":4},"
+        "{\"gameVersion\":\"26.3\",\"modLoader\":4},"
         "{\"gameVersion\":\"1.20.1\",\"modLoader\":4}]},"
         "{\"id\":2981874,\"name\":\"第二个模组\",\"slug\":\"second\","
         "\"summary\":\"另一句简介\",\"downloadCount\":12,"
@@ -455,6 +479,25 @@ void runResourceDetailPageTests() {
               "ZJ3 点箭头那一格**不开详情页**（那一格是展开/收起 —— 判据和代理画箭头是同一个"
               "arrowRect，两处各算一份就会错开，而错开的形状是「看着点的是箭头，其实进了一页」）");
         check(first->isExpanded(), "ZJ3 而它真的展开了（说明这一下确实落到了那一行上）");
+
+        if (auto *series = first->child(0)) {
+            const auto detailFiles = api.filesBody;
+            api.filesBody = QByteArrayLiteral(R"({"data":[
+                {"id":5100004,"fileName":"older.jar","gameVersions":["1.20.1","Forge"]},
+                {"id":5100005,"fileName":"current.jar","gameVersions":["26.3","Forge"]}
+            ]})");
+            clickRow(tree, tree->visualItemRect(series).center());
+            const bool loaded = pumpUntil([series] {
+                return series->childCount() == 1 && series->child(0)->text(0) == QStringLiteral("current.jar");
+            }, 5000);
+            check(loaded && series->text(0) == QStringLiteral("26.x") &&
+                      api.lastRequest().contains(QStringLiteral("index=0")) &&
+                      api.lastRequest().contains(QStringLiteral("pageSize=50")) &&
+                      !api.lastRequest().contains(QStringLiteral("gameVersion=")),
+                  "ZJ3 下载树展开 26.x 时启用分页，清单取回后再按系列筛选", api.lastRequest());
+            series->setExpanded(false);
+            api.filesBody = detailFiles;
+        }
 
         // ---- ZJ4. 点行体：开的是这一行那一页 ----
         const int requestsBeforeOpen = api.requests.size();
