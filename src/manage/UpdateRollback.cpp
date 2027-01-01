@@ -156,6 +156,18 @@ bool matchesAddedFile(const Entry &entry, const QString &path) {
         && QFileInfo(path).isFile() && sha1OfFile(path) == expected;
 }
 
+bool matchesBackup(const Snapshot &snapshot, const Entry &entry) {
+    const auto source = QDir(filesDirOf(snapshot.dir)).filePath(entry.relativePath);
+    return RestoreJournal::ordinaryPath(snapshot.dir, source) && QFileInfo(source).isFile() &&
+           QFileInfo(source).size() == entry.size && !entry.sha1.isEmpty() && sha1OfFile(source) == entry.sha1;
+}
+
+bool saveManifest(const Snapshot &snapshot) {
+    QSaveFile manifest(QDir(snapshot.dir).filePath(manifestName()));
+    const QByteArray bytes = manifestToJson(snapshot);
+    return manifest.open(QIODevice::WriteOnly) && manifest.write(bytes) == bytes.size() && manifest.commit();
+}
+
 // 只有本批原件已移出、新版仍在暂存目录，才把缺失的目标认作发布中断。
 // 发布时按清单顺序将原件改名为「序号.original」，新版沿用原文件名。
 QString interruptedOriginal(const Snapshot &point, qsizetype index, const QString &instanceDir) {
@@ -470,13 +482,10 @@ Snapshot create(const QString &instanceDir, const QString &instanceId,
     // 当作"没有这一份"，而 `read()` 里那条"主清单不在就退到 `.previous`"的兜底又要求
     // **主清单整个不存在**，于是那一趟之前的回滚点明明还在、用户却看不到（"撤销上一次
     // 更新"凭空消失）。QSaveFile 中途被杀时盘上只有临时文件，主清单不存在，兜底照旧成立。
-    QSaveFile manifest(dir + QLatin1Char('/') + manifestName());
-    const QByteArray bytes = manifestToJson(snapshot);
-    if (!manifest.open(QIODevice::WriteOnly) || manifest.write(bytes) != bytes.size()
-        || !manifest.commit()) {
+    if (!saveManifest(snapshot)) {
         if (problemOut != nullptr) {
             *problemOut = QObject::tr("回滚点的清单写入不完整（%1）。")
-                              .arg(QDir::toNativeSeparators(manifest.fileName()));
+                              .arg(QDir::toNativeSeparators(QDir(dir).filePath(manifestName())));
         }
         restorePrevious();
         return Snapshot{};
@@ -485,7 +494,7 @@ Snapshot create(const QString &instanceDir, const QString &instanceId,
 }
 
 static Snapshot readAt(const QString &instanceId, const QString &dir, bool *ok = nullptr,
-                       QString *problemOut = nullptr) {
+                       QString *problemOut = nullptr, QByteArray *manifestBytes = nullptr) {
     if (ok != nullptr) {
         *ok = false;
     }
@@ -516,6 +525,7 @@ static Snapshot readAt(const QString &instanceId, const QString &dir, bool *ok =
     }
     snapshot.instanceId = instanceId;
     snapshot.dir = dir;
+    if (manifestBytes) *manifestBytes = bytes;
     if (ok != nullptr) {
         *ok = true;
     }
@@ -581,14 +591,45 @@ bool discard(const QString &instanceId) {
     return removeTreeWithoutFollowingLinks(dir);
 }
 
+// 旧版清理失败会留下两份完整清单。只接续旧版写出的结构，不把损坏的 previous 当成缺省。
+static bool verifiedLegacyPoint(const Snapshot &point, const QByteArray &bytes) {
+    const auto root = QJsonDocument::fromJson(bytes).object();
+    // readAt 已确认 format、version、instance、entries，旧版另外只写 createdAt。
+    if (!point.createdAt.isValid() || root.size() != 5) return false;
+    const auto entries = root.value(kEntriesField).toArray();
+    QSet<QString> seen;
+    for (qsizetype i = 0; i < point.entries.size(); ++i) {
+        const auto &entry = point.entries.at(i);
+        const auto object = entries.at(i).toObject();
+        if (seen.contains(entry.relativePath)) return false;
+        seen.insert(entry.relativePath);
+        // 除 path 和 existed 外，只有原件带 size 和 sha1。
+        if (entry.existed) {
+            if (object.size() != 4 || object.value(kSizeField).toInteger(-1) != entry.size ||
+                !matchesBackup(point, entry)) return false;
+        } else if (object.size() != 2) return false;
+    }
+    return true;
+}
+
 bool commit(const QString &instanceId) {
     if (!WriteDirectoryGuard::acquire(AppPaths::minecraftDir())) return false;
     const auto dir = snapshotDir(instanceId);
-    const auto latest = readAt(instanceId, dir);
+    QByteArray latestBytes;
+    auto latest = readAt(instanceId, dir, nullptr, nullptr, &latestBytes);
     const auto previous = dir + QStringLiteral(".previous");
     if (!latest.isValid() || !RestoreJournal::ordinaryPath(AppPaths::minecraftDir(), previous)) return false;
     if (QFileInfo::exists(previous)) {
-        if (latest.previousKey.isEmpty() || !readAt(instanceId, previous).isValid()) return false;
+        QByteArray previousBytes;
+        const auto retained = readAt(instanceId, previous, nullptr, nullptr, &previousBytes);
+        if (!retained.isValid()) return false;
+        if (latest.previousKey.isEmpty()) {
+            if (!verifiedLegacyPoint(latest, latestBytes) || !verifiedLegacyPoint(retained, previousBytes))
+                return false;
+            // 先原子记录关联，再搬目录。两步之间中断时，重试沿用已写入的归档名。
+            latest.previousKey = QUuid::createUuid().toString(QUuid::WithoutBraces);
+            if (!saveManifest(latest)) return false;
+        }
         const QDir folder(archiveDir(instanceId));
         const auto path = folder.filePath(latest.previousKey);
         if (!RestoreJournal::ordinaryPath(AppPaths::minecraftDir(), path) ||
@@ -651,9 +692,7 @@ RestoreResult restore(const Snapshot &snapshot, const QString &instanceDir) {
         const auto target = QDir(instanceDir).filePath(entry.relativePath);
         const bool safe = isSafeRelativePath(entry.relativePath) && RestoreJournal::ordinaryPath(instanceDir, target);
         if (entry.existed) {
-            const auto source = QDir(filesDirOf(snapshot.dir)).filePath(entry.relativePath);
-            if (!safe || !RestoreJournal::ordinaryPath(snapshot.dir, source) || !QFileInfo(source).isFile() ||
-                QFileInfo(source).size() != entry.size || entry.sha1.isEmpty() || sha1OfFile(source) != entry.sha1) {
+            if (!safe || !matchesBackup(snapshot, entry)) {
                 ++result.failed;
                 result.problems.append(QObject::tr("回滚点中的「%1」无法读取或不完整，无法回滚。").arg(entry.relativePath));
                 continue;

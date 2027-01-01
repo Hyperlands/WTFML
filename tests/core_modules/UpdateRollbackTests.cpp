@@ -426,6 +426,76 @@ void runUpdateRollbackTests() {
               readAt(QDir(newDir).filePath(mainFile)) == "old" && !QFileInfo::exists(QDir(newDir).filePath(added)),
               "ZU8 被改名的原实例仍可撤销，撤销范围只覆盖原实例");
     }
+    {
+        // 旧版主清单已写好，但清理 .previous 前进程退出。两份均不带 previous。
+        const auto id = QStringLiteral("legacy-double");
+        const auto root = AppPaths::versionDir(id);
+        const auto name = QStringLiteral("mods/demo.jar");
+        const auto live = QDir(root).filePath(name);
+        const auto latest = UpdateRollback::snapshotDir(id);
+        const auto previous = latest + QStringLiteral(".previous");
+        const auto manifest = QDir(latest).filePath(UpdateRollback::manifestName());
+        const auto retained = QDir(previous).filePath(UpdateRollback::manifestName());
+        const auto copy = QStringLiteral("/files/") + name;
+        const auto legacy = [&](const QString &instance, const QByteArray &data) {
+            const QJsonObject entry{{QStringLiteral("path"), name}, {QStringLiteral("existed"), true},
+                                    {QStringLiteral("size"), int(data.size())}, {QStringLiteral("sha1"), digest(data)}};
+            return QJsonDocument(QJsonObject{
+                {QStringLiteral("format"), UpdateRollback::formatTag()}, {QStringLiteral("version"), 1},
+                {QStringLiteral("instance"), instance}, {QStringLiteral("createdAt"), QStringLiteral("2026-12-01T10:00:00")},
+                {QStringLiteral("entries"), QJsonArray{entry}}}).toJson();
+        };
+        const auto createNext = [&] { return UpdateRollback::create(root, id, {name}, &problem, true); };
+        writeAt(live, "C");
+        writeAt(latest + copy, "B");
+        writeAt(previous + copy, "A");
+        writeAt(manifest, legacy(id, "B"));
+        writeAt(retained, legacy(QStringLiteral("another"), "A"));
+        check(!createNext().isValid() && readAt(manifest) == legacy(id, "B") && readAt(previous + copy) == "A",
+              "ZU8 旧版双清单归属不一致时不改写或移动");
+        writeAt(retained, legacy(id, "A"));
+        writeAt(previous + copy, "X");
+        check(!createNext().isValid() && readAt(manifest) == legacy(id, "B") && readAt(previous + copy) == "X",
+              "ZU8 旧版双清单中较旧原件同尺寸损坏时不接续");
+        writeAt(previous + copy, "A");
+        writeAt(latest + copy, "X");
+        check(!createNext().isValid() && readAt(manifest) == legacy(id, "B") && readAt(retained) == legacy(id, "A"),
+              "ZU8 旧版双清单的最新原件也要核对摘要");
+        writeAt(latest + copy, "B");
+        auto broken = QJsonDocument::fromJson(legacy(id, "B")).object();
+        broken.insert(QStringLiteral("previous"), QStringLiteral("../broken"));
+        writeAt(manifest, QJsonDocument(broken).toJson());
+        check(!createNext().isValid() && readAt(manifest) == QJsonDocument(broken).toJson() && readAt(live) == "C",
+              "ZU8 不把格式错误的关联当成旧版清单");
+        writeAt(manifest, legacy(id, "B"));
+        const bool migrated = createNext().isValid() && UpdateRollback::commit(id);
+        const auto points = UpdateRollback::history(id);
+        check(migrated && points.size() == 3 && !points.at(1).previousKey.isEmpty(),
+              "ZU8 旧版双清单接续后可再次更新，保留两份旧还原点", problem);
+        writeAt(live, "D");
+        bool unwound = migrated;
+        for (const auto *expected : {"C", "B", "A"}) {
+            const auto current = UpdateRollback::read(id);
+            if (!unwound || !UpdateRollback::restore(current, root).ok() || !UpdateRollback::consume(current) ||
+                readAt(live) != expected) { unwound = false; break; }
+        }
+        check(unwound && UpdateRollback::history(id).isEmpty(), "ZU8 接续的两份旧还原点按原先顺序逐批撤销");
+    }
+    {
+        const auto hasOriginal = [](int i) { return i == 0 || i == 2; };
+        QList<int> attempted;
+        const auto recover = [&](int blocked) {
+            attempted.clear();
+            return UpdateRollback::unwindStaged(4, hasOriginal, [&](int index) {
+                attempted.append(index);
+                return index != blocked;
+            });
+        };
+        check(!recover(2) && attempted == QList<int>{2, 0},
+              "ZU8 自动恢复遇到主件占用仍尝试其他主件，保留全部新增前置");
+        check(recover(-1) && attempted == QList<int>{2, 0, 3, 1},
+              "ZU8 自动恢复所有主件成功后才逆序撤回已发布的新增前置");
+    }
     AppPaths::setMinecraftDir(originalDir);
     check(AppPaths::minecraftDir() == originalDir, "ZU9 数据根目录换回来了");
 }

@@ -351,7 +351,7 @@ void MainWindow::startInstanceUpdate(Tasks::TaskId task, const QueuedInstanceUpd
     std::function<UpdatePublishResult(bool)> publish;
     QString stagingName;
     if (!server.isEmpty() || !request.addedHashes.isEmpty()) {
-        // 只下载到同盘独立目录，核验整批后发布，失败按相反顺序恢复。
+        // 只下载到同盘独立目录，核验整批后发布，失败时先恢复主件。
         auto stage = std::make_shared<QTemporaryDir>(
             QDir(instanceDir).filePath(QStringLiteral(".wtfml-mod-update-XXXXXX")));
         if (!stage->isValid()) {
@@ -361,7 +361,7 @@ void MainWindow::startInstanceUpdate(Tasks::TaskId task, const QueuedInstanceUpd
         stagingName = QDir(stage->path()).dirName();
         for (auto &file : files) file.dir = stage->path();
         if (!server.isEmpty()) m_serverRun->setFileBusy(server, true);
-        // 两端各自检查占用并持锁。客户端补前置时需要整批暂存和逆序恢复。
+        // 两端各自检查占用并持锁。客户端补前置时也需要整批暂存。
         const QString root = server.isEmpty() ? instanceDir : AppPaths::serverDir(server);
         publish = [request, stage, root](bool downloaded) -> UpdatePublishResult {
             const auto safe = [&](const QString &path) { return RestoreJournal::ordinaryPath(root, path); };
@@ -418,16 +418,15 @@ void MainWindow::startInstanceUpdate(Tasks::TaskId task, const QueuedInstanceUpd
                 }
             }
             if (issue.isEmpty()) return {};
-            bool restored = true;
-            while (saved > 0) {
-                const int i = --saved;
+            const auto hasOriginal = [&](int i) { return request.stamps.contains(request.updatedPaths.at(i)); };
+            const bool restored = UpdateRollback::unwindStaged(saved, hasOriginal, [&](int i) {
                 const auto &file = request.files.at(i);
                 const auto live = request.updatedPaths.at(i);
-                if (!safe(live) || !safe(original(i)) ||
-                    (QFileInfo::exists(live) && (!matchesModFile(live, file.size, file.sha1) ||
-                     !FileRename::moveNoReplace(live, stage->filePath(file.filename)))) ||
-                    (request.stamps.contains(live) && !FileRename::moveNoReplace(original(i), live))) restored = false;
-            }
+                if (!safe(live) || !safe(original(i))) return false;
+                if (QFileInfo::exists(live) && (!matchesModFile(live, file.size, file.sha1) ||
+                    !FileRename::moveNoReplace(live, stage->filePath(file.filename)))) return false;
+                return !hasOriginal(i) || FileRename::moveNoReplace(original(i), live);
+            });
             if (!restored) {
                 stage->setAutoRemove(false);
                 return {tr("部分文件未能恢复，原文件保留在「%1」。").arg(stage->path()), true};

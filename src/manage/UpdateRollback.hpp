@@ -160,6 +160,20 @@ Snapshot read(const QString &instanceId, bool *ok = nullptr, QString *problemOut
 /// （本来就没有 = true）。
 bool discard(const QString &instanceId);
 
+/// 暂存发布中途失败时只回退已操作的前缀。所有主件都尝试恢复，任一失败就保留新增前置。
+template <typename HasOriginal, typename Recover>
+bool unwindStaged(int saved, HasOriginal hasOriginal, Recover recover) {
+    bool restored = true;
+    for (int i = saved - 1; i >= 0; --i) {
+        if (hasOriginal(i) && !recover(i)) restored = false;
+    }
+    if (!restored) return false;
+    for (int i = saved - 1; i >= 0; --i) {
+        if (!hasOriginal(i) && !recover(i)) restored = false;
+    }
+    return restored;
+}
+
 /// 还原的结果。
 struct RestoreResult {
     int restored = 0;   ///< 放回去几个
