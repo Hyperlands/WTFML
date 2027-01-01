@@ -312,15 +312,15 @@ void MainWindow::finishClientModUpdates(const UpdateBatchRun &run, bool success,
     }
 }
 
-bool MainWindow::reviewModUpdates(QString instanceId, QStringList &paths,
-                                  QList<ModDependencies::Resolved> &extras) {
+bool MainWindow::reviewModUpdates(QString instanceId, QStringList &paths, ModUpdateReview &review) {
+    auto &extras = review.extras;
     const bool server = instanceId.startsWith(QStringLiteral("server:"));
     const QString serverId = server ? instanceId.mid(7) : QString();
-    const auto directory = [&] {
+    const auto directory = [this, server, serverId, instanceId] {
         return server ? ServerContent::modsDir(ServerRegistry::workingDirectory(serverId))
                       : instanceFileDirs(instanceId).value(QStringLiteral("mod"));
     };
-    const auto readTarget = [&] {
+    const auto readTarget = [this, server, serverId, instanceId] {
         if (!server) return dependencyTargetFor(instanceId, ResourceCatalog::Source::Modrinth);
         const auto entry = ServerRegistry::describe(serverId);
         ModDependencies::Target value;
@@ -391,7 +391,7 @@ bool MainWindow::reviewModUpdates(QString instanceId, QStringList &paths,
     }
 
     // 保留项也可能声明对待换版本的约束。先显示本次检查结果，缺失的加载器声明在后台核对。
-    const auto inventory = [&] {
+    const auto inventory = [folder] {
         QHash<QString, QPair<qint64, qint64>> result;
         for (const auto &info : QDir(folder).entryInfoList(QDir::Files | QDir::Hidden))
             result.insert(info.absoluteFilePath(), {info.size(), info.lastModified().toMSecsSinceEpoch()});
@@ -611,10 +611,15 @@ bool MainWindow::reviewModUpdates(QString instanceId, QStringList &paths,
         InlineMessage::warning(m_ui->overlay(), tr("暂时无法更新"), tr("请关闭游戏，并等待实例安装完成。"));
         return false;
     }
-    const auto now = readTarget();
+    // 队列可能晚于预览窗口关闭才开始，只按值保留核对所需的上下文。
+    review.stillCurrent = [directory, readTarget, inventory, folder, stamps,
+                           version = target.gameVersion, loader = target.loader] {
+        const auto now = readTarget();
+        return directory() == folder && now.gameVersion == version && now.loader == loader &&
+               inventory() == stamps;
+    };
     const auto current = m_instanceUpdateTargets.value(instanceId);
-    if (directory() != folder || now.gameVersion != target.gameVersion || now.loader != target.loader ||
-        inventory() != stamps || std::any_of(paths.cbegin(), paths.cend(), [&](const auto &path) {
+    if (!review.stillCurrent() || std::any_of(paths.cbegin(), paths.cend(), [&](const auto &path) {
             const auto before = targets.value(path);
             const auto after = current.value(path);
             const auto *file = after.primaryFile();

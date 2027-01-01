@@ -49,8 +49,8 @@ void runUpdateCenterActionTests() {
     const QString idV = QStringLiteral("1.20.1");
     const QDir versionsDir(root.path() + QStringLiteral("/versions"));
     makeInstalledVersion(versionsDir, idV);
-    makeVersionMeta(versionsDir, idV,
-                    QByteArrayLiteral("{\"loaderName\":\"Fabric\",\"loaderVersion\":\"0.15.11\"}"));
+    const auto originalMeta = QByteArrayLiteral(R"({"loaderName":"Fabric","loaderVersion":"0.15.11"})");
+    makeVersionMeta(versionsDir, idV, originalMeta);
     const QString dirV = AppPaths::versionDir(idV);
     // makeInstalledVersion 只生成占位 jar。两次更新分别模拟自定义和标准入口。
     writeFileAt(AppPaths::versionJsonPath(idV),
@@ -306,6 +306,46 @@ void runUpdateCenterActionTests() {
                   countOccurrences(api.requests, QStringLiteral("/nope-38.jar")) == 0,
               "T38.4 确认期间文件被修改后拒绝旧计划，保留外部修改且未下载");
         writeFileAt(modJar, originalBytes);
+
+        // 已确认的更新在共享下载器后等待。保留项和目标也必须仍与预览一致。
+        const auto staleQueue = [&](const auto &change, const QString &what) {
+            if (!activity) {
+                check(false, what);
+                return;
+            }
+            w.seedDownloadInFlightForTest(true);
+            PromptAnswerer queued({0});
+            queued.start();
+            update();
+            auto *tasks = activity->tasks();
+            auto id = Tasks::invalidTaskId();
+            for (const auto &task : tasks->active())
+                if (task.targetId == idV && task.state == Tasks::TaskState::Queued &&
+                    task.kind == Tasks::TaskKind::Download) id = task.id;
+            change();
+            w.seedDownloadInFlightForTest(false);
+            activity->startReady();
+            const bool rejected = id != Tasks::invalidTaskId() &&
+                pumpUntil([&] { return tasks->snapshot(id).state == Tasks::TaskState::Failed; }, 3000);
+            queued.stop();
+            const auto reason = tasks->snapshot(id).errorSummary;
+            check(rejected && reason.contains(QStringLiteral("请重新检查更新")) && queued.answered.size() == 1 &&
+                      readBytesAt(modJar) == originalBytes && snapshotFiles() == 0 &&
+                      countOccurrences(api.requests, QStringLiteral("/nope-38.jar")) == 0, what, reason);
+        };
+        staleQueue([&] {
+            makeVersionMeta(versionsDir, idV, QByteArrayLiteral(R"({"loaderName":"NeoForge"})"));
+        }, QStringLiteral("T38.4 排队期间切换加载器，原更新不下载、不建回滚点"));
+        makeVersionMeta(versionsDir, idV, originalMeta);
+        staleQueue([&] {
+            makeVersionMeta(versionsDir, idV, QByteArrayLiteral(R"({"loaderName":"Fabric","realVersion":"1.20.4"})"));
+        }, QStringLiteral("T38.4 排队期间切换游戏版本，原更新不下载、不建回滚点"));
+        makeVersionMeta(versionsDir, idV, originalMeta);
+        const auto retained = dirV + QStringLiteral("/mods/retained.jar");
+        check(writeFileAt(retained, QByteArrayLiteral("T38-retained")), "T38.4 准备保留模组");
+        staleQueue([&] {
+            check(QFile::rename(retained, retained + QStringLiteral(".disabled")), "T38.4 禁用保留模组");
+        }, QStringLiteral("T38.4 排队期间禁用未选中的模组，原更新不下载、不建回滚点"));
 
         PromptAnswerer failure({0, 0});
         failure.start();

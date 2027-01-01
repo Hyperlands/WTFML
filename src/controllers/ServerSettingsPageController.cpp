@@ -352,9 +352,9 @@ void ServerSettingsPageController::open(const QString &serverId) {
                 if (!canUpdate()) return;
                 const QString key = QStringLiteral("server:") + id;
                 QStringList selected = paths;
-                QList<ModDependencies::Resolved> extras;
-                if (m_owner.reviewModUpdates(key, selected, extras) && canUpdate())
-                    m_owner.updateInstanceFiles(key, QStringLiteral("mod"), selected);
+                MainWindow::ModUpdateReview review;
+                if (m_owner.reviewModUpdates(key, selected, review) && canUpdate())
+                    m_owner.updateInstanceFiles(key, QStringLiteral("mod"), selected, review);
             });
         }
         connect(m_page, &ServerSettingsPage::contentFileActivateRequested, this,

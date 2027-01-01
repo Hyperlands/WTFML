@@ -82,6 +82,7 @@ bool MainWindow::removeInstanceFileUnasked(const QString &path, QString *problem
 /// 排队中的一批「更新」的参数（点击时定死，开始时用）。
 struct MainWindow::QueuedInstanceUpdate {
     QString server;
+    std::function<bool()> reviewStillCurrent;
     QHash<QString, QPair<qint64, qint64>> stamps;
     QHash<QString, QString> originalHashes;
     QHash<QString, ResourceCatalog::VersionEntry> confirmedTargets;
@@ -107,7 +108,7 @@ bool matchesModFile(const QString &path, qint64 size, const QString &sha1) {
 }
 
 void MainWindow::updateInstanceFiles(const QString &instanceId, const QString &pageKey,
-                                     const QStringList &paths, const QList<ModDependencies::Resolved> &extras) {
+                                     const QStringList &paths, const ModUpdateReview &review) {
     if (instanceId.isEmpty() || paths.isEmpty()) {
         return;
     }
@@ -115,6 +116,8 @@ void MainWindow::updateInstanceFiles(const QString &instanceId, const QString &p
     const bool serverScope = instanceId.startsWith(QStringLiteral("server:"));
     const QString server = serverScope ? instanceId.mid(7) : QString();
     QueuedInstanceUpdate request;
+    request.reviewStillCurrent = review.stillCurrent;
+    const auto &extras = review.extras;
     QString problem;
     if (serverScope) {
         if (server.isEmpty() || pageKey != QStringLiteral("mod") || !extras.isEmpty() ||
@@ -337,6 +340,8 @@ void MainWindow::startInstanceUpdate(Tasks::TaskId task, const QueuedInstanceUpd
             }
         }
     }
+    if (problem.isEmpty() && request.reviewStillCurrent && !request.reviewStillCurrent())
+        problem = tr("模组清单、游戏版本或加载器已变化，请重新检查更新。");
     if (!problem.isEmpty()) {
         appendLog(tr("「%1」未更新：%2").arg(server.isEmpty() ? instanceDisplayName(instanceId) : instanceId, problem));
         finishTask(task, false, problem);

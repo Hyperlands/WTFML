@@ -24218,6 +24218,10 @@ This game directory and other instances won't be affected.</translation>
             <translation>Game directory changed; update didn't start.</translation>
         </message>
         <message>
+            <source>模组清单、游戏版本或加载器已变化，请重新检查更新。</source>
+            <translation>The mod list, game version, or loader changed. Check for updates again.</translation>
+        </message>
+        <message>
             <source>目标实例已移除，未开始更新。</source>
             <translation>Target instance was removed; update didn't start.</translation>
         </message>

@@ -2568,9 +2568,9 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
                 const QString contextId = targetId;
                 if (pageKey == QStringLiteral("mod")) {
                     QStringList selected = paths;
-                    QList<ModDependencies::Resolved> extras;
-                    if (m_owner->reviewModUpdates(contextId, selected, extras) && targetId == contextId)
-                        m_owner->updateInstanceFiles(contextId, pageKey, selected, extras);
+                    MainWindow::ModUpdateReview review;
+                    if (m_owner->reviewModUpdates(contextId, selected, review) && targetId == contextId)
+                        m_owner->updateInstanceFiles(contextId, pageKey, selected, review);
                     return;
                 }
                 // `targetId` **按引用**（和上面那批 lambda 同一个理由，见 refreshInstanceDirs

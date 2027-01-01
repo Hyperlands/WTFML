@@ -1721,11 +1721,15 @@ private:
     // `downloadManager->isBusy()`（见那儿那句 qWarning），第二发会被**直接拒掉**并回一句
     // "已有下载任务正在进行"。也就是说那一圈里只有第一条真下得动，剩下 N-1 条全是失败弹框。
     //
-    /// 客户端与服务端核对同一批更新。弹窗期间若目标文件、实例或候选发生变化，整批重新预览。
-    bool reviewModUpdates(QString instanceId, QStringList &paths, QList<ModDependencies::Resolved> &extras);
+    /// 保留模组也可能是前置。确认和排队开工时都按同一份完整清单核对。
+    struct ModUpdateReview {
+        QList<ModDependencies::Resolved> extras;
+        std::function<bool()> stillCurrent;
+    };
+    bool reviewModUpdates(QString instanceId, QStringList &paths, ModUpdateReview &review);
     /// 旧模组按原文件名替换。新前置按确认的文件名独占添加。
     void updateInstanceFiles(const QString &instanceId, const QString &pageKey, const QStringList &paths,
-                             const QList<ModDependencies::Resolved> &extras = {});
+                             const ModUpdateReview &review = {});
     /// 「禁用」/「启用」：@p disable 为真 = 禁用。**只动该动的那几条**（选中集里本来就
     /// 混着已启用和已禁用 —— 灰化规则是"至少有一条能切"，不是"全都是同一种"）。
     void toggleInstanceFiles(const QStringList &paths, bool disable);
