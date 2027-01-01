@@ -5,7 +5,9 @@
 #include "Theme.hpp"
 
 #include <QFontMetrics>
+#include <QFontDatabase>
 #include <QGlyphRun>
+#include <QRawFont>
 #include <QTextLayout>
 
 // 主页「每日一言」那一行：在有 / 没有之间来回摆，量的是**版面和字体**，不是网络。
@@ -13,7 +15,7 @@
 // 位置就是被删掉的英文副题那一格（8fc9f5e 的反向 diff）：大标题下面、启动区上面，
 // 单行小字。这一层要证的三件事：
 // 1. 有句子时它在、没句子/关掉时它**不占位**（启动区那一块回到原位）；
-// 2. 中文 / 英文 / 日文各自选的 family 对得上（不靠像素，靠 family 列表）；
+// 2. 中英日首选字体正确，系统能显示的字在实际排版后也有字形；
 // 3. 字号随句长在区间里取放得下整句的最大一号（宽窗 18–24、窄窗 16–20），到下限还放不下就收省略号。
 int UiDailyQuoteCheck(QApplication &app) {
     app.setStyle(Theme::createStyle());
@@ -26,6 +28,28 @@ int UiDailyQuoteCheck(QApplication &app) {
     window.resize(1280, 800);
     window.show();
     app.processEvents();
+
+    const auto missingGlyphs = [](const QString &sample, const QFont &font) {
+        QTextLayout layout(sample, font);
+        layout.beginLayout();
+        layout.createLine();
+        layout.endLayout();
+        const auto runs = layout.glyphRuns();
+        qsizetype missing = 0;
+        if (runs.isEmpty()) return sample.size();
+        for (const auto &run : runs) missing += run.glyphIndexes().count(0);
+        return missing;
+    };
+    const auto checkCoverage = [&](const QString &sample, const QFont &font) {
+        // 部分测试机没有 CJK 扩展区字库。逐字对照系统字体，不能让别的字形抵消缺字。
+        bool covered = (font.styleStrategy() & QFont::NoFontMerging) == 0;
+        for (const char32_t code : sample.toUcs4()) {
+            const QString ch = QString::fromUcs4(&code, 1);
+            if (missingGlyphs(ch, font) > missingGlyphs(ch, app.font())) covered = false;
+        }
+        check(covered && missingGlyphs(sample, font) <= missingGlyphs(sample, app.font()),
+              "DQ-UI 字形回退覆盖系统可显示的文本", sample);
+    };
 
     QLabel *quote = ui.getHomeHeroQuote();
     check(quote != nullptr, "DQ-UI1 主页建出了「每日一言」那一行");
@@ -67,10 +91,10 @@ int UiDailyQuoteCheck(QApplication &app) {
     app.processEvents();
     check(quote->isVisible() && quote->text() == QStringLiteral("长河千嶂，大荒孤城，历历在目。"),
           "DQ-UI7 有句子时显示出来，文字就是那一句");
-    // 同一份内嵌字体在不同平台可能注册为「LXGW WenKai」「霞鹜文楷」或「霞鶩文楷」。
-    const QString kaiLight = Theme::handFamily(Theme::HandFont::KaiLight);
-    check(!kaiLight.isEmpty() && quote->font().families().value(0) == kaiLight,
-          "DQ-UI8 中文选的是文楷（family 列表第一档）", quote->font().families().join(QStringLiteral(" / ")));
+    // 同一份字库在不同系统上可能注册为「霞鶩文楷」或「LXGW WenKai」。
+    const QString wenKai = Theme::handFamily(Theme::HandFont::KaiLight);
+    check(!wenKai.isEmpty() && quote->font().families() == QStringList{wenKai},
+          "DQ-UI8 中文选的是文楷", quote->font().families().join(QStringLiteral(" / ")));
     check(sizeOk(MainWindowPageLayout::kHomeQuoteMinPixelSize, MainWindowPageLayout::kHomeQuoteMaxPixelSize),
           "DQ-UI9 宽窗字号在 18–24 里，是放得下整句的最大一号", sizeDetail());
     check(quote->toolTip() == QStringLiteral("— 令《明日方舟》"), "DQ-UI10 悬停提示是「— 作者《出处》」",
@@ -86,14 +110,25 @@ int UiDailyQuoteCheck(QApplication &app) {
     ui.setHomeHeroQuote(QStringLiteral("The significance of life is living."),
                         QStringLiteral("— Jiddu Krishnamurti"), Theme::QuoteScript::Latin);
     app.processEvents();
-    check(quote->font().families().value(0).contains(QStringLiteral("Dancing")),
+    const QString script = Theme::handFamily(Theme::HandFont::Script);
+    check(!script.isEmpty() && quote->font().families() == QStringList{script},
           "DQ-UI12 纯拉丁选的是 Dancing Script", quote->font().families().join(QStringLiteral(" / ")));
 
     // ---- 日文：系统日文字体链（文楷没有假名） ----
     ui.setHomeHeroQuote(QStringLiteral("希望とシェイクハンドして、真新しい自分。"),
                         QStringLiteral("— 大森元貴《Brand New》"), Theme::QuoteScript::Kana);
     app.processEvents();
-    const QStringList jp = quote->font().families();
+    const auto jp = Theme::quoteFamilies(Theme::QuoteScript::Kana);
+    QString preferred = app.font().family();
+    for (const QString &candidate : jp) {
+        if (QFontDatabase::hasFamily(candidate)) {
+            preferred = candidate;
+            break;
+        }
+    }
+    check(quote->font().families() == QStringList{preferred},
+          "DQ-UI 日文只给 Qt 传入首个已安装的候选字体", preferred);
+    checkCoverage(QStringLiteral("日本語のことば々ーシェイク"), quote->font());
 #ifdef Q_OS_LINUX
     check(jp.value(0) == QStringLiteral("Noto Serif CJK JP") && jp.contains(QStringLiteral("Noto Sans CJK JP")),
           "DQ-UI13 Linux 优先使用 Noto CJK JP", jp.join(QStringLiteral(" / ")));
@@ -112,7 +147,8 @@ int UiDailyQuoteCheck(QApplication &app) {
     check(jp.value(0) == QStringLiteral("Yu Mincho") && jp.contains(QStringLiteral("Meiryo UI")),
           "DQ-UI13 日文排的是 Yu Mincho → Yu Gothic UI → Meiryo UI", jp.join(QStringLiteral(" / ")));
 #endif
-    check(!jp.value(0).isEmpty() && jp.value(0) != kaiLight && jp.value(0) != Theme::handFamily(Theme::HandFont::Kai),
+    check(!quote->font().family().isEmpty() && quote->font().family() != wenKai &&
+              quote->font().family() != Theme::handFamily(Theme::HandFont::Kai),
           "DQ-UI14 日文不把文楷排第一（文楷没有假名，混排会一行两种字形）");
     check(!quote->property("wtfmlDisplay").toBool(),
           "DQ-UI15 日文不挂 wtfmlDisplay（系统字体不算手写体）");
@@ -223,15 +259,33 @@ int UiDailyQuoteCheck(QApplication &app) {
         app.processEvents();
         check(!title->wordWrap(), "HG-UI1 大标题不折行（单行）");
         const QStringList families = title->font().families();
-        check(!kaiLight.isEmpty() && families.value(0) == kaiLight && families.value(1) == QStringLiteral("KaiTi"),
-              "HG-UI2 文楷 Light 打头，文楷没有的字先落系统楷体", families.join(QStringLiteral(" / ")));
+        check(!wenKai.isEmpty() && families == QStringList{wenKai},
+              "HG-UI2 问候使用文楷，保留按需补字", families.join(QStringLiteral(" / ")));
         // 名字字体按整段判：纯英文 → Dancing Script ×1.2、字距 0；带中文（纯中文或中英混）→ 整段文楷。
         const auto nameFontIs = [&](const QString &name) {
             ui.setHomeHeroTitle(QStringLiteral("晚上好 ") + name, name);
             return ui.homeHeroTitleNameFont();
         };
+        for (const auto &name : {QStringLiteral("陈鑫晨曦"), QStringLiteral("Steve_7漢語éЯの龘"),
+                                 QStringLiteral("龘靐爨𠮷𠀀龍"), QStringLiteral("Steve_07")}) {
+            checkCoverage(name, nameFontIs(name));
+        }
+#ifdef Q_OS_WIN
+        if (QFontDatabase::hasFamily(QStringLiteral("KaiTi"))) {
+            const QString sample = QStringLiteral("晚上好 陈鑫晨曦");
+            const auto kai = QRawFont::fromFont(QFont(QStringLiteral("KaiTi")));
+            const auto wen = QRawFont::fromFont(QFont(families.value(0)));
+            if (kai.isValid() && wen.isValid() && !wen.supportsCharacter(QChar(u'鑫')) &&
+                std::all_of(sample.cbegin(), sample.cend(), [&kai](QChar c) { return kai.supportsCharacter(c); })) {
+                check(nameFontIs(QStringLiteral("陈鑫晨曦")).family() == QStringLiteral("KaiTi"),
+                      "HG-UI 文楷缺字时优先用可显示全名的系统楷体");
+                check(nameFontIs(QStringLiteral("小明")).families() == families,
+                      "HG-UI 切回常用字时恢复文楷");
+            }
+        }
+#endif
         const QFont steve = nameFontIs(QStringLiteral("Steve"));
-        check(steve.families().value(0).contains(QStringLiteral("Dancing")) &&
+        check(steve.families() == QStringList{script} &&
                   steve.pixelSize() == qRound(title->font().pixelSize() * 1.2) && steve.letterSpacing() == 0,
               "HG-UI2b 纯英文名字整段用 Dancing Script，放大 1.2 倍、字距 0（连笔不断）",
               QStringLiteral("%1 %2px").arg(steve.families().join(QStringLiteral(" / "))).arg(steve.pixelSize()));
@@ -242,7 +296,7 @@ int UiDailyQuoteCheck(QApplication &app) {
                   f.families().join(QStringLiteral(" / ")));
         }
         ui.setHomeHeroTitle(QStringLiteral("欢迎来到 WTFML"), QString());
-        check(ui.homeHeroTitleNameFont().families().value(0).contains(QStringLiteral("Dancing")),
+        check(ui.homeHeroTitleNameFont().families() == QStringList{script},
               "HG-UI2d 「欢迎来到 WTFML」里的 WTFML 用 Dancing Script");
         ui.setHomeHeroTitle(QStringLiteral("晚上好 Steve"), QStringLiteral("Steve"));
         app.processEvents();
@@ -331,6 +385,7 @@ int UiDailyQuoteCheck(QApplication &app) {
         QLabel *name = window.findChild<QLabel *>(QStringLiteral("homeCurrentName"));
         check(name != nullptr, "DQ-UI28 主页有当前实例名（切主题字体断言的对象）");
         if (name != nullptr) {
+            checkCoverage(QStringLiteral("海波篮子 26.2 𠮷"), name->font());
             const int namePx = name->font().pixelSize();
             const QString quoteFamily = quote->font().families().value(0);
             const int quotePx = quote->font().pixelSize();

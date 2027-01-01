@@ -289,10 +289,9 @@ void ResourceInstallController::completeInstanceDependencies(
                                     instanceDir};
     if (!targetStillAvailable(destination)) return;
     const ModDependencies::Target target = m_owner.dependencyTargetFor(instanceId, source);
-    startDependencyCheck(ResourceCatalog::Kind::Mod, m_owner.instanceDisplayName(instanceId),
-                         ResourceCatalog::VersionEntry{}, destination, target, missing,
-                         /*installedKnown=*/true, /*dependenciesOnly=*/false,
-                         /*reviewInstalled=*/true);
+    // 混选时各平台各有一批请求。复用排队逻辑，以免后发的一批覆盖前一批的回信。
+    m_pendingUpdateChecks.append({destination, target, missing, true, true});
+    drainPendingUpdateChecks();
 }
 
 void ResourceInstallController::checkMissingDependenciesForUpdates(
@@ -355,7 +354,7 @@ void ResourceInstallController::drainPendingUpdateChecks() {
     }
     startDependencyCheck(ResourceCatalog::Kind::Mod, QString(), ResourceCatalog::VersionEntry{},
                          next.destination, next.target, next.missing, next.installedKnown,
-                         /*dependenciesOnly=*/true);
+                         /*dependenciesOnly=*/true, next.reviewInstalled);
 }
 
 void ResourceInstallController::startDependencyCheck(ResourceCatalog::Kind kind,
@@ -662,7 +661,8 @@ void ResourceInstallController::presentInstanceDependencies(
                 if (installedVersionIds.contains(option.version.id) && satisfied) continue;
                 const QString &filename = option.file.filename;
                 if (!InstanceFiles::validateFileName(filename).isEmpty()) continue;
-                if (occupiedDownloadPath(mods.filePath(filename))) {
+                if (occupiedDownloadPath(mods.filePath(filename)) ||
+                    occupiedDownloadPath(mods.filePath(filename + QStringLiteral(".disabled")))) {
                     unresolved.append(MainWindow::tr("%1：%2 已存在，已跳过同名下载。").arg(names.at(i), filename));
                     continue;
                 }
@@ -724,6 +724,11 @@ void ResourceInstallController::presentInstanceDependencies(
         if (index >= 0) {
             extras.append(plan.choices.value(check.missing.at(i).dependency.projectId).at(index));
         }
+    }
+    if (check.dependenciesOnly) {
+        // 「补全前置」没有主文件。保留原有文件，只提交玩家在选择框中选中的前置。
+        installDependenciesNow(extras, check.destination);
+        return;
     }
     installNow(check.kind, check.title, check.version, extras, check.destination, check.projectIconId, true);
 }
@@ -847,6 +852,7 @@ bool ResourceInstallController::installDependenciesNow(const QList<ModDependenci
     request.dependencyCount = static_cast<int>(files.size());
     request.dependencyDir = dependencyDir;
     request.dependenciesOnly = true;
+    request.preserveExisting = true;
     return enqueueDownload(Tasks::TaskKind::Download, label, instanceId, {}, std::move(request));
 }
 
@@ -1424,6 +1430,19 @@ void ResourceInstallController::startQueuedDownload(Tasks::TaskId task, const Qu
             problem = nameProblem;
         }
     }
+    if (problem.isEmpty() && request.dependenciesOnly) {
+        QSet<QString> reserved;
+        for (const auto &file : request.files) {
+            const auto path = QDir(file.dir).filePath(file.filename);
+            const auto key = path.toCaseFolded();
+            if (reserved.contains(key) || occupiedDownloadPath(path + QStringLiteral(".disabled")) ||
+                (!owner.m_downloadQueue->isResumedRun(task) && occupiedDownloadPath(path))) {
+                problem = MainWindow::tr("目标位置已有文件「%1」，未重复下载。").arg(file.filename);
+                break;
+            }
+            reserved.insert(key);
+        }
+    }
     if (problem.isEmpty() && !request.otherModFileNames.isEmpty()) {
         const QDir dir(destinationDir);
         const QString selectedDisabled = request.files.first().filename + QStringLiteral(".disabled");
@@ -1472,7 +1491,7 @@ void ResourceInstallController::startQueuedDownload(Tasks::TaskId task, const Qu
                     request.serverPackTitle});
     }
     auto files = request.files;
-    if (request.preserveExisting) {
+    if (request.preserveExisting && !request.dependenciesOnly) {
         QSet<QString> paths{QDir(destinationDir).filePath(files.first().filename).toCaseFolded()};
         for (qsizetype i = 1; i < files.size();) {
             const QString path = QDir(files.at(i).dir).filePath(files.at(i).filename);

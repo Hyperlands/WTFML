@@ -1,4 +1,5 @@
 #include "Support.hpp"
+#include "controllers/ResourceInstallController.hpp"
 #include "ui_check/modules/UiInstanceFilesTestHelpers.hpp"
 
 #include <algorithm>
@@ -657,6 +658,41 @@ void runDependencyAndBatchTests() {
             QFile::remove(existingPath);
             QFile::remove(addedPath);
             QFile::remove(mainPath);
+            // 「前置与冲突」只补已安装模组的前置，没有待下载的主文件。
+            ResourceInstallController *installer = nullptr;
+            for (auto *child : w.children()) {
+                if ((installer = dynamic_cast<ResourceInstallController *>(child))) break;
+            }
+            check(installer != nullptr, "可访问实例前置安装入口");
+            if (installer) {
+                ResourceCatalog::VersionEntry parent;
+                parent.dependencies.append({depProject, QString(), QStringLiteral("required")});
+                ModDependencies::Target target;
+                target.instanceId = target.gameVersion = idV;
+                target.loader = QStringLiteral("fabric");
+                const auto missing = ModDependencies::missingRequiredDependencies(parent, {}, target);
+                bool selected = false;
+                QTimer choose;
+                QObject::connect(&choose, &QTimer::timeout, [&] {
+                    auto *box = currentPrompt();
+                    if (!box) return;
+                    auto *choice = box->findChild<QComboBox *>();
+                    const int index = choice ? choice->findText(QStringLiteral("下载 2.2.0")) : -1;
+                    if (index < 0) { box->reject(); return; }
+                    choice->setCurrentIndex(index);
+                    selected = true;
+                    box->buttonAt(1)->click();
+                });
+                choose.start(20);
+                installer->completeInstanceDependencies(idV, missing, target.source);
+                const bool done = pumpUntil([&] { return selected && QFileInfo::exists(addedPath); }, 12000);
+                choose.stop();
+                QFile dep(addedPath);
+                check(done && dep.open(QIODevice::ReadOnly) && dep.readAll() == addition &&
+                          !QFileInfo::exists(mainPath), "单独补前置只安装选定版本，不要求主文件");
+                dep.close();
+                QFile::remove(addedPath);
+            }
             api.modrinthVersionListByProject[modProject] = previousModVersions;
             api.modrinthVersionListByProject[depProject] = previousDepVersions;
             api.extraGetReplies.clear();

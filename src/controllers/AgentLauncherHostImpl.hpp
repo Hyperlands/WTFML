@@ -68,6 +68,8 @@ public:
     bool mods(const QString &instanceId, QList<AgentHostModEntry> *items, QString *problem) override;
     bool setModEnabled(const QString &instanceId, const QString &fileName, bool enabled,
                        QString *previous, QString *problem, bool *noopOut = nullptr) override;
+    void setModEnabledAsync(const QString &instanceId, const QString &fileName, bool enabled,
+                            const std::function<bool()> &current, const ModToggleDone &done) override;
     bool settings(AgentHostSettings *settings, QString *problem) override;
     bool applySetting(const QString &key, const QJsonValue &value, QJsonObject *applied,
                       QString *problem) override;

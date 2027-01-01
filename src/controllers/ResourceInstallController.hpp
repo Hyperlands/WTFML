@@ -363,6 +363,7 @@ private:
         ModDependencies::Target target;
         QList<ModDependencies::Lookup> missing;
         bool installedKnown = false;
+        bool reviewInstalled = false;
     };
 
     /// 一趟无界面安装（见 `installHeadless()`）。阶段顺序不能换：搜索（只在没给项目号时）

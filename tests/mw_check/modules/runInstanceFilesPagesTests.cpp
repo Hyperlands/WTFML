@@ -296,6 +296,82 @@ void runInstanceFilesPagesTests() {
         check(QFileInfo::exists(guarded), "★★★ T20.10 拒绝之后文件仍在原处");
     }
 
+#ifdef Q_OS_WIN
+    {
+        const auto one = root.filePath(QStringLiteral("toggle-batch/one.jar"));
+        const auto two = root.filePath(QStringLiteral("toggle-batch/two.jar"));
+        const auto hold = [](const QString &path) {
+            return CreateFileW(QDir::toNativeSeparators(path).toStdWString().c_str(), GENERIC_READ,
+                               FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        };
+        writeFileAt(one, "ONE");
+        writeFileAt(two, "TWO");
+        int busy = 0;
+        InstanceFileController controller(nullptr, InstanceFileController::Host{
+            {}, {}, [idV](const QString &) { return idV; },
+            [&](const QString &, bool on) { busy += on ? 1 : -1; }});
+        const auto locked = hold(one);
+        check(locked != INVALID_HANDLE_VALUE, "T20.10 客户端测试先占住首项");
+        if (locked != INVALID_HANDLE_VALUE) {
+            PromptAnswerer unexpected({0});
+            unexpected.start();
+            controller.toggleMany({one, two}, true);
+            controller.toggleMany({two}, true);
+            check(busy == 1 && QFileInfo::exists(one) && QFileInfo::exists(two),
+                  "T20.10 批量遇到占用立即返回，不重入第二批");
+            CloseHandle(locked);
+            check(pumpUntil([&] { return busy == 0; }, 3000) && unexpected.answered.isEmpty() &&
+                      QFileInfo::exists(one + suffix) && QFileInfo::exists(two + suffix),
+                  "T20.10 解除占用后按顺序完成并释放占位");
+            unexpected.stop();
+        }
+        const auto cancelled = hold(one + suffix);
+        check(cancelled != INVALID_HANDLE_VALUE, "T20.10 智能体开关前占住文件");
+        if (cancelled != INVALID_HANDLE_VALUE) {
+            bool active = true, finished = false;
+            controller.toggleForAgent(one + suffix, [&] { return active; }, [&](const QString &why) {
+                finished = !why.isEmpty();
+            });
+            active = false;
+            CloseHandle(cancelled);
+            check(pumpUntil([&] { return finished && busy == 0; }, 3000) && QFileInfo::exists(one + suffix),
+                  "T20.10 智能体取消后不能继续改名，完成回调并释放占位");
+        }
+        const auto changed = hold(two + suffix);
+        check(changed != INVALID_HANDLE_VALUE, "T20.10 更换文件前暂时占用");
+        if (changed != INVALID_HANDLE_VALUE) {
+            bool refused = false;
+            controller.toggleForAgent(two + suffix, [] { return true; }, [&](const QString &why) {
+                refused = !why.isEmpty();
+            });
+            CloseHandle(changed);
+            const auto original = root.filePath(QStringLiteral("toggle-batch/old.jar"));
+            const auto modified = QFileInfo(two + suffix).lastModified();
+            check(QFile::rename(two + suffix, original) && writeFileAt(two + suffix, "NEW"),
+                  "T20.10 等待期间换入同长度的新文件");
+            QFile replacement(two + suffix);
+            check(replacement.open(QIODevice::ReadWrite) && replacement.setFileTime(modified, QFileDevice::FileModificationTime),
+                  "T20.10 恢复替换文件的修改时间");
+            replacement.close();
+            check(pumpUntil([&] { return refused && busy == 0; }, 3000) &&
+                      QFileInfo::exists(two + suffix) && !QFileInfo::exists(two),
+                  "T20.10 重试不修改同路径、同大小、同时间的新文件");
+        }
+        const auto closed = hold(one + suffix);
+        check(closed != INVALID_HANDLE_VALUE, "T20.10 实例页关闭前占住文件");
+        if (closed != INVALID_HANDLE_VALUE) {
+            {
+                InstanceSettingsDialog page(idV, idV, {}, {}, {}, true);
+                controller.toggleMany({one + suffix}, std::nullopt, &page);
+                check(busy == 1, "T20.10 文件被占用时实例页可在改名前关闭");
+            }
+            CloseHandle(closed);
+            check(pumpUntil([&] { return busy == 0; }, 3000) && QFileInfo::exists(one + suffix),
+                  "T20.10 已销毁页面的开关不再落盘，正常释放占位");
+        }
+    }
+#endif
+
     header("T20.10 生命周期文件批量操作只改临时夹具");
     {
         const QString source = root.filePath(QStringLiteral("lifecycle-batch/source"));

@@ -1,14 +1,83 @@
 #include "Support.hpp"
 #include "TaskDetailPage.hpp"
+#include "controllers/TaskDetailController.hpp"
+#include "tasks/TaskHistory.hpp"
+#include <QSettings>
+#include <filesystem>
+
 int MwActivitySelectionCheck() {
 
         QTemporaryDir fixture(QDir::current().filePath(QStringLiteral(".activity-check-XXXXXX")));
         if (!fixture.isValid()) return 2;
+        // 这个独立入口早于 mw_check 的通用设置隔离。工具箱下载目录与账本只写入夹具。
+        QCoreApplication::setOrganizationName(QStringLiteral("WTFML-activity-check"));
+        QCoreApplication::setApplicationName(QStringLiteral("WTFML-activity-check"));
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, fixture.filePath("settings"));
+        QSettings::setPath(QSettings::IniFormat, QSettings::SystemScope, fixture.filePath("system-settings"));
+        AppPaths::setLauncherDataRootOverride(fixture.filePath(QStringLiteral("launcher")));
+        AppPaths::setMinecraftDir(fixture.filePath(QStringLiteral("game")));
         int failures = 0;
         const auto expect = [&failures](bool ok, const char *message) {
             check(ok, message);
             if (!ok) ++failures;
         };
+        {
+            const QString instance = AppPaths::versionDir(QStringLiteral("Same"));
+            const QString server = AppPaths::serverDir(QStringLiteral("Same"));
+            const QString downloads = fixture.filePath(QStringLiteral("downloads"));
+            const QString outside = fixture.filePath(QStringLiteral("downloads-other"));
+            const QString child = downloads + QStringLiteral("/a b");
+            const QString file = downloads + QStringLiteral("/file.txt");
+            expect(QDir().mkpath(instance) && QDir().mkpath(server) && QDir().mkpath(child) &&
+                       QDir().mkpath(outside), "create separate task targets");
+            writeFileAt(file, "ordinary file");
+            QSettings().setValue(QStringLiteral("Toolbox/DownloadDirectory"), downloads);
+            const auto restoredTask = [](Tasks::TaskKind kind, const QString &target) {
+                Tasks::TaskSnapshot task;
+                task.id = 1;
+                task.kind = kind;
+                task.state = Tasks::TaskState::Failed;
+                task.targetId = target;
+                return Tasks::fromJson(Tasks::toJson({task})).value(0);
+            };
+            const auto resolve = [&](Tasks::TaskKind kind, const QString &target) {
+                return TaskDetailController::targetDirectory(restoredTask(kind, target));
+            };
+            using Kind = Tasks::TaskKind;
+            expect(resolve(Kind::Launch, "Same") == InstanceFiles::canonicalPath(instance) &&
+                       resolve(Kind::ServerLaunch, "Same") == InstanceFiles::canonicalPath(server),
+                   "history distinguishes game and server targets with the same name");
+            expect(resolve(Kind::Download, child) == InstanceFiles::canonicalPath(child) &&
+                       resolve(Kind::Download, instance) == InstanceFiles::canonicalPath(instance) &&
+                       resolve(Kind::Download, {}) == InstanceFiles::canonicalPath(AppPaths::minecraftDir()),
+                   "history allows configured downloads and game folders");
+            expect(resolve(Kind::Download, file).isEmpty() && resolve(Kind::Download, outside).isEmpty() &&
+                       resolve(Kind::Download, downloads + "/missing").isEmpty() &&
+                       resolve(Kind::Download, downloads + "/../downloads-other").isEmpty() &&
+                       resolve(Kind::Download, "//invalid.example/share").isEmpty() &&
+                       resolve(Kind::Download, ":/icons").isEmpty(),
+                   "history rejects files, missing folders, sibling paths, traversal and nonlocal targets");
+            expect(resolve(Kind::Launch, "../servers/Same").isEmpty() &&
+                       resolve(Kind::ServerLaunch, "../versions/Same").isEmpty() &&
+                       resolve(Kind::Launch, child).isEmpty(),
+                   "only a single safe path segment is a valid instance or server id");
+            auto live = restoredTask(Kind::Download, outside);
+            expect(live.fromHistory, "history provenance is assigned when parsing a task");
+            live.fromHistory = false;
+            expect(TaskDetailController::targetDirectory(live) == InstanceFiles::canonicalPath(outside),
+                   "the current download can use a one-off user-selected directory");
+            live.targetId = file;
+            expect(TaskDetailController::targetDirectory(live).isEmpty(), "even live downloads cannot open files");
+            const QString link = downloads + QStringLiteral("/redirect");
+            std::error_code linkError;
+            std::filesystem::create_directory_symlink(QFileInfo(outside).filesystemFilePath(),
+                                                      QFileInfo(link).filesystemFilePath(), linkError);
+            if (!linkError) {
+                expect(QDir().mkpath(outside + "/nested") && resolve(Kind::Download, link + "/nested").isEmpty(),
+                       "a link in an intermediate directory cannot escape the download root");
+            }
+        }
         {
             ActivityCenterController updates;
             // 按稳定的 TaskKind::UpdateCheck 识别，不依赖中文标题前缀。
@@ -115,6 +184,15 @@ int MwActivitySelectionCheck() {
             expect(seenOnly.collapsedSummary(QDateTime::currentDateTime(), 10 * 60 * 1000).attentionCount == 2 &&
                        !seenOnly.collapsedSummary(QDateTime::currentDateTime(), 10 * 60 * 1000).hasFailure,
                    "restart leaves attention count intact without reviving the old red dot");
+            // 只补与本次会话无关的操作。崩溃报告内容、重试参数和会话映射都不在历史里。
+            const auto restarted = seenOnly.item(seenOnly.tasks()->snapshot(failed), false, false, false);
+            expect(restarted.capabilities.openLog && restarted.capabilities.openTarget &&
+                       restarted.capabilities.openCrashDir,
+                   "restart restores the session-independent actions of a failed task (open log / target / crash folder)");
+            expect(!restarted.capabilities.retry && !restarted.capabilities.recover &&
+                       !restarted.capabilities.cancel && !restarted.capabilities.openAgentSession &&
+                       !restarted.capabilities.exportReport && !restarted.capabilities.askAgent,
+                   "restart does not restore retry / recover / cancel / agent session");
         }
         activity.markAllViewed();
         expect(!activity.item(activity.tasks()->snapshot(failed), false, false, false).attentionAcknowledged,
@@ -157,6 +235,8 @@ int MwActivitySelectionCheck() {
                 &activity, &ActivityCenterController::activityChanged, &activity,
                 [&activityEmissions] { ++activityEmissions; });
             activity.clearFinished();
+            expect(activity.tasks()->has(active) && activity.tasks()->finished().isEmpty(),
+                   "clearing finished history keeps current work and removes every terminal state");
             expect(!activity.tasks()->has(c2),
                    "C2 「清除已完成」把终态那一条收掉了");
             expect(!activity.isUnreadFailure(c2),

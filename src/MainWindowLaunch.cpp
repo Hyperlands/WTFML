@@ -138,30 +138,26 @@ void MainWindow::updateHomeRecent() {
                 continue;
             }
             instance.name = combo->itemText(row);
-            if (m_versionManager != nullptr) {
-                const VersionDisplayParts parts = m_versionManager->displayParts(instance.id);
-                QString loaderVersion;
-                const QString loader = instanceLoaderName(parts, m_versionManager, &loaderVersion);
-                QString gameVersion = m_versionManager->instanceDisplayGameVersion(instance.id);
-                if (gameVersion.isEmpty()) {
-                    gameVersion = parts.realVersion.isEmpty() ? parts.id : parts.realVersion;
-                }
-                instance.version = QStringLiteral("Minecraft %1 / %2")
-                    .arg(gameVersion,
-                         loader.isEmpty() ? tr("原版")
-                                          : (loader + QLatin1Char(' ') + loaderVersion).trimmed());
-            }
-            // 主页封面：与管理页共用 instanceCoverMark()（手挑图标 → 整合包封面 → 等距方块）。
-            const VersionDisplayParts iconParts =
-                m_versionManager != nullptr ? m_versionManager->displayParts(instance.id) : VersionDisplayParts{};
-            instance.icon = QIcon(instanceCoverMark(iconParts, 64));
             instance.favorite = m_groupStore != nullptr && m_groupStore->isPinned(instanceKey(instance.id));
             installed.append(instance);
         }
     }
+    const auto loadDetails = [this](HomeQuickController::Instance &instance) {
+        VersionDisplayParts parts;
+        if (m_versionManager != nullptr) {
+            parts = m_versionManager->displayParts(instance.id);
+            QString loaderVersion;
+            const QString loader = instanceLoaderName(parts, m_versionManager, &loaderVersion);
+            QString gameVersion = m_versionManager->instanceDisplayGameVersion(instance.id);
+            if (gameVersion.isEmpty()) gameVersion = parts.realVersion.isEmpty() ? parts.id : parts.realVersion;
+            instance.version = QStringLiteral("Minecraft %1 / %2")
+                .arg(gameVersion, loader.isEmpty() ? tr("原版") : (loader + QLatin1Char(' ') + loaderVersion).trimmed());
+        }
+        instance.icon = QIcon(instanceCoverMark(parts, 64));
+    };
     const HomeQuickController::Rows rows = HomeQuickController::build(
         installed, m_launchHistory->records(), currentId, m_settings->homeFavoriteCount(),
-        m_settings->homeRecentCount());
+        m_settings->homeRecentCount(), loadDetails);
     m_ui->setHomeQuickRows(rows.current, rows.favorites, rows.recent);
     refreshHudInstances();
 }

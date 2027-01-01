@@ -3479,6 +3479,14 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>正在切换模组状态…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>会话已变化，未修改模组。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>无法选择该 Java 主版本。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -14498,7 +14506,27 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>使用行尾箭头调整顺序；按住 Shift 可直接移至最上 / 最下。</source>
+            <source>Alt 加上下方向键调整顺序，同时按住 Shift 移至最上或最下。按 Shift+F10 打开排序菜单。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>行尾箭头或 Alt+↑/↓ 调整顺序。按住 Shift 移至最上或最下。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>上移分组</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>下移分组</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>移至最上</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>移至最下</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -17050,6 +17078,18 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>批量禁用</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已是目标状态</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>文件位置已变化，请刷新后重试。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>「%1」：%2</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -24449,6 +24489,10 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>清除全部已结束记录？已完成、失败、已取消和已中断的记录都会清除，包括筛选隐藏的记录。进行中的任务和下载文件会保留。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>离线登录</source>
             <translation type="unfinished"></translation>
         </message>
@@ -25096,6 +25140,10 @@ Minecraft 版本：%3
         </message>
         <message>
             <source>无法暂存「%1」，请检查文件是否被占用。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>清理</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -35682,10 +35730,6 @@ SHA-256：%2
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>已是目标状态</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>无法读取图片：%1
 
 请确认文件存在且格式受支持。</source>
@@ -42279,6 +42323,10 @@ Minecraft %2 / %3
             <source>在等待队列中下移</source>
             <translation type="unfinished"></translation>
         </message>
+        <message>
+            <source>转到智能体</source>
+            <translation type="unfinished"></translation>
+        </message>
     </context>
     <context>
         <name>TaskDetailController</name>
@@ -42307,7 +42355,7 @@ Minecraft %2 / %3
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>此任务对应 %1，该目录当前不存在。</source>
+            <source>目标目录不存在或无法安全打开。请检查游戏目录和下载目录设置。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>

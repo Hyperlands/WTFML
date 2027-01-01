@@ -154,8 +154,11 @@ int hostSession(QCoreApplication &app, const QStringList &args) {
         for (auto socket : connected) sendFrame(socket, frame);
     };
     const auto finish = [&] {
+        if (!lease.isLocked()) return;
+        // 收到退出通知后启动器就能再次启动。先关闭旧监听并交还目录锁，避免重连旧会话。
         listener.close();
         lease.unlock();
+        broadcast(exitFrame);
         const auto connected = clients;
         for (auto socket : connected) {
             if (socket) socket->disconnectFromServer();
@@ -204,7 +207,6 @@ int hostSession(QCoreApplication &app, const QStringList &args) {
             sendFrame(socket, {{QStringLiteral("type"), QStringLiteral("synced")}});
             sendFrame(socket, stateFrame(process));
             if (!exitFrame.isEmpty()) {
-                sendFrame(socket, exitFrame);
                 finish();
                 return;
             }
@@ -230,7 +232,6 @@ int hostSession(QCoreApplication &app, const QStringList &args) {
                      {QStringLiteral("code"), code},
                      {QStringLiteral("killed"), process.wasForceKilled()},
                      {QStringLiteral("status"), static_cast<int>(process.status())}};
-        broadcast(exitFrame);
         if (clients.isEmpty()) QTimer::singleShot(3000, &app, finish);
         else finish();
     });

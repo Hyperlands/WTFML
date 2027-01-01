@@ -2203,6 +2203,11 @@ private:
     /// `setTask()` 重摆一遍。开页走的是**非阻塞**的 `overlay->showPage()` —— 这一句返回
     /// 的时候页已经摆出来了，收页由覆盖层自己收（见 `OverlayHost::showPage()`）。
     void openTaskDetailPage(const QString &key);
+    /// 任务中心右栏「更多…」里的「转到智能体」：切到智能体页；这一项是智能体发起的、那条
+    /// 会话还在就回到它（和详情页「查看会话」同一条路），否则只切页。
+    void goToAgentFromTask(const QString &key);
+    /// 「清除已结束记录」被点了：先问一句，确认了才清（只清记录，不动文件）。
+    void confirmClearFinishedTasks();
     /// 「取消」那一下（页上那颗、以及面板那一行行尾那颗）—— 转手给控制器，但**分派留在
     /// 这里**：服务端安装那一趟和版本/资源下载那一批不是同一份状态，怎么分派的判据和
     /// `cancelWouldWork()` 必须逐字对齐（见 .cpp 里那段 ★）。

@@ -109,7 +109,7 @@ enum class HandFont { Kai, KaiLight, Script };
 /// `util/DailyQuote` 里判，这一层只管字体）。名字和那边的 `DailyQuote::Script`
 /// 一一对应，但**不能共用那个类型**：ui/ 不许 include src/（分层铁律）。
 enum class QuoteScript { Latin, Han, Kana };
-/// 三类文字各自的 family 列表（第一档是主字体，后面是回退）。
+/// 三类文字的候选字体，末项是应用字体。给 Qt 传入选中的一支，保留自动补字。
 /// - 拉丁：Dancing Script（品牌手写体）；
 /// - 汉字无假名：文楷 Light（和主页大标题同一支）；
 /// - 含假名：平台日文字体，Linux 优先 Noto CJK JP，Windows 优先 Yu Mincho。

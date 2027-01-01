@@ -3513,6 +3513,14 @@ Location: %4
             <translation>Only deletes the copy in the transaction workspace; the original instance stays untouched until repair.finish commit, and rolling back discards the workspace.</translation>
         </message>
         <message>
+            <source>正在切换模组状态…</source>
+            <translation>Changing mod status…</translation>
+        </message>
+        <message>
+            <source>会话已变化，未修改模组。</source>
+            <translation>The session changed. No mods were modified.</translation>
+        </message>
+        <message>
             <source>无法选择该 Java 主版本。</source>
             <translation>Can't select this Java major version.</translation>
         </message>
@@ -14654,8 +14662,28 @@ Install Java %1, or set a Java path in Settings.</translation>
             <translation>Groups</translation>
         </message>
         <message>
-            <source>使用行尾箭头调整顺序；按住 Shift 可直接移至最上 / 最下。</source>
-            <translation>Use the arrows on each row to reorder; hold Shift to move to the top or bottom.</translation>
+            <source>Alt 加上下方向键调整顺序，同时按住 Shift 移至最上或最下。按 Shift+F10 打开排序菜单。</source>
+            <translation>Press Alt with the Up or Down arrow to reorder. Hold Shift as well to move to the top or bottom. Press Shift+F10 for the reorder menu.</translation>
+        </message>
+        <message>
+            <source>行尾箭头或 Alt+↑/↓ 调整顺序。按住 Shift 移至最上或最下。</source>
+            <translation>Use the row arrows or Alt+↑/↓ to reorder. Hold Shift to move to the top or bottom.</translation>
+        </message>
+        <message>
+            <source>上移分组</source>
+            <translation>Move group up</translation>
+        </message>
+        <message>
+            <source>下移分组</source>
+            <translation>Move group down</translation>
+        </message>
+        <message>
+            <source>移至最上</source>
+            <translation>Move to top</translation>
+        </message>
+        <message>
+            <source>移至最下</source>
+            <translation>Move to bottom</translation>
         </message>
         <message>
             <source>重命名…</source>
@@ -17337,6 +17365,18 @@ Discard changes?</translation>
         <message>
             <source>批量禁用</source>
             <translation>Batch disable</translation>
+        </message>
+        <message>
+            <source>已是目标状态</source>
+            <translation>Already in target state</translation>
+        </message>
+        <message>
+            <source>文件位置已变化，请刷新后重试。</source>
+            <translation>The file location changed. Refresh and try again.</translation>
+        </message>
+        <message>
+            <source>「%1」：%2</source>
+            <translation>"%1": %2</translation>
         </message>
         <message>
             <source>批量启用</source>
@@ -24924,6 +24964,10 @@ Export as a standard instance (Prism / MultiMC) or continue with CurseForge form
             <translation>Step %1 / %2 · %3</translation>
         </message>
         <message>
+            <source>清除全部已结束记录？已完成、失败、已取消和已中断的记录都会清除，包括筛选隐藏的记录。进行中的任务和下载文件会保留。</source>
+            <translation>Clear all finished tasks? This removes completed, failed, canceled and interrupted tasks from the history, including any hidden by filters. Active tasks and downloaded files will be kept.</translation>
+        </message>
+        <message>
             <source>离线登录</source>
             <translation>Offline sign-in</translation>
         </message>
@@ -25590,6 +25634,10 @@ Exit details: %4
         <message>
             <source>无法暂存「%1」，请检查文件是否被占用。</source>
             <translation>Could not back up “%1”. Check if the file is in use.</translation>
+        </message>
+        <message>
+            <source>清理</source>
+            <translation>Clear</translation>
         </message>
     </context>
     <context>
@@ -36221,10 +36269,6 @@ Move Java or the instance to a shallower folder (e.g. D:/MC) and try again.</tra
             <translation>%1 items didn't finish.</translation>
         </message>
         <message>
-            <source>已是目标状态</source>
-            <translation>Already in target state</translation>
-        </message>
-        <message>
             <source>无法读取图片：%1
 
 请确认文件存在且格式受支持。</source>
@@ -42896,6 +42940,10 @@ Backup source: %2</translation>
             <source>在等待队列中下移</source>
             <translation>Move down in queue</translation>
         </message>
+        <message>
+            <source>转到智能体</source>
+            <translation>Go to agent</translation>
+        </message>
     </context>
     <context>
         <name>TaskDetailController</name>
@@ -42924,8 +42972,8 @@ Backup source: %2</translation>
             <translation>No logs written since launch.</translation>
         </message>
         <message>
-            <source>此任务对应 %1，该目录当前不存在。</source>
-            <translation>Target folder %1 no longer exists.</translation>
+            <source>目标目录不存在或无法安全打开。请检查游戏目录和下载目录设置。</source>
+            <translation>The target folder is missing or cannot be opened safely. Check your game and download folders.</translation>
         </message>
         <message>
             <source>此任务的摘要已复制到剪贴板。</source>

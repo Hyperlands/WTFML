@@ -254,7 +254,14 @@ QStringList quoteFamilies(QuoteScript script) {
 }
 
 QFont quoteFont(QFont font, QuoteScript script, int pixelSize) {
-    font.setFamilies(quoteFamilies(script));
+    // 在 Windows 上，显式指定多支字体会让 Qt 首次量行高时枚举系统字体。
+    // 日文先选已安装的候选，让汉字和假名用同一支字体。缺字仍由 Qt 按字符回退。
+    const auto candidates = quoteFamilies(script);
+    auto choice = candidates.cbegin();
+    if (script == QuoteScript::Kana) {
+        while (choice + 1 != candidates.cend() && !QFontDatabase::hasFamily(*choice)) ++choice;
+    }
+    font.setFamily(*choice);
     font.setPixelSize(pixelSize);
     font.setBold(false);
     font.setLetterSpacing(QFont::AbsoluteSpacing, 0);
@@ -273,7 +280,7 @@ QFont handFont(QFont font, HandFont which) {
     const QString family = handFamily(which);
     if (family.isEmpty()) return font;
     // 西文也走这一支（文楷自带手写感的拉丁字形）；它缺的字落回系统字体。只给 markDisplay() 那四处用。
-    font.setFamilies({family, QApplication::font().family()});
+    font.setFamily(family);
     font.setBold(false);
     return font;
 }

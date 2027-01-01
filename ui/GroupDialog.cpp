@@ -8,6 +8,7 @@
 
 #include "Theme.hpp"   // 「删除」那颗按钮的身份（危险 = 红字红边）
 
+#include <QAction>
 #include <QApplication>
 #include <QCheckBox>
 #include <QFrame>
@@ -16,6 +17,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMenu>
 #include <QMouseEvent>
 #include <QPushButton>
 #include <QStringList>
@@ -23,6 +25,7 @@
 #include <QVBoxLayout>
 
 #include "GroupListDelegate.hpp"
+#include "ItemViewContextMenu.hpp"
 // 内嵌提示那一套：这个对话框自己就是"一页"，所以要弹的那两句
 // 得从自己往上找那一层覆盖层 —— 见 OverlayHost::forWidget。
 #include "InlineMessage.hpp"
@@ -97,6 +100,9 @@ GroupDialog::GroupDialog(const QList<Group> &groups, const QHash<QString, int> &
 
         m_groupList = new QListWidget(groupBox);
         m_groupList->setObjectName(groupListName());
+        m_groupList->setAccessibleName(tr("分组"));
+        m_groupList->setAccessibleDescription(
+            tr("Alt 加上下方向键调整顺序，同时按住 Shift 移至最上或最下。按 Shift+F10 打开排序菜单。"));
         // 行尾那两颗「上移 / 下移」三角（见 GroupListDelegate
         // 文件头）。代理只管画，认下那一下的是 GroupDialog::eventFilter() —— 挂的是**视口**，
         // 因为鼠标事件是按光标位置投给最上面那个孩子的（挂在表上收不到）。
@@ -104,8 +110,9 @@ GroupDialog::GroupDialog(const QList<Group> &groups, const QHash<QString, int> &
         m_groupList->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         Theme::applyViewportScrollGutter(m_groupList);
         m_groupList->viewport()->installEventFilter(this);
+        setupMoveActions();
         layout->addWidget(m_groupList, 1);
-        layout->addWidget(caption(tr("使用行尾箭头调整顺序；按住 Shift 可直接移至最上 / 最下。"), groupBox));
+        layout->addWidget(caption(tr("行尾箭头或 Alt+↑/↓ 调整顺序。按住 Shift 移至最上或最下。"), groupBox));
         body->addWidget(groupBox, 5);
     }
 
@@ -204,9 +211,6 @@ GroupDialog::GroupDialog(const QList<Group> &groups, const QHash<QString, int> &
                 deleteGroup(groupId);
             }
         });
-        // 上移/下移走组清单**行尾那两颗三角**
-        // （一次一格；**按住 Shift** 点就是直接放到最顶上 / 最底下）。
-        // 那一套手势整个在 eventFilter() 里。
         connect(m_expandedCheck, &QCheckBox::toggled, this, [this](bool checked) {
             // m_updatingExpanded：这是 refreshActionButtons() 在摆状态（跟着选中的组），
             // 不是用户点的 —— 不挡的话每选一行都会把那一行的状态"改"成它本来就有的值。
@@ -283,6 +287,42 @@ GroupDialog::GroupDialog(const QList<Group> &groups, const QHash<QString, int> &
     connect(cancelButton, &QPushButton::clicked, this, &QDialog::reject);
 
     rebuildGroupList();
+}
+
+void GroupDialog::setupMoveActions() {
+    // 自绘三角没有独立的无障碍节点。原生菜单项让读屏软件读出并执行与列表快捷键相同的动作。
+    auto *menu = new QMenu(m_groupList);
+    const auto addMove = [this, menu](const QString &text, QKeySequence shortcut,
+                                     bool (GroupDialog::*move)(const QString &)) {
+        auto *action = menu->addAction(text);
+        action->setShortcut(shortcut);
+        action->setShortcutContext(Qt::WidgetShortcut);
+        action->setShortcutVisibleInContextMenu(true);
+        m_groupList->addAction(action);
+        connect(action, &QAction::triggered, this, [this, menu, move] {
+            menu->hide();
+            if ((this->*move)(selectedGroupId())) {
+                m_groupList->setFocus(Qt::ShortcutFocusReason);
+                m_groupList->scrollToItem(m_groupList->currentItem());
+            }
+        });
+        return action;
+    };
+    m_moveUp = addMove(tr("上移分组"), Qt::ALT | Qt::Key_Up, &GroupDialog::moveGroupUp);
+    m_moveDown = addMove(tr("下移分组"), Qt::ALT | Qt::Key_Down, &GroupDialog::moveGroupDown);
+    m_moveToTop = addMove(tr("移至最上"), Qt::ALT | Qt::SHIFT | Qt::Key_Up,
+                          &GroupDialog::moveGroupToTop);
+    m_moveToBottom = addMove(tr("移至最下"), Qt::ALT | Qt::SHIFT | Qt::Key_Down,
+                             &GroupDialog::moveGroupToBottom);
+
+    m_groupList->setContextMenuPolicy(Qt::CustomContextMenu);
+    ItemViewContextMenu::install(m_groupList);
+    connect(m_groupList, &QListWidget::customContextMenuRequested, this, [this, menu](const QPoint &pos) {
+        const QModelIndex index = m_groupList->indexAt(pos);
+        if (!GroupListDelegate::showsMoveBox(index)) return;
+        m_groupList->setCurrentRow(index.row());
+        menu->popup(m_groupList->viewport()->mapToGlobal(pos));
+    });
 }
 
 bool GroupDialog::eventFilter(QObject *watched, QEvent *event) {
@@ -589,10 +629,11 @@ void GroupDialog::refreshActionButtons() {
     m_removeButton->setEnabled(hasSelection);
     m_detailTitle->setText(hasSelection ? m_groups.at(row).name : tr("未选择分组"));
     m_detailTitle->setToolTip(hasSelection ? m_groups.at(row).name : QString());
-    // NOTE: 上移/下移**不在这儿启用/禁用** —— 它们画在每一行自己的行尾，挪不动的那一侧
-    // 根本不画（判据是 ui/GroupListDelegate::canMoveUp()/canMoveDown()，和
-    // eventFilter() 认下那一下读的是同一对函数）。这一点和"选中的那一组"没关系，
-    // 所以刷按钮可用性这条路上没有它们的事。
+    const QModelIndex index = m_groupList->currentIndex();
+    m_moveUp->setEnabled(GroupListDelegate::canMoveUp(index));
+    m_moveDown->setEnabled(GroupListDelegate::canMoveDown(index));
+    m_moveToTop->setEnabled(m_moveUp->isEnabled());
+    m_moveToBottom->setEnabled(m_moveDown->isEnabled());
 
     // 勾选框跟着选中的那一组走。摆状态**必须挡一下**：setChecked() 会发 toggled，
     // 而那个槽会把这次"摆"当成用户点的一下，绕回去改一遍状态（然后又是下一次刷新……）。

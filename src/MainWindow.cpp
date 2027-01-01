@@ -1152,7 +1152,7 @@ MainWindow::MainWindow(QWidget *parent, LauncherUpdaterConfig updates)
     // NOTE: provider 那一头有一处**副作用**（"列出来"就是"看过了"，见 taskCenterItems()），
     // 所以它不能是 const 的、更不能被别人当"读一下"随便调。
     m_ui->setTaskCenterContent([this]() { return taskCenterItems(); },
-                               [this]() { m_activityCenter->clearFinished(); });
+                               [this]() { confirmClearFinishedTasks(); });
     // 点任务中心里的**一行** = 开任务详情页（点击任务进入内嵌 TaskDetailPage）。
     m_ui->setTaskCenterRowActivatedHandler([this](const QString &key) { openTaskDetailPage(key); });
     // 主页启动卡片（#65）：数据只有任务中心那一份（阶段 / 进度 / 失败原因），卡片和任务中心说的是同一件事。
@@ -1213,6 +1213,9 @@ MainWindow::MainWindow(QWidget *parent, LauncherUpdaterConfig updates)
                 break;
             case TaskCenter::RowAction::OpenCrashDir:
                 onTaskDetailAction(key, TaskDetailPage::Action::OpenCrashDir);
+                break;
+            case TaskCenter::RowAction::GoToAgent:
+                goToAgentFromTask(key);
                 break;
             }
         });

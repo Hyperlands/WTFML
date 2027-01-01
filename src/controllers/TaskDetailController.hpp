@@ -74,6 +74,8 @@ public:
     void openLog(const QString &key);
     /// 「打开目标位置」：实例目录，认不出来再看它是不是一个服务端。
     void openTarget(const QString &key);
+    /// 只返回可交给系统打开的现存目录。历史记录里的绝对路径还要受下载目录限制。
+    static QString targetDirectory(const Tasks::TaskSnapshot &task);
     /// 「复制摘要」：把这一页上那几行字拼成纯文本进剪贴板。
     void copySummary(const QString &key);
 

@@ -2264,15 +2264,14 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
                 }
                 // 缺失的必装前置按**离线资料**算（清单 + 本地 jar 声明），只有用户按
                 // 「补全前置」时才联网 —— 弹窗本身仍然是一眼看完的只读报告。
-                ResourceCatalog::Source depSource = ResourceCatalog::Source::Modrinth;
-                for (const auto &item : selected) {
-                    if (!item.projectId.isEmpty()) { depSource = item.source; break; }
+                QList<QPair<ResourceCatalog::Source, QList<ModDependencies::Lookup>>> bySource;
+                for (const auto source : ResourceCatalog::allSources()) {
+                    const auto target = m_owner->dependencyTargetFor(targetId, source);
+                    const auto missing = ModDependencies::missingRequiredDependenciesForSelected(
+                        selected, inventory, target);
+                    if (!missing.isEmpty()) bySource.append({source, missing});
                 }
-                const ModDependencies::Target depTarget =
-                    m_owner->dependencyTargetFor(targetId, depSource);
-                const QList<ModDependencies::Lookup> missingDeps =
-                    ModDependencies::missingRequiredDependenciesForSelected(selected, inventory, depTarget);
-                const bool canComplete = !missingDeps.isEmpty() && m_owner->m_resourceInstall != nullptr;
+                const bool canComplete = !bySource.isEmpty() && m_owner->m_resourceInstall != nullptr;
                 InlineMessageBox box(MessageKind::Information, tr("前置与冲突"),
                     canComplete ? tr("只读检查当前启用文件及有效缓存；缺失的前置可在这里直接补装。")
                                 : tr("只读检查当前启用文件及有效缓存。"),
@@ -2285,8 +2284,8 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
                 report->setMinimumHeight(220); report->setMaximumHeight(420); box.setContent(report);
                 m_owner->m_ui->overlay()->execPrompt(&box);
                 if (canComplete && box.clickedIndex() == 1) {
-                    m_owner->m_resourceInstall->completeInstanceDependencies(targetId, missingDeps,
-                                                                            depSource);
+                    for (const auto &[source, missing] : bySource)
+                        m_owner->m_resourceInstall->completeInstanceDependencies(targetId, missing, source);
                 }
             });
     // 「更新中心」：紧挨着「检查更新」的那一颗。
@@ -2397,8 +2396,7 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
                 // `.disabled` 已存在 / 文件被游戏占着 / 权限）不刷新的话，开关会停在
                 // "翻过去"的位置，盘上名字一个字节没变，界面和盘正好相反；用户对着这份
                 // 假现状按下一次，以为自己在"启用"一个其实早就启用着的文件。
-                m_owner->toggleInstanceFile(path);
-                dialog.refreshFilePages();
+                m_owner->m_instanceFileController->toggleMany({path}, std::nullopt, &dialog);
             });
     connect(&dialog, &InstanceSettingsDialog::deleteInstanceFileRequested, m_owner,
             [this, &dialog](const QString &path) {
@@ -2526,10 +2524,7 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
     connect(&dialog, &InstanceSettingsDialog::fileBatchToggleRequested, m_owner,
             [this, &dialog](const QString &pageKey, const QStringList &paths, bool disable) {
                 Q_UNUSED(pageKey);  // 改名字跟哪一页无关：给的就是**这一批的绝对路径**
-                m_owner->toggleInstanceFiles(paths, disable);
-                // 一律重列：改过名的那几条路径变了（选中集里它们会掉出去，这是对的），
-                // 而"现在到底是启用还是禁用"也要重新画。
-                dialog.refreshFilePages();
+                m_owner->m_instanceFileController->toggleMany(paths, disable, &dialog);
             });
     connect(&dialog, &InstanceSettingsDialog::fileBatchDeleteRequested, m_owner,
             [this, &dialog](const QString &pageKey, const QStringList &paths) {
