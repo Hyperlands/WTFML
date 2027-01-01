@@ -10,6 +10,7 @@
 #include "download/DownloadManager.hpp"
 #include "download/ModDependencies.hpp"
 #include "download/ResourceStore.hpp"
+#include "operations/UpgradeModPreflight.hpp"
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -139,33 +140,36 @@ void PresetModInstaller::start(const QList<ModReference> &references, const QStr
             input.queryFailed = true;
             input.queryProblem = tr("预设限定的游戏版本或加载器与目标实例不符，未查询其他版本替代。");
             m_answers.insert(ref.key(), input);
+        } else if ((!ref.versionId.isEmpty() || (m_planOnly && m_allowUnlockedPreview)) &&
+                   !ref.key().isEmpty() && !m_answers.contains(ref.key())) {
+            // 没有依赖数组的答复不能当作「没有前置」。实际安装只复用指定的那一版。
+            const auto version = m_previewVersions.constFind(ref.key());
+            if (version != m_previewVersions.cend() && version->projectId == ref.projectId &&
+                (ref.versionId.isEmpty() || version->id == ref.versionId) && version->dependencyMetadataKnown &&
+                UpgradeModPreflight::matchesRelease(*version, gameVersion, m_request.loader)) {
+                if (m_answers.size() >= 256) {
+                    finish(tr("模组前置超过本次安全检查上限（256 项）。"));
+                    return;
+                }
+                input.queried = true;
+                input.versions.append(*version);
+                m_answers.insert(ref.key(), input);
+                if (ref.versionId.isEmpty()) m_tentativePreviews.insert(ref.key());
+            }
         }
         m_request.references.append(input);
     }
+    m_previewVersions.clear();
     if (references.isEmpty()) { m_result.ok = true; finish(); return; }
     if (gameVersion.isEmpty() || m_request.loader.isEmpty()) {
         finish(tr("无可确认的游戏版本或模组加载器，未下载模组。")); return;
     }
     if (!m_store) m_store = new ResourceStore(this);
     m_store->setCurseForgeApiKey(apiKey);
-    connect(m_store, &ResourceStore::projectsFinished, this,
-        [this](const QString &key, const QList<ResourceCatalog::Hit> &hits, const QString &) {
-            if (m_done || key != m_waiting) return;
-            m_waiting.clear();
-            // 名字取不到**不算失败**（作者删了项目、号本来就不对、接口没回这一条）：
-            // 那一行退成项目号，安装照旧往前走。
-            for (const auto &hit : hits) {
-                const QString title = hit.title.trimmed();
-                const QString id = hit.projectId.trimmed();
-                if (id.isEmpty() || title.isEmpty()) continue;
-                m_titles.insert(m_titlePlatform + QLatin1Char(':') + id, title);
-            }
-            QTimer::singleShot(0, this, [this] { resolveNext(); });
-        });
     connect(m_store, &ResourceStore::modrinthFilesFinished, this,
         [this](const QString &key, const QHash<QString, QString> &projects,
                const QHash<QString, ResourceCatalog::VersionEntry> &versions, const QString &problem) {
-            if (m_done || key != m_waiting) return;
+            if (m_done || key != requestKey()) return;
             m_waiting.clear();
             if (!problem.isEmpty()) note(tr("部分已安装模组身份未确认：%1").arg(problem));
             for (auto &file : m_inventory.files) {
@@ -189,9 +193,9 @@ void PresetModInstaller::start(const QList<ModReference> &references, const QStr
         });
     const auto exactVersionFinished = [this](const QString &key, const QString &project, const ResourceCatalog::VersionEntry &version,
                const QString &problem) {
-            if (m_done || key != m_waiting) return;
-            const QString platform = key.section(QLatin1Char(':'), 1, 1);
-            const QString releaseId = key.section(QLatin1Char(':'), 2);
+            if (m_done || key != requestKey()) return;
+            const QString platform = m_waiting.section(QLatin1Char(':'), 1, 1);
+            const QString releaseId = m_waiting.section(QLatin1Char(':'), 2);
             m_waiting.clear();
             if (!problem.isEmpty()) {
                 note(tr("无法确认前置发行版 %1：%2").arg(releaseId, problem));
@@ -232,30 +236,34 @@ void PresetModInstaller::start(const QList<ModReference> &references, const QStr
     connect(m_store, &ResourceStore::curseForgeVersionFinished, this, exactVersionFinished);
     connect(m_store, &ResourceStore::versionsFinished, this,
         [this](const QString &key, const QList<ResourceCatalog::VersionEntry> &versions, const QString &problem) {
-            if (m_done || key != m_waiting) return;
-            auto &answer = m_answers[key];
+            if (m_done) return;
+            const auto project = m_pendingVersions.take(key);
+            if (project.isEmpty()) return;
+            auto &answer = m_answers[project];
             answer.queried = true;
             answer.queryFailed = !problem.isEmpty();
             answer.queryProblem = problem;
             answer.versions = versions;
-            m_waiting.clear();
-            QTimer::singleShot(0, this, [this] { resolveNext(); });
+            if (m_pendingVersions.isEmpty())
+                QTimer::singleShot(0, this, [this] { resolveNext(); });
+            else
+                reportPlanProgress();
         });
-    // 前置**项目自己声明的加载器**（universal 发行版把两套加载器的前置合进一份清单，
-    // 只有项目自己声明的加载器分得清哪一条属于另一侧）。问不回来就是"不知道" ⇒ 一条都不筛。
+    // 名字与加载器声明共用一个回调，避免首个槽提前清掉另一个槽正在等的请求。
     connect(m_store, &ResourceStore::projectsFinished, this,
         [this](const QString &key, const QList<ResourceCatalog::Hit> &hits, const QString &problem) {
-            if (m_done || key != m_waiting) return;
-            const QString platform = key.mid(QStringLiteral("preset-projects:").size());
+            if (m_done || key != requestKey()) return;
+            const bool forLoaders = m_waiting.startsWith(QStringLiteral("preset-projects:"));
+            const QString platform = forLoaders ? m_waiting.mid(QStringLiteral("preset-projects:").size())
+                                                : m_titlePlatform;
             m_waiting.clear();
-            if (!problem.isEmpty()) {
-                // 与 480 那条名字问询同一口径：备注既进 `lines` 也进 `notes`（写报告时进 failureReason）。
+            if (forLoaders && !problem.isEmpty()) {
                 note(tr("部分前置项目的加载器声明未确认：%1").arg(problem));
             }
             for (const ResourceCatalog::Hit &hit : hits) {
                 if (hit.projectId.isEmpty()) continue;
                 const QString projectKey = platform + QLatin1Char(':') + hit.projectId;
-                m_projectLoaders.insert(projectKey, hit.loaders());
+                if (forLoaders) m_projectLoaders.insert(projectKey, hit.loaders());
                 const QString title = hit.title.trimmed();
                 // 名字写进 `m_titles`（#470 那张表）：`resolveNext()` 每趟都会重填
                 // `m_request.dependencyTitles`，直接写请求里会被下一次重填抹掉。
@@ -414,14 +422,82 @@ void PresetModInstaller::updateInstalledIdentities() {
     }
 }
 
+bool PresetModInstaller::queryMissingVersions() {
+    // 预览只含单一候选。若某个父项要求另一版，只补查受影响的项目，各项目至多一次。
+    // 仅给发行版号的前置经身份反查后可能已在候选中，无需重复查询。
+    for (const auto &row : std::as_const(m_plan.rows)) {
+        if (m_tentativePreviews.isEmpty()) break;
+        for (const auto &dep : row.version.dependencies) {
+            if (!dep.required() || dep.projectId.isEmpty() || dep.versionId.isEmpty()) continue;
+            const QString key = row.reference.platform + QLatin1Char(':') + dep.projectId;
+            if (!m_tentativePreviews.contains(key)) continue;
+            const auto answer = m_answers.constFind(key);
+            if (answer != m_answers.cend() &&
+                std::any_of(answer->versions.cbegin(), answer->versions.cend(),
+                            [&](const auto &version) { return version.id == dep.versionId; })) continue;
+            m_tentativePreviews.remove(key);
+            m_answers.remove(key);
+        }
+    }
+    // 独立项目按控制请求的并发上限分批。先登记整批再发送，避免同步失败时提前重算计划。
+    constexpr int batchLimit = 4;
+    struct Lookup { QString key; ModReference ref; ResourceCatalog::Source source; };
+    QList<Lookup> batch;
+    bool changed = false;
+    for (const auto &row : std::as_const(m_plan.rows)) {
+        if (row.key.isEmpty() || m_answers.contains(row.key)) continue;
+        if (m_answers.size() >= 256) {
+            finish(tr("模组前置超过本次安全检查上限（256 项）。"));
+            return true;
+        }
+        auto &answer = m_answers[row.key];
+        answer.reference = row.reference;
+        ResourceCatalog::Source source;
+        if (!ResourceCatalog::sourceFromKey(row.reference.platform, &source)) {
+            answer.queried = true;
+            answer.queryFailed = true;
+            answer.queryProblem = tr("无法识别的模组平台。");
+            changed = true;
+            continue;
+        }
+        m_pendingVersions.insert(m_requestPrefix + row.key, row.key);
+        batch.append({m_requestPrefix + row.key, row.reference, source});
+        if (batch.size() >= batchLimit) break;
+    }
+    if (batch.isEmpty()) {
+        if (changed) QTimer::singleShot(0, this, [this] { resolveNext(); });
+        return changed;
+    }
+    const QPointer<PresetModInstaller> guard(this);
+    for (const auto &[key, ref, source] : std::as_const(batch)) {
+        m_store->fetchVersions(key, ref.projectId, source,
+            ref.gameVersion.isEmpty() ? m_request.gameVersion : ref.gameVersion,
+            normalizeCompatibilityLoader(ref.loader.isEmpty() ? m_request.loader : ref.loader));
+        if (!guard || m_done) break;
+    }
+    return true;
+}
+
+bool PresetModInstaller::reportPlanProgress() {
+    if (!m_planProgress) return true;
+    int processed = 0;
+    for (const auto &row : std::as_const(m_plan.rows)) {
+        const auto answer = m_answers.constFind(row.key);
+        if (answer != m_answers.cend() && answer->queried) ++processed;
+    }
+    const QPointer<PresetModInstaller> guard(this);
+    m_planProgress(processed, static_cast<int>(m_plan.rows.size()));
+    return guard && !m_done;
+}
+
 void PresetModInstaller::resolveNext() {
-    if (m_done || m_reviewPending) return;
+    if (m_done || m_reviewPending || !m_pendingVersions.isEmpty() || !m_waiting.isEmpty()) return;
     if (m_planCurrent && !m_planCurrent()) { finish(tr("所选预设内容已变化，请重新预览和确认；未继续应用。")); return; }
     if (m_running && m_running()) { finish(tr("游戏正在运行，已停止应用模组预设。")); return; }
     // 平台给的名字先落进答复里：根引用和展开出来的前置都靠它显示标题（取不到才退项目号）。
     for (auto it = m_answers.begin(); it != m_answers.end(); ++it)
         if (it->title.trimmed().isEmpty() && m_titles.contains(it.key())) it->title = m_titles.value(it.key());
-    // Recalculate dependency closure after each answer. Only one platform request is in flight.
+    // 同一批版本答复全部收齐后再按原始引用顺序计算依赖闭包。
     for (auto &input : m_request.references) {
         const auto reference = input.reference;
         input = m_answers.value(reference.key());
@@ -432,13 +508,14 @@ void PresetModInstaller::resolveNext() {
         if (it->queried && !it->queryFailed) m_request.dependencyAnswers[it.key()] = it->versions;
     }
     // 前置的名字（`ModInstallRequest::dependencyTitles`）—— 计划器展开依赖时拿它给前置行起名。
-    m_request.dependencyTitles.clear();
+    m_request.dependencyTitles = m_titles;
     for (auto it = m_answers.cbegin(); it != m_answers.cend(); ++it) {
         if (!it->title.trimmed().isEmpty()) m_request.dependencyTitles.insert(it.key(), it->title.trimmed());
     }
     m_request.dependencyProjectLoaders = m_projectLoaders;
     updateInstalledIdentities();
     m_plan = planModInstall(m_request);
+    if (!reportPlanProgress()) return;
     // Version-only dependencies are valid Modrinth metadata. Resolve the identity
     // before treating the planner's provisional Unknown as a final failure.
     for (const auto &row : m_plan.rows) {
@@ -452,34 +529,15 @@ void PresetModInstaller::resolveNext() {
             }
             m_versionLookups.insert(platform + QLatin1Char(':') + dependency.versionId);
             m_waiting = QStringLiteral("preset-version:") + platform + QLatin1Char(':') + dependency.versionId;
-            if (platform == QStringLiteral("curseforge")) m_store->fetchCurseForgeVersion(m_waiting, dependency.versionId);
-            else m_store->fetchModrinthVersion(m_waiting, dependency.versionId);
+            if (platform == QStringLiteral("curseforge")) m_store->fetchCurseForgeVersion(requestKey(), dependency.versionId);
+            else m_store->fetchModrinthVersion(requestKey(), dependency.versionId);
             return;
         }
     }
-    for (const auto &row : m_plan.rows) {
-        if (row.key.isEmpty() || m_answers.contains(row.key)) continue;
-        if (m_answers.size() >= 256) { finish(tr("模组前置超过本次安全检查上限（256 项）。")); return; }
-        ModResolveInput answer;
-        answer.reference = row.reference;
-        m_answers.insert(row.key, answer);
-        ResourceCatalog::Source source;
-        if (!ResourceCatalog::sourceFromKey(row.reference.platform, &source)) {
-            m_answers[row.key].queried = true;
-            m_answers[row.key].queryFailed = true;
-            m_answers[row.key].queryProblem = tr("无法识别的模组平台。");
-            QTimer::singleShot(0, this, [this] { resolveNext(); }); return;
-        }
-        m_waiting = row.key;
-        m_store->fetchVersions(row.key, row.reference.projectId, source,
-            row.reference.gameVersion.isEmpty() ? m_request.gameVersion : row.reference.gameVersion,
-            normalizeCompatibilityLoader(row.reference.loader.isEmpty() ? m_request.loader : row.reference.loader));
-        return;
-    }
-    if (queryUnidentifiedFiles()) return;
-    // 所有答复都到手之后、终态计划之前：多加载器（universal）发行版声明的必要前置，
-    // 还不知道项目自己声明的加载器的先问一次（问过一次就不再问）。
+    // 先核对多加载器发行版里的前置项目，避免逐个查询已知只支持另一加载器的项目。
     if (queryProjectLoaders()) return;
+    if (queryMissingVersions()) return;
+    if (queryUnidentifiedFiles()) return;
     if (queryProjectTitles()) return;
     // 身份反查结束后再将未确认的项目交给计划器，预览和实际下载使用同一份计划。
     auto finalRequest = m_request;
@@ -628,7 +686,7 @@ bool PresetModInstaller::queryProjectTitles() {
         for (const QString &id : ids) m_titleAsked.insert(it.key() + QLatin1Char(':') + id);
         m_titlePlatform = it.key();
         m_waiting = ModDependencies::projectsKeyFor(QStringLiteral("preset-mods"), ids, source);
-        m_store->fetchProjects(m_waiting, ids, source);
+        m_store->fetchProjects(requestKey(), ids, source);
         return true;
     }
     return false;
@@ -638,25 +696,20 @@ bool PresetModInstaller::queryProjectLoaders() {
     // 「不知道」和「不含目标加载器」是两件事：问不回来（项目被删、限流、网络没通）时
     // 记成"已问过"，按不知道处理（一条都不筛），不能把这一趟卡在这里。
     QHash<QString, QStringList> wanted;   // 平台 → 项目号
-    const auto collect = [&](const QString &key, const QList<ResourceCatalog::VersionEntry> &versions) {
-        const QString platform = key.section(QLatin1Char(':'), 0, 0);
-        if (platform.isEmpty()) return;
-        for (const auto &version : versions) {
-            if (version.loaders.size() < 2) continue;   // 只有 universal 发行版才分两套
-            for (const auto &dependency : version.dependencies) {
-                const QString projectId = dependency.projectId.trimmed();
-                // 锁了 versionId 的那一条不筛（判据在 ModDependencies 里），不必为它问。
-                if (!dependency.required() || projectId.isEmpty() ||
-                    !dependency.versionId.trimmed().isEmpty()) continue;
-                const QString projectKey = platform + QLatin1Char(':') + projectId;
-                if (m_projectLoaders.contains(projectKey) || m_projectLoaderLookups.contains(projectKey)) continue;
-                wanted[platform].append(projectId);
-            }
+    for (const auto &row : std::as_const(m_plan.rows)) {
+        if (row.version.loaders.size() < 2) continue;
+        const QString platform = row.key.section(QLatin1Char(':'), 0, 0);
+        if (platform.isEmpty()) continue;
+        for (const auto &dependency : row.version.dependencies) {
+            const QString projectId = dependency.projectId.trimmed();
+            // 锁了 versionId 的那一条不筛（判据在 ModDependencies 里），不必为它问。
+            if (!dependency.required() || projectId.isEmpty() ||
+                !dependency.versionId.trimmed().isEmpty()) continue;
+            const QString projectKey = platform + QLatin1Char(':') + projectId;
+            if (m_projectLoaders.contains(projectKey) || m_projectLoaderLookups.contains(projectKey)) continue;
+            wanted[platform].append(projectId);
         }
-    };
-    for (auto it = m_answers.cbegin(); it != m_answers.cend(); ++it) collect(it.key(), it->versions);
-    for (auto it = m_request.installedVersions.cbegin(); it != m_request.installedVersions.cend(); ++it)
-        collect(it.key(), {it.value()});
+    }
     for (auto it = wanted.cbegin(); it != wanted.cend(); ++it) {
         QStringList ids = it.value();
         ids.removeDuplicates();
@@ -668,7 +721,7 @@ bool PresetModInstaller::queryProjectLoaders() {
         }
         for (const QString &id : ids) m_projectLoaderLookups.insert(it.key() + QLatin1Char(':') + id);
         m_waiting = QStringLiteral("preset-projects:") + it.key();
-        m_store->fetchProjects(m_waiting, ids, source);
+        m_store->fetchProjects(requestKey(), ids, source);
         return true;
     }
     return false;
@@ -760,7 +813,7 @@ bool PresetModInstaller::queryUnidentifiedFiles() {
     if (pending.isEmpty()) return false;
     m_hashLookups.unite(pending);
     m_waiting = QStringLiteral("preset-file-identities");
-    m_store->fetchModrinthFiles(m_waiting, pending.values());
+    m_store->fetchModrinthFiles(requestKey(), pending.values());
     return true;
 }
 
@@ -935,6 +988,8 @@ bool PresetModInstaller::saveExecutionRecord() {
 void PresetModInstaller::finish(const QString &problem) {
     if (m_done) return;
     m_done = true;
+    m_pendingVersions.clear();
+    if (m_result.cancelled && m_store && m_store->parent() == this) m_store->abortAll();
     // 失败诊断与只读预检都读这一份终态计划（调用方据此点名"哪个模组要改选"）。
     m_result.plan = m_plan;
     m_result.planOnly = m_planOnly;

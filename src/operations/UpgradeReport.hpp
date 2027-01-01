@@ -8,9 +8,10 @@
  * 把这些判断放这里，弹窗只负责摆控件，`verify_instances` 直接钉。
  *
  * 分组的边界（和规范 3.1 的措辞对齐）：
- * - `Compatible`：**已确认**兼容（本地声明与平台给的目标发行版对得上）；"没发现问题"
- *   不等于这一档，它落在 `Unknown`；
- * - `Unknown`：信息不足、认不出来、查询失败但还没到"不可用"；
+ * - `Compatible`：已有文件可直接保留；
+ * - `Replaceable`：已确认有适配版，建议替换；
+ * - `NoRelease`：查过平台，未找到适配版本；
+ * - `Unknown`：信息不足、认不出来；
  * - `Failed`：查询/下载等动作本身失败；
  * - `Incompatible`：明确不兼容（加载器/游戏版本对不上）；
  * - `MissingDependency`：缺必要前置。
@@ -30,9 +31,11 @@ enum class Bucket {
     Failed,
     Incompatible,
     MissingDependency,
+    Replaceable,
+    NoRelease,
 };
 
-/// 报告里的一条（名字 + 一句话依据 + 分组）。
+/// 报告里的一条（名字、建议与判断依据、分组）。
 struct Row {
     QString name;
     QString detail;
@@ -41,7 +44,7 @@ struct Row {
     bool required = false;
 };
 
-/// 五组的展示顺序（正常项在最前，因为默认折起来之后它就是那一行标题）。
+/// 展示顺序，已确认可直接使用的项目默认折叠。
 QList<Bucket> buckets();
 
 /// 组标题（界面直接用）。
@@ -58,17 +61,13 @@ QHash<Bucket, int> counts(const QList<Row> &rows);
 QList<Row> filtered(const QList<Row> &rows, const QString &query, bool hasOnly,
                     Bucket only, bool showCompatible);
 
-/// 必要项里尚未处理（`Unknown` / `Failed` / `Incompatible` / `MissingDependency`）的条数。
+/// 必要项中还没有明确保留或替换方案的条数。
 int unresolvedRequired(const QList<Row> &rows);
 
-/// 把 `UpgradeAssessment` 那句状态（以及依据）归到五组里。
-///
-/// 评估层给的是给人看的一句话（"本地声明不支持" / "缺少目标加载器声明" / "已确认兼容"…），
-/// 没有枚举；这里按关键词归一，顺序是"先判死、再判缺、再判失败、最后才算兼容"——
-/// 同一句话里同时出现两种关键词时，"不支持"比"声明"更该赢。
+/// 旧报告没有分类字段时才从状态和依据判断，信息不足时保守归入无法确认。
 Bucket bucketForStateText(const QString &state, const QString &basis);
 
-/// 评估层给出的分类（`compatible` / `incompatible` / `unknown` / `missing` / `failed`）。
+/// 评估层给出的分类。平台无适配版与已有文件明确不兼容分别显示。
 /// 报告优先用它，**不要**再从界面文字里猜：同一句"符合"配不同平台文字会被猜错。
 Bucket bucketForAssessmentClass(const QString &key);
 

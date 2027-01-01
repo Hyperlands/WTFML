@@ -32,7 +32,7 @@ QHash<QString, PickerMismatch> checkDroppedMods(const QStringList &paths, const 
 inline QString fabricApiRowKey() { return QStringLiteral(":fabric-api"); }
 
 /// 选了「替换 / 安装」的那几行 → 交给下载阶段的引用（@p info 是 `upgradeModReplacements`）。
-/// 新增的那一行（`oldFile` 为空）排第一，带 `lockVersion` 的锁定预览时那一版：别的替换项把它
+/// 新增的那一行（`oldFile` 为空）排第一，带 `lockVersion` 的行锁定预览时那一版：别的替换项把它
 /// 当前置带进来时按项目去重，留下的是这一条，版本不变。某一行信息不全回空表，@p badFile 写那一行。
 /// @p honorPlanLocks 为假时忽略上一趟预检写回的 `planResolved` 锁（只保留用户 / 评估硬锁）。
 QList<Presets::ModReference> replacementReferences(const QStringList &files, const QVariantMap &info,

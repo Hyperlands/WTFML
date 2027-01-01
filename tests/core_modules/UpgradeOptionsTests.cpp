@@ -72,6 +72,43 @@ int runUpgradeOptionsTests(const QString &) {
     check(!rewritten.contains(QStringLiteral("file/b.zip")),
           "UO5 没迁入的包不出现在启用列表里");
 
+    // 内置包由模组或游戏提供，没有对应的资源包文件。源标记可以出现在启用列表之前。
+    const QString full = QStringLiteral(
+        "\ufeffincompatibleResourcePacks:[\"file/b.zip\",\"demo:builtin\",\"file/a.zip\"]\r\n"
+        "# keep comment\r\n  custom:  x:y  \r\n"
+        "resourcePacks:[\"vanilla\", \"demo:builtin\", \"file/a.zip\", \"fabric:extra\", \"file/b.zip\"]\r\n"
+        "custom:last");
+    bool ok = false;
+    const auto complete = UpgradeOptions::rewriteKeepingAll(
+        full, {QStringLiteral("file/a.zip"), QStringLiteral("file/b.zip")}, &ok);
+    check(ok && complete == full, "UO6 全部迁入时内置项、兼容标记、BOM、换行和重复设置均不改");
+    const auto partial = UpgradeOptions::rewriteKeepingAll(full, {QStringLiteral("file/a.zip")}, &ok);
+    check(ok && partial == QStringLiteral(
+              "\ufeffincompatibleResourcePacks:[\"demo:builtin\",\"file/a.zip\"]\r\n"
+              "# keep comment\r\n  custom:  x:y  \r\n"
+              "resourcePacks:[\"vanilla\",\"demo:builtin\",\"file/a.zip\",\"fabric:extra\"]\r\n"
+              "custom:last"),
+          "UO6 仅移除未迁入文件和对应标记，不改变保留项顺序", partial);
+    const auto builtins = UpgradeOptions::rewriteKeepingAll(full, {}, &ok);
+    check(ok && builtins.contains(QStringLiteral("resourcePacks:[\"vanilla\",\"demo:builtin\",\"fabric:extra\"]")) &&
+              builtins.contains(QStringLiteral("incompatibleResourcePacks:[\"demo:builtin\"]")) &&
+              !builtins.contains(QStringLiteral("file/")),
+          "UO6 未选资源包时仍保留内置包和已有标记", builtins);
+    const auto safe = UpgradeOptions::rewriteKeepingAll(
+        QStringLiteral("resourcePacks:[\"file/../a.zip\",\"file/X/Y\",\"file/.\",\"C:/private.zip\",\"file/a.zip\","
+                       "\"old.zip\",\"gone.zip\",\"file/a.zip\",\"file/folder\"]\n"
+                       "incompatibleResourcePacks:[\"file/../a.zip\",\"file/a.zip\",\"file/disabled.zip\"]\n"),
+        {QStringLiteral("file/../a.zip"), QStringLiteral("file/X/Y"), QStringLiteral("file/."),
+         QStringLiteral("file/a.zip"), QStringLiteral("file/old.zip"), QStringLiteral("file/folder"),
+         QStringLiteral("file/disabled.zip")}, &ok);
+    check(ok && safe == QStringLiteral(
+              "resourcePacks:[\"vanilla\",\"file/a.zip\",\"old.zip\",\"file/folder\"]\n"
+              "incompatibleResourcePacks:[\"file/a.zip\"]\n"),
+          "UO7 过滤越界、重复及缺失文件，不添加未启用的文件或新标记", safe);
+    const auto invalid = QStringLiteral("resourcePacks:[\"file/a.zip\"]\nincompatibleResourcePacks:bad");
+    const auto unchanged = UpgradeOptions::rewriteKeepingAll(invalid, {}, &ok);
+    check(!ok && unchanged == invalid, "UO7 资源包标记解析失败时不交付部分改写结果");
+
     return g_failures == 0 ? 0 : 1;
 }
 

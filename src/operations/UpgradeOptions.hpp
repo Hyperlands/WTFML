@@ -14,8 +14,8 @@
  *    不静默丢；
  * 3. **只有目标有的键**：留着目标的值（新版本的默认/用户在新实例上改过的）。
  *
- * 资源包那两行（`resourcePacks` / `incompatibleResourcePacks`）**永远不按源复制**：启用列表
- * 必须按"真的迁入了哪些包"重建（`resourcePacksLine`），否则新实例会引用不存在的文件。
+ * 资源包两行单独处理。内置和模组注入包的标识由游戏解释，本地文件包只保留实际迁入的，
+ * 已知不兼容标记随对应的启用项保留。
  */
 #pragma once
 
@@ -45,7 +45,7 @@ struct Merge {
 /// 合并：以 @p targetText 为底，按上面三条规矩搬 @p sourceText。
 Merge merge(const QString &sourceText, const QString &targetText);
 
-/// 资源包启用列表那一行：只留 @p migratedPackFiles 里真有的包，`vanilla` 永远在最前。
+/// 保留内置包及 @p migratedPackFiles 里真有的文件包，`vanilla` 在最前。
 /// @p originalLine 是源 options 里那一行（用来保持原来的相对顺序），可为空。
 QString resourcePacksLine(const QString &originalLine, const QStringList &migratedPackFiles);
 
@@ -56,11 +56,12 @@ bool isResourcePackKey(const QString &key);
 ///
 /// 副本是从源实例复制出来的，候选目录里那份 options.txt 就是源的；目标版本自己的默认值
 /// 我们没有（不猜）。所以这里保留源的**全部**键（`version` 之类交给目标核心自己覆盖），
-/// 只把资源包两行按"真的迁入了哪些包"重建，再把重建那行接在末尾。
+/// 只过滤资源包两行，保留原有顺序、注释、换行符和其他设置。
 ///
 /// @param sourceText 源 options 正文（候选目录里那份）
 /// @param migratedPackFiles 实际迁入 `resourcepacks/` 的包（`file/xxx.zip` 这种相对名）
-QString rewriteKeepingAll(const QString &sourceText, const QStringList &migratedPackFiles);
+/// @param ok 列表不是合法的 JSON 数组时置为 false，调用方须终止副本发布。
+QString rewriteKeepingAll(const QString &sourceText, const QStringList &migratedPackFiles, bool *ok = nullptr);
 
 }  // namespace UpgradeOptions
 

@@ -189,12 +189,6 @@ void InstanceTransferController::upgradeToCopy(const QString &sourceId, const QS
         return;
     }
     const QString game = AppPaths::minecraftDir();
-    if (sourceId.compare(m_versions->instanceGameVersion(sourceId), Qt::CaseInsensitive) == 0) {
-        // 共享原版核心不能原地替换；副本这条路本来安全（源不动），但为了让副本不继续
-        // 继承"目录名就是原版版本号"的身份，这里仍要求先复制成自定义名称的独立实例。
-        fail(tr("当前目录名是共享的原版版本号。请先复制为自定义名称的独立实例，再创建更新副本。"));
-        return;
-    }
     if ((m_launcher && m_launcher->isVersionRunning(sourceId))
         || (m_host.isBeingModified && m_host.isBeingModified(sourceId))) {
         fail(tr("源实例正在运行、安装或处理文件，请完成后再试。"));
@@ -224,6 +218,11 @@ void InstanceTransferController::upgradeToCopy(const QString &sourceId, const QS
     locked.removeDuplicates();
     if (core.mergedJson.isEmpty() || core.gameVersion.isEmpty() || !QFileInfo(core.clientJar).isFile()) {
         fail(tr("目标核心不完整，请先安装或修复目标版本。"));
+        return;
+    }
+    if (name.compare(core.gameVersion, Qt::CaseInsensitive) == 0
+        || name.compare(m_versions->instanceGameVersion(sourceId), Qt::CaseInsensitive) == 0) {
+        fail(tr("请给副本起一个自定义名称，避免占用原版核心的版本号。"));
         return;
     }
     core.replacements = replacements;
