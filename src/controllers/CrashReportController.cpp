@@ -282,21 +282,24 @@ void CrashReportController::presentCrashDialog(Tasks::TaskId id) {
             continue;
         }
         if (clicked == 3) {
-            if (m_host.askAgent) {
-                m_host.askAgent(handoff.context, handoff.instanceId, handoff.crashKey);
+            if (!m_host.askAgent) return;
+            // 二级弹窗：使用已有对话或新建对话。「取消」= 回到这张卡片（重摆一次）；
+            // 没人接那个弹窗时照旧直接走「新建对话」。
+            QString sessionId;
+            if (m_host.pickAgentConversation && !m_host.pickAgentConversation(&sessionId)) {
+                continue;
             }
+            m_host.askAgent(handoff.context, handoff.instanceId, handoff.crashKey, sessionId);
             return;
         }
     }
 }
 
-CrashReportController::AgentHandoff CrashReportController::agentHandoff(const QString &key) {
+CrashReportController::AgentHandoff CrashReportController::agentHandoff(const QString &key) const {
     AgentHandoff handoff;
     bool parsed = false;
     const Tasks::TaskId id = key.toULongLong(&parsed);
     if (!parsed) return handoff;
-    // 用户已经把它交给智能体了：排着的那张卡片不必再摆。
-    m_pendingDialogs.removeAll(id);
     const auto found = m_records.constFind(id);
     if (found == m_records.cend()) return handoffFromLedger(id);
     const Record &record = found.value();
@@ -319,6 +322,15 @@ CrashReportController::AgentHandoff CrashReportController::agentHandoff(const QS
     handoff.crashKey =
         AgentCrashSnapshot::crashKey(record.facts.instanceId, reportId, record.exitedAt);
     return handoff;
+}
+
+void CrashReportController::dropPendingDialog(const QString &key) {
+    bool parsed = false;
+    const Tasks::TaskId id = key.toULongLong(&parsed);
+    if (!parsed) return;
+    // 用户真的把它交给智能体了：排着的那张卡片不必再摆。
+    m_pendingDialogs.removeAll(id);
+    if (m_pendingDialogs.isEmpty() && m_pendingTimer != nullptr) m_pendingTimer->stop();
 }
 
 CrashReportController::AgentHandoff CrashReportController::handoffFromLedger(Tasks::TaskId id) const {

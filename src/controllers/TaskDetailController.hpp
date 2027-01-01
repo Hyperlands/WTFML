@@ -50,12 +50,17 @@ public:
         /// 「继续未完成操作」：主窗口按报告钥匙把那趟文件操作接着做完。
         std::function<void(const QString &)> recoverOperation;
         std::function<void(const QString &)> pauseTask;
-        /// 「询问智能体」：把这次崩溃的摘要与实例交给智能体页（主窗口那条
-        /// `askAgentAboutCrash()`）。页那一层在调它之前会先把这一页收起来 —— 那一路要
-        /// 在智能体页上弹 Auto-safe 问话，覆盖层得空出来。
+        /// 「询问智能体」：把这次崩溃的摘要、实例 id、crashKey 与**用户挑的对话**交给智能体页
+        /// （主窗口那条 `askAgentAboutCrash()`）。页那一层在调它之前会先把这一页收起来 ——
+        /// 那一路要在智能体页上弹 Auto-safe 问话，覆盖层得空出来。
+        /// @param sessionId 为空 = 「新建对话」（原来的默认路径）。
         std::function<void(const QString &context, const QString &instanceId,
-                           const QString &crashKey)>
+                           const QString &crashKey, const QString &sessionId)>
             askAgent;
+        /// 二级弹窗「使用已有对话或新建对话」（压在这一页上面）。空 = 不摆，直接走「新建对话」。
+        /// @param sessionIdOut 选中的对话 id；空串 = 用户按了「新建对话」。
+        /// @return false = 用户按了「取消」—— 这一页还在下面压着，回到它。
+        std::function<bool(QString *sessionIdOut)> pickAgentConversation;
         /// 「查看会话」：切到智能体页并打开发起这一项的会话。
         std::function<void(const QString &)> openAgentSession;
     };

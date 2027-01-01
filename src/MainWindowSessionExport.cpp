@@ -31,6 +31,7 @@
 #include "auth/AccountStore.hpp"
 #include "auth/AuthManager.hpp"
 #include "controllers/AgentController.hpp"
+#include "controllers/AgentHandoffPicker.hpp"
 #include "controllers/CrashReportController.hpp"
 #include "controllers/GameSessionController.hpp"
 #include "controllers/ModpackExportController.hpp"
@@ -163,12 +164,23 @@ void MainWindow::reportAdoptedGameCrash(const QString &instanceId, const QString
 }
 
 void MainWindow::askAgentAboutCrash(const QString &context, const QString &instanceId,
-                                    const QString &crashKey) {
+                                    const QString &crashKey, const QString &sessionId) {
     if (m_agentController == nullptr || m_ui->getTabWidget() == nullptr) {
         return;
     }
     m_ui->getTabWidget()->setCurrentIndex(MainWindowUI::agentTabIndex());
-    m_agentController->askAboutCrash(context, instanceId, crashKey);
+    // sessionId 为空 = 「新建对话」：走 `askAboutCrash()` 那条默认路径。
+    m_agentController->askAboutCrashInSession(sessionId, context, instanceId, crashKey);
+}
+
+bool MainWindow::pickAgentConversation(QString *sessionIdOut) {
+    if (sessionIdOut != nullptr) sessionIdOut->clear();
+    if (m_agentController == nullptr) return false;
+    QList<AgentHandoffPicker::Conversation> conversations;
+    for (const AgentController::HandoffConversation &row : m_agentController->handoffConversations()) {
+        conversations.append({row.id, row.title, row.instanceName});
+    }
+    return AgentHandoffPicker::ask(m_ui->overlay(), conversations, sessionIdOut);
 }
 
 void MainWindow::askAgentAboutMissingFiles(const QString &context, const QString &instanceId) {

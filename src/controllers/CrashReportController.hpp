@@ -36,10 +36,15 @@ public:
 
     struct Host {
         std::function<void(const QString &)> log;
-        /// 「使用智能体询问」：把这次崩溃的摘要、实例 id 与 crashKey 交给智能体页。空 = 没接。
+        /// 「使用智能体询问」：把这次崩溃的摘要、实例 id、crashKey 与**用户挑的对话**交给智能体页。
+        /// 空 = 没接。@p sessionId 为空 = 「新建对话」（原来的默认路径）。
         std::function<void(const QString &context, const QString &instanceId,
-                           const QString &crashKey)>
+                           const QString &crashKey, const QString &sessionId)>
             askAgent;
+        /// 二级弹窗「使用已有对话或新建对话」。空 = 不摆，直接走「新建对话」。
+        /// @param sessionIdOut 选中的对话 id；空串 = 用户按了「新建对话」。
+        /// @return false = 用户按了「取消」（调用方回到上一级弹窗）。
+        std::function<bool(QString *sessionIdOut)> pickAgentConversation;
         /// 启动器现在有没有一扇**看得见的**界面（完整界面或 HUD）。空 = 一直按看得见算。
         ///
         /// 崩溃那一刻启动器常常是藏着的（「启动后」那三档、HUD 形态、用户自己收进托盘）。
@@ -87,7 +92,11 @@ public:
         QString context;
         QString crashKey;
     };
-    AgentHandoff agentHandoff(const QString &key);
+    AgentHandoff agentHandoff(const QString &key) const;
+
+    /// 用户真的把这一笔交给智能体了：排着队还没摆的那张卡片不必再摆。
+    /// （`agentHandoff()` 只拼摘要，不出队 —— 用户在二级弹窗上按「取消」时那一张还得接着排。）
+    void dropPendingDialog(const QString &key);
 
     /// 排着队、还没摆出来的那几张崩溃卡片（界面看不见或覆盖层被占着时先记着）。
     QList<Tasks::TaskId> pendingDialogIds() const { return m_pendingDialogs; }

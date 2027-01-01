@@ -153,6 +153,8 @@ set(HEADER_FILES
     src/controllers/PresetController.hpp
     src/controllers/LauncherPreferencesController.hpp
     src/controllers/CrashReportController.hpp
+    # 「使用智能体询问」的二级弹窗：使用已有对话或新建对话。
+    src/controllers/AgentHandoffPicker.hpp
     src/controllers/IntegrityController.hpp
     src/controllers/BackupController.hpp
     src/controllers/ServerPingController.hpp
@@ -591,6 +593,7 @@ set(SOURCE_FILES
     src/controllers/PresetController.cpp
     src/controllers/LauncherPreferencesController.cpp
     src/controllers/CrashReportController.cpp
+    src/controllers/AgentHandoffPicker.cpp
     src/controllers/IntegrityController.cpp
     src/controllers/ToolboxController.cpp
     src/controllers/DirectDownloadController.cpp
