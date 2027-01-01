@@ -43,16 +43,12 @@
 #include "server/ServerInstallRun.hpp"
 #include "tasks/TaskSnapshot.hpp"
 #include "util/AppPaths.hpp"
+#include "util/FileRename.hpp"
 
 #include <QDir>
 #include <QCryptographicHash>
 #include <QFile>
 #include <QRegularExpression>
-#include <QThread>
-#include <QElapsedTimer>
-#ifdef Q_OS_WIN
-#include <qt_windows.h>
-#endif
 #include "../ui/MainWindowUI.hpp"
 #include <QTemporaryDir>
 #include <QUrl>
@@ -96,26 +92,6 @@ struct MainWindow::QueuedInstanceUpdate {
 };
 
 namespace {
-// Windows 上读取图标的进程可能还持有 JAR。仅重试短暂的共享冲突，不覆盖后来出现的文件。
-bool moveModFile(const QString &from, const QString &to) {
-#ifdef Q_OS_WIN
-    const auto source = QDir::toNativeSeparators(from).toStdWString();
-    const auto target = QDir::toNativeSeparators(to).toStdWString();
-    QElapsedTimer timer;
-    timer.start();
-    do {
-        if (MoveFileExW(source.c_str(), target.c_str(), 0)) return true;
-        const auto error = GetLastError();
-        if (error != ERROR_ACCESS_DENIED && error != ERROR_SHARING_VIOLATION
-            && error != ERROR_LOCK_VIOLATION) return false;
-        QThread::msleep(50);
-    } while (timer.elapsed() < 4000);
-    return false;
-#else
-    return QFile::rename(from, to);
-#endif
-}
-
 bool matchesModFile(const QString &path, qint64 size, const QString &sha1) {
     const QFileInfo info(path);
     if (size <= 0 || info.size() != size || !info.isFile() || info.isSymLink() || info.isJunction()) return false;
@@ -378,7 +354,7 @@ void MainWindow::startInstanceUpdate(Tasks::TaskId task, const QueuedInstanceUpd
             for (int i = 0; i < request.files.size(); ++i) {
                 const auto &file = request.files.at(i);
                 const QString live = request.updatedPaths.at(i);
-                if (!safe(live) || !safe(original(i)) || !moveModFile(live, original(i))) {
+                if (!safe(live) || !safe(original(i)) || !FileRename::moveNoReplace(live, original(i))) {
                     issue = tr("无法暂存「%1」，请检查文件是否被占用。").arg(file.filename);
                     break;
                 }
@@ -389,7 +365,7 @@ void MainWindow::startInstanceUpdate(Tasks::TaskId task, const QueuedInstanceUpd
                     break;
                 }
                 const auto update = stage->filePath(file.filename);
-                if (!safe(update) || !safe(live) || !moveModFile(update, live)) {
+                if (!safe(update) || !safe(live) || !FileRename::moveNoReplace(update, live)) {
                     issue = tr("无法替换「%1」，请检查文件是否被占用。").arg(file.filename);
                     break;
                 }
@@ -402,8 +378,8 @@ void MainWindow::startInstanceUpdate(Tasks::TaskId task, const QueuedInstanceUpd
                 const auto live = request.updatedPaths.at(i);
                 if (!safe(live) || !safe(original(i)) ||
                     (QFileInfo::exists(live) && (!matchesModFile(live, file.size, file.sha1) ||
-                     !moveModFile(live, stage->filePath(file.filename)))) ||
-                    !moveModFile(original(i), live)) restored = false;
+                     !FileRename::moveNoReplace(live, stage->filePath(file.filename)))) ||
+                    !FileRename::moveNoReplace(original(i), live)) restored = false;
             }
             if (!restored) {
                 stage->setAutoRemove(false);

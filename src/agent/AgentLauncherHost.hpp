@@ -224,6 +224,15 @@ public:
     ///        “做成了”与“本来就是这样”，不再把重复启用/禁用当错误。
     virtual bool setModEnabled(const QString &instanceId, const QString &fileName, bool enabled,
                                QString *previous, QString *problem, bool *noopOut = nullptr) = 0;
+    /// 宿主可在文件短暂占用时延迟改名。每次重试前用 current 确认会话和审批仍有效。
+    using ModToggleDone = std::function<void(bool ok, const QString &previous, const QString &problem, bool noop)>;
+    virtual void setModEnabledAsync(const QString &instanceId, const QString &fileName, bool enabled,
+                                    const std::function<bool()> &current, const ModToggleDone &done) {
+        QString previous, problem;
+        bool noop = false;
+        const bool ok = current() && setModEnabled(instanceId, fileName, enabled, &previous, &problem, &noop);
+        done(ok, previous, problem, noop);
+    }
 
     // ---------- 设置 / Java ----------
     virtual bool settings(AgentHostSettings *settings, QString *problem) = 0;

@@ -16,9 +16,16 @@
 #include "WorldSettingsPage.hpp"
 #include "manage/WorldFiles.hpp"
 #include "manage/VersionManager.hpp"
+#include "util/FileRename.hpp"
 #include <QCryptographicHash>
+#include <QSaveFile>
+#include <QThread>
 #include <QTcpServer>
 #include <QTcpSocket>
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
+
 void runServerSettingsPageTests() {
     const QString originalDir = AppPaths::minecraftDir();
     QTemporaryDir root;
@@ -904,6 +911,13 @@ void runServerSettingsPageTests() {
         toggleServer();
         auto *process = workspace->process(serverId);
         const auto readyTask = activeLaunch();
+        // 已停止的状态帧可能先于退出帧到达。等托管通道与服务端目录锁都释放后再点下一次启动。
+        const auto stopped = [&] {
+            return process && !process->isRunning() && !process->isManaged()
+                && !ServerRun::ServerProcess::managedSessionExists(serverDir)
+                && !workspace->isExternalRunning(serverId) && !ServerRegistry::worldLockedExternally(serverId)
+                && activeLaunch() == Tasks::invalidTaskId() && ListRowDelegate::launchEnabled(serverIndex());
+        };
         check(readyTask != Tasks::invalidTaskId() && process &&
                   process->status() == ServerModel::Status::Starting &&
                   !ListRowDelegate::launchEnabled(serverIndex()) &&
@@ -915,16 +929,23 @@ void runServerSettingsPageTests() {
             check(process->sendCommand(QStringLiteral("ready")) && pumpUntil([&] {
                       return tasks->snapshot(readyTask).state == Tasks::TaskState::Succeeded;
                   }, 5000), "T42.12 收到服务端就绪信号才标记成功");
+            bool releasedAtExit = false;
+            QObject monitor;
+            QObject::connect(process, &ServerRun::ServerProcess::exited, &monitor, [&](const QString &id, int) {
+                if (id == serverId)
+                    releasedAtExit = !process->isManaged() && !ServerRun::ServerProcess::managedSessionExists(serverDir);
+            });
             toggleServer();
-            check(pumpUntil([&] { return !process->isRunning(); }, 5000) &&
+            check(pumpUntil(stopped, 8000) &&
                       tasks->snapshot(readyTask).state == Tasks::TaskState::Succeeded,
                   "T42.12 停服后启动任务继续保留成功记录");
+            check(releasedAtExit, "T42.12 收到停服退出通知时托管通道和目录锁已释放");
         }
-        if (process && !process->isRunning()) {
+        if (stopped()) {
             toggleServer();
             const auto cancelledTask = activeLaunch();
             toggleServer();
-            check(process->status() == ServerModel::Status::Starting &&
+            check(cancelledTask != Tasks::invalidTaskId() && process->status() == ServerModel::Status::Starting &&
                       !ListRowDelegate::launchEnabled(serverIndex()),
                   "T42.12 服务端启动中禁用列表按钮");
             if (auto *consoles = w.findChild<ServerConsoleController *>()) {
@@ -949,11 +970,11 @@ void runServerSettingsPageTests() {
                 }
             }
             check(pumpUntil([&] {
-                      return !process->isRunning() &&
+                      return cancelledTask != Tasks::invalidTaskId() && stopped() &&
                              tasks->snapshot(cancelledTask).state == Tasks::TaskState::Cancelled;
-                  }, 5000), "T42.12 启动期间主动停止，任务记为已取消");
+                  }, 8000), "T42.12 启动期间主动停止，任务记为已取消");
         }
-        if (process && !process->isRunning()) {
+        if (stopped()) {
             toggleServer();
             const auto failedTask = activeLaunch();
             bool offeredAgent = false;
@@ -966,7 +987,7 @@ void runServerSettingsPageTests() {
                 }
             });
             dismiss.start(25);
-            check(process->sendCommand(QStringLiteral("exit-before-ready")) && pumpUntil([&] {
+            check(failedTask != Tasks::invalidTaskId() && process->sendCommand(QStringLiteral("exit-before-ready")) && pumpUntil([&] {
                       const auto task = tasks->snapshot(failedTask);
                       return task.state == Tasks::TaskState::Failed &&
                              task.errorSummary.contains(QStringLiteral("退出码 0"));
@@ -1059,9 +1080,24 @@ void runServerSettingsPageTests() {
                     return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray{};
                 };
                 const auto originalBytes = readBytes(jar);
+                // 图标和指纹读取可能短暂占用同一个 JAR。用完整副本替换并读回，避免读到半份文件。
+                // 在确认框的应答回调里也要使用，等待期间不重入 Qt 的事件循环。
+                const auto replaceFixture = [&readBytes](const QString &path, const QByteArray &data) {
+                    QDeadlineTimer deadline(2000);
+                    QString error;
+                    do {
+                        QSaveFile file(path);
+                        if (file.open(QIODevice::WriteOnly) && file.write(data) == data.size()
+                            && file.commit() && readBytes(path) == data) return true;
+                        error = file.errorString();
+                        QThread::msleep(15);
+                    } while (!deadline.hasExpired());
+                    check(false, "T42 未能替换并读回模组夹具", path + QStringLiteral(" — ") + error);
+                    return false;
+                };
                 const auto originalLookup = modApi.modrinthReply;
                 modApi.modrinthReply = "{}";
-                writeFileAt(jar, "replacement");
+                replaceFixture(jar, QByteArrayLiteral("replacement"));
                 files->refresh();
                 const bool replaced = pumpUntil([&] { return modApi.count("curseforge-fingerprints") >= 2; }, 6000);
                 check(replaced
@@ -1105,7 +1141,7 @@ void runServerSettingsPageTests() {
                 modApi.modrinthReply = originalLookup;
                 modApi.modrinthVersionFilesUpdateReply =
                     QJsonDocument(QJsonObject{{hashes.sha1, release}}).toJson(QJsonDocument::Compact);
-                writeFileAt(jar, originalBytes);
+                replaceFixture(jar, originalBytes);
                 files->refresh();
                 using Action = InstanceFilesPage::SelectionAction;
                 const auto action = [files](Action which) { return files->selectionButtonAt(int(which)); };
@@ -1113,13 +1149,91 @@ void runServerSettingsPageTests() {
                     if (row()) row()->setSelected(true);
                     if (auto *button = action(which); button && button->isEnabled()) button->click();
                 };
-                click(Action::Enable);
+                // 点开关后的警告也在嵌套事件循环里，先安排应答，失败时直接打印原文。
+                const auto toggle = [&](Action which, bool expectBusy = false, QTimer *release = nullptr) {
+                    PromptAnswerer prompts({0});
+                    prompts.start();
+                    click(which);
+                    if (release) {
+                        check(release->isActive() && prompts.answered.isEmpty() && QFileInfo::exists(jar),
+                              "T42 临时占用时点击立即返回，等待期间不嵌套处理事件");
+                    }
+                    const auto wanted = which == Action::Enable ? enabled : jar;
+                    const bool complete = pumpUntil([&] {
+                        return !prompts.answered.isEmpty() || (!expectBusy && QFileInfo::exists(wanted));
+                    }, 4000);
+                    prompts.stop();
+                    const auto first = prompts.answered.value(0);
+                    const auto message = first.title + QLatin1Char(' ') + first.text + QLatin1Char(' ') + first.note;
+                    if (expectBusy) {
+                        check(prompts.answered.size() == 1 && first.title.contains(QStringLiteral("0 / 1"))
+                                  && first.text.contains(QStringLiteral("renamed.jar")),
+                              "T42 持续占用时提示改名失败和文件名", message);
+                    } else {
+                        check(complete && prompts.answered.isEmpty(), "T42 切换模组状态没有意外提示", message);
+                    }
+                };
+#ifdef Q_OS_WIN
+                // 允许后台读写，但不给 FILE_SHARE_DELETE，模拟扫描 JAR 时的改名冲突。
+                const auto hold = [](const QString &path) {
+                    return CreateFileW(QDir::toNativeSeparators(path).toStdWString().c_str(), GENERIC_READ,
+                                       FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+                                       FILE_ATTRIBUTE_NORMAL, nullptr);
+                };
+                const HANDLE brief = hold(jar);
+                check(brief != INVALID_HANDLE_VALUE, "T42 启用前临时占用禁用的 JAR");
+                {
+                    const auto from = root.filePath(QStringLiteral("t42-staging/update.jar"));
+                    const auto to = root.filePath(QStringLiteral("t42-live/update.jar"));
+                    const auto payload = QByteArrayLiteral("release");
+                    FileRename::Move publish{from, to};
+                    check(writeFileAt(from, payload) && QDir().mkpath(QFileInfo(to).absolutePath()) &&
+                              publish.remember() && !publish.attempt() && publish.moved &&
+                              readBytes(to) == payload && !QFileInfo::exists(from),
+                          "T42 更新暂存目录中的文件可按已核对的身份跨目录发布", publish.problem);
+                    FileRename::Move restore{to, from};
+                    check(restore.remember() && writeFileAt(from, "external") && !restore.attempt() && !restore.moved &&
+                              readBytes(to) == payload && readBytes(from) == QByteArrayLiteral("external"),
+                          "T42 回滚重试期间出现同名文件时保留两份内容");
+                }
+                QTimer releaseJar;
+                releaseJar.setSingleShot(true);
+                QObject::connect(&releaseJar, &QTimer::timeout, &releaseJar, [brief] {
+                    if (brief != INVALID_HANDLE_VALUE) CloseHandle(brief);
+                });
+                releaseJar.start(250);
+                toggle(Action::Enable, false, &releaseJar);
+                if (releaseJar.isActive()) {
+                    releaseJar.stop();
+                    if (brief != INVALID_HANDLE_VALUE) CloseHandle(brief);
+                }
+#else
+                toggle(Action::Enable);
+#endif
                 check(!QFileInfo::exists(jar) && readBytes(enabled) == originalBytes,
                       "T42 批量启用移除禁用后缀，保留原文件内容");
-                click(Action::Disable);
+#ifdef Q_OS_WIN
+                const HANDLE busy = hold(enabled);
+                check(busy != INVALID_HANDLE_VALUE, "T42 禁用前持续占用启用的 JAR");
+                if (busy != INVALID_HANDLE_VALUE) {
+                    QElapsedTimer elapsed;
+                    elapsed.start();
+                    toggle(Action::Disable, true);
+                    CloseHandle(busy);
+                    check(elapsed.elapsed() >= 1000 && elapsed.elapsed() < 5000 &&
+                              readBytes(enabled) == originalBytes && !QFileInfo::exists(jar),
+                          "T42 持续占用时限时返回且原模组不变", QString::number(elapsed.elapsed()));
+                }
+#endif
+                toggle(Action::Disable);
                 check(!QFileInfo::exists(enabled) && readBytes(jar) == originalBytes,
                       "T42 批量禁用只给选中的模组加后缀");
-                click(Action::Enable);
+                const auto occupied = root.filePath(QStringLiteral("occupied.jar"));
+                const auto other = QByteArrayLiteral("different");
+                check(writeFileAt(occupied, other) && !FileRename::moveNoReplace(jar, occupied)
+                          && readBytes(jar) == originalBytes && readBytes(occupied) == other,
+                      "T42 改名遇到同名目标时原件和目标内容均保留");
+                toggle(Action::Enable);
                 const auto readyToUpdate = [&] {
                     return pumpUntil([&] {
                         if (!row()) return false;
@@ -1142,30 +1256,32 @@ void runServerSettingsPageTests() {
 
                     // 确认框保持打开时外部更换文件。旧计划必须在请求下载前作废。
                     const QByteArray external = QByteArrayLiteral("T42-external-change");
-                    QTimer mutate;
-                    mutate.setSingleShot(true);
-                    QObject::connect(&mutate, &QTimer::timeout, &mutate, [&] {
-                        writeFileAt(enabled, external);
-                    });
                     PromptAnswerer stale({0, 0});
-                    mutate.start(0);
+                    stale.prepareFirstAnswer = [&] {
+                        const bool written = stale.answered.first().title == QStringLiteral("更新服务端模组")
+                            && replaceFixture(enabled, external);
+                        check(written, "T42 先在更新确认框打开期间写入并回读外部修改");
+                        return written;
+                    };
                     stale.start();
                     click(Action::Update);
                     stale.stop();
-                    mutate.stop();
-                    check(stale.answered.size() == 2 && downloads == 0 && readBytes(enabled) == external,
-                          "T42 确认期间文件已更换时拒绝旧更新方案，外部修改保留");
-                    writeFileAt(enabled, originalBytes);
+                    check(stale.answered.size() == 2 && stale.answered.last().title == QStringLiteral("更新清单已变化")
+                              && downloads == 0 && readBytes(enabled) == external,
+                          "T42 确认期间文件已更换时拒绝旧更新方案，外部修改保留", stale.answered.value(1).text);
+                    replaceFixture(enabled, originalBytes);
                     files->refresh();
                     check(readyToUpdate(), "T42 恢复原模组后可重新检测可用版本", details());
 
+                    const int beforeBroken = downloads;
                     PromptAnswerer rejectBroken({0, 0});
                     rejectBroken.start();
                     click(Action::Update);
                     const bool failed = pumpUntil([&] { return rejectBroken.answered.size() >= 2; }, 20000);
                     rejectBroken.stop();
-                    check(failed && downloads > 0 && readBytes(enabled) == originalBytes && !QFileInfo::exists(upstream),
-                          "T42 新版大小正确但哈希不符时，服务端原模组保留且没有额外副本");
+                    check(failed && rejectBroken.answered.value(1).title == QStringLiteral("更新失败")
+                              && downloads > beforeBroken && readBytes(enabled) == originalBytes && !QFileInfo::exists(upstream),
+                          "T42 新版大小正确但哈希不符时，服务端原模组保留且没有额外副本", rejectBroken.answered.value(1).text);
                     if (failed) {
                         served = nextBytes;
                         const bool retriable = readyToUpdate();

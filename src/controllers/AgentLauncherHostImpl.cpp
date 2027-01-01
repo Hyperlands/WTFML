@@ -18,6 +18,7 @@
 #include "ImportController.hpp"
 
 #include "InstancePagesController.hpp"
+#include "InstanceFileController.hpp"
 #include "agent/AgentInstancePaths.hpp"
 #include "agent/AgentPaths.hpp"
 #include "agent/AgentRepairTransaction.hpp"
@@ -37,6 +38,7 @@
 #include "settings/LauncherSettings.hpp"
 #include "tools/FileHash.hpp"
 #include "util/AppPaths.hpp"
+#include "util/FileRename.hpp"
 #include "util/SystemMemory.hpp"
 
 #include <QCoreApplication>
@@ -1329,12 +1331,32 @@ bool AgentLauncherHostImpl::setModEnabled(const QString &instanceId, const QStri
         }
         return false;
     }
-    if (!dir.rename(fileName, target)) {
+    if (!FileRename::moveNoReplace(sourcePath, targetPath, QDeadlineTimer(FileRename::toggleTimeoutMs))) {
         // 改名失败时原文件还在原处：这里只报原因，不谎称改过。
         if (problem != nullptr) *problem = QCoreApplication::translate("AgentLauncherHostImpl", "重命名失败，文件可能被占用。");
         return false;
     }
     return true;
+}
+
+void AgentLauncherHostImpl::setModEnabledAsync(const QString &instanceId, const QString &fileName,
+                                               bool enabled, const std::function<bool()> &current,
+                                               const ModToggleDone &done) {
+    const auto invalid = InstanceFiles::validateFileName(fileName);
+    if (!invalid.isEmpty()) return done(false, {}, invalid, false);
+    if (!m_owner || !m_owner->m_instanceFileController || fileName.endsWith(QStringLiteral(".jar")) == enabled ||
+        (!fileName.endsWith(QStringLiteral(".jar")) && !fileName.endsWith(QStringLiteral(".jar.disabled")))) {
+        return AgentLauncherHost::setModEnabledAsync(instanceId, fileName, enabled, current, done);
+    }
+    const auto folder = modsDir(instanceId);
+    if (folder.isEmpty() || !QDir(folder).exists())
+        return done(false, {}, QCoreApplication::translate("AgentLauncherHostImpl", "该实例没有 mods 目录。"), false);
+    const auto active = [this, alive = m_alive, instanceId, current, folder] {
+        return alive->load() && current() && folder == modsDir(instanceId) &&
+               (!m_owner->m_launcherManager || !m_owner->m_launcherManager->isVersionRunning(instanceId));
+    };
+    m_owner->m_instanceFileController->toggleForAgent(QDir(folder).filePath(fileName), active,
+        [done, fileName](const QString &problem) { done(problem.isEmpty(), fileName, problem, false); });
 }
 
 bool AgentLauncherHostImpl::settings(AgentHostSettings *settings, QString *problem) {

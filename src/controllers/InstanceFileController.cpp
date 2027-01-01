@@ -3,10 +3,12 @@
 
 #include "InlineMessage.hpp"
 #include "InstanceFilesPage.hpp"
+#include "InstanceSettingsDialog.hpp"
 #include "OverlayHost.hpp"
 #include "manage/FolderManager.hpp"
 #include "util/WriteDirectoryGuard.hpp"
 #include "util/AppPaths.hpp"
+#include "util/FileRename.hpp"
 #include "util/SentenceJoin.hpp"
 #include "operations/OperationReport.hpp"
 #include <QUuid>
@@ -14,6 +16,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QPointer>
 #include <QScopeGuard>
 #include <QSet>
 #include <QSaveFile>
@@ -102,41 +105,51 @@ void InstanceFileController::endFileOperation(const QStringList &ids) {
     for (const QString &id : ids) m_host.setFileOperationBusy(id, false);
 }
 
+namespace {
+QString toggleTarget(const QString &path) {
+    const auto suffix = InstanceFilesPage::disabledSuffix();
+    return path.endsWith(suffix, Qt::CaseInsensitive) ? path.left(path.size() - suffix.size()) : path + suffix;
+}
+
+QString validateToggle(const FileRename::Move &move) {
+    const QFileInfo info(move.from);
+    const QString path = QDir::toNativeSeparators(move.from);
+    if (!info.exists()) return InstanceFileController::tr("未找到「%1」。").arg(path);
+    QString problem;
+    if (!WriteDirectoryGuard::acquire(move.from, &problem)) return problem;
+    if (info.isDir())
+        return InstanceFileController::tr("「%1」是文件夹，无法启用 / 禁用。\n\n（文件夹被重命名后，其中的内容将无法被游戏读取。）")
+            .arg(path);
+    if (QFileInfo::exists(move.to))
+        return InstanceFileController::tr("目标「%1」已存在。请先重命名或删除现有项目。")
+            .arg(QDir::toNativeSeparators(move.to));
+    return {};
+}
+
+QString toggleFailure(const QString &path) {
+    return InstanceFileController::tr("无法重命名「%1」。请关闭占用文件的程序后重试。")
+        .arg(QDir::toNativeSeparators(path));
+}
+
+QString toggleLog(const FileRename::Move &move) {
+    return move.to.endsWith(InstanceFilesPage::disabledSuffix(), Qt::CaseInsensitive)
+        ? InstanceFileController::tr("禁用文件：%1").arg(QDir::toNativeSeparators(move.from))
+        : InstanceFileController::tr("启用文件：%1").arg(QDir::toNativeSeparators(move.to));
+}
+} // namespace
+
 bool InstanceFileController::toggle(const QString &path, QString *problem) {
-    if (const QString why = firstRefusal({path}); !why.isEmpty()) {
+    FileRename::Move move{path, toggleTarget(path)};
+    QString why = firstRefusal({path});
+    if (why.isEmpty()) why = validateToggle(move);
+    if (why.isEmpty() && !FileRename::moveNoReplace(path, move.to, QDeadlineTimer(FileRename::toggleTimeoutMs)))
+        why = toggleFailure(path);
+    if (!why.isEmpty()) {
         if (problem) *problem = why;
         else InlineMessage::warning(m_overlay, tr("修改失败"), why);
         return false;
     }
-    return toggleUnchecked(path, problem);
-}
-
-bool InstanceFileController::toggleUnchecked(const QString &path, QString *problem) {
-    const auto fail = [this, problem](const QString &text) {
-        if (problem) *problem = text;
-        else InlineMessage::warning(m_overlay, tr("修改失败"), text);
-        return false;
-    };
-    const QFileInfo info(path);
-    if (!info.exists())
-        return fail(tr("未找到「%1」。").arg(QDir::toNativeSeparators(path)));
-    QString lockProblem;
-    if (!WriteDirectoryGuard::acquire(path, &lockProblem)) return fail(lockProblem);
-    if (info.isDir())
-        return fail(tr("「%1」是文件夹，无法启用 / 禁用。\n\n（文件夹被重命名后，其中的内容将无法被游戏读取。）")
-                        .arg(QDir::toNativeSeparators(path)));
-    const QString suffix = InstanceFilesPage::disabledSuffix();
-    const QString target = info.fileName().endsWith(suffix, Qt::CaseInsensitive)
-                               ? path.left(path.size() - suffix.size()) : path + suffix;
-    if (QFileInfo::exists(target))
-        return fail(tr("目标「%1」已存在。请先重命名或删除现有项目。")
-                        .arg(QDir::toNativeSeparators(target)));
-    if (!QFile::rename(path, target))
-        return fail(tr("无法重命名「%1」。请关闭占用文件的程序后重试。")
-                        .arg(QDir::toNativeSeparators(path)));
-    log(target.endsWith(suffix, Qt::CaseInsensitive)
-            ? tr("禁用文件：%1").arg(QDir::toNativeSeparators(path))
-            : tr("启用文件：%1").arg(QDir::toNativeSeparators(target)));
+    log(toggleLog(move));
     return true;
 }
 
@@ -232,48 +245,93 @@ void recordBatchReport(const QString &instanceId, const QString &title,
 }
 }  // namespace
 
-void InstanceFileController::toggleMany(const QStringList &paths, bool disable) {
-    if (paths.isEmpty()) return;
+void InstanceFileController::toggleMany(const QStringList &paths, std::optional<bool> disable,
+                                        InstanceSettingsDialog *page) {
+    if (paths.isEmpty() || m_togglePending) return;
+    const auto current = [guard = QPointer<InstanceSettingsDialog>(page), hasPage = page != nullptr,
+                          visible = page && page->isVisible(), id = page ? page->instanceId() : QString(),
+                          root = AppPaths::minecraftDir()] {
+        return root == AppPaths::minecraftDir() && (!hasPage ||
+            (guard && guard->instanceId() == id && (!visible || guard->isVisible())));
+    };
+    const auto refresh = [guard = QPointer<InstanceSettingsDialog>(page), current] {
+        if (guard && current()) guard->refreshFilePages();
+    };
     if (const QString why = firstRefusal(paths); !why.isEmpty()) {
         InlineMessage::warning(m_overlay, tr("修改失败"), why);
+        refresh();
         return;
     }
-    const QString suffix = InstanceFilesPage::disabledSuffix();
+    m_togglePending = true;
     const QStringList ids = beginFileOperation(paths);
-    int changed = 0, failed = 0;
-    QStringList problems;
+    auto batch = std::make_shared<FileRename::ToggleBatch>();
     QList<OperationReport::Entry> entries;
-    for (const QString &path : paths) {
-        if (path.endsWith(suffix, Qt::CaseInsensitive) == disable) {
-            entries.append(OperationReport::Entry{
-                QFileInfo(path).fileName(), QFileInfo(path).size(),
-                OperationReport::EntryState::Skipped, QObject::tr("已是目标状态")});
-            continue;
+    QList<qsizetype> indices;
+    for (const auto &path : paths) {
+        const QFileInfo info(path);
+        const bool skip = disable && path.endsWith(InstanceFilesPage::disabledSuffix(), Qt::CaseInsensitive) == *disable;
+        if (!skip) {
+            indices.append(entries.size());
+            batch->moves.append(FileRename::Move{path, toggleTarget(path)});
         }
-        QString problem;
-        if (toggleUnchecked(path, &problem)) {
-            ++changed;
-            entries.append(OperationReport::Entry{
-                QFileInfo(path).fileName(), QFileInfo(path).size(),
-                OperationReport::EntryState::Done, QString()});
-        } else {
-            ++failed;
-            if (!problem.isEmpty() && !problems.contains(problem)) problems.append(problem);
-            entries.append(OperationReport::Entry{
-                QFileInfo(path).fileName(), QFileInfo(path).size(),
-                OperationReport::EntryState::Failed, problem});
-        }
+        entries.append(OperationReport::Entry{info.fileName(), info.size(), OperationReport::EntryState::Skipped,
+                                               skip ? tr("已是目标状态") : QString()});
     }
-    endFileOperation(ids);
-    recordBatchReport(ids.isEmpty() ? QString() : ids.constFirst(),
-                      disable ? tr("批量禁用 %1 项").arg(paths.size())
-                              : tr("批量启用 %1 项").arg(paths.size()),
-                      entries);
-    log(tr("%1：已处理 %2 个文件。").arg(disable ? tr("批量禁用") : tr("批量启用")).arg(changed));
-    if (failed > 0)
-        InlineMessage::warning(m_overlay, tr("修改失败"),
-                               tr("有 %1 个文件修改失败。\n\n%2")
-                                   .arg(failed).arg(problems.join(QStringLiteral("\n"))));
+    batch->validate = [current](qsizetype, const FileRename::Move &move) {
+        return current() ? validateToggle(move) : tr("文件位置已变化，请刷新后重试。");
+    };
+    batch->finished = [this, current, refresh, ids, disable, entries, indices](const auto &moves) mutable {
+        QStringList problems;
+        int changed = 0;
+        for (qsizetype i = 0; i < moves.size(); ++i) {
+            const auto &move = moves.at(i);
+            auto &entry = entries[indices.at(i)];
+            if (move.moved) {
+                ++changed;
+                entry.state = OperationReport::EntryState::Done;
+                log(toggleLog(move));
+            } else {
+                const auto why = move.problem.isEmpty() ? toggleFailure(move.from)
+                    : tr("「%1」：%2").arg(QFileInfo(move.from).fileName(), move.problem);
+                entry = OperationReport::Entry{QFileInfo(move.from).fileName(), QFileInfo(move.from).size(),
+                                               OperationReport::EntryState::Failed, why};
+                if (!problems.contains(why)) problems.append(why);
+            }
+        }
+        endFileOperation(ids);
+        m_togglePending = false;
+        if (!current()) return;
+        if (disable) {
+            recordBatchReport(ids.isEmpty() ? QString() : ids.constFirst(),
+                              *disable ? tr("批量禁用 %1 项").arg(entries.size()) : tr("批量启用 %1 项").arg(entries.size()),
+                              entries);
+            log(tr("%1：已处理 %2 个文件。").arg(*disable ? tr("批量禁用") : tr("批量启用")).arg(changed));
+        }
+        if (!problems.isEmpty())
+            InlineMessage::warning(m_overlay, tr("修改失败"), disable
+                ? tr("有 %1 个文件修改失败。\n\n%2").arg(moves.size() - changed).arg(problems.join(QStringLiteral("\n")))
+                : problems.first());
+        refresh();
+    };
+    batch->run(this);
+}
+
+void InstanceFileController::toggleForAgent(const QString &path, std::function<bool()> current,
+                                            std::function<void(const QString &)> done) {
+    if (const auto why = firstRefusal({path}); !why.isEmpty()) return done(why);
+    const auto ids = beginFileOperation({path});
+    auto batch = std::make_shared<FileRename::ToggleBatch>();
+    batch->moves.append(FileRename::Move{path, toggleTarget(path)});
+    batch->validate = [current, root = AppPaths::minecraftDir()](qsizetype, const FileRename::Move &move) {
+        return current() && root == AppPaths::minecraftDir() ? validateToggle(move)
+            : tr("文件位置已变化，请刷新后重试。");
+    };
+    batch->finished = [this, ids, done](const auto &moves) {
+        endFileOperation(ids);
+        const auto &move = moves.first();
+        done(move.moved ? QString() : tr("「%1」：%2").arg(QFileInfo(move.from).fileName(), move.problem));
+    };
+    batch->run(this);
 }
 
 void InstanceFileController::removeMany(const QStringList &paths) {
