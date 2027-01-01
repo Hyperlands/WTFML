@@ -39,6 +39,8 @@
 #include <QColor>
 #include <QEvent>
 #include <QFont>
+#include <QFontDatabase>
+#include <QRawFont>
 #include <QGraphicsDropShadowEffect>
 #include <QGraphicsOpacityEffect>
 #include <QPointer>
@@ -259,13 +261,35 @@ QFont handPx(QFont font, Theme::HandFont which, int px, qreal spacing) {
 /// 问候和名字之间那一格，按标题字号的比例算（文楷那 3~4 px 字距另算在问候末字后面）。
 constexpr qreal kHeroGapEm = 0.4;
 
+// 文楷是子集。Windows 的 Qt 在第一次补字时会遍历系统字体，常见姓名里的「鑫」「曦」
+// 就会触发。只在系统楷体能显示整段时改用它，扩展区和其他文字仍允许 Qt 逐字补齐。
+QFont homeKaiFont(QFont primary, const QString &text) {
+#ifdef Q_OS_WIN
+    if (text.isEmpty()) return primary;
+    const auto codes = text.toUcs4();
+    const auto covers = [&codes](const QFont &font) {
+        const QRawFont raw = QRawFont::fromFont(font);
+        return raw.isValid() && std::all_of(codes.cbegin(), codes.cend(),
+            [&raw](uint code) { return raw.supportsCharacter(code); });
+    };
+    if (!covers(primary) && QFontDatabase::hasFamily(QStringLiteral("KaiTi"))) {
+        QFont kai = primary;
+        kai.setFamily(QStringLiteral("KaiTi"));
+        if (covers(kai)) return kai;
+    }
+#else
+    Q_UNUSED(text);
+#endif
+    return primary;
+}
+
 /// 名字（或「WTFML」）那一段的英文手写体：Dancing Script 放大 1.2 倍（x 高只有文楷七成，同号显小）、
 /// 字距 0（连笔字）；注册不上或字号未定时退回 @p han。
 QFont heroScriptFont(const QFont &han) {
     const QString script = Theme::handFamily(Theme::HandFont::Script);
     if (script.isEmpty() || han.pixelSize() <= 0) return han;
     QFont font = han;
-    font.setFamilies(QStringList{script} + han.families());
+    font.setFamily(script);
     font.setPixelSize(qRound(han.pixelSize() * 1.2));
     font.setLetterSpacing(QFont::AbsoluteSpacing, 0);
     return font;
@@ -286,10 +310,15 @@ QFont heroWordFont(const QFont &han, const QString &word) {
 class HomeGreetingLabel final : public ElidedLabel {
 public:
     using ElidedLabel::ElidedLabel;
+    void setTitleFont(const QFont &font) {
+        m_leadFont = font;
+        Theme::markDisplay(this, homeKaiFont(font, text()));
+    }
     void setGreeting(const QString &text, const QString &name) {
         // updateBottomBar() 每次进度刷新都会走到这里：没变就不重画。
         if (text == this->text() && name == m_name) return;
         m_name = name;
+        if (testAttribute(Qt::WA_SetFont)) setFont(homeKaiFont(m_leadFont, text));
         setText(text);
         update();
     }
@@ -299,14 +328,14 @@ public:
     QSize sizeHint() const override { return withScriptRoom(ElidedLabel::sizeHint()); }
     QSize minimumSizeHint() const override { return withScriptRoom(ElidedLabel::minimumSizeHint()); }
     QString shownWord() const {
-        const int room = contentsRect().width() - QFontMetrics(font()).horizontalAdvance(lead()) - gap();
+        const int room = contentsRect().width() - QFontMetrics(m_leadFont).horizontalAdvance(lead()) - gap();
         const QString shown = QFontMetrics(wordFont()).elidedText(word(), Qt::ElideRight, room);
         // 窄到连「名…」都放不下：照样留「…」，句子形状不散。
         return shown.isEmpty() && !word().isEmpty() ? QStringLiteral("…") : shown;
     }
     QString shown() const { return lead().isEmpty() ? shownWord() : lead() + QLatin1Char(' ') + shownWord(); }
     int shownWidth() const {
-        return QFontMetrics(font()).horizontalAdvance(lead()) + gap() +
+        return QFontMetrics(m_leadFont).horizontalAdvance(lead()) + gap() +
                QFontMetrics(wordFont()).horizontalAdvance(shownWord());
     }
 
@@ -315,10 +344,10 @@ protected:
         QPainter painter(this);
         painter.setPen(palette().color(foregroundRole()));
         const QRect box = contentsRect();
-        QPointF pen(box.left(), box.top() + QFontMetrics(font()).ascent());
-        painter.setFont(font());
+        QPointF pen(box.left(), box.top() + QFontMetrics(m_leadFont).ascent());
+        painter.setFont(m_leadFont);
         painter.drawText(pen, lead());
-        pen.rx() += QFontMetrics(font()).horizontalAdvance(lead()) + gap();
+        pen.rx() += QFontMetrics(m_leadFont).horizontalAdvance(lead()) + gap();
         painter.setFont(wordFont());
         painter.drawText(pen, shownWord());
     }
@@ -328,11 +357,12 @@ private:
         const QFont script = heroScriptFont(font());
         if (script == font()) return size;
         const QMargins m = contentsMargins();
-        const QFontMetrics hanFm(font());
+        const QFontMetrics hanFm(m_leadFont);
         const QFontMetrics scriptFm(script);
         // 基线留在文楷 ascent（实测 Dancing Script 高字母顶部不超）；底部按两者较大的 descent 留足，
         // 含最后一行像素（QRect::bottom() == height - 1）。不管当前名字是不是西文都留，换名不跳。
-        const int need = m.top() + hanFm.ascent() + qMax(hanFm.descent(), scriptFm.descent()) + 1 + m.bottom();
+        const int need = m.top() + hanFm.ascent() +
+                         std::max({hanFm.descent(), scriptFm.descent(), QFontMetrics(font()).descent()}) + 1 + m.bottom();
         if (size.height() < need) size.setHeight(need);
         return size;
     }
@@ -345,6 +375,7 @@ private:
     }
     int gap() const { return lead().isEmpty() ? 0 : qRound(font().pixelSize() * kHeroGapEm); }
 
+    QFont m_leadFont;
     QString m_name;
 };
 
@@ -1408,9 +1439,9 @@ void MainWindowUI::fitHomeQuoteFont() {
     const QMargins m = homeHeroQuote->contentsMargins();
     homeHeroQuote->setFixedHeight(m.top() + line + m.bottom());
     // 放得下整句的最大一号；到下限还放不下就用下限，交给省略号。
-    const int px = Theme::fitPixelSize(Theme::quoteFont(homeHeroQuote->font(), homeQuoteScript, hi),
-                                       homeHeroQuote->text(), homeHeroQuote->contentsRect().width(), hi, lo);
-    const QFont font = Theme::quoteFont(homeHeroQuote->font(), homeQuoteScript, px);
+    QFont font = Theme::quoteFont(homeHeroQuote->font(), homeQuoteScript, hi);
+    if (homeQuoteScript == Theme::QuoteScript::Han) font = homeKaiFont(font, homeHeroQuote->text());
+    font.setPixelSize(Theme::fitPixelSize(font, homeHeroQuote->text(), homeHeroQuote->contentsRect().width(), hi, lo));
     if (homeQuoteScript == Theme::QuoteScript::Kana) {
         // 日文走系统字体链，不算手写体：不挂 wtfmlDisplay（ui_check 按它查手写体有没有漏）。
         homeHeroQuote->setFont(font);
@@ -1509,13 +1540,8 @@ QWidget *MainWindowUI::setupHomePage() {
         // 窄于 1024 的窗口：标题收一号（50 → 40），一言换到窄窗那档字号区间，立绘缩到七成二（设计稿 @media）。
         const auto applyScale = [this, homeTab, welcome]() {
             const bool narrow = homeTab->window()->width() < 1024;
-            QFont titleFont = handPx(welcome->font(), Theme::HandFont::KaiLight,
-                                     narrow ? 40 : kHomeHeroTitlePixelSize, narrow ? 3 : 4);
-            // 名字里文楷没有的字（é、Я、假名）先落系统楷体，笔意还接得上；再没有才到系统字体。
-            QStringList families = titleFont.families();
-            if (families.size() >= 2) families.insert(1, QStringLiteral("KaiTi"));
-            titleFont.setFamilies(families);
-            Theme::markDisplay(welcome, titleFont);
+            welcome->setTitleFont(handPx(welcome->font(), Theme::HandFont::KaiLight,
+                                         narrow ? 40 : kHomeHeroTitlePixelSize, narrow ? 3 : 4));
             updateHomeQuoteFont(narrow);
             if (skinViewer != nullptr) {
                 skinViewer->setMaximumHeight(narrow ? kHomeSkinViewerHeight * 72 / 100 : kHomeSkinViewerHeight);
@@ -2367,7 +2393,8 @@ void MainWindowUI::setHomeQuickRows(const QList<HomeQuickItem> &current,
             if (item.empty) {
                 name->setFont(Theme::textFont(name->font(), Theme::TextRole::Heading));
             } else {
-                Theme::markDisplay(name, handPx(name->font(), Theme::HandFont::Kai, kHomeCurrentNameMaxPixelSize, 3));
+                const QFont kai = handPx(name->font(), Theme::HandFont::Kai, kHomeCurrentNameMaxPixelSize, 3);
+                Theme::markDisplay(name, homeKaiFont(kai, item.name));
                 // 长名先收字号，到下限还放不下才收省略号；行高按上限钉死，下面那行和按钮不挪。
                 name->setFitPixelRange(kHomeCurrentNameMaxPixelSize, kHomeCurrentNameMinPixelSize);
             }
