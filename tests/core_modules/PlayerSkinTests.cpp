@@ -5,6 +5,8 @@
 #include <QNetworkAccessManager>
 #include <QNetworkProxy>
 #include <QNetworkReply>
+#include <QSemaphore>
+#include <QThreadPool>
 
 void runPlayerSkinTests(const QString &sandbox) {
     section("T. 玩家外观（档案解析 + 内容寻址缓存）");
@@ -595,6 +597,40 @@ void runPlayerSkinTests(const QString &sandbox) {
                   : route == Route::Local ? "T9 回环地址按应用代理规则完成重试，不创建多余的直连管理器"
                                           : "T9 默认三次都使用原网络管理器，无直连回退");
             QFile::remove(PlayerSkinStore::cachePathForUrl(testUrl));
+        }
+
+        // 在本进程内延迟代理查询，不改系统代理。旧查询晚到时，同一 URL 可以重新下载。
+        {
+            PlayerSkinStore store;
+            store.setAllowDirectTextures(true);
+            const QString testUrl = PlayerSkinStore::textureUrlForHash(QString(64, QLatin1Char('9')));
+            const int before = textureRequests;
+            int failures = 0, ready = 0;
+            QObject::connect(&store, &PlayerSkinStore::failed, &store, [&] { ++failures; });
+            QObject::connect(&store, &PlayerSkinStore::textureReady, &store, [&] { ++ready; });
+            auto *pool = QThreadPool::globalInstance();
+            const int oldLimit = pool->maxThreadCount();
+            QSemaphore blocked, release, finished;
+            pool->setMaxThreadCount(1);
+            pool->start([&] {
+                blocked.release();
+                release.tryAcquire(1, 18000);
+                finished.release();
+            });
+            const bool queued = blocked.tryAcquire(1, 3000);
+            textureFailures = 2;
+            store.fetchTexture(testUrl);
+            const bool expired = pumpUntil([&] { return failures > 0 || ready > 0; }, 12500);
+            check(queued && expired && failures == 1 && ready == 0 && textureRequests == before + 2,
+                  "T9 代理探测阻塞时贴图按总时限结束，不发第三次请求");
+            store.fetchTexture(testUrl);
+            release.release();
+            finished.acquire();
+            pool->setMaxThreadCount(oldLimit);
+            const bool delivered = pumpUntil([&] { return ready > 0; }, 3000);
+            pump(100);
+            check(delivered && ready == 1 && failures == 1 && textureRequests == before + 3,
+                  "T9 超时后同一贴图可以重新请求，迟到的代理结果不影响新任务");
         }
 
         // 排队中的作业跟着对象一起删掉：名额腾出来也不许偷偷发。
