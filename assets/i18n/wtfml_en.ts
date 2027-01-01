@@ -39816,6 +39816,14 @@ Current file: %2</translation>
     <context>
         <name>ResourceSearchController</name>
         <message>
+            <source>正在加载其余版本…</source>
+            <translation>Loading remaining versions…</translation>
+        </message>
+        <message>
+            <source>部分版本未加载，已获取的版本仍可下载。</source>
+            <translation>Some versions are missing. You can still download the versions shown.</translation>
+        </message>
+        <message>
             <source>下一页</source>
             <translation>Next page</translation>
         </message>

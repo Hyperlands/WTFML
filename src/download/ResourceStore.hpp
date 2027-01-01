@@ -44,6 +44,7 @@
 
 #include <QByteArray>
 #include <QCache>
+#include <QDeadlineTimer>
 #include <QHash>
 #include <QJsonArray>
 #include <QList>
@@ -164,7 +165,10 @@ public:
     void fetchVersions(const QString &requestKey, const QString &projectId,
                        ResourceCatalog::Source source, const QString &gameVersion,
                        const QString &loader = QString(), bool allPages = false);
-    /// 关闭详情或切换平台时停止该清单的请求，并释放尚未合并的分页。
+    /// 仅供下载树和详情浏览整合包。共用完整清单，行的筛选在本地完成。
+    void fetchModpackVersions(const QString &requestKey, const QString &projectId,
+                              ResourceCatalog::Source source);
+    /// 关闭详情时只撤下该读者，最后一个读者离开时才取消传输。
     void cancelVersions(const QString &requestKey);
 
     /**
@@ -431,6 +435,8 @@ signals:
     void modrinthFilesFinished(const QString &requestKey, const QHash<QString, QString> &projects,
                               const QHash<QString, ResourceCatalog::VersionEntry> &versions,
                               const QString &problem);
+    /// 整合包首批结果，后续仍会收到一次 versionsFinished。后页失败时保留已取得的版本并带上错误。
+    void modpackVersionsPreview(const QString &requestKey, const QList<ResourceCatalog::VersionEntry> &versions);
     void versionsFinished(const QString &requestKey,
                           const QList<ResourceCatalog::VersionEntry> &versions,
                           const QString &problem, int httpStatus = 0);
@@ -476,10 +482,10 @@ private:
     void requestVersionsPage(const QString &requestKey, const QString &projectId,
                              ResourceCatalog::Source source, const QString &gameVersion,
                              const QString &loader, const QString &apiBase);
-    /// 解析一发版本列表回复；失败时**已经发过** versionsFinished，调用方直接 return。
-    bool parseVersionsReply(const QString &requestKey, ResourceCatalog::Source source,
-                            QNetworkReply *reply, const QString &jobError,
-                            QJsonDocument *out);
+    QString parseVersionsReply(ResourceCatalog::Source source, QNetworkReply *reply,
+                               const QString &jobError, QJsonDocument *out);
+    void finishVersions(const QString &key, const QList<ResourceCatalog::VersionEntry> &versions,
+                        const QString &problem, int status = 0, qint64 bodyBytes = 0);
 
     /// 失败话术（**不是** 429：那条有自己唯一的一句话，见 HttpClient::throttledText）。
     /// 正文里带着接口自己那句 `description` 时把它带上 —— 实测接口报错就是这个形状，
@@ -557,11 +563,33 @@ private:
     /// 随 `m_replies` 一起摘掉。
     struct VersionsPageRun {
         QJsonArray files;  ///< 含服务端包，跨页的父子文件等取完后一起匹配。
+        QSet<qint64> fileIds;
         qint64 bodyBytes = 0;
         int total = -1;
         int pages = 0;
+        int requestSize = 50;
+        bool retriedTimeout = false;
+        QList<ResourceCatalog::VersionEntry> versions() const;
     };
     QHash<QString, VersionsPageRun> m_versionsPages;
+
+    // 同一个项目的树行和详情页各有自己的请求键。内部传输键每轮唯一，回调里重试也能区分新旧请求。
+    struct PackRun {
+        QString identity;
+        QList<ResourceCatalog::VersionEntry> preview;
+    };
+    quint64 m_packSerial = 0;
+    quint64 m_packConfig = 0;
+    QHash<QString, PackRun> m_packRuns;
+    QHash<QString, QString> m_packReaders;
+    struct PackCache {
+        QDeadlineTimer expiry{120000};
+        QList<ResourceCatalog::VersionEntry> versions;
+        VersionsPageRun checkpoint;  ///< 有分页时仅可用于续取，不能作为完整清单返回。
+    };
+    QCache<QString, PackCache> m_packCache{4096};  ///< 按文件数和原始字节数计费，每项至少 64。
+    void savePackCheckpoint(const QString &key, const VersionsPageRun &pages);
+    void previewPack(const QString &key, const VersionsPageRun &pages);
 
     /// 「这一串文件各自该换成哪一版」那一批（见 fetchLatestVersions）。**和上面那张表
     /// 不是一个形状**：那一批是"分几发出去、合并着回**一发**信号"，所以要存的是"这一批

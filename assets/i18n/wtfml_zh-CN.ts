@@ -39207,6 +39207,14 @@ Minecraft %2 / %3
     <context>
         <name>ResourceSearchController</name>
         <message>
+            <source>正在加载其余版本…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>部分版本未加载，已获取的版本仍可下载。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>下一页</source>
             <translation type="unfinished"></translation>
         </message>

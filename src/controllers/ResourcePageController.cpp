@@ -9,6 +9,7 @@
 #include <QDesktopServices>
 #include <QFileInfo>
 #include <QTimer>
+#include <QTreeWidget>
 #include <QUrl>
 #include <algorithm>
 #include "MainWindow.hpp"
@@ -128,7 +129,7 @@ void ResourcePageController::applyChips() {
         chip.text = series == ResourceCatalog::otherSeriesKey() ? tr("其他") : series;
         chips.append(chip);
     }
-    if (m_state.keepVersionFilter && !m_state.chip.isEmpty() &&
+    if ((m_state.keepVersionFilter || m_state.preview || !m_state.partialProblem.isEmpty()) && !m_state.chip.isEmpty() &&
         std::none_of(chips.cbegin(), chips.cend(), [this](const auto &chip) {
             return chip.key == m_state.chip;
         })) {
@@ -143,7 +144,13 @@ void ResourcePageController::applyChips() {
 
 void ResourcePageController::refreshVersions() {
     m_state.loaded = false;
+    m_state.preview = false;
+    m_state.partialProblem.clear();
     m_page->setLoading(tr("正在读取版本列表…"));
+    if (m_state.kind == ResourceCatalog::Kind::Modpack) {
+        m_owner.m_resourceStore->fetchModpackVersions(m_state.requestKey, m_state.projectId, m_state.source);
+        return;
+    }
     // 详情页的「全部」、系列和快照都从同一份清单生成。接口提前按实例筛选会丢掉
     // 其他版本和加载器的发布，切换筛选也找不回来。CurseForge 仍需逐页取全。
     m_owner.m_resourceStore->fetchVersions(m_state.requestKey, m_state.projectId, m_state.source,
@@ -155,7 +162,7 @@ void ResourcePageController::selectVersionSource(const QString &key) {
     const auto found = std::find_if(m_versionSources.cbegin(), m_versionSources.cend(),
         [&key](const auto &hit) { return ResourceCatalog::sourceKey(hit.source) == key; });
     if (found == m_versionSources.cend()) return;
-    if (!m_state.loaded) m_owner.m_resourceStore->cancelVersions(m_state.requestKey);
+    if (!m_state.loaded || m_state.preview) m_owner.m_resourceStore->cancelVersions(m_state.requestKey);
     m_state.source = found->source;
     m_state.projectId = found->projectId;
     m_state.iconKey = found->iconCacheId();
@@ -173,8 +180,11 @@ void ResourcePageController::selectVersionSource(const QString &key) {
 }
 
 void ResourcePageController::setVersions(const QList<ResourceCatalog::VersionEntry> &versions,
-                                         const QString &problem) {
-    if (!problem.isEmpty()) {
+                                         const QString &problem, bool preview) {
+    const bool preserveView = m_state.preview;
+    m_state.preview = preview;
+    if (!problem.isEmpty() && versions.isEmpty()) {
+        m_state.loaded = false;
         m_page->setFailed(problem, [this] {
             if (m_state.open) {
                 refreshVersions();
@@ -182,10 +192,12 @@ void ResourcePageController::setVersions(const QList<ResourceCatalog::VersionEnt
         });
         return;
     }
+    m_state.partialProblem = problem;
     m_state.versions = versions;
     m_state.loaded = true;
     applyChips();
-    fillGroups(m_state.kind == ResourceCatalog::Kind::Mod && !m_state.preselectedGameVersion.isEmpty());
+    fillGroups(m_state.kind == ResourceCatalog::Kind::Mod && !m_state.preselectedGameVersion.isEmpty(),
+               preserveView);
 }
 
 bool ResourcePageController::open(const QString &iconKey, const QString &kindKey,
@@ -304,8 +316,7 @@ bool ResourcePageController::open(const QString &iconKey, const QString &kindKey
     refreshVersions();
 
     // **最后**才开页：摆上去就返回，收页之后才走下面那条钩子。
-    // NOTE: 上面发出去的两条请求都是异步的，答复在开页之后落地 —— 所以"先发请求、
-    // 再开页"和"先开页、再发请求"对用户是同一件事。
+    // 命中图标或整合包清单缓存时，页面内容已经就绪。
     if (!overlay->showPage(page, page->titleText())) {
         // 摆不上去（布局还没搭好那种）：这一趟就当没开。状态原样落回去，和没进来一样。
         m_state.open = false;
@@ -326,7 +337,7 @@ bool ResourcePageController::open(const QString &iconKey, const QString &kindKey
                 return;
             }
             m_state.open = false;
-            if (!m_state.loaded && m_owner.m_resourceStore) {
+            if ((!m_state.loaded || m_state.preview) && m_owner.m_resourceStore) {
                 m_owner.m_resourceStore->cancelVersions(m_state.requestKey);
             }
             m_state.dependencyAskedIds.clear();
@@ -364,7 +375,7 @@ void ResourcePageController::onShowSnapshotsChanged(bool showSnapshots) {
     }
 }
 
-void ResourcePageController::fillGroups(bool positionInitialVersion) {
+void ResourcePageController::fillGroups(bool positionInitialVersion, bool preserveView) {
     if (!m_state.open || m_page == nullptr || !m_state.loaded) {
         return;
     }
@@ -379,8 +390,9 @@ void ResourcePageController::fillGroups(bool positionInitialVersion) {
     groups.reserve(grouped.size());
     int initialGroup = -1;
     const ResourceCatalog::VersionEntry *preview = nullptr;
-    // 服务端包只存在于 CurseForge 的整合包上（Modrinth 没有这个概念，整格恒空）。
-    const bool offersServerPacks = m_state.kind == ResourceCatalog::Kind::Modpack &&
+    // 首批只展示客户端文件。服务端包仍等完整清单到齐、跨页关联结束后才显示。
+    const bool partial = m_state.preview || !m_state.partialProblem.isEmpty();
+    const bool offersServerPacks = !partial && m_state.kind == ResourceCatalog::Kind::Modpack &&
                                    m_state.source == ResourceCatalog::Source::CurseForge;
     for (const auto &group : grouped) {
         ResourceDetail::Group out;
@@ -441,7 +453,10 @@ void ResourcePageController::fillGroups(bool positionInitialVersion) {
     if (preview) m_state.dependencies = ModDependencies::displayedRequiredDependencies(*preview);
     updateDependencies();
 
-    if (groups.isEmpty()) {
+    if (groups.isEmpty() && partial) {
+        // 后页可能包含所选版本，此时不能显示「暂无可下载的版本」。
+        m_page->setPlaceholder({});
+    } else if (groups.isEmpty()) {
         if (!m_state.chip.isEmpty()) {
             m_page->setPlaceholder(tr("此游戏版本暂无可下载的版本。"));
         } else if (!m_state.showSnapshots && !m_state.versions.isEmpty()) {
@@ -449,9 +464,15 @@ void ResourcePageController::fillGroups(bool positionInitialVersion) {
         } else {
             m_page->setGroups({});
         }
-        return;
+    } else {
+        m_page->setGroups(groups, positionInitialVersion ? initialGroup : -1, preserveView);
     }
-    m_page->setGroups(groups, positionInitialVersion ? initialGroup : -1);
+    if (partial) {
+        ResourceSearchController::appendVersionProgress(m_page->versionList()->invisibleRootItem(),
+            m_state.partialProblem, [this] {
+                if (m_state.open) refreshVersions();
+            });
+    }
 }
 
 void ResourcePageController::updateDependencies() {

@@ -28,6 +28,7 @@ constexpr int kVersionsRequestKeyRole = Qt::UserRole + 41;
 constexpr int kSearchSourceRankRole = Qt::UserRole + 42;
 constexpr int kSearchRankRole = Qt::UserRole + 43;
 constexpr int kSearchErrorRole = Qt::UserRole + 44;
+constexpr int kVersionsFailedRole = Qt::UserRole + 45;
 
 /// 新版本号（26.1 / 26.2 …）在下载树里归成 `26.x` 一行；1.21 这类旧写法保持原样。
 QString downloadVersionRowKey(const QString &version)
@@ -69,6 +70,22 @@ ResourceSearchController::DetailFilters ResourceSearchController::detailFilters(
             MainWindowViewData::loaderGroupKey(loader)};
 }
 
+void ResourceSearchController::clearResults(ResourceCatalog::Kind kind, QTreeWidget *tree) {
+    if (kind == ResourceCatalog::Kind::Modpack) {
+        const int column = MainWindowUI::versionTreeKeyColumn();
+        for (int i = 0; i < tree->topLevelItemCount(); ++i) {
+            auto *hit = tree->topLevelItem(i);
+            for (int j = 0; j < hit->childCount(); ++j) {
+                const QString key = hit->child(j)->data(column, kVersionsRequestKeyRole).toString();
+                if (key.isEmpty()) continue;
+                m_owner.m_resourceStore->cancelVersions(key);
+                m_owner.m_resourceVersions.remove(key);
+            }
+        }
+    }
+    tree->clear();
+}
+
 void ResourceSearchController::startResourceSearch(ResourceCatalog::Kind kind) {
     const QString key = ResourceCatalog::kindKey(kind);
     QTreeWidget *tree = m_owner.m_ui->getDownloadResourceTree(key);
@@ -85,7 +102,7 @@ void ResourceSearchController::startResourceSearch(ResourceCatalog::Kind kind) {
     // 上一批结果连同展开状态一起清掉，盖上整块加载态（150ms 还没回来才露面）。不盖的话，
     // 用户按回车之后界面**完全没有反应**（请求一秒上下才回来），而"点了没反应"是用户唯一
     // 会当成启动器坏了的情况。
-    tree->clear();
+    clearResults(kind, tree);
     LoadingState::begin(tree, query.isEmpty()
                                   ? MainWindow::tr("正在获取最热门的%1…").arg(ResourceCatalog::kindLabel(kind))
                                   : MainWindow::tr("正在搜索「%1」…").arg(query));
@@ -151,7 +168,7 @@ void ResourceSearchController::clearResourceSearch(ResourceCatalog::Kind kind) {
     if (QWidget *pager = m_owner.m_ui->getDownloadResourcePager(key)) pager->hide();
     if (auto *tree = m_owner.m_ui->getDownloadResourceTree(key)) {
         LoadingState::finish(tree);
-        tree->clear();
+        clearResults(kind, tree);
     }
 }
 
@@ -314,7 +331,7 @@ void ResourceSearchController::prefetchNext(ResourceCatalog::Kind kind, SearchBa
 void ResourceSearchController::renderPage(ResourceCatalog::Kind kind, SearchBatch &batch,
                                           QTreeWidget *tree)
 {
-    tree->clear();
+    clearResults(kind, tree);
     LoadingState::finish(tree);
     batch.pageDisplayed.clear();
     batch.pageCleared = true;
@@ -388,7 +405,7 @@ void ResourceSearchController::finishPageDisplay(ResourceCatalog::Kind kind, Sea
         LoadingState::fail(tree, problem, [this, kind] { reloadPage(kind); });
     } else if (!hasHits && kind == ResourceCatalog::Kind::Modpack && batch.page > 1) {
         // 整页都是之前出现过的项目。用户可以继续翻页，不能把旧行留在新页或误报首次查询无结果。
-        tree->clear();
+        clearResults(kind, tree);
         LoadingState::finish(tree);
         batch.pageCleared = true;
         m_owner.addResourcePlaceholderRow(tree, tr("本页没有新的整合包。"));
@@ -579,7 +596,7 @@ void ResourceSearchController::onResourceSearchFinished(const QString &requestKe
     const auto appendHits = [&](const ResourceCatalog::SearchResult &result) {
         if (!result.ok || result.hits.isEmpty()) return;
         if (!batch->pageCleared) {
-            tree->clear();
+            clearResults(kind, tree);
             LoadingState::finish(tree);
             batch->pageCleared = true;
             batch->pageDisplayed.clear();
@@ -753,7 +770,7 @@ bool ResourceSearchController::requestResourceVersions(QTreeWidgetItem *item) {
         return false;
     }
     QString loader;
-    ResourceCatalog::Kind kind;
+    ResourceCatalog::Kind kind = ResourceCatalog::Kind::Mod;
     if (ResourceCatalog::kindFromCategoryKey(resourceItem->data(MainWindowUI::versionTreeKeyColumn(),
             MainWindowUI::resourceKindRole()).toString(), &kind) && kind == ResourceCatalog::Kind::Mod) {
         loader = detailFilters(kind, m_owner.m_downloadReturn.instanceId, /*fromSearch=*/true).loader;
@@ -769,14 +786,29 @@ bool ResourceSearchController::requestResourceVersions(QTreeWidgetItem *item) {
     qDeleteAll(item->takeChildren());
     LoadingState::beginRow(item, MainWindow::tr("正在获取…"));
     item->setData(MainWindowUI::versionTreeKeyColumn(), kVersionsRequestKeyRole, key);
-    // 展开的版本行也需要完整的文件列表，尤其是取回后才按 26.x 筛选的行。
-    m_owner.m_resourceStore->fetchVersions(key, projectId, source, requestVersion, loader, /*allPages=*/true);
+    if (kind == ResourceCatalog::Kind::Modpack) {
+        m_owner.m_resourceStore->fetchModpackVersions(key, projectId, source);
+    } else {
+        m_owner.m_resourceStore->fetchVersions(key, projectId, source, requestVersion, loader, /*allPages=*/true);
+    }
     return true;
+}
+
+void ResourceSearchController::appendVersionProgress(QTreeWidgetItem *parent, const QString &problem,
+                                                    std::function<void()> retry) {
+    if (problem.isEmpty()) {
+        LoadingState::beginRow(parent, tr("正在加载其余版本…"));
+        return;
+    }
+    auto *row = new QTreeWidgetItem;
+    parent->insertChild(0, row);
+    row->setToolTip(0, problem);
+    LoadingState::failRow(row, tr("部分版本未加载，已获取的版本仍可下载。"), std::move(retry));
 }
 
 void ResourceSearchController::fillResourceVersionRows(QTreeWidgetItem *gameItem,
                                         const QList<ResourceCatalog::VersionEntry> &versions,
-                                        const QString &problem) {
+                                        const QString &problem, bool preview) {
     if (gameItem == nullptr) {
         return;
     }
@@ -786,33 +818,38 @@ void ResourceSearchController::fillResourceVersionRows(QTreeWidgetItem *gameItem
     }
     const int column = MainWindowUI::versionTreeKeyColumn();
 
-    if (!problem.isEmpty()) {
-        // 「没取到」（超时 / 限流 / 那条资源被作者删了）。**不弹窗**：要的是"展开看看"，
-        // 进来已经有话说了；行尾「重试」= 删掉这一行、原样再问一次。
-        LoadingState::failRow(LoadingState::beginRow(gameItem), problem, [this, gameItem] {
-            qDeleteAll(gameItem->takeChildren());
-            requestResourceVersions(gameItem);
-        });
-        return;
-    }
-    const QString series = downloadVersionSeries(
-        gameItem->data(column, Qt::UserRole).toString());
+    const QString rowKey = gameItem->data(column, Qt::UserRole).toString();
+    const QString series = downloadVersionSeries(rowKey);
+    const bool pack = gameItem->parent() && gameItem->parent()->data(column, MainWindowUI::resourceKindRole())
+                         .toString() == ResourceCatalog::kindKey(ResourceCatalog::Kind::Modpack);
     QList<ResourceCatalog::VersionEntry> shown;
     shown.reserve(versions.size());
     for (const ResourceCatalog::VersionEntry &version : versions) {
-        if (series.isEmpty()) {
+        if (!pack && series.isEmpty()) {
             shown.append(version);
             continue;
         }
         for (const QString &gameVersion : version.gameVersions) {
-            if (ResourceCatalog::gameVersionSeriesOf(gameVersion).section(QLatin1Char('.'), 0, 0) == series) {
+            if (pack ? downloadVersionRowKey(ResourceCatalog::majorGameVersionOf(gameVersion)) == rowKey
+                     : ResourceCatalog::gameVersionSeriesOf(gameVersion).section(QLatin1Char('.'), 0, 0) == series) {
                 shown.append(version);
                 break;
             }
         }
     }
-    if (shown.isEmpty()) {
-        m_owner.addResourcePlaceholderChild(gameItem, MainWindow::tr("此游戏版本暂无可下载的版本。"));
+    const QString key = gameItem->data(column, kVersionsRequestKeyRole).toString();
+    gameItem->setData(column, kVersionsFailedRole, !problem.isEmpty());
+    if (!key.isEmpty()) m_owner.m_resourceVersions.insert(key, shown);
+    const auto retry = [this, gameItem] {
+        qDeleteAll(gameItem->takeChildren());
+        requestResourceVersions(gameItem);
+    };
+    if (shown.isEmpty() && !preview) {
+        if (problem.isEmpty()) {
+            m_owner.addResourcePlaceholderChild(gameItem, MainWindow::tr("此游戏版本暂无可下载的版本。"));
+        } else {
+            LoadingState::failRow(LoadingState::beginRow(gameItem), problem, retry);
+        }
         return;
     }
 
@@ -850,17 +887,34 @@ void ResourceSearchController::fillResourceVersionRows(QTreeWidgetItem *gameItem
             item->setData(column, MainWindowUI::rowIconRole(), resourceIcon);
         }
     }
+    if (preview || !problem.isEmpty()) appendVersionProgress(gameItem, problem, retry);
 }
 
 void ResourceSearchController::onResourceVersionsFinished(const QString &requestKey,
                                            const QList<ResourceCatalog::VersionEntry> &versions,
-                                           const QString &problem) {
+                                           const QString &problem, bool preview) {
     const int column = MainWindowUI::versionTreeKeyColumn();
+    // 失败后原订阅已经结束。在另一个入口重试成功时，一并恢复同项目仍显示错误的行。
+    const auto recoverRows = [&](QTreeWidgetItem *hit) {
+        if (preview || !problem.isEmpty()) return;
+        for (int i = 0; i < hit->childCount(); ++i) {
+            auto *row = hit->child(i);
+            if (row->data(column, kVersionsFailedRole).toBool()) fillResourceVersionRows(row, versions, {});
+        }
+    };
     // 先看是不是**详情页**那一发（钥匙里游戏版本、加载器都是空的，和树上那些一定带一个
     // 游戏版本的钥匙不会撞，见 openResourceDetailPage）。
     auto &resourcePage = m_owner.m_resourcePage->state();
     if (resourcePage.open && requestKey == resourcePage.requestKey) {
-        m_owner.m_resourcePage->setVersions(versions, problem);
+        m_owner.m_resourcePage->setVersions(versions, problem, preview);
+        if (resourcePage.kind == ResourceCatalog::Kind::Modpack && !preview && problem.isEmpty()) {
+            auto *tree = m_owner.m_ui->getDownloadResourceTree(ResourceCatalog::kindKey(resourcePage.kind));
+            for (int i = 0; tree && i < tree->topLevelItemCount(); ++i) {
+                auto *hit = tree->topLevelItem(i);
+                if (hit->data(column, MainWindowUI::resourceIconIdRole()).toString() == resourcePage.iconKey)
+                    recoverRows(hit);
+            }
+        }
         return;
     }
     // 请求键随版本行保存，切换实例后迟到的结果不会落到不同加载器的列表上。
@@ -881,12 +935,8 @@ void ResourceSearchController::onResourceVersionsFinished(const QString &request
                 if (gameVersion.isEmpty() || sentKey != requestKey) {
                     continue;
                 }
-                // 就是它。清单存下来（点第三层那一下要用 URL / sha1 / 大小），再摆第三层。
-                // NOTE: 这张表只往里放、不清理（键是"资源 × 游戏版本"，值是一份纯数据的
-                // 小清单）。不清理不会读到旧数据：第三层那些行只在问过之后才存在，
-                // 而问过就一定覆盖过同一个键。
-                m_owner.m_resourceVersions.insert(requestKey, versions);
-                fillResourceVersionRows(gameItem, versions, problem);
+                fillResourceVersionRows(gameItem, versions, problem, preview);
+                if (kind == ResourceCatalog::Kind::Modpack) recoverRows(resourceItem);
                 return;
             }
         }

@@ -869,6 +869,10 @@ void ConnectionsController::setup() {
             });
     connect(m_owner->m_resourceStore, &ResourceStore::searchFinished, m_owner,
             &MainWindow::onResourceSearchFinished);
+    connect(m_owner->m_resourceStore, &ResourceStore::modpackVersionsPreview, m_owner,
+            [owner = m_owner](const QString &key, const QList<ResourceCatalog::VersionEntry> &versions) {
+                owner->m_resourceSearch->onResourceVersionsFinished(key, versions, {}, true);
+            });
     connect(m_owner->m_resourceStore, &ResourceStore::versionsFinished, m_owner,
             &MainWindow::onResourceVersionsFinished);
     connect(m_owner->m_resourceStore, &ResourceStore::iconReady, m_owner,

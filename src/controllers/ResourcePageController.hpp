@@ -84,8 +84,10 @@ public:
         QString preferredLoader;
         /// 保留精确版本供匹配，顶排只按所在系列预选。
         QString preselectedGameVersion;
-        /// **全量**那份版本清单（chip 只是从它里面筛）。
+        /// 当前可用的版本。整合包允许先看首批，后续分页仍在传输。
         QList<ResourceCatalog::VersionEntry> versions;
+        bool preview = false;
+        QString partialProblem;
         /// 成功取得清单，清单允许为空。
         bool loaded = false;
         /// chip 那一排和版本列表中间那一行说的是"哪几条前置"。
@@ -131,9 +133,10 @@ public:
     void onChipChanged(const QString &gameVersion);
     /// 详情页上方那个「显示快照版」勾选框被拨了。
     void onShowSnapshotsChanged(bool showSnapshots);
-    void setVersions(const QList<ResourceCatalog::VersionEntry> &versions, const QString &problem);
+    void setVersions(const QList<ResourceCatalog::VersionEntry> &versions, const QString &problem,
+                     bool preview = false);
     /// 按当下这颗 chip 从**全量**那份清单里筛出来、分组、摆进页面（空的那一对也走它）。
-    void fillGroups(bool positionInitialVersion = false);
+    void fillGroups(bool positionInitialVersion = false, bool preserveView = false);
     /// 详情页那一发"前置叫什么"回来了。
     void onProjectsFinished(const QString &requestKey, const QList<ResourceCatalog::Hit> &hits,
                             const QString &problem);
