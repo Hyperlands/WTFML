@@ -1233,16 +1233,14 @@ bool VersionManager::prefetchNeoForgeInstallerLibraries() {
 
     m_loaderInstall.patchedClient = plan.patched;
     m_loaderInstall.mappingSha1 = plan.mappings.sha1;
-    const QDir root(AppPaths::libraryDir());
-    if (m_loaderInstall.neoOffline) {
-        // 允许用户把整个 libraries 放在其他卷，但库内的链接不能把安装文件引出该目录。
-        for (const auto &file : plan.libraries) {
-            if (!InstanceFiles::pathIsSameOrInside(root.path(), root.filePath(file.path))) {
-                failLoaderInstall(tr("NeoForge 依赖路径超出了运行库目录，已停止安装。"));
-                return true;
-            }
-        }
-        if (!InstanceFiles::pathIsSameOrInside(root.path(), root.filePath(plan.patched))) {
+    // 两种预取模式都会向共享库写文件。补丁虽由安装器生成，也在入队前检查它的最终落点。
+    const QString root = resolvedLibraryRoot(AppPaths::libraryDir());
+    if (!safeLibraryDestination(root, plan.patched)) {
+        failLoaderInstall(tr("NeoForge 依赖路径超出了运行库目录，已停止安装。"));
+        return true;
+    }
+    for (const auto &file : plan.libraries) {
+        if (!safeLibraryDestination(root, file.path)) {
             failLoaderInstall(tr("NeoForge 依赖路径超出了运行库目录，已停止安装。"));
             return true;
         }
@@ -1268,7 +1266,7 @@ bool VersionManager::prefetchNeoForgeInstallerLibraries() {
         // NeoForge Maven 路由由下载器按原坐标重建。Mojang / Forge 的库走已有镜像规则。
         const bool neo = file.url.startsWith(LoaderMeta::neoForgeMavenRoot());
         const QString url = neo ? file.url : downloadManager->endpoint(file.url);
-        downloadManager->downloadFile(url, root.filePath(file.path), file.sha1.toLower(), file.size,
+        downloadManager->downloadFile(url, QDir(root).filePath(file.path), file.sha1.toLower(), file.size,
                                       VerifyMode::SizeAndSha1, url == file.url ? QString() : file.url);
     }
     endOwnBatch();
@@ -1810,8 +1808,10 @@ void VersionManager::onInstallerFinished(int exitCode, bool crashed) {
 
     const QString workLibs = workMcDir + QStringLiteral("/libraries");
     if (m_loaderInstall.neoOffline) {
-        const QFileInfo patched(QDir(workLibs).filePath(m_loaderInstall.patchedClient));
-        if (!patched.isFile() || patched.isSymLink() || patched.size() <= 0) {
+        const QString relative = QStringLiteral("libraries/") + m_loaderInstall.patchedClient;
+        const QFileInfo patched(QDir(workMcDir).filePath(relative));
+        if (!safeLibraryDestination(workMcDir, relative) ||
+            !patched.isFile() || patched.size() <= 0) {
             failLoaderInstall(tr("NeoForge 未生成客户端补丁文件，安装已停止。"));
             return;
         }

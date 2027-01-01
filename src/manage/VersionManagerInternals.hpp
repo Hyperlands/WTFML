@@ -49,6 +49,7 @@
 #include "../download/LoaderMeta.hpp"
 #include "../util/AppPaths.hpp"
 #include "FolderManager.hpp"
+#include "InstanceFiles.hpp"
 
 namespace VersionManagerInternals {
 
@@ -331,24 +332,45 @@ inline QString fileSha1Hex(const QString &path) {
     return QString::fromLatin1(hash.result().toHex());
 }
 
+/// 只在入口解析一次：用户可将整个 libraries 移到另一块盘，悬空入口不能当成待建目录。
+inline QString resolvedLibraryRoot(const QString &root) {
+    if (root.isEmpty()) return {};
+    const QFileInfo entry(root);
+    const QString resolved = InstanceFiles::canonicalPath(root);
+    if (entry.isSymLink() || entry.isJunction() || entry.exists()) {
+        const QFileInfo target(resolved);
+        if (!target.isDir() || target.isSymLink() || target.isJunction()) return {};
+    } else {
+        // 游戏目录本身也可能是链接。首次写入后，下一份尚未生成的库仍应使用同一条真实路径。
+        const QString parent = InstanceFiles::canonicalPath(entry.absolutePath());
+        if (!parent.isEmpty()) return QDir(parent).filePath(entry.fileName());
+    }
+    return resolved;
+}
+
+/// 文件尚未创建时规范化可能回退到字面路径，所以还要从固定根起逐段检查，包含末段。
+inline bool safeLibraryDestination(const QString &root, const QString &relative) {
+    return !root.isEmpty() && !relative.isEmpty() && QDir::isRelativePath(relative) &&
+           !InstanceFiles::pathHasLinkComponent(root, relative) &&
+           InstanceFiles::pathIsSameOrInside(root, QDir(root).filePath(relative));
+}
+
 /// 同步单个文件到共享目录：不存在则复制；已存在时比对大小与 SHA-1，不同则原子覆盖，相同跳过。
 inline bool syncFileIfDifferent(const QString &from, const QString &to) {
     const QFileInfo srcInfo(from);
     if (!srcInfo.exists() || !srcInfo.isFile() || srcInfo.isSymLink() || srcInfo.isJunction()) {
         return false;
     }
-    if (QFileInfo::exists(to)) {
-        const QFileInfo dstInfo(to);
-        if (dstInfo.isSymLink() || dstInfo.isJunction() || !dstInfo.isFile()) {
-            qWarning() << "Refusing to overwrite non-regular destination:" << to;
-            return false;
-        }
-        if (srcInfo.size() == dstInfo.size()) {
-            const QString srcHash = fileSha1Hex(from);
-            const QString dstHash = fileSha1Hex(to);
-            if (!srcHash.isEmpty() && srcHash.compare(dstHash, Qt::CaseInsensitive) == 0) {
-                return true;
-            }
+    const QFileInfo dstInfo(to);
+    if (dstInfo.isSymLink() || dstInfo.isJunction() || (dstInfo.exists() && !dstInfo.isFile())) {
+        qWarning() << "Refusing to overwrite non-regular destination:" << to;
+        return false;
+    }
+    if (dstInfo.exists() && srcInfo.size() == dstInfo.size()) {
+        const QString srcHash = fileSha1Hex(from);
+        const QString dstHash = fileSha1Hex(to);
+        if (!srcHash.isEmpty() && srcHash.compare(dstHash, Qt::CaseInsensitive) == 0) {
+            return true;
         }
     }
     const QString parent = QFileInfo(to).absolutePath();
@@ -366,20 +388,27 @@ inline bool syncLibrariesInto(const QString &fromRoot, const QString &toRoot) {
         qWarning() << "Refusing to sync symlink/junction from workdir:" << fromRoot;
         return false;
     }
-    if (source.isFile()) {
-        return syncFileIfDifferent(fromRoot, toRoot);
-    }
-    if (source.isDir()) {
-        const QFileInfoList entries = QDir(fromRoot).entryInfoList(
-            QDir::Files | QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot);
+    if (!source.isDir()) return !source.exists();
+    const QString root = resolvedLibraryRoot(toRoot);
+    if (root.isEmpty()) return false;
+    const auto syncDir = [&root](const auto &self, const QString &dir, const QString &prefix) -> bool {
+        const QFileInfoList entries = QDir(dir).entryInfoList(
+            QDir::Files | QDir::Dirs | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot);
         for (const QFileInfo &entry : entries) {
-            if (!syncLibrariesInto(entry.absoluteFilePath(),
-                                   toRoot + QLatin1Char('/') + entry.fileName())) {
+            const QString relative = prefix + entry.fileName();
+            if (entry.isSymLink() || entry.isJunction() || !safeLibraryDestination(root, relative)) {
+                qWarning() << "Refusing unsafe library path:" << relative;
+                return false;
+            }
+            if (entry.isDir()) {
+                if (!self(self, entry.absoluteFilePath(), relative + QLatin1Char('/'))) return false;
+            } else if (!syncFileIfDifferent(entry.absoluteFilePath(), QDir(root).filePath(relative))) {
                 return false;
             }
         }
-    }
-    return true;
+        return true;
+    };
+    return syncDir(syncDir, fromRoot, QString());
 }
 
 /// 在当前游戏根及允许复用的游戏根的 `versions/` 中按大小与 SHA-1 查找已有客户端 JAR。

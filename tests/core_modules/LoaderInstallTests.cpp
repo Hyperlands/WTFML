@@ -2438,6 +2438,64 @@ void runLoaderInstallTests() {
             check(readBytesAt(sharedLibs + QStringLiteral("/com/unrelated/keep.jar")) == QByteArray("keep-me"),
                   "V10 共享 libraries/ 中无关的已有文件绝不被删除");
 
+            // 所有链接和目标都在临时根内。Windows 的 QFile::link 生成快捷方式，改用真实目录联接。
+            const auto linkDir = [](const QString &link, const QString &target) {
+                if (!QDir().mkpath(QFileInfo(link).absolutePath())) return false;
+#ifdef Q_OS_WIN
+                return QProcess::execute(QStringLiteral("cmd"),
+                           {QStringLiteral("/d"), QStringLiteral("/c"), QStringLiteral("mklink"),
+                            QStringLiteral("/J"), QDir::toNativeSeparators(link),
+                            QDir::toNativeSeparators(target)}) == 0;
+#else
+                return QFile::link(target, link);
+#endif
+            };
+            const QString patch = NeoForgeInstall::artifactPath(
+                QStringLiteral("net.neoforged:neoforge:21.1.215:client"));
+            const QString work = tempRoot.filePath(QStringLiteral("patch-work"));
+            const QString store = tempRoot.filePath(QStringLiteral("store"));
+            const QString alias = tempRoot.filePath(QStringLiteral("libraries"));
+            const QString patchFile = QDir(store).filePath(patch);
+            writeFileAt(QDir(work).filePath(patch), QByteArray("patch"));
+            check(safeLibraryDestination(resolvedLibraryRoot(store), patch) &&
+                      syncLibrariesInto(work, store) && readBytesAt(patchFile) == QByteArray("patch"),
+                  "V10 首次安装允许 libraries 根和补丁各级目录尚未创建");
+            writeFileAt(QDir(work).filePath(patch), QByteArray("fresh"));
+            check(linkDir(alias, store) && resolvedLibraryRoot(alias) == InstanceFiles::canonicalPath(store) &&
+                      safeLibraryDestination(resolvedLibraryRoot(alias), patch) &&
+                      syncLibrariesInto(work, alias) && readBytesAt(patchFile) == QByteArray("fresh"),
+                  "V10 整个 libraries 可迁移，预取与同步均使用链接指向的真实根");
+            check(resolvedLibraryRoot(QDir(alias).filePath(QStringLiteral("libraries"))) ==
+                      QDir(InstanceFiles::canonicalPath(store)).filePath(QStringLiteral("libraries")) &&
+                      syncLibrariesInto(workLibs, QDir(alias).filePath(QStringLiteral("libraries"))),
+                  "V10 游戏目录是链接且 libraries 尚未创建时也能连续同步多个文件");
+
+            const QString leaf = patch.section(QLatin1Char('/'), 2);
+            const QString outside = tempRoot.filePath(QStringLiteral("other"));
+            const QString nested = tempRoot.filePath(QStringLiteral("nested"));
+            check(QDir().mkpath(outside) && linkDir(nested + QStringLiteral("/net/neoforged"), outside) &&
+                      !safeLibraryDestination(resolvedLibraryRoot(nested), patch) &&
+                      !syncLibrariesInto(work, nested) && !QFileInfo::exists(QDir(outside).filePath(leaf)),
+                  "V10 补丁尚不存在时预取和同步也拒绝经过库内链接写到外部");
+            const QString internal = tempRoot.filePath(QStringLiteral("internal"));
+            const QString otherLib = internal + QStringLiteral("/other");
+            check(QDir().mkpath(otherLib) && linkDir(internal + QStringLiteral("/net/neoforged"), otherLib) &&
+                      !safeLibraryDestination(resolvedLibraryRoot(internal), patch) &&
+                      !syncLibrariesInto(work, internal) && !QFileInfo::exists(QDir(otherLib).filePath(leaf)),
+                  "V10 库内链接仍指向本库时也不能在递归时重新认作可信入口");
+            const QString missing = tempRoot.filePath(QStringLiteral("missing"));
+            const QString broken = tempRoot.filePath(QStringLiteral("broken"));
+            const QString dangling = tempRoot.filePath(QStringLiteral("dangling"));
+            check(linkDir(broken, missing) && resolvedLibraryRoot(broken).isEmpty() &&
+                      !syncLibrariesInto(work, broken) && !QFileInfo::exists(missing),
+                  "V10 悬空的 libraries 根不能按首次创建处理");
+            check(linkDir(QDir(dangling).filePath(patch), missing) &&
+                      !safeLibraryDestination(resolvedLibraryRoot(dangling), patch) &&
+                      !syncLibrariesInto(work, dangling) && !QFileInfo::exists(missing),
+                  "V10 文件末段为悬空链接时拒绝预取和覆盖");
+            check(linkDir(work + QStringLiteral("/linked"), outside) && !syncLibrariesInto(work, store),
+                  "V10 工作区产生的链接不能同步到共享库");
+
             // 客户端 JAR 复用：按 SHA-1 复制一份（不用硬链接）
             const QString prevRoot = AppPaths::minecraftDir();
             const QString mcRoot = tempRoot.path() + QStringLiteral("/mc-copy-test");
