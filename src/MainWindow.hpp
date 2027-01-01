@@ -1190,10 +1190,11 @@ private slots:
     void onGameFinished(int sessionId, int exitCode, QProcess::ExitStatus exitStatus);
     /// 重开启动器后接回来的那份会话结束了（进程自己退了，或者被用户从运行面板停掉）。
     /// @param displayName 那一份的实例显示名（发信号时它已经从会话表里摘掉了）。
+    /// @param versionId 那一份的实例 id（`versions/` 下面那个目录名）。
     /// @param exitCode 进程退出码（崩的时候是负数，见 `adoptedSessionFinished`）。
     /// @param startedAtMs 当初启动的时刻（也是从会话表里摘掉之前抄下来的）。
-    void onAdoptedSessionFinished(int sessionId, const QString &displayName, int exitCode,
-                                  qint64 startedAtMs);
+    void onAdoptedSessionFinished(int sessionId, const QString &displayName,
+                                  const QString &versionId, int exitCode, qint64 startedAtMs);
     /// 停掉**一份**会话（**现在只有底栏左面板里那行电源走它**）：先问、再停 ——
     /// @param sessionId 那一行是谁（面板弹出来时抄下来的会话号，见 PanelRow::key）。
     ///
@@ -3213,9 +3214,21 @@ private:
     /// 异常退出了 → 账本上补一项，并留一份 `CrashRecord`。
     void reportGameCrash(int sessionId, int exitCode, bool crashed);
 
-    /// 崩溃卡片上的「使用智能体询问」：切到智能体页，另起一条崩溃急救会话并发问。
+    /// 接回来的那份会话异常退出了（启动器重启后仍在跑的那一局）→ 补同一笔崩溃记录。
+    /// 没有输出管道也没有启动事实，证据是退出码、实例日志与本次启动后新生成的崩溃报告。
+    void reportAdoptedGameCrash(const QString &instanceId, const QString &displayName, int exitCode,
+                                qint64 startedAtMs, const QString &logText);
+
+    /// 崩溃卡片与任务详情页上的「使用智能体询问」：切到智能体页，交给 @p sessionId 那条对话
+    /// （空 = 新建对话，原来的默认路径）并直接开工。
     void askAgentAboutCrash(const QString &context, const QString &instanceId,
-                            const QString &crashKey = QString());
+                            const QString &crashKey = QString(),
+                            const QString &sessionId = QString());
+
+    /// 「使用智能体询问」的二级弹窗：使用已有对话或新建对话（见 `AgentHandoffPicker`）。
+    /// @param sessionIdOut 选中的对话 id；空串 = 用户按了「新建对话」。
+    /// @return false = 用户按了「取消」—— 调用方回到上一级弹窗。
+    bool pickAgentConversation(QString *sessionIdOut);
 
     /// 文件缺失提示上的「询问智能体」：切到智能体页，另起一条会话并把**全部**缺失文件信息发过去。
     void askAgentAboutMissingFiles(const QString &context, const QString &instanceId);

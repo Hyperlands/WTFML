@@ -25,6 +25,8 @@ set(HEADER_FILES
     ${REPO_ROOT}/src/controllers/PresetController.hpp
     ${REPO_ROOT}/src/controllers/LauncherPreferencesController.hpp
     ${REPO_ROOT}/src/controllers/CrashReportController.hpp
+    # 「使用智能体询问」的二级弹窗：使用已有对话或新建对话。
+    ${REPO_ROOT}/src/controllers/AgentHandoffPicker.hpp
     ${REPO_ROOT}/src/controllers/IntegrityController.hpp
     ${REPO_ROOT}/src/controllers/BackupController.hpp
     ${REPO_ROOT}/src/controllers/ServerPingController.hpp
@@ -149,6 +151,7 @@ set(SOURCE_FILES
     ${REPO_ROOT}/src/presets/InstalledModInventory.cpp
     ${REPO_ROOT}/src/controllers/LauncherPreferencesController.cpp
     ${REPO_ROOT}/src/controllers/CrashReportController.cpp
+    ${REPO_ROOT}/src/controllers/AgentHandoffPicker.cpp
     ${REPO_ROOT}/src/controllers/IntegrityController.cpp
     ${REPO_ROOT}/src/controllers/BackupController.cpp
     ${REPO_ROOT}/src/controllers/ServerPingController.cpp

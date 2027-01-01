@@ -179,34 +179,74 @@ QString CrashReportController::writeExportFile(const QString &path, const QStrin
     return {};
 }
 
-void CrashReportController::showCrashDialog(Tasks::TaskId id, int overlayRetry) {
-    // 验证工程会主动制造崩溃；那里只量账本，不等人点卡片。
-    if (qEnvironmentVariableIntValue("WTFML_SUPPRESS_CRASH_DIALOG") == 1
-        || (QCoreApplication::instance() != nullptr
-            && QCoreApplication::instance()->property("wtfml.suppressCrashDialog").toBool())) {
+namespace {
+
+/// 验证工程会主动制造崩溃；那里只量账本，不等人点卡片。
+bool crashDialogSuppressed() {
+    return qEnvironmentVariableIntValue("WTFML_SUPPRESS_CRASH_DIALOG") == 1
+           || (QCoreApplication::instance() != nullptr
+               && QCoreApplication::instance()->property("wtfml.suppressCrashDialog").toBool());
+}
+
+}  // namespace
+
+void CrashReportController::showCrashDialog(Tasks::TaskId id) {
+    if (crashDialogSuppressed()) return;
+    if (!m_records.contains(id)) return;
+    if (!m_pendingDialogs.contains(id)) m_pendingDialogs.append(id);
+    flushPendingDialogs();
+}
+
+bool CrashReportController::canShowCrashDialog() const {
+    if (m_overlay == nullptr || m_overlay->isOpen()) return false;
+    // 卡片挂在主窗的覆盖层上：主窗此刻看不见（收成 HUD、收进托盘、「启动后」那三档）时不摆，
+    // 排着队等界面回来。HUD 形态下 `launcherVisible()` 为真 —— 真摆的时候覆盖层那一发
+    // `aboutToOpen()` 会先把完整界面展开（见 `MainWindowHud.cpp`）。
+    return m_host.launcherVisible ? m_host.launcherVisible() : m_overlay->isVisible();
+}
+
+void CrashReportController::flushPendingDialogs() {
+    // 卡片自己那层事件循环里定时器照常响，别在它还开着的时候再摆一张。
+    if (m_presenting) return;
+    if (crashDialogSuppressed()) {
+        m_pendingDialogs.clear();
+        if (m_pendingTimer != nullptr) m_pendingTimer->stop();
         return;
     }
+    while (!m_pendingDialogs.isEmpty()) {
+        const Tasks::TaskId id = m_pendingDialogs.first();
+        // 记录没了（用户清了账本 / 上一笔 report() 顺手清过）就出队。
+        if (!m_records.contains(id) || !m_activity->tasks()->has(id)) {
+            m_pendingDialogs.removeFirst();
+            continue;
+        }
+        // 崩溃时用户可能正停在任务中心/实例设置上（提示不能叠在整页上），也可能界面还藏着：
+        // 两种都先排着，下一拍再看。记录一直在账本上，卡片就一直等得到。
+        if (!canShowCrashDialog()) {
+            schedulePendingRetry();
+            return;
+        }
+        m_pendingDialogs.removeFirst();
+        if (m_pendingTimer != nullptr) m_pendingTimer->stop();
+        m_presenting = true;
+        presentCrashDialog(id);
+        m_presenting = false;
+    }
+    if (m_pendingTimer != nullptr) m_pendingTimer->stop();
+}
+
+void CrashReportController::schedulePendingRetry() {
+    if (m_pendingTimer == nullptr) {
+        m_pendingTimer = new QTimer(this);
+        m_pendingTimer->setInterval(500);
+        connect(m_pendingTimer, &QTimer::timeout, this, &CrashReportController::flushPendingDialogs);
+    }
+    if (!m_pendingTimer->isActive()) m_pendingTimer->start();
+}
+
+void CrashReportController::presentCrashDialog(Tasks::TaskId id) {
     const auto found = m_records.constFind(id);
     if (found == m_records.cend()) {
-        return;
-    }
-    // 主窗此刻看不见（关掉之后只剩游戏日志窗、收成 HUD、收进托盘）时不摆这张卡片：它挂
-    // 在主窗的覆盖层上，摆出来没人看得见也没人点得掉，还把后面要人回答的提示全堵住
-    // （`openPrompt()` 撞上已经开着的那一条就返回空）。记录已经进了任务账本（见上面
-    // `report()` 里那几行），下次把界面叫回来时照常看得到。
-    // 关主窗留日志窗那一档（见 `MainWindow::closeEvent`）会一直留着会话，游戏退出才走到
-    // 这里 —— 主窗关着的那一刻它是不可见的。
-    if (m_overlay != nullptr && !m_overlay->isVisible()) {
-        return;
-    }
-    // 崩溃时用户可能正停在任务中心/实例设置上。提示不能叠在整页上，也不能因此丢掉；
-    // 等覆盖层空出来再摆（最多约 10 秒，之后照旧记在任务账本里）。
-    if (m_overlay != nullptr && m_overlay->isOpen()) {
-        if (overlayRetry < 40) {
-            QTimer::singleShot(250, this, [this, id, overlayRetry] {
-                showCrashDialog(id, overlayRetry + 1);
-            });
-        }
         return;
     }
     const Record record = found.value();
@@ -260,9 +300,14 @@ void CrashReportController::showCrashDialog(Tasks::TaskId id, int overlayRetry) 
             continue;
         }
         if (clicked == 3) {
-            if (m_host.askAgent) {
-                m_host.askAgent(handoff.context, handoff.instanceId, handoff.crashKey);
+            if (!m_host.askAgent) return;
+            // 二级弹窗：使用已有对话或新建对话。「取消」= 回到这张卡片（重摆一次）；
+            // 没人接那个弹窗时照旧直接走「新建对话」。
+            QString sessionId;
+            if (m_host.pickAgentConversation && !m_host.pickAgentConversation(&sessionId)) {
+                continue;
             }
+            m_host.askAgent(handoff.context, handoff.instanceId, handoff.crashKey, sessionId);
             return;
         }
     }
@@ -272,8 +317,9 @@ CrashReportController::AgentHandoff CrashReportController::agentHandoff(const QS
     AgentHandoff handoff;
     bool parsed = false;
     const Tasks::TaskId id = key.toULongLong(&parsed);
-    const auto found = parsed ? m_records.constFind(id) : m_records.cend();
-    if (found == m_records.cend()) return handoff;
+    if (!parsed) return handoff;
+    const auto found = m_records.constFind(id);
+    if (found == m_records.cend()) return handoffFromLedger(id);
     const Record &record = found.value();
     handoff.available = true;
     handoff.instanceId = record.facts.instanceId;
@@ -293,6 +339,32 @@ CrashReportController::AgentHandoff CrashReportController::agentHandoff(const QS
                   record.startedAt, record.exitedAt);
     handoff.crashKey =
         AgentCrashSnapshot::crashKey(record.facts.instanceId, reportId, record.exitedAt);
+    return handoff;
+}
+
+void CrashReportController::dropPendingDialog(const QString &key) {
+    bool parsed = false;
+    const Tasks::TaskId id = key.toULongLong(&parsed);
+    if (!parsed) return;
+    // 用户真的把它交给智能体了：排着的那张卡片不必再摆。
+    m_pendingDialogs.removeAll(id);
+    if (m_pendingDialogs.isEmpty() && m_pendingTimer != nullptr) m_pendingTimer->stop();
+}
+
+CrashReportController::AgentHandoff CrashReportController::handoffFromLedger(Tasks::TaskId id) const {
+    AgentHandoff handoff;
+    if (m_activity == nullptr || !m_activity->tasks()->has(id)) return handoff;
+    const Tasks::TaskSnapshot task = m_activity->tasks()->snapshot(id);
+    if (task.kind != Tasks::TaskKind::Crash) return handoff;
+    // 内存里那一笔没了（重启启动器后读回来的历史），账本上那几行还在：实例 id、退出码、
+    // 概括与提示。crashKey 认不出来 ⇒ 留空，智能体那边每次另起一条会话。
+    handoff.available = true;
+    handoff.instanceId = task.targetId;
+    QString context = task.title;
+    if (!task.detail.isEmpty()) context += QLatin1Char('\n') + task.detail;
+    if (!task.errorSummary.isEmpty()) context += QStringLiteral("\n\n") + task.errorSummary;
+    if (context.size() > 6000) context = context.left(6000) + tr("\n…（已截断）");
+    handoff.context = context;
     return handoff;
 }
 

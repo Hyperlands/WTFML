@@ -582,8 +582,17 @@ MainWindow::MainWindow(QWidget *parent, LauncherUpdaterConfig updates)
                 });
             },
             [this](const QString &text) { appendLog(text); },
-            [this](const QString &context, const QString &instanceId, const QString &crashKey) {
-                askAgentAboutCrash(context, instanceId, crashKey);
+            [this](const QString &context, const QString &instanceId, const QString &crashKey,
+                   const QString &sessionId) {
+                askAgentAboutCrash(context, instanceId, crashKey, sessionId);
+            },
+            // 「使用智能体询问」按下去先摆二级弹窗：使用已有对话或新建对话。
+            [this](QString *sessionIdOut) { return pickAgentConversation(sessionIdOut); },
+            // 崩溃那一刻启动器常常是藏着的（HUD 形态、「启动后」那三档、收进托盘）：卡片先排队，
+            // 等有看得见的界面再摆（HUD 那一档摆的时候覆盖层自己会把完整界面展开）。
+            [this] {
+                QWidget *surface = activeSurface();
+                return surface != nullptr && surface->isVisible();
             }},
         this);
     // 工具箱负责工具页的构建与切换，导航入口只传工具键。
@@ -975,6 +984,10 @@ MainWindow::MainWindow(QWidget *parent, LauncherUpdaterConfig updates)
             [this](int sessionId, int exitCode, bool crashed) {
                 reportGameCrash(sessionId, exitCode, crashed);
             },
+            [this](const QString &instanceId, const QString &displayName, int exitCode,
+                   qint64 startedAtMs, const QString &logText) {
+                reportAdoptedGameCrash(instanceId, displayName, exitCode, startedAtMs, logText);
+            },
             [this](int sessionId) { exportGameLog(sessionId); },
             [this](int sessionId) { exportGameErrorReport(sessionId); },
             // 「启动后」作用在当前形态上（HUD 或完整界面），恢复也回到藏起来之前那个。
@@ -1027,10 +1040,14 @@ MainWindow::MainWindow(QWidget *parent, LauncherUpdaterConfig updates)
                 else if (m_presetController && m_presetController->ownsModTask(id)) m_presetController->pauseModDownload(id);
                 else if (m_toolboxController) m_toolboxController->pauseDownloadTask(id);
             },
-            // 「询问智能体」：和崩溃卡片上那一颗走同一条路（同崩溃判重 / 另起会话 / 崩溃急救 / 锁实例）。
-            [this](const QString &context, const QString &instanceId, const QString &crashKey) {
-                askAgentAboutCrash(context, instanceId, crashKey);
+            // 「询问智能体」：和崩溃卡片上那一颗走同一条路（二级弹窗 / 同崩溃判重 / 另起会话 /
+            // 崩溃急救 / 锁实例）。
+            [this](const QString &context, const QString &instanceId, const QString &crashKey,
+                   const QString &sessionId) {
+                askAgentAboutCrash(context, instanceId, crashKey, sessionId);
             },
+            // 二级弹窗：使用已有对话或新建对话（压在这一页上面，「取消」回到这一页）。
+            [this](QString *sessionIdOut) { return pickAgentConversation(sessionIdOut); },
             [this](const QString &key) {
                 // 会话已删除时 openTaskSession() 自己弹「会话不存在」，详情页留着。
                 if (m_agentController == nullptr || !m_agentController->openTaskSession(key.toULongLong())) return;

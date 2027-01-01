@@ -33,6 +33,7 @@
 #include "auth/AccountStore.hpp"
 #include "auth/AuthManager.hpp"
 #include "controllers/AgentController.hpp"
+#include "controllers/AgentHandoffPicker.hpp"
 #include "controllers/CrashReportController.hpp"
 #include "controllers/GameSessionController.hpp"
 #include "controllers/JavaSettingsController.hpp"
@@ -151,13 +152,38 @@ void MainWindow::reportGameCrash(int sessionId, int exitCode, bool crashed) {
     m_crashReports->report(sessionId, exitCode, crashed, facts, errors, all);
 }
 
+void MainWindow::reportAdoptedGameCrash(const QString &instanceId, const QString &displayName,
+                                        int exitCode, qint64 startedAtMs,
+                                        const QString &logText) {
+    // 接回来的那一局没有输出管道、没有启动事实（Java 路径、内存参数、加载器都随上一趟启动器
+    // 没了）：能摆的只有实例 id、名字、退出码、启动时刻和实例自己写的日志。同一笔崩溃记录，
+    // 卡片、任务中心那一项和「使用智能体询问」走的还是同一条路。
+    CrashReportController::LaunchFacts facts;
+    facts.instanceId = instanceId;
+    facts.instanceName = displayName;
+    facts.startedAtMs = startedAtMs;
+    m_crashReports->report(0, exitCode, /*crashed=*/false, facts,
+                           GameSessionController::errorLinesOf(logText), logText);
+}
+
 void MainWindow::askAgentAboutCrash(const QString &context, const QString &instanceId,
-                                    const QString &crashKey) {
+                                    const QString &crashKey, const QString &sessionId) {
     if (m_agentController == nullptr || m_ui->getTabWidget() == nullptr) {
         return;
     }
     m_ui->getTabWidget()->setCurrentIndex(MainWindowUI::agentTabIndex());
-    m_agentController->askAboutCrash(context, instanceId, crashKey);
+    // sessionId 为空 = 「新建对话」：走 `askAboutCrash()` 那条默认路径。
+    m_agentController->askAboutCrashInSession(sessionId, context, instanceId, crashKey);
+}
+
+bool MainWindow::pickAgentConversation(QString *sessionIdOut) {
+    if (sessionIdOut != nullptr) sessionIdOut->clear();
+    if (m_agentController == nullptr) return false;
+    QList<AgentHandoffPicker::Conversation> conversations;
+    for (const AgentController::HandoffConversation &row : m_agentController->handoffConversations()) {
+        conversations.append({row.id, row.title, row.instanceName});
+    }
+    return AgentHandoffPicker::ask(m_ui->overlay(), conversations, sessionIdOut);
 }
 
 void MainWindow::askAgentAboutMissingFiles(const QString &context, const QString &instanceId) {

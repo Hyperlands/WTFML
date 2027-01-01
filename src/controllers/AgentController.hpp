@@ -137,6 +137,22 @@ public:
     bool askAboutCrash(const QString &context, const QString &instanceId = QString(),
                        const QString &crashKey = QString(), const QString &serverRootId = {});
 
+    /// 「使用智能体询问」二级弹窗里那一行：一条能续接的对话。
+    struct HandoffConversation {
+        QString id;
+        QString title;         ///< 对话标题（没起名的写「新对话」）。
+        QString instanceName;  ///< 绑定的实例名；空串 = 没绑实例。
+    };
+    /// 能续接的对话（和左侧会话列表同一套过滤与排序：置顶在前、其余按最近更新）。
+    /// 绑定服务端的那几条不列 —— 这一颗问的是客户端实例的崩溃，交给服务端对话只会锁错对象。
+    QList<HandoffConversation> handoffConversations();
+    /// 把这次崩溃交给**用户挑的那条已有对话**：切过去、记一次新的崩溃处置、附上崩溃急救与
+    /// 修复计划手册并直接开工。@p sessionId 为空 = 走 `askAboutCrash()` 那条默认路径。
+    /// 已经绑了实例的对话照旧用它的实例（用户自己挑的）；没绑的锁这次崩的那一个。
+    bool askAboutCrashInSession(const QString &sessionId, const QString &context,
+                                const QString &instanceId = QString(),
+                                const QString &crashKey = QString());
+
     /// 文件缺失提示上的「询问智能体」：另起一条会话、锁住出问题的实例，把**全部**缺失文件
     /// 信息（`MissingFilesContext::build()` 拼的那一份，一条都不截断）带进去直接开工；
     /// 首条用户消息附上 mod-maintenance + upgrade + repair-plan。

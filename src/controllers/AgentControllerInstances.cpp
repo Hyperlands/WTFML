@@ -127,6 +127,83 @@ bool AgentController::askAboutCrash(const QString &context, const QString &insta
     return true;
 }
 
+QList<AgentController::HandoffConversation> AgentController::handoffConversations() {
+    QList<HandoffConversation> out;
+    QList<AgentSessionMeta> metas;
+    m_store.list(&metas, nullptr);
+    const QList<AgentSessionMeta> &rows = metas;
+    for (const AgentSessionMeta &meta : rows) {
+        // 和左侧会话列表同一套过滤（见 `viewMetas()`）：损坏 / 归档 / 待删的不给，
+        // 空白「新对话」也不占一行。
+        if (meta.corrupt || meta.archived || meta.deletionState != QLatin1String("none")) continue;
+        // 绑定服务端的那几条不列：这一颗问的是客户端实例的崩溃，交给服务端对话只会锁错对象。
+        if (meta.instanceLock.server) continue;
+        if (meta.messageCount == 0 && !meta.pinned && !meta.encrypted &&
+            !meta.instanceLock.isValid() && AgentSessionTitle::isDefault(meta.title)) {
+            continue;
+        }
+        HandoffConversation row;
+        row.id = meta.id;
+        row.title = meta.title.isEmpty() ? AgentSessionTitle::defaultTitle() : meta.title;
+        row.instanceName = meta.instanceLock.isValid()
+                               ? (meta.instanceLock.name.isEmpty() ? meta.instanceLock.id
+                                                                  : meta.instanceLock.name)
+                               : QString();
+        out.append(row);
+    }
+    return out;
+}
+
+bool AgentController::askAboutCrashInSession(const QString &sessionId, const QString &context,
+                                             const QString &instanceId, const QString &crashKey) {
+    // 没挑对话 = 「新建对话」：照旧走默认那条路。
+    if (sessionId.isEmpty()) return askAboutCrash(context, instanceId, crashKey);
+    if (m_page == nullptr || m_page->composer() == nullptr) return false;
+    // 没配模型时先把设置页摆出来，别先切走用户的会话再报错（同 `askAboutCrash()`）。
+    const QString problem = configurationProblem();
+    if (!problem.isEmpty()) {
+        m_page->showNotice(problem);
+        openSettings();
+        return false;
+    }
+    // 当前对话正在跑：切走会把它掐掉（`openSession()` 里 cancel），这里直接不接。
+    if (m_loop->busy() || m_imageProbePending) {
+        m_page->showNotice(tr("当前对话正在执行，请等它结束或先停止后再试。"));
+        return false;
+    }
+    if (m_session.meta.id != sessionId) selectSession(sessionId);
+    if (m_session.meta.id != sessionId) {
+        m_page->showNotice(tr("无法打开所选的对话。"));
+        return false;
+    }
+    if (!m_workflow.skill().promptAvailable()) {
+        logPromptProblem(m_workflow.skill());
+        m_page->showNotice(QCoreApplication::translate(
+            "AgentController", "智能体提示词不可用，请重启启动器后再试。"));
+        return false;
+    }
+    // 这条对话没绑实例就锁这次崩的那一个；已经绑了就照旧用它的 —— 换锁会把这条对话里
+    // 已经采到的证据和计划作废，而用户点的是“就用这条”。
+    if (!m_session.meta.instanceLock.isValid()) lockInstanceForHandoff(findInstance(instanceId, false));
+    // 崩溃转发是新的一次处置：盘上记 new_crash 起因并写入 crashKey。
+    startIncident(AgentRepairState::Reason::kNewCrash, crashKey);
+    m_pendingAttachSkills << QStringLiteral("crash-rescue") << QStringLiteral("repair-plan");
+    flushSave(true);
+    refreshSessions();
+    refreshComposerChips();
+    updateHeader();
+
+    const QString prompt =
+        tr("「%1」刚刚异常退出。按崩溃急救流程直接开工：先取崩溃快照和日志证据，再提交修复计划，"
+           "批准后在工作区里改、隔离启动验证、提交或回滚；能自己做的不要只给我人工步骤。"
+           "全部做完再汇报结论、回退方式和未解决项。\n\n%2")
+            .arg(instanceLabel(instanceId), context.left(6000));
+    m_page->composer()->setPlainText(prompt);
+    m_page->composer()->setFocus(Qt::OtherFocusReason);
+    onSend(prompt, {});
+    return true;
+}
+
 bool AgentController::askAboutMissingFiles(const QString &context, const QString &instanceId) {
     if (m_page == nullptr || m_page->composer() == nullptr) return false;
     // 没配模型时先把设置页摆出来，别先切走用户的会话再报错。
