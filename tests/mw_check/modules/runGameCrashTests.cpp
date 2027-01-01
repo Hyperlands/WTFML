@@ -362,21 +362,24 @@ void runGameCrashTests() {
             QCoreApplication::instance()->setProperty("wtfml.suppressCrashDialog", false);
             w.hide();
             QApplication::processEvents();
-            check(!crashController->canShowCrashDialog(),
-                  "★ T34.13 界面藏起来 ⇒ 现在摆不了卡片");
-            CrashReportController::LaunchFacts hiddenFacts;
-            hiddenFacts.instanceId = QStringLiteral("1.199.7-T34藏起来");
-            hiddenFacts.instanceName = QStringLiteral("T34藏起来时崩的");
-            const Tasks::TaskId hiddenId =
-                crashController->report(0, -1, false, hiddenFacts, QString(), QString());
-            QApplication::processEvents();  // report() 里那一发 singleShot(0) 在这一轮排上队
-            check(crashController->pendingDialogIds().contains(hiddenId),
-                  "★★ T34.13 崩溃那一刻界面看不见 ⇒ 卡片排着队，不丢",
-                  QStringLiteral("排队 %1 张").arg(crashController->pendingDialogIds().size()));
+            // 前提不成立就不往下走：抑制放开之后一张摆得出来的卡片会开嵌套事件循环，没人点就卡住这一节。
+            const bool hidden = !crashController->canShowCrashDialog();
+            check(hidden, "★ T34.13 界面藏起来 ⇒ 现在摆不了卡片");
+            if (hidden) {
+                CrashReportController::LaunchFacts hiddenFacts;
+                hiddenFacts.instanceId = QStringLiteral("1.199.7-T34藏起来");
+                hiddenFacts.instanceName = QStringLiteral("T34藏起来时崩的");
+                const Tasks::TaskId hiddenId =
+                    crashController->report(0, -1, false, hiddenFacts, QString(), QString());
+                QApplication::processEvents();  // report() 里那一发 singleShot(0) 在这一轮排上队
+                check(crashController->pendingDialogIds().contains(hiddenId),
+                      "★★ T34.13 崩溃那一刻界面看不见 ⇒ 卡片排着队，不丢",
+                      QStringLiteral("排队 %1 张").arg(crashController->pendingDialogIds().size()));
+            }
             qputenv("WTFML_SUPPRESS_CRASH_DIALOG", QByteArrayLiteral("1"));
             QCoreApplication::instance()->setProperty("wtfml.suppressCrashDialog", true);
             crashController->flushPendingDialogs();
-            check(!crashController->pendingDialogIds().contains(hiddenId),
+            check(crashController->pendingDialogIds().isEmpty(),
                   "★ T34.13 抑制恢复后队列清空（不会在后面某一节里弹出一张没人点的卡片）");
         }
 
