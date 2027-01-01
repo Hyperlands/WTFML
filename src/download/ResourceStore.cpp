@@ -206,6 +206,10 @@ void ResourceStore::setCurseForgeApiBaseOverride(const QString &base) {
     m_curseForgeApiBaseOverride = base.trimmed();
 }
 
+void ResourceStore::setCurseForgeWebApiBaseOverride(const QString &base) {
+    m_curseForgeWebApiBaseOverride = base.trimmed();
+}
+
 void ResourceStore::setModrinthApiBaseOverride(const QString &base) {
     m_modrinthApiBaseOverride = base.trimmed();
 }
@@ -696,13 +700,14 @@ void ResourceStore::fetchCurseForgeServerPack(const QString &requestKey, const Q
     const QString url = ResourceCatalog::curseForgeFileUrl(projectId, fileId, base);
     const QUrl requestUrl(url);
     // 社区镜像**不同步多数服务端包**（实测：清单里一条都没有、单文件接口一律 404），
-    // 所以镜像上的 404 和官方上的 404 说的不是一回事：前者重试多少次都一样，用户能走的
-    // 路只有填自己的 key 走官方那条 —— 那一档单独给一句话，别和"接口坏了"混成一句。
+    // 所以镜像上的 404 和官方上的 404 说的不是一回事：前者只说明"这台机器上没有"，
+    // 得再去网站那套免密钥接口问一次；官方说没有就是没有，不回退。
     const bool onCommunityMirror = ModpackImport::curseForgeBaseIsCommunityMirror(base);
+    const bool onOfficial = ModpackImport::curseForgeBaseIsOfficial(base);
     startResourceGet(
         requestKey, resourceRequest(url, apiKeyHeaders(m_curseForgeApiKey)),
-        [this, requestKey, projectId, fileId, what, requestUrl, noFile,
-         onCommunityMirror](QNetworkReply *reply, const QString &jobError) {
+        [this, requestKey, projectId, fileId, what, requestUrl, noFile, onCommunityMirror,
+         onOfficial](QNetworkReply *reply, const QString &jobError) {
             logRequestFailure(requestUrl, reply, jobError);
             if (reply == nullptr) {
                 emit curseForgeServerPackFinished(requestKey, projectId, fileId, noFile,
@@ -717,17 +722,9 @@ void ResourceStore::fetchCurseForgeServerPack(const QString &requestKey, const Q
                 return;
             }
             if (!okStatus(status)) {
-                if (status == 404 && onCommunityMirror) {
-                    // 没填 key 的用户和"填了 key、但官方网关冷却中改走镜像"的用户是两拨人：
-                    // 前者只有填 key 这一条路，后者等冷却过去就好。
-                    emit curseForgeServerPackFinished(requestKey, projectId, fileId, noFile,
-                        m_curseForgeApiKey.isEmpty()
-                            ? QCoreApplication::translate("ResourceStore",
-                                  "读取服务端包文件失败（HTTP 404）：社区镜像未同步这一版的服务端包。"
-                                  "在「设置 → 下载」中填写 CurseForge API 密钥后重试。")
-                            : QCoreApplication::translate("ResourceStore",
-                                  "读取服务端包文件失败（HTTP 404）：官方接口暂时不可用，已改走社区镜像，"
-                                  "而镜像未同步这一版的服务端包。稍后重试。"));
+                if (status == 404 && !onOfficial) {
+                    // 这一台上没有它（镜像 / 自定义接口）：改问 CurseForge 网站的单文件接口。
+                    fetchCurseForgeWebServerPack(requestKey, projectId, fileId, onCommunityMirror);
                     return;
                 }
                 emit curseForgeServerPackFinished(requestKey, projectId, fileId, noFile,
@@ -749,6 +746,71 @@ void ResourceStore::fetchCurseForgeServerPack(const QString &requestKey, const Q
             }
             emit curseForgeServerPackFinished(requestKey, projectId, fileId, info.file, QString());
         });
+}
+
+void ResourceStore::fetchCurseForgeWebServerPack(const QString &requestKey, const QString &projectId,
+                                                 const QString &fileId, bool onCommunityMirror) {
+    const ResourceCatalog::FileEntry noFile;
+    const QString url = ModpackImport::curseForgeWebFileUrl(
+        projectId.toLongLong(), fileId.toLongLong(), m_curseForgeWebApiBaseOverride);
+    const QUrl requestUrl(url);
+    // 网站那一发**不带 x-api-key**：key 只发给官方那一台（这里压根不传，
+    // `resourceRequest()` 自己还会按 `CurseForgeAuth::allowsKey()` 再拦一道）。
+    // 只发一次：被 Cloudflare 拦下时重试多少次都是同一页。
+    delete m_replies.take(requestKey);
+    auto *job = RequestBudget::ControlGet::start(
+        this, m_net, resourceRequest(url), HttpClient::kDefaultTimeoutMs,
+        [this, requestKey, projectId, fileId, onCommunityMirror, requestUrl,
+         noFile](QNetworkReply *reply, const QString &jobError) {
+            m_replies.remove(requestKey);
+            logRequestFailure(requestUrl, reply, jobError);
+            // 没取到：说清楚两件事 —— 刚才那一台为什么没有、网站那一发又为什么没成。
+            const auto fail = [this, requestKey, projectId, fileId, onCommunityMirror,
+                               noFile](const QString &reason) {
+                QString text;
+                if (!onCommunityMirror) {
+                    text = QCoreApplication::translate("ResourceStore",
+                        "读取服务端包文件失败（HTTP 404）：接口上没有这一版的服务端包，"
+                        "改查 CurseForge 网站接口也没取到（%1）。")
+                        .arg(reason);
+                } else if (m_curseForgeApiKey.isEmpty()) {
+                    text = QCoreApplication::translate("ResourceStore",
+                        "读取服务端包文件失败（HTTP 404）：社区镜像未同步这一版的服务端包，"
+                        "改查 CurseForge 网站接口也没取到（%1）。"
+                        "在「设置 → 下载」中填写 CurseForge API 密钥后重试。")
+                        .arg(reason);
+                } else {
+                    text = QCoreApplication::translate("ResourceStore",
+                        "读取服务端包文件失败（HTTP 404）：官方接口暂时不可用，已改走社区镜像，"
+                        "镜像未同步这一版的服务端包，改查 CurseForge 网站接口也没取到（%1）。稍后重试。")
+                        .arg(reason);
+                }
+                emit curseForgeServerPackFinished(requestKey, projectId, fileId, noFile, text);
+            };
+            if (reply == nullptr) {
+                fail(jobError);
+                return;
+            }
+            const int status = statusOf(reply);
+            const QByteArray body = reply->readAll();
+            if (!okStatus(status)) {
+                fail(QCoreApplication::translate("ResourceStore", "HTTP %1").arg(status));
+                return;
+            }
+            const ResourceCatalog::CurseForgeFileInfo info =
+                ResourceCatalog::parseCurseForgeWebFileInfo(body);
+            if (!info.ok) {
+                fail(info.problem);
+                return;
+            }
+            // 回信里的身份和问的对不上 ⇒ 当失败（和上面那一发同一条规矩）。
+            if (info.projectId != projectId || info.fileId != fileId) {
+                fail(QCoreApplication::translate("ResourceStore", "服务端包响应与请求的文件不一致。"));
+                return;
+            }
+            emit curseForgeServerPackFinished(requestKey, projectId, fileId, info.file, QString());
+        }, RequestBudget::kDefaultBodyLimit, 1);
+    m_replies.insert(requestKey, job);
 }
 
 bool ResourceStore::parseVersionsReply(const QString &requestKey, ResourceCatalog::Source source,

@@ -2171,5 +2171,43 @@ void runResourceCatalogTests() {
                                                       ResourceCatalog::Source::CurseForge),
               "Z7i 服务端包那把钥匙和版本列表那把不是同一把（撞上就是「回来的是别的东西」）");
     }
+
+    // ---------- Z7j. CurseForge **网站**的单文件接口（免密钥，镜像上没有时改问这一发）----------
+    {
+        // 实测形状：项目号叫 `projectId`（官方那份叫 `modId`），没有 `downloadUrl` / `hashes` /
+        // `isAvailable`，服务端包带 `parentProjectFileId`。
+        const ResourceCatalog::CurseForgeFileInfo web =
+            ResourceCatalog::parseCurseForgeWebFileInfo(QByteArrayLiteral(
+                R"({"data":{"id":10433928,"projectId":925200,"parentProjectFileId":10433859,
+                    "displayName":"ServerFiles-8.8.zip","fileName":"ServerFiles-8.8.zip",
+                    "fileLength":1268346344,"status":4,"releaseType":1}})"));
+        check(web.ok && web.problem.isEmpty() && web.serverPack &&
+                  web.fileId == QStringLiteral("10433928") &&
+                  web.projectId == QStringLiteral("925200") &&
+                  web.file.filename == QStringLiteral("ServerFiles-8.8.zip") &&
+                  web.file.size == 1268346344 && web.file.sha1.isEmpty() &&
+                  web.file.url == QStringLiteral(
+                      "https://edge.forgecdn.net/files/10433/928/ServerFiles-8.8.zip") &&
+                  web.file.unavailableNote.isEmpty(),
+              "Z7j 网站单文件接口：文件名 / 字节数读得出，地址按文件号拼，sha1 空",
+              web.problem + QStringLiteral(" / ") + web.file.url);
+        // 不存在的文件号回 HTTP 200 + `{"data":null}`（实测），不是 404。
+        const ResourceCatalog::CurseForgeFileInfo none =
+            ResourceCatalog::parseCurseForgeWebFileInfo(QByteArrayLiteral(R"({"data":null})"));
+        check(!none.ok && !none.problem.isEmpty() && none.file.filename.isEmpty(),
+              "Z7j `data` 为空（文件号不存在）时如实报错，不编文件出来", none.problem);
+        // Cloudflare 的拦截页不是 JSON：落到“无法解析”那一档。
+        const ResourceCatalog::CurseForgeFileInfo challenge =
+            ResourceCatalog::parseCurseForgeWebFileInfo(
+                QByteArrayLiteral("<!DOCTYPE html><html lang=\"en-US\"><title>Just a moment..."));
+        check(!challenge.ok && !challenge.problem.isEmpty() && challenge.file.filename.isEmpty(),
+              "Z7j 拦截页（不是 JSON）回失败，不编文件出来", challenge.problem);
+        // 文件名不能用（带路径分隔符）时不拼地址：那句“下载地址未公开”给用户看。
+        const ResourceCatalog::CurseForgeFileInfo unsafe =
+            ResourceCatalog::parseCurseForgeWebFileInfo(QByteArrayLiteral(
+                R"({"data":{"id":7,"projectId":8,"fileName":"../evil.zip","fileLength":1}})"));
+        check(unsafe.ok && unsafe.file.url.isEmpty() && !unsafe.file.unavailableNote.isEmpty(),
+              "Z7j 文件名带路径分隔符时不拼下载地址", unsafe.file.unavailableNote);
+    }
 }
 

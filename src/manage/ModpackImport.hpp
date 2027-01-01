@@ -396,6 +396,16 @@ CurseForgeFiles parseCurseForgeFileInfo(const QByteArray &json, const QList<Pack
 /// CurseForge 网页自己的公开文件列表地址（`pageIndex` 从 0 开始，`pageSize <= 50`）。
 QString curseForgeWebFilesUrl(int projectId, int pageIndex, int pageSize = 50);
 
+/**
+ * @brief CurseForge 网页自己的**单文件**地址（免密钥）。
+ * @param projectId / @param fileId 正整数；不是就回空串（那两个号是要拼进地址里的）。
+ * @param webBase 非空则用它当根（验证工程拿它指到本机的假服务器上）；空 = 官方那个网站根。
+ *
+ * 清单里没有服务端包、社区镜像的单文件接口也 404 时，改问这一发：它给 `fileName` +
+ * `fileLength`（够拼官方 CDN 地址了），不给 `downloadUrl`、不给 sha1、也不给 `isAvailable`。
+ */
+QString curseForgeWebFileUrl(qint64 projectId, qint64 fileId, const QString &webBase = QString());
+
 /// 解析公开文件列表的一页：只保留编号、文件名、字节数，以及分页信息。
 CurseForgeWebFilePage parseCurseForgeWebFilePage(const QByteArray &json);
 
@@ -485,6 +495,15 @@ QString curseForgeApiBase(const QString &apiKey, const QString &override = QStri
  * 404 在两台机器上说的是两件事，报错那句要分开写（见 ResourceStore 里服务端包那一发）。
  */
 bool curseForgeBaseIsCommunityMirror(const QString &apiBase);
+
+/**
+ * @brief 这条接口根是不是官方那一台（`api.curseforge.com`，要 `x-api-key`）。
+ * @param apiBase `curseForgeApiBase()` 的返回值。
+ *
+ * 官方说"没有这个文件"就是没有（服务端包这条路上它给得全）；镜像和自定义接口说没有，
+ * 还该去网站那套免密钥接口再问一次（见 `curseForgeWebFileUrl()`）。
+ */
+bool curseForgeBaseIsOfficial(const QString &apiBase);
 
 /**
  * @brief 记一次「这个 CurseForge 接口端点刚刚网关级失败」（552 / 520–527 / 530）。

@@ -2222,6 +2222,37 @@ CurseForgeFileInfo parseCurseForgeFileInfo(const QByteArray &json) {
     return out;
 }
 
+CurseForgeFileInfo parseCurseForgeWebFileInfo(const QByteArray &json) {
+    CurseForgeFileInfo out;
+    QJsonParseError error{};
+    const QJsonDocument document = QJsonDocument::fromJson(json, &error);
+    if (error.error != QJsonParseError::NoError) {
+        // Cloudflare 的拦截页也落这一档（它不是 JSON）。
+        out.problem = unreadableText(error);
+        return out;
+    }
+    if (!document.isObject()) {
+        out.problem = QCoreApplication::translate("ResourceCatalog", "返回内容不是文件信息");
+        return out;
+    }
+    const QJsonValue data = document.object().value(QStringLiteral("data"));
+    if (!data.isObject()) {
+        // 不存在的文件号回的是 HTTP 200 + `{"data":null}`（实测），和"没给这一栏"是同一档。
+        out.problem = QCoreApplication::translate("ResourceCatalog", "接口上没有这个文件");
+        return out;
+    }
+    const QJsonObject object = data.toObject();
+    out.fileId = curseForgePositiveId(object.value(QStringLiteral("id")));
+    // 这份里项目号叫 `projectId`（官方那份叫 `modId`）。
+    out.projectId = curseForgePositiveId(object.value(QStringLiteral("projectId")));
+    // 这份没有 `isServerPack`，只有服务端包带 `parentProjectFileId`（客户端文件不带）。
+    out.serverPack = !curseForgePositiveId(object.value(QStringLiteral("parentProjectFileId"))).isEmpty();
+    // 没有 `downloadUrl` / `hashes` / `isAvailable`：地址按文件号 + 文件名拼，sha1 空。
+    out.file = fileFromCurseForgeObject(object, out.fileId.toLongLong());
+    out.ok = true;
+    return out;
+}
+
 // ---------- 前置模组（这一轮只留接口）----------
 
 QList<Dependency> requiredDependenciesOf(const QList<VersionEntry> &versions,

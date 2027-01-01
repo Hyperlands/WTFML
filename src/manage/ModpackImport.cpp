@@ -1606,14 +1606,40 @@ void fillKnownCurseForgeIssue(FileIssue &issue) {
     issue.size = file.size;
 }
 
+namespace {
+
+/// CurseForge **网站**那套免密钥接口的根（`www.curseforge.com/api/v1`）。导入那条回查
+/// （`curseForgeWebFilesUrl()`）和服务端包那条回退（`curseForgeWebFileUrl()`）共用这一份 ——
+/// 主机和路径只写一处。
+QString curseForgeWebApiRoot() { return QStringLiteral("https://www.curseforge.com/api/v1"); }
+
+}  // namespace
+
 QString curseForgeWebFilesUrl(int projectId, int pageIndex, int pageSize) {
     if (projectId <= 0 || pageIndex < 0 || pageSize <= 0 || pageSize > 50) {
         return {};
     }
-    return QStringLiteral("https://www.curseforge.com/api/v1/mods/%1/files?pageIndex=%2&pageSize=%3")
-        .arg(projectId)
-        .arg(pageIndex)
-        .arg(pageSize);
+    return curseForgeWebApiRoot() +
+           QStringLiteral("/mods/%1/files?pageIndex=%2&pageSize=%3")
+               .arg(projectId)
+               .arg(pageIndex)
+               .arg(pageSize);
+}
+
+QString curseForgeWebFileUrl(qint64 projectId, qint64 fileId, const QString &webBase) {
+    if (projectId <= 0 || fileId <= 0) {
+        return {};
+    }
+    QString base = webBase.trimmed();
+    if (base.isEmpty()) {
+        base = curseForgeWebApiRoot();
+    }
+    // 结尾那个 `/` 去掉：两种写法都收下（和 curseForgeApiBase() 同一条规矩）。
+    while (base.endsWith(QLatin1Char('/'))) {
+        base.chop(1);
+    }
+    return base + QStringLiteral("/mods/") + QString::number(projectId) +
+           QStringLiteral("/files/") + QString::number(fileId);
 }
 
 CurseForgeWebFilePage parseCurseForgeWebFilePage(const QByteArray &json) {
@@ -2025,6 +2051,11 @@ bool curseForgeBaseIsCommunityMirror(const QString &apiBase) {
     const QUrl url(apiBase.trimmed());
     return url.host().compare(QLatin1String("mod.mcimirror.top"), Qt::CaseInsensitive) == 0 &&
            url.path().startsWith(QLatin1String("/curseforge"));
+}
+
+bool curseForgeBaseIsOfficial(const QString &apiBase) {
+    const QUrl url(apiBase.trimmed());
+    return url.host().compare(QLatin1String("api.curseforge.com"), Qt::CaseInsensitive) == 0;
 }
 
 QString curseForgeKeyHint(bool hasKey) {

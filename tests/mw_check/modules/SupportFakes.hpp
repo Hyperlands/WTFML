@@ -391,12 +391,17 @@ struct FakeResourceApi {
     /// `ResourceCatalog::ServerPack`），点一下才按文件号问这一发。
     QByteArray singleFileBody;
     int singleFileStatus = 200;
+    /// `GET /api/v1/mods/{id}/files/{fileId}`（**网站**那套免密钥接口）的答复 —— 接口上没有
+    /// 这个服务端包时改问这一发（见 `ResourceStore::fetchCurseForgeWebServerPack`）。
+    QByteArray webSingleFileBody;
+    int webSingleFileStatus = 200;
     QStringList requests;    ///< 每一发的请求行（`GET /v1/mods/search?… HTTP/1.1`）
     QStringList apiKeys;     ///< 每一发带的 x-api-key（**没带 = 空串**）
     /// 按**请求目标**数的次数（不按下标、不依赖回答次序 —— 并发下先后本来就不定）。
     int searchHits = 0;      ///< `/mods/search` 那一发
     int filesHits = 0;       ///< `/mods/{id}/files` 那一发
     int singleFileHits = 0;  ///< `/mods/{id}/files/{fileId}` 那一发
+    int webSingleFileHits = 0;  ///< `/api/v1/mods/{id}/files/{fileId}`（网站）那一发
     /// `POST /v1/mods`（批量问项目名）那一发。答的是 `{"data":[]}` —— 也就是**查询成功、
     /// 但一条都没有**：详情页"前置名字"那条路（R3）要的正是这一档，它曾经回来一次就
     /// 立刻再问一次。
@@ -415,6 +420,11 @@ struct FakeResourceApi {
 
     QString baseUrl() const {
         return QStringLiteral("http://127.0.0.1:%1/v1").arg(server.serverPort());
+    }
+
+    /// 网站那套免密钥接口的根（路径上多一段 `/api`，和上面那个 API 根不撞）。
+    QString webBaseUrl() const {
+        return QStringLiteral("http://127.0.0.1:%1/api/v1").arg(server.serverPort());
     }
 
     /// 最后那一发的请求行（断言里看的就是它）。
@@ -478,6 +488,22 @@ struct FakeResourceApi {
         // `/mods/{id}/files`（后面只可能跟查询串），所以按 `/files/` 认不会撞。
         const bool isSingleFile = method == QByteArrayLiteral("GET") &&
                                   target.contains(QLatin1String("/files/"));
+        // 网站那一发：路径以 `/api/v1/mods/` 开头（API 那条路的根是 `/v1`）。
+        if (method == QByteArrayLiteral("GET") &&
+            target.startsWith(QLatin1String("/api/v1/mods/")) &&
+            target.contains(QLatin1String("/files/"))) {
+            ++webSingleFileHits;
+            const int status = webSingleFileStatus;
+            const QByteArray &payload = webSingleFileBody;
+            socket->write(QByteArrayLiteral("HTTP/1.1 ") + QByteArray::number(status) + ' ' +
+                          (status == 200 ? QByteArrayLiteral("OK") : QByteArrayLiteral("Error")) +
+                          QByteArrayLiteral("\r\nContent-Type: application/json\r\nContent-Length: ") +
+                          QByteArray::number(payload.size()) +
+                          QByteArrayLiteral("\r\nConnection: close\r\n\r\n") + payload);
+            socket->flush();
+            socket->disconnectFromHost();
+            return;
+        }
         if (isSingleFile) {
             ++singleFileHits;
             const int status = singleFileStatus;

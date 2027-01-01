@@ -756,6 +756,22 @@ void runCurseForgeTests() {
         check(!ModpackImport::curseForgeBaseIsCommunityMirror(
                   QStringLiteral("https://mod.mcimirror.top/modrinth/v2")),
               "ZG5 同一主机上的 Modrinth 入口不算 CurseForge 镜像");
+        // 官方说没有就是没有（服务端包这条路上它给得全）；镜像和自定义接口说没有才去网站再问。
+        check(ModpackImport::curseForgeBaseIsOfficial(QStringLiteral("https://api.curseforge.com/v1")) &&
+                  !ModpackImport::curseForgeBaseIsOfficial(noKeyBase) &&
+                  !ModpackImport::curseForgeBaseIsOfficial(
+                      QStringLiteral("http://127.0.0.1:8123/v1")),
+              "ZG5 只有官方那一台算官方（镜像与验证工程的假接口都不算）");
+        // 网站单文件接口（免密钥）：地址按项目号 / 文件号拼，根可以换成验证工程的假服务器。
+        check(ModpackImport::curseForgeWebFileUrl(925200, 10433928) ==
+                  QStringLiteral("https://www.curseforge.com/api/v1/mods/925200/files/10433928") &&
+                  ModpackImport::curseForgeWebFileUrl(925200, 10433928,
+                                                      QStringLiteral("http://127.0.0.1:8123/api/v1/")) ==
+                      QStringLiteral("http://127.0.0.1:8123/api/v1/mods/925200/files/10433928") &&
+                  ModpackImport::curseForgeWebFileUrl(0, 1).isEmpty() &&
+                  ModpackImport::curseForgeWebFileUrl(1, 0).isEmpty() &&
+                  ModpackImport::curseForgeWebFileUrl(-1, -1).isEmpty(),
+              "ZG5 网站单文件接口地址只接受正项目号 / 正文件号（根结尾多一个斜杠也认）");
 
         const RegionScope region(u"US");
         const QString official = QStringLiteral("https://api.curseforge.com/v1");

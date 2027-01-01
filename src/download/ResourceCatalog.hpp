@@ -854,6 +854,18 @@ struct CurseForgeFileInfo {
 
 CurseForgeFileInfo parseCurseForgeFileInfo(const QByteArray &json);
 
+/// CurseForge **网站**单文件接口（`www.curseforge.com/api/v1/mods/{项目}/files/{文件号}`，
+/// 免密钥）的答复 → **那一个文件**。
+///
+/// 和 `parseCurseForgeFileInfo()` 是同一件事的另一个来源，字段名不一样：项目号在官方那份里
+/// 叫 `modId`、在这份里叫 `projectId`；这份**没有** `downloadUrl`、`hashes` 和 `isAvailable`
+/// —— 地址由 `fileFromCurseForgeObject()` 按文件号 + 文件名拼（和整合包导入那条回查同一套），
+/// sha1 空（下载按字节数校验），平台标记不可用的文件它照样回数据。
+///
+/// 不存在的文件号回的是 HTTP 200 + `{"data":null}`，按"接口上没有这个文件"处理；
+/// Cloudflare 的拦截页不是 JSON，落到"无法解析"那一档。
+CurseForgeFileInfo parseCurseForgeWebFileInfo(const QByteArray &json);
+
 /// 按发布日期（`VersionEntry::datePublished`）稳定降序排一份版本列表。
 ///
 /// 解析器出去之前已经排过一次；更新检查再调一次，是因为它手上的列表也可能来自别处
