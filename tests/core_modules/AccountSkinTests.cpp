@@ -293,6 +293,9 @@ void runAccountSkinTests(const QString &sandbox) {
             const auto previousMinecraft = TokenStore::rawValue(TokenStore::minecraftKey());
             const auto previousAccounts = TokenStore::rawValue(TokenStore::accountsKey());
             const auto previousUuid = QSettings().value(TokenStore::currentUuidKey());
+#ifdef Q_OS_LINUX
+            const auto previousOffline = QSettings().value(QStringLiteral("OfflineAccounts"));
+#endif
             QString switchError;
             check(!AccountStore::addOffline(QStringLiteral("Alex"), &switchError) &&
                       !switchError.isEmpty() &&
@@ -301,6 +304,13 @@ void runAccountSkinTests(const QString &sandbox) {
                       TokenStore::rawValue(TokenStore::accountsKey()) == previousAccounts &&
                       QSettings().value(TokenStore::currentUuidKey()) == previousUuid,
                   "R13 切换账号无法写盘时，两个活动槽、列表及当前 UUID 均保持原样");
+#ifdef Q_OS_LINUX
+            QString onlineError;
+            check(!AccountStore::selectOnlineSlot(uuidB, &onlineError) && !onlineError.isEmpty() &&
+                      QSettings().value(QStringLiteral("OfflineAccounts")) == previousOffline &&
+                      QSettings().value(TokenStore::currentUuidKey()) == previousUuid,
+                  "R13 Linux 目录被占用时离线列表和在线选择均不变");
+#endif
             QString clearError;
             check(!TokenStore::clear(TokenStore::minecraftKey(), &clearError),
                   "★★ R13 拿不到目录锁时 clear() 返回 false（不再只是往日志里扔一句）",
