@@ -437,16 +437,17 @@ void runUpdateRollbackTests() {
         const auto manifest = QDir(latest).filePath(UpdateRollback::manifestName());
         const auto retained = QDir(previous).filePath(UpdateRollback::manifestName());
         const auto copy = QStringLiteral("/files/") + name;
+        writeAt(live, "C");
+        const auto legacyDate = QDateTime::currentDateTime().toString(Qt::ISODateWithMs);
         const auto legacy = [&](const QString &instance, const QByteArray &data) {
             const QJsonObject entry{{QStringLiteral("path"), name}, {QStringLiteral("existed"), true},
                                     {QStringLiteral("size"), int(data.size())}, {QStringLiteral("sha1"), digest(data)}};
             return QJsonDocument(QJsonObject{
                 {QStringLiteral("format"), UpdateRollback::formatTag()}, {QStringLiteral("version"), 1},
-                {QStringLiteral("instance"), instance}, {QStringLiteral("createdAt"), QStringLiteral("2026-12-01T10:00:00")},
+                {QStringLiteral("instance"), instance}, {QStringLiteral("createdAt"), legacyDate},
                 {QStringLiteral("entries"), QJsonArray{entry}}}).toJson();
         };
         const auto createNext = [&] { return UpdateRollback::create(root, id, {name}, &problem, true); };
-        writeAt(live, "C");
         writeAt(latest + copy, "B");
         writeAt(previous + copy, "A");
         writeAt(manifest, legacy(id, "B"));

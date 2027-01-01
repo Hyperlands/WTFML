@@ -22,6 +22,7 @@
 #include "launcher/LauncherManager.hpp"
 #include "manage/InstanceFiles.hpp"
 #include "manage/VersionManager.hpp"
+#include "manage/InstanceMetaFile.hpp"
 #include "manage/UpdateRollback.hpp"
 #include "manage/RestoreJournal.hpp"
 #include "manage/ModpackInstallReport.hpp"
@@ -330,6 +331,13 @@ bool MainWindow::reviewModUpdates(QString instanceId, QStringList &paths, ModUpd
         value.loader = ServerInstall::flavorToken(entry.flavor);
         return value;
     };
+    const auto readOwner = [server, instanceId] {
+        if (server) return QString();
+        const auto path = AppPaths::versionMetaPath(instanceId);
+        if (!RestoreJournal::ordinaryPath(AppPaths::minecraftDir(), path)) return QString();
+        return InstanceMetaFile::read(path).value(QStringLiteral("instanceId")).toString();
+    };
+    const auto owner = readOwner();
     auto target = readTarget();
     target.requestConsumer = QUuid::createUuid().toString(QUuid::WithoutBraces);
     const QString folder = directory();
@@ -612,10 +620,11 @@ bool MainWindow::reviewModUpdates(QString instanceId, QStringList &paths, ModUpd
         return false;
     }
     // 队列可能晚于预览窗口关闭才开始，只按值保留核对所需的上下文。
-    review.stillCurrent = [directory, readTarget, inventory, folder, stamps,
+    review.stillCurrent = [directory, readTarget, readOwner, owner, inventory, folder, stamps,
                            version = target.gameVersion, loader = target.loader] {
         const auto now = readTarget();
-        return directory() == folder && now.gameVersion == version && now.loader == loader &&
+        return directory() == folder && readOwner() == owner &&
+               now.gameVersion == version && now.loader == loader &&
                inventory() == stamps;
     };
     const auto current = m_instanceUpdateTargets.value(instanceId);
