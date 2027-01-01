@@ -121,7 +121,6 @@ public:
 
     /// 测试专用：固定实例根目录与实例信息，不经过主页。
     void setInstanceContextForTest(const QString &rootPath, const AgentInstanceInfo &info);
-    QString lockedClientIdForTest() const { return lockedClientId(); }
     /// 测试专用：走审批卡
     void approveToolForTest(bool approved);
     /// 测试专用：取消在飞请求后直接删除当前会话（跳过确认弹层）。
