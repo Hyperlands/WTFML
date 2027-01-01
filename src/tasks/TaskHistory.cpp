@@ -201,6 +201,7 @@ QList<TaskSnapshot> fromJson(const QByteArray &bytes, bool *ok) {
             }
             const QJsonObject object = value.toObject();
             TaskSnapshot task;
+            task.fromHistory = true;
             // 号是**字符串**存的（quint64 进 QJsonValue 会被当 double，超过 2^53 就不是
             // 原值了）。眼下号小得很，可这个坑不该等到号真的变大了才踩。
             task.id = object.value(QStringLiteral("id")).toString().toULongLong();

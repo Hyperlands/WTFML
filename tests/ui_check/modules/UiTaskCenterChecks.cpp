@@ -390,11 +390,10 @@ int UiTaskCenterChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * &tabs
         if (part("MoveDown", "q0")) part("MoveDown", "q0")->click();
         if (part("Remove", "q1")) part("Remove", "q1")->click();
         if (part("Retry", "f")) part("Retry", "f")->click();
-        if (auto *clear = pop->findChild<QPushButton *>(ActivityPopover::clearButtonName())) clear->click();
         check(actions.size() == 3 && actions.at(0) == qMakePair(QStringLiteral("q0"), TaskCenter::RowAction::MoveDown) &&
                   actions.at(1) == qMakePair(QStringLiteral("q1"), TaskCenter::RowAction::Cancel) &&
-                  actions.at(2) == qMakePair(QStringLiteral("f"), TaskCenter::RowAction::Retry) && clears == 1,
-              "★ I2b 下移 / 移除 / 重试 / 清除各自转成对应的动作，一次一发",
+                  actions.at(2) == qMakePair(QStringLiteral("f"), TaskCenter::RowAction::Retry) && clears == 0,
+              "★ I2b 下移 / 移除 / 重试各自转成对应的动作，一次一发",
               QString::number(actions.size()) + QStringLiteral(" / clear ") + QString::number(clears));
         // 小窗里点“进度条”本身也要打开对应任务；只给文字挂点击是不够的。
         // 打开任务会 close() 掉面板（DeleteOnClose，可能在 processEvents 里就删了），之后只经 QPointer 访问。
@@ -432,6 +431,14 @@ int UiTaskCenterChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * &tabs
         QApplication::sendEvent(outside, &press);
         QApplication::processEvents();
         check(watch.isNull() || !watch->isVisible(), "I2b 点在面板外面就收起");
+        QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        pop = new ActivityPopover(anchor, handlers);
+        pop->show();
+        pop->refresh();
+        watch = pop;
+        if (auto *clear = pop->findChild<QPushButton *>(ActivityPopover::clearButtonName())) clear->click();
+        check(clears == 1 && (!watch || !watch->isVisible()),
+              "I2b 浮层的清除入口只请求一次确认，并在确认期间让出焦点");
         QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     }
     {
@@ -572,6 +579,59 @@ int UiTaskCenterChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * &tabs
                   .arg(shortLayout.x()).arg(shortLayout.y())
                   .arg(longLayout.x()).arg(longLayout.y())
                   .arg(wrapLayout.x()).arg(wrapLayout.y()));
+        panel.hide();
+    }
+    {
+        // ---------- 失败的任务：右栏底下那颗「更多…」恒定在，里面有「转到智能体」 ----------
+        // 这一项**一个能力位都不给** —— 盘上读回来的历史就是这样（见 src/tasks/TaskHistory.hpp）。
+        // 判据只看状态：失败的任务那一排里恒定收着「转到智能体」，所以关掉启动器再开它还在。
+        const auto provider = [] {
+            TaskCenter::Item failed;
+            failed.key = QStringLiteral("f1");
+            failed.title = QStringLiteral("下载光影包");
+            failed.state = TaskCenter::State::Failed;
+            failed.errorSummary = QStringLiteral("校验失败");
+            failed.finishedAt = QDateTime::currentDateTime();
+            return QList<TaskCenter::Item>{failed};
+        };
+        TaskCenterPanel panel(nullptr, provider, {}, {}, nullptr, true);
+        QList<QPair<QString, TaskCenter::RowAction>> actions;
+        panel.setRowActionHandler([&actions](const QString &key, TaskCenter::RowAction action) {
+            actions.append({key, action});
+        });
+        panel.resize(1000, 500);
+        panel.showEmbedded();
+        QApplication::processEvents();
+        if (QWidget *row = panel.findChild<QWidget *>(MainWindowUI::taskCenterPanelRowName(0))) {
+            const QPoint local = row->rect().center();
+            QMouseEvent press(QEvent::MouseButtonPress, QPointF(local),
+                              row->mapToGlobal(QPointF(local)), Qt::LeftButton, Qt::LeftButton,
+                              Qt::NoModifier);
+            QApplication::sendEvent(row, &press);
+            QApplication::processEvents();
+        }
+        auto *more = panel.findChild<QPushButton *>(QStringLiteral("taskCenterDetailMore"));
+        auto *goAgent = panel.findChild<QPushButton *>(QStringLiteral("taskCenterDetailGoToAgent"));
+        auto *menu = panel.findChild<QMenu *>(QStringLiteral("taskCenterDetailMoreMenu"));
+        check(more != nullptr && more->isVisible() && goAgent != nullptr && !goAgent->isVisible() &&
+                  menu != nullptr,
+              "★★ 失败的任务：右栏底下那颗「更多…」在（一个能力位都没有时也在），「转到智能体」收在里面",
+              more != nullptr ? QStringLiteral("更多… 可见=%1").arg(more->isVisible())
+                              : QStringLiteral("<没找到>"));
+        QAction *entry = nullptr;
+        if (menu != nullptr) {
+            for (QAction *action : menu->actions()) {
+                if (action->text() == QStringLiteral("转到智能体")) entry = action;
+            }
+        }
+        check(entry != nullptr, "★★ 「更多…」菜单里有「转到智能体」这一项");
+        if (entry != nullptr) {
+            entry->trigger();
+            QApplication::processEvents();
+        }
+        check(actions.contains(qMakePair(QStringLiteral("f1"), TaskCenter::RowAction::GoToAgent)),
+              "★★ 点「转到智能体」把「哪一项、哪一个动作」带出去",
+              QStringLiteral("回来 %1 发").arg(actions.size()));
         panel.hide();
     }
     {

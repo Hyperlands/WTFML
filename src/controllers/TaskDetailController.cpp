@@ -10,6 +10,7 @@
 #include "controllers/GameSessionController.hpp"
 #include "GameLogWindow.hpp"
 #include "diag/GameExitDiagnosis.hpp"
+#include "manage/InstanceFiles.hpp"
 #include "manage/VersionManager.hpp"
 #include "server/ServerRegistry.hpp"
 #include "tasks/TaskManager.hpp"
@@ -19,7 +20,10 @@
 #include <QDesktopServices>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QGuiApplication>
+#include <QSettings>
+#include <QStandardPaths>
 #include <QTimer>
 #include <QUrl>
 
@@ -229,34 +233,65 @@ void TaskDetailController::openLog(const QString &key) {
     QDesktopServices::openUrl(QUrl::fromLocalFile(path));
 }
 
+namespace {
+
+// 在探测目标之前做字面边界检查，防止历史路径触发对网络共享的访问。
+// 再检查中间链接和真实路径。交给系统的是核验过的目录，不能是文件或快捷方式。
+QString existingTargetDirectory(const QString &root, const QString &path) {
+    if (root.isEmpty() || !QDir::isAbsolutePath(root)) return {};
+    const QString relative = QDir(root).relativeFilePath(path);
+    if (QDir::isAbsolutePath(relative) || relative == QLatin1String("..") ||
+        relative.startsWith(QLatin1String("../")) || InstanceFiles::pathHasLinkComponent(root, relative)) return {};
+    const QFileInfo info(path);
+    if (info.isSymLink() || info.isJunction() || info.isShortcut() || !info.isDir() ||
+        info.canonicalFilePath().isEmpty()) return {};
+    const QString canonical = InstanceFiles::canonicalPath(path);
+    return InstanceFiles::pathIsSameOrInside(root, canonical) ? canonical : QString();
+}
+
+}  // namespace
+
+QString TaskDetailController::targetDirectory(const Tasks::TaskSnapshot &task) {
+    const QString game = AppPaths::minecraftDir();
+    const QString &target = task.targetId;
+    if (target.isEmpty()) return existingTargetDirectory(game, game);
+    if (task.kind == Tasks::TaskKind::Download && QDir::isAbsolutePath(target)) {
+        const QString path = QDir::fromNativeSeparators(target);
+        if (path.startsWith(QLatin1Char(':')) || path.contains(QChar::Null) || path.contains(QLatin1Char('\\')) ||
+            path.startsWith(QLatin1String("//")) || QDir::cleanPath(path) != path) return {};
+#ifdef Q_OS_WIN
+        if (path.size() < 3 || !path.at(0).isLetter() || path.mid(1, 2) != QLatin1String(":/") ||
+            path.indexOf(QLatin1Char(':'), 2) >= 0) return {};
+#endif
+        // 当次直链下载来自保存对话框，允许临时另选目录。账本里的路径可被改写，重启后只信任已知根。
+        if (!task.fromHistory) return existingTargetDirectory(path, path);
+        const QStringList roots{game, QStandardPaths::writableLocation(QStandardPaths::DownloadLocation),
+                                QSettings().value(QStringLiteral("Toolbox/DownloadDirectory")).toString()};
+        for (const QString &root : roots) {
+            const QString dir = existingTargetDirectory(root, path);
+            if (!dir.isEmpty()) return dir;
+        }
+        return {};
+    }
+    if (!InstanceFiles::validatePathSegment(target).isEmpty()) return {};
+    if (task.kind != Tasks::TaskKind::ServerLaunch) {
+        const QString instance = existingTargetDirectory(game, AppPaths::versionDir(target));
+        if (!instance.isEmpty()) return instance;
+    }
+    // 启动服务端按服务端 ID 查找。旧安装、备份记录也可能指向同名服务端。
+    const QString server = existingTargetDirectory(game, AppPaths::serverDir(target));
+    if (server.isEmpty()) return {};
+    return existingTargetDirectory(server, ServerRegistry::workingDirectory(target));
+}
+
 void TaskDetailController::openTarget(const QString &key) {
     bool ok = false;
     const Tasks::TaskId id = key.toULongLong(&ok);
-    if (!ok || !m_activity->tasks()->has(id)) {
-        return;
-    }
-    const Tasks::TaskSnapshot task = m_activity->tasks()->snapshot(id);
-    // 目标就是那一项自己记的那个 id，空的话落到数据目录 —— 一样"点得开"，不给一颗点了
-    // 没反应的按钮。
-    //
-    // 服务端启动明确记的是服务端 id，两类目标可能同名。安装与备份仍兼容旧记录的查找方式。
-    QString dir;
-    if (task.kind == Tasks::TaskKind::ServerLaunch) {
-        dir = ServerRegistry::workingDirectory(task.targetId);
-    } else if (task.kind == Tasks::TaskKind::Download && QDir::isAbsolutePath(task.targetId)) {
-        dir = task.targetId;
-    } else if (task.targetId.isEmpty()) {
-        dir = AppPaths::minecraftDir();
-    } else {
-        dir = AppPaths::versionDir(task.targetId);
-        if (!QDir(dir).exists() && ServerRegistry::serverExists(task.targetId)) {
-            dir = ServerRegistry::describe(task.targetId).dirPath;
-        }
-    }
-    if (!QDir().exists(dir)) {
+    if (!ok || !m_activity->tasks()->has(id)) return;
+    const QString dir = targetDirectory(m_activity->tasks()->snapshot(id));
+    if (dir.isEmpty()) {
         InlineMessage::warning(m_overlay, tr("无法打开目标位置"),
-                               tr("此任务对应 %1，该目录当前不存在。")
-                                   .arg(QDir::toNativeSeparators(dir)));
+                               tr("目标目录不存在或无法安全打开。请检查游戏目录和下载目录设置。"));
         return;
     }
     QDesktopServices::openUrl(QUrl::fromLocalFile(dir));

@@ -944,25 +944,21 @@ bool AgentController::cancelTask(Tasks::TaskId id) {
     return true;
 }
 
-bool AgentController::openTaskSession(Tasks::TaskId id) {
+bool AgentController::openTaskSession(Tasks::TaskId id, bool notifyMissing) {
     const QString sessionId = m_taskLedger->sessionFor(id);
+    if (!sessionId.isEmpty() && sessionId == m_session.meta.id) return true;
     QList<AgentSessionMeta> metas;
-    m_store.list(&metas, nullptr);
-    // 当前会话可能还没落盘（新建的空会话），它本身就在眼前，算存在。
-    const bool exists = !sessionId.isEmpty() &&
-                        (sessionId == m_session.meta.id ||
-                         std::any_of(metas.cbegin(), metas.cend(), [&](const AgentSessionMeta &meta) {
-                             return meta.id == sessionId && meta.deletionState == QLatin1String("none");
-                         }));
+    if (!sessionId.isEmpty()) m_store.list(&metas, nullptr);
+    const bool exists = std::any_of(metas.cbegin(), metas.cend(), [&](const AgentSessionMeta &meta) {
+        return meta.id == sessionId && meta.deletionState == QLatin1String("none");
+    });
     if (!exists) {
-        InlineMessage::information(m_overlay, tr("会话不存在"), tr("该会话已删除。"));
+        if (notifyMissing) InlineMessage::information(m_overlay, tr("会话不存在"), tr("该会话已删除。"));
         return false;
     }
-    if (m_session.meta.id != sessionId) {
-        selectSession(sessionId);
-        refreshSessions();
-    }
-    return true;
+    selectSession(sessionId);
+    refreshSessions();
+    return m_session.meta.id == sessionId;
 }
 
 void AgentController::onPageHidden() {

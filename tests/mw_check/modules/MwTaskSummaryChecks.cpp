@@ -353,8 +353,47 @@ int MwTaskSummaryChecks(MainWindow &window) {
                 check(clearBtn != nullptr,
                       "AB4 有已完成的那件 ⇒ 面板标题行里有那颗「清除已完成」");
                 if (clearBtn != nullptr) {
-                    clearBtn->click();
-                    QApplication::processEvents();
+                    auto *abActivity = window.findChild<ActivityCenterController *>();
+                    Tasks::TaskManager *abLedger = abActivity != nullptr ? abActivity->tasks() : nullptr;
+                    if (abLedger) {
+                        abLedger->succeed(abActivity->begin(Tasks::TaskKind::Other, QStringLiteral("AB4 成功")));
+                        abLedger->cancel(abActivity->begin(Tasks::TaskKind::Other, QStringLiteral("AB4 取消")));
+                    }
+                    const int abFinishedBefore = abLedger != nullptr ? abLedger->finished().size() : -1;
+                    // 答题器只认**标题是这一句**的提示（`answerNextPrompt()` 会把当时开着的任何
+                    // 一条都点掉，而这一节前后还有别的提示会弹）。
+                    const auto answerClearPrompt = [clearBtn](int index) {
+                        QTimer timer;
+                        bool answered = false;
+                        ++g_modalHandlerGeneration;
+                        QObject::connect(&timer, &QTimer::timeout, &timer, [&] {
+                            InlineMessageBox *box = currentPrompt();
+                            if (box == nullptr) return;
+                            auto *title = box->findChild<QLabel *>(InlineMessageBox::titleLabelName());
+                            if (title == nullptr ||
+                                title->text() != MainWindowUI::taskCenterPanelClearText()) return;
+                            timer.stop();
+                            recordPrompt(box);
+                            auto *cancel = box->findChild<QPushButton *>(InlineMessageBox::buttonName(0));
+                            auto *clear = box->findChild<QPushButton *>(InlineMessageBox::buttonName(1));
+                            answered = cancel && cancel->isDefault() && cancel->text() == QStringLiteral("取消") &&
+                                       clear && clear->text() == QStringLiteral("清理");
+                            clickPromptButton(index);
+                        });
+                        timer.start(20);
+                        clearBtn->click();
+                        QApplication::processEvents();
+                        return answered;
+                    };
+                    const bool cancelled = answerClearPrompt(0);
+                    check(cancelled && g_modalText.contains(QStringLiteral("已完成、失败、已取消和已中断")) &&
+                              g_modalText.contains(QStringLiteral("筛选隐藏")) && g_modalText.contains(QStringLiteral("下载文件会保留")) &&
+                              abLedger && abFinishedBefore >= 3 && abLedger->finished().size() == abFinishedBefore,
+                          "AB4 清理范围包括筛选隐藏的所有终态，默认取消，取消后保留全部记录",
+                          g_modalTitle + QStringLiteral(" / ") + g_modalText);
+                    const bool cleared = answerClearPrompt(1);
+                    check(cleared && abLedger && abLedger->finished().isEmpty(),
+                          "AB4 确认清理后已完成、失败和取消记录都已清除");
                 }
                 // 收页走产品的出口（`OverlayHost::evict()` → backPressed），不能只
                 // `abPanel2->close()`：面板是**嵌在覆盖页里**的，close() 只把这一块藏

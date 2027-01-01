@@ -5,6 +5,7 @@
 #include "InstanceFilesPage.hpp"
 #include "manage/InstanceFiles.hpp"
 #include "util/AppPaths.hpp"
+#include <QDir>
 #include <QFileInfo>
 
 namespace {
@@ -382,8 +383,11 @@ TaskCenter::Item ActivityCenterController::item(const Tasks::TaskSnapshot &task,
     result.capabilities.pause = task.capabilities.canPause
                                 && Tasks::isActiveState(task.state);
     result.capabilities.retry = retryWouldWork(task, retryPayloadAvailable);
-    result.capabilities.openLog = task.capabilities.canOpenLog;
-    result.capabilities.openTarget = task.capabilities.canOpenTarget;
+    // 历史只补与本次会话无关的入口。目录在点击时校验，滚动列表不逐行探测文件系统。
+    result.capabilities.openLog = task.capabilities.canOpenLog || task.fromHistory;
+    result.capabilities.openTarget = task.capabilities.canOpenTarget ||
+        (task.fromHistory && (task.targetId.isEmpty() || InstanceFiles::validatePathSegment(task.targetId).isEmpty()
+            || (task.kind == Tasks::TaskKind::Download && QDir::isAbsolutePath(task.targetId))));
     result.capabilities.recover = task.capabilities.canRecover
         && (Tasks::isTerminalState(task.state) || task.state == Tasks::TaskState::Paused) && !task.recoveryToken.isEmpty();
     result.capabilities.repairImport = task.kind == Tasks::TaskKind::Import
@@ -394,7 +398,8 @@ TaskCenter::Item ActivityCenterController::item(const Tasks::TaskSnapshot &task,
         && QFileInfo::exists(AppPaths::versionDir(task.targetId) + QStringLiteral("/wtfml.import-report.json"));
     result.capabilities.exportReport = task.capabilities.canExportReport
                                        && crashRecordAvailable;
-    result.capabilities.openCrashDir = task.capabilities.canOpenCrashDir;
+    result.capabilities.openCrashDir = task.capabilities.canOpenCrashDir ||
+        (task.fromHistory && task.kind == Tasks::TaskKind::Crash);
     // 「询问智能体」要的是同一份东西：有那笔崩溃记录才拿得到实例与退出码。
     result.capabilities.askAgent = result.capabilities.exportReport;
     result.capabilities.openAgentSession = task.capabilities.canOpenAgentSession;
