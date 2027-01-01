@@ -935,6 +935,89 @@ int UiAnimationsChecks(QApplication &app, QFrame * &bar) {
                   "⑬ 分段条：关着动效（测试 / 截图）时滑块直接跳到新段");
         }
 
+        // 设置页顶上那排页签（SettingsParts::SlidingTabs）：选中滑块挂在「当前页变了」这一条上，
+        // 程序调用 setCurrentIndex、鼠标点页签、键盘左右三条路都要把滑块从旧页签滑到新页签；
+        // 动效关着或整条看不见时直接到位，不等 200ms。
+        {
+            Anim::setEnabled(true);  // 这一段看的就是滑块动起来那 200ms
+            QWidget host;
+            host.resize(360, 60);
+            auto *column = new QVBoxLayout(&host);
+            column->setContentsMargins(8, 8, 8, 8);
+            auto *tabs = new SettingsParts::SlidingTabs(&host);
+            for (const QString &text : {QStringLiteral("游戏"), QStringLiteral("个性化"), QStringLiteral("下载")})
+                tabs->addTab(text);
+            column->addWidget(tabs, 0, Qt::AlignLeft | Qt::AlignTop);
+            host.show();
+            QApplication::processEvents();
+            // 滑块现在压在哪一根上：滑块中心落在那个页签的矩形里。
+            const auto onTab = [tabs](int index) {
+                return index >= 0 && tabs->tabRect(index).contains(tabs->indicatorRect().toAlignedRect().center());
+            };
+            check(onTab(0), "⑬ 设置页页签条：刚建好滑块就垫在第一个页签上（首次插页不多播一发）",
+                  QStringLiteral("当前 %1").arg(tabs->currentIndex()));
+            // 等这一趟滑完（滑块 200ms 走完那一段），顺便看中间有没有出现过「两头都不挨着」的位置。
+            // 固定等 400ms 而不是「看着到位就收」：滑块经过别的页签时也会被那个页签的矩形罩住，
+            // 提前收会把还没落定的位置算成终点。
+            const auto settleOn = [tabs, &onTab](int target) {
+                const qreal start = tabs->indicatorRect().left();
+                QList<qreal> seen;
+                QElapsedTimer clock;
+                clock.start();
+                while (clock.elapsed() < 400) {
+                    QApplication::processEvents();
+                    seen.append(tabs->indicatorRect().left());
+                    QThread::msleep(8);
+                }
+                QApplication::processEvents();
+                const qreal finish = tabs->indicatorRect().left();
+                const qreal lo = qMin(start, finish) + 0.5;
+                const qreal hi = qMax(start, finish) - 0.5;
+                const bool middle = std::any_of(seen.cbegin(), seen.cend(),
+                                                [lo, hi](qreal x) { return x > lo && x < hi; });
+                return onTab(target) && middle;
+            };
+            // ① 程序调用
+            tabs->setCurrentIndex(2);
+            const bool programPath = settleOn(2);
+            // ② 鼠标点页签
+            const QPoint at = tabs->tabRect(0).center();
+            QMouseEvent press(QEvent::MouseButtonPress, QPointF(at), QPointF(tabs->mapToGlobal(at)),
+                              Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+            QApplication::sendEvent(tabs, &press);
+            QMouseEvent release(QEvent::MouseButtonRelease, QPointF(at), QPointF(tabs->mapToGlobal(at)),
+                                Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+            QApplication::sendEvent(tabs, &release);
+            const bool mousePath = tabs->currentIndex() == 0 && settleOn(0);
+            // ③ 键盘左右键
+            tabs->setFocus(Qt::TabFocusReason);
+            QApplication::processEvents();
+            QKeyEvent right(QEvent::KeyPress, Qt::Key_Right, Qt::NoModifier);
+            QApplication::sendEvent(tabs, &right);
+            const bool keyPath = tabs->currentIndex() == 1 && settleOn(1);
+            check(programPath && mousePath && keyPath,
+                  "★★ ⑬ 设置页页签条：程序调用 / 鼠标点 / 键盘右，三条路换页滑块都滑过去（动效挂在当前页变化上）",
+                  QStringLiteral("程序 %1 鼠标 %2 键盘 %3").arg(programPath).arg(mousePath).arg(keyPath));
+            // 动效关着：直接到位。
+            Anim::setEnabled(false);
+            tabs->setCurrentIndex(2);
+            QApplication::processEvents();
+            const bool directWhenOff = onTab(2);
+            // 整条看不见（还藏在别的页里）：也不等动画。
+            Anim::setEnabled(true);
+            host.hide();
+            QApplication::processEvents();
+            tabs->setCurrentIndex(0);
+            QApplication::processEvents();
+            const bool directWhenHidden = onTab(0);
+            Anim::setEnabled(false);  // 交回这一节进来时的样子（关着）
+            host.hide();
+            QApplication::processEvents();
+            check(directWhenOff && directWhenHidden,
+                  "⑬ 设置页页签条：动效关着或整条看不见时滑块直接到位（不挂着等 200ms）",
+                  QStringLiteral("关动效 %1 看不见 %2").arg(directWhenOff).arg(directWhenHidden));
+        }
+
         // 键盘焦点框：各类控件的线宽一致，都是 1.5px（颜色 focusRingColor()），贴着控件外沿。
         // 量法：同一个控件分别在「没有键盘焦点属性」和「有」两种状态下抓图，取中线上从左边数起 4 个像素，
         // 把「相对没焦点时多出的环色」折成覆盖率再加起来 ≈ 线宽。

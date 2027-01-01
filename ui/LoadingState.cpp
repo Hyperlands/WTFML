@@ -13,6 +13,7 @@
 #include <QEasingCurve>
 #include <QElapsedTimer>
 #include <QEvent>
+#include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -32,6 +33,7 @@ namespace {
 
 constexpr const char *kOverlayName = "wtfmlLoadingOverlay";
 constexpr const char *kRetryName = "wtfmlLoadingRetry";
+constexpr const char *kInlineRetryName = "wtfmlLoadingInlineRetry";
 constexpr const char *kRetryFilterMark = "wtfmlLoadingRetryFilter";
 constexpr qreal kStaticDot = 0.55;
 /// 比这矮的宿主（下拉框、一行字）画成一行：点 + 话靠左，和那一格原来的字同一个起点。
@@ -107,6 +109,24 @@ void paintCloudOff(QPainter *painter, const QRectF &box, qreal strokeIn24, const
 class LoadingOverlay;
 void registerOverlay(LoadingOverlay *overlay);
 
+/// 一行出错态里「重试」那一格的键盘与读屏入口（#539）：字仍由整层画，这颗按钮什么都不画，
+/// 只收 Tab 焦点、回车和空格；焦点框是 Theme 给普通按钮画的那一套。鼠标穿过它，照旧由整层处理。
+class InlineRetryButton : public QPushButton {
+public:
+    explicit InlineRetryButton(QWidget *parent) : QPushButton(parent) {
+        setAttribute(Qt::WA_TransparentForMouseEvents, true);
+        setFocusPolicy(Qt::TabFocus);
+        setAutoDefault(false);
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override {}
+    void keyPressEvent(QKeyEvent *event) override {
+        if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) click();
+        else QPushButton::keyPressEvent(event);
+    }
+};
+
 class LoadingOverlay : public QWidget {
     Q_DECLARE_TR_FUNCTIONS(LoadingOverlay)
 public:
@@ -121,10 +141,11 @@ public:
         Theme::markButton(m_retry, Theme::ButtonKind::Neutral);
         m_retry->setIcon(QIcon(VersionIcons::refresh(16, Theme::neutralInkColor())));
         m_retry->hide();
-        connect(m_retry, &QPushButton::clicked, this, [this] {
-            const auto retry = m_onRetry;  // retry 里会 begin()，可能改掉 m_onRetry
-            if (retry) retry();
-        });
+        connect(m_retry, &QPushButton::clicked, this, [this] { retryNow(); });
+        m_inline = new InlineRetryButton(this);
+        m_inline->setObjectName(QString::fromLatin1(kInlineRetryName));
+        m_inline->hide();
+        connect(m_inline, &QPushButton::clicked, this, [this] { retryNow(); });
         hide();
     }
 
@@ -135,6 +156,7 @@ public:
         m_onRetry = nullptr;
         m_leaving = false;
         m_retry->hide();
+        m_inline->hide();
         m_inlineRetry = QRect();
         setAttribute(Qt::WA_TransparentForMouseEvents, true);
         setProperty("state", QStringLiteral("loading"));
@@ -155,8 +177,8 @@ public:
         m_opacity = 1.0;
         setProperty("state", QStringLiteral("error"));
         setAccessibleName(reason);
+        m_inline->setAccessibleName(tr("重试：%1").arg(reason));
         setAttribute(Qt::WA_TransparentForMouseEvents, false);
-        m_retry->setVisible(!compact());
         layoutError();
         showOnTop();
         if (!wasVisible) Anim::overlayAppear(this);
@@ -204,10 +226,7 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override {
         if (watched == parent() && event->type() == QEvent::Resize) {
             setGeometry(parentWidget()->rect());
-            if (m_error) {
-                m_retry->setVisible(!compact());
-                layoutError();
-            }
+            if (m_error) layoutError();
         }
         return false;
     }
@@ -216,8 +235,7 @@ protected:
     void mouseReleaseEvent(QMouseEvent *event) override {
         if (event->button() != Qt::LeftButton || !m_error || !m_inlineRetry.contains(event->position().toPoint()))
             return;
-        const auto retry = m_onRetry;  // retry 里会 begin()，可能改掉 m_onRetry
-        if (retry) retry();
+        retryNow();
     }
 
     void paintEvent(QPaintEvent *) override {
@@ -250,6 +268,11 @@ protected:
 
 private:
     bool compact() const { return height() < kBlockMinHeight; }
+
+    void retryNow() {
+        const auto retry = m_onRetry;  // retry 里会 begin()，可能改掉 m_onRetry
+        if (retry) retry();
+    }
 
     /// 宿主里那一格字原来从哪儿起、到哪儿止（overlay 坐标 = 宿主坐标）。
     QRect inlineArea(Qt::Alignment *align) const {
@@ -320,6 +343,7 @@ private:
         painter->setPen(t.secondary);
         painter->drawText(QRect(x, area.top(), reasonW, area.height()), Qt::AlignLeft | Qt::AlignVCenter, reason);
         m_inlineRetry = QRect(x + reasonW + 4, 0, buttonW, height());
+        if (m_inline->geometry() != m_inlineRetry) m_inline->setGeometry(m_inlineRetry);
         painter->setPen(Theme::textTone(t.accentInk, t.deep));
         painter->drawText(QRect(m_inlineRetry.left(), area.top(), buttonW, area.height()), Qt::AlignCenter, retryText);
     }
@@ -331,8 +355,12 @@ private:
     }
 
     void layoutError() {
+        m_retry->setVisible(!compact());
+        m_inline->setVisible(compact());
         if (compact()) {
             setMouseTracking(true);
+            // 按钮建得晚、默认排在整个窗口的焦点链末尾：挪到宿主旁边，Tab 走到这一行就到它。
+            setTabOrder(parentWidget(), m_inline);
             update();
             return;
         }
@@ -353,6 +381,7 @@ private:
     }
 
     QPushButton *m_retry = nullptr;
+    QPushButton *m_inline = nullptr;  // 一行那种出错态：键盘与读屏软件用的那颗
     QString m_text;
     bool m_error = false;
     bool m_leaving = false;
@@ -457,14 +486,27 @@ QModelIndex indexOf(QTreeWidgetItem *item) {
     return tree->indexFromItem(item, 0);
 }
 
-/// 出错行「重试」那一格的点击：挂在 viewport 上，按 paintRow 记下的那一格判。
+/// 出错行的「重试」。鼠标：挂在 viewport 上，按 paintRow 记下的那一格判。
+/// 键盘（#539）：行本身照旧是禁用的（鼠标、悬停、行激活都认它点不动），只单独放行按键 ——
+/// ↑↓ 停得上去，回车 / 空格 = 重试。当前行的画法是视图现成那一套。
 class RetryFilter : public QObject {
 public:
-    explicit RetryFilter(QAbstractItemView *view) : QObject(view), m_view(view) {}
+    explicit RetryFilter(QTreeView *view) : QObject(view), m_view(view) {}
+
+    /// 键盘重试之后这一层又失败了、玩家又没做别的：当前行放回新的出错行，接着按回车还能重试。
+    void rowFailed(const QModelIndex &index) {
+        if (!m_waiting || index.parent() != m_parent) return;
+        m_waiting = false;
+        const QModelIndex current = m_view->currentIndex();
+        if (m_view->hasFocus() && (!current.isValid() || current == m_anchor)) setCurrent(index);
+    }
 
 protected:
-    bool eventFilter(QObject *, QEvent *event) override {
+    bool eventFilter(QObject *watched, QEvent *event) override {
         const auto type = event->type();
+        if (type == QEvent::KeyPress || type == QEvent::MouseButtonPress) m_waiting = false;
+        if (watched == m_view)
+            return type == QEvent::KeyPress && keyPress(static_cast<QKeyEvent *>(event));
         if (type != QEvent::MouseButtonPress && type != QEvent::MouseButtonRelease &&
             type != QEvent::MouseButtonDblClick)
             return false;
@@ -485,7 +527,47 @@ protected:
     }
 
 private:
-    QAbstractItemView *m_view;
+    std::function<void()> retryOf(const QModelIndex &index) const {
+        if (!index.isValid()) return {};
+        for (const RowEntry &e : rows())
+            if (e.view == m_view && e.retry && e.index == index) return e.retry;
+        return {};
+    }
+
+    void setCurrent(const QModelIndex &index) {
+        m_view->selectionModel()->setCurrentIndex(index,
+                                                  QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+    }
+
+    bool keyPress(const QKeyEvent *event) {
+        if (event->modifiers() & ~Qt::KeypadModifier) return false;
+        const int key = event->key();
+        const QModelIndex current = m_view->currentIndex();
+        if (key == Qt::Key_Up || key == Qt::Key_Down) {
+            QModelIndex next = current;
+            // 视图自己会跳过所有禁用行：出错行在这里接住，加载中的占位行照样跳过。
+            do next = key == Qt::Key_Down ? m_view->indexBelow(next) : m_view->indexAbove(next);
+            while (next.isValid() && !(next.flags() & Qt::ItemIsEnabled) && !retryOf(next));
+            if (!retryOf(next)) return false;
+            setCurrent(next);
+            return true;
+        }
+        if (key != Qt::Key_Return && key != Qt::Key_Enter && key != Qt::Key_Space) return false;
+        const auto retry = retryOf(current);  // 拷一份：retry 会删掉这一行
+        if (!retry) return false;
+        if (event->isAutoRepeat()) return true;
+        m_parent = current.parent();
+        m_anchor = current.parent().isValid() ? current.parent() : m_view->indexAbove(current);
+        // 这一行马上被删：先把当前行放到它上一层，别让视图随手挪到某个版本号上。
+        setCurrent(m_anchor);
+        m_waiting = true;
+        retry();
+        return true;
+    }
+
+    QTreeView *m_view;
+    QPersistentModelIndex m_parent, m_anchor;
+    bool m_waiting = false;  // 刚用键盘重试过，还在等这一层的结果
 };
 
 }  // namespace
@@ -561,6 +643,7 @@ QTreeWidgetItem *beginRow(QTreeWidgetItem *parent, const QString &text) {
 void failRow(QTreeWidgetItem *row, const QString &reason, std::function<void()> retry) {
     if (row == nullptr) return;
     row->setText(0, reason);
+    row->setData(0, Qt::AccessibleTextRole, LoadingOverlay::tr("重试：%1").arg(reason));
     row->setDisabled(true);
     row->setData(0, rowLoadingRole(), qint64(-1));
     QTreeWidget *tree = row->treeWidget();
@@ -573,11 +656,15 @@ void failRow(QTreeWidgetItem *row, const QString &reason, std::function<void()> 
     }
     entry->ticking = false;
     entry->retry = std::move(retry);
-    if (!tree->viewport()->property(kRetryFilterMark).toBool()) {
-        tree->viewport()->setProperty(kRetryFilterMark, true);
-        tree->viewport()->installEventFilter(new RetryFilter(tree));
+    auto *filter = static_cast<RetryFilter *>(tree->viewport()->property(kRetryFilterMark).value<QObject *>());
+    if (filter == nullptr) {
+        filter = new RetryFilter(tree);
+        tree->viewport()->setProperty(kRetryFilterMark, QVariant::fromValue<QObject *>(filter));
+        tree->viewport()->installEventFilter(filter);
+        tree->installEventFilter(filter);
     }
     tree->viewport()->update(tree->visualRect(index));
+    filter->rowFailed(index);
 }
 
 bool paintRow(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index, int textLeft) {

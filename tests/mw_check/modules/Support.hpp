@@ -370,7 +370,7 @@ public:
     /// 截下来的每一发（按顺序）。用字符串比用 QUrl：断言里打出来是人能读的那一行。
     QStringList urls;
 public slots:
-    void handle(const QUrl &url) { urls.append(url.toLocalFile()); }
+    void handle(const QUrl &url) { urls.append(url.isLocalFile() ? url.toLocalFile() : url.toString()); }
 };
 
 // =========================================================================
@@ -1070,6 +1070,7 @@ void runServerSettingsPageTests();
 
 
 void runShutdownTests();
+void runLauncherUpdateTests();
 
 
 int MwHighSpeedDownloadCheck(QApplication &app);

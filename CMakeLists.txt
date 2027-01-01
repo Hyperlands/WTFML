@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(WTFMinecraftLauncher VERSION 0.8.1 LANGUAGES CXX)
+project(WTFMinecraftLauncher VERSION 0.8.2 LANGUAGES CXX)
 include(${CMAKE_CURRENT_SOURCE_DIR}/ui/MainWindowPages.cmake)
 
 set(CMAKE_CXX_STANDARD 23)
@@ -444,6 +444,7 @@ set(HEADER_FILES
     src/settings/GlobalJavaSettings.hpp
     src/settings/GameWindowSettings.hpp
     src/settings/LauncherSettings.hpp
+    src/update/UpdateStatus.hpp
     src/download/DownloadManager.hpp
     src/download/LocalFileReuse.hpp
     src/download/AssetDirectorKnownSet.hpp
@@ -501,6 +502,13 @@ set(HEADER_FILES
     # 启动器实例之间的本地通道（第二份进程被目录锁挡住时把那一扇界面叫回来）。
     src/util/LauncherInstance.hpp
     src/util/SevenZip.hpp
+    # 启动器自身的自动更新（#159），见 docs/features/LAUNCHER_UPDATE.md。
+    src/update/LauncherUpdater.hpp
+    src/update/UpdateInstall.hpp
+    src/update/UpdateManifest.hpp
+    src/update/UpdatePatch.hpp
+    src/update/UpdateSources.hpp
+    src/update/UpdateStatus.hpp
     src/util/ZipUtil.hpp
     src/util/PowerShell.hpp
     src/util/NbtUtil.hpp
@@ -952,6 +960,10 @@ set(SOURCE_FILES
     # 启动器实例之间的本地通道（见 src/util/LauncherInstance.hpp）。
     src/util/LauncherInstance.cpp
     src/util/SevenZip.cpp
+    src/update/LauncherUpdater.cpp
+    src/update/UpdateInstall.cpp
+    src/update/UpdateManifest.cpp
+    src/update/UpdatePatch.cpp
     ${WTFML_ZIP_SOURCE}
     src/util/NbtUtil.cpp
     src/util/NbtTree.cpp
@@ -1105,9 +1117,23 @@ wtfml_embed_translations(WTFMinecraftLauncher)
 # 游戏内提问（#204）的模组 jar 不编进程序：源码与发版在公开仓库 WTFML-Bridge，
 # 启动器按需从 GitHub Release 下（见 src/launcher/BridgeMod.hpp / BridgeModFetcher.hpp）。
 
-# .rc 引用的图标和 manifest 变化时需要重编资源。
-set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/res/wtfml.rc PROPERTIES
-    OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/app/wtfml.ico;${CMAKE_CURRENT_SOURCE_DIR}/res/wtfml.manifest")
+# .rc 里的版本资源（资源管理器「属性 → 详细信息」的文件版本 / 产品版本，#540）。
+# 版本号仍然只有上面 `project(... VERSION ...)` 一处：这里把它写成构建目录里的一个小
+# 头文件，res/wtfml.rc 只 #include 它。生成物不进源码树；改版本号会触发重新配置，
+# 头文件跟着变，再由下面那条 OBJECT_DEPENDS 让 windres 重编资源。
+if(WIN32)
+    configure_file(${CMAKE_CURRENT_SOURCE_DIR}/res/wtfml_version.h.in
+                   ${CMAKE_CURRENT_BINARY_DIR}/wtfml_version.h @ONLY)
+
+    # .rc 引用的图标、manifest 和版本头文件变化时需要重编资源。windres 自己不跟踪
+    # #include 和 .ico，全靠这条 OBJECT_DEPENDS —— 少了版本头，只改版本号增量编出来的
+    # exe 里还是旧版本号。
+    set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/res/wtfml.rc PROPERTIES
+        OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/app/wtfml.ico;${CMAKE_CURRENT_SOURCE_DIR}/res/wtfml.manifest;${CMAKE_CURRENT_BINARY_DIR}/wtfml_version.h")
+
+    # windres 找 `#include "wtfml_version.h"` 的路径（头在构建目录里）。
+    target_include_directories(WTFMinecraftLauncher PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+endif()
 
 # 测量构建（-DWTFML_PERF_PROBE=ON）：只给真 Release 量界面耗时用。
 # 默认不加进来 —— 普通构建里连这个 .cpp 都不编，`PerfProbe::attach()` 是内联空函数。
@@ -1214,6 +1240,16 @@ if(WTFML_DIAG_DOWNLOAD)
         COMPILE_DEFINITIONS "WTFML_DIAG_DOWNLOAD=1;WTFML_BUILD_FLAVOR=\"download-diagnostics\"")
 endif()
 
+# 自动更新的线路与签名公钥（src/update/）。只供本机端到端测试：指到本机清单服务器和测试密钥。
+# 发布构建必须留空，那时用 src/update/UpdateSources.hpp 里的正式值，且只收 HTTPS。
+set(WTFML_UPDATE_BASE_URL "" CACHE STRING "自动更新线路前缀（空 = 正式线路；只供本机测试）")
+set(WTFML_UPDATE_PUBLIC_KEY "" CACHE STRING "自动更新公钥 X||Y 十六进制（空 = 正式公钥；只供本机测试）")
+if(WTFML_UPDATE_BASE_URL OR WTFML_UPDATE_PUBLIC_KEY)
+    message(WARNING "WTFML: 自动更新指向 ${WTFML_UPDATE_BASE_URL}，这份程序不能发布")
+    set_source_files_properties(src/update/LauncherUpdater.cpp PROPERTIES COMPILE_DEFINITIONS
+        "WTFML_UPDATE_BASE_URL=\"${WTFML_UPDATE_BASE_URL}\";WTFML_UPDATE_PUBLIC_KEY=\"${WTFML_UPDATE_PUBLIC_KEY}\"")
+endif()
+
 # 正版登录默认使用 WTFML 自己的 Microsoft Entra 应用。客户端 ID 是 OAuth 的公开标识。
 # 登录走 OAuth 2.0 设备代码流程（RFC 8628）：没有回调地址、没有本机监听，
 # 所以这里只有客户端 ID 一个配置项。
@@ -1276,6 +1312,8 @@ endif()
 #
 # winhttp 是 src/net/LauncherProxyFactory.cpp 要的：读系统代理设置。系统 DLL，不发任何东西。
 #
+# bcrypt 与 cabinet 是 src/update/ 要的：验更新清单的 ECDSA 签名、解 LZMS 补丁。系统 DLL。
+#
 # dwmapi 是外框那一份要的（ui/WindowChrome.cpp 里的 DwmSetWindowAttribute，把圆角明说一遍）。
 # 同样是系统 DLL（Vista 起就有）。
 #
@@ -1284,7 +1322,7 @@ endif()
 # 两个都是系统库，**不发任何东西**。
 # Linux 移植：此构建分支选择 Windows 平台或相应工具链的参数。
 if(WIN32)
-    target_link_libraries(WTFMinecraftLauncher PRIVATE Qt6::GuiPrivate crypt32 advapi32 ole32 shlwapi windowscodecs dwmapi shell32 uuid winhttp)
+    target_link_libraries(WTFMinecraftLauncher PRIVATE Qt6::GuiPrivate crypt32 advapi32 ole32 shlwapi windowscodecs dwmapi shell32 uuid winhttp bcrypt cabinet)
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_libraries(WTFMinecraftLauncher PRIVATE Qt6::DBus)
 endif()

@@ -11,8 +11,344 @@
 #include "controllers/ResourceInstallController.hpp"
 #include "controllers/InstanceDialogController.hpp"
 #include "SettingsPageParts.hpp"
+#include "TitleBar.hpp"
+#include "Glass.hpp"
+#include "Animations.hpp"
+#include "settings/LauncherSettings.hpp"
+#include "update/UpdateStatus.hpp"
+#include <QDesktopServices>
+#include <QElapsedTimer>
 #include <QKeyEvent>
+#include <QTranslator>
 #include <QScopeGuard>
+namespace {
+/// 接住 QDesktopServices::openUrl()，测试里不真开浏览器。
+struct UrlCatcher : QObject {
+    Q_OBJECT
+public:
+    QUrl last;
+public slots:
+    void open(const QUrl &url) { last = url; }
+};
+
+/// 「关于」页的启动器更新：每种状态的文字、按钮与点击去向，更新方式存取。
+void checkLauncherUpdatePanel(QApplication &app) {
+    using S = UpdateState;
+    using P = UpdateProblem;
+    QMainWindow window;
+    MainWindowUI ui(&window);
+    LauncherSettings settings;
+    check(settings.launcherUpdateMode() == LauncherUpdateMode::Automatic, "启动器更新：默认是自动更新");
+    // 手动检查会真发请求：指到本机没人监听的端口。
+    LauncherPreferencesController controller(&ui, &settings, nullptr, nullptr, nullptr,
+                                             {.releaseApiUrl = QUrl(QStringLiteral("http://127.0.0.1:9/"))});
+    window.resize(900, 590);
+    window.show();
+    ui.getTabWidget()->setCurrentIndex(MainWindowUI::settingsTabIndex());
+    ui.showSettingsCategory(QStringLiteral("about"));
+    app.processEvents();
+    auto *primary = ui.aboutCheckUpdateButton();
+    auto *side = window.findChild<QPushButton *>(QStringLiteral("aboutReleaseLink"));
+    auto *text = window.findChild<QLabel *>(QStringLiteral("aboutUpdateStatus"));
+    if (!primary || !side || !text) {
+        check(false, "启动器更新：按钮与状态行都在");
+        return;
+    }
+    UrlCatcher urls;
+    QDesktopServices::setUrlHandler(QStringLiteral("https"), &urls, "open");
+    const auto unset = qScopeGuard([] { QDesktopServices::unsetUrlHandler(QStringLiteral("https")); });
+    QString sent;
+    using C = LauncherPreferencesController;
+    QObject::connect(&controller, &C::updateCheckRequested, &window, [&] { sent = QStringLiteral("check"); });
+    QObject::connect(&controller, &C::updateDownloadRequested, &window, [&] { sent = QStringLiteral("download"); });
+    QObject::connect(&controller, &C::updateRestartRequested, &window, [&] { sent = QStringLiteral("restart"); });
+
+    const QString v = QStringLiteral("0.8.2");
+    const QString tag = QStringLiteral("v0.8.2");
+    const QString tagPage = MainWindowUI::aboutSourceUrl() + QStringLiteral("/releases/tag/v0.8.2");
+    struct Case {
+        UpdateStatus status;
+        const char *text;
+        const char *primary;  // 空 = 不显示
+        const char *side;
+        const char *sent;     // 点主按钮发什么；open = 打开发布页
+    };
+    const Case cases[] = {
+        {{S::Idle, P::None, {}, {}}, "尚未检查更新。", "检查更新", "", "check"},
+        {{S::Checking, P::None, {}, {}}, "正在检查更新…", "检查更新", "", ""},
+        {{S::UpToDate, P::None, v, tag}, "当前已是最新正式版。", "检查更新", "", "check"},
+        {{S::Newer, P::None, v, tag}, "当前版本高于最新正式版 0.8.2。", "检查更新", "", "check"},
+        {{S::Available, P::None, v, tag}, "发现新版本 0.8.2。", "下载更新", "版本记录", "download"},
+        {{S::Downloading, P::None, v, tag, 42, 100}, "正在下载新版本 0.8.2（42%）。", "", "", ""},
+        {{S::Downloading, P::None, v, tag, 42, 0}, "正在下载新版本 0.8.2。", "", "", ""},
+        {{S::Ready, P::None, v, tag}, "新版本 0.8.2 已就绪，将在退出启动器后替换。", "立即重启更新", "", "restart"},
+        {{S::ManualOnly, P::None, v, tag}, "发现新版本 0.8.2。", "打开发布页", "", "open"},
+        {{S::Failed, P::Network, {}, {}}, "无法检查或下载更新，请稍后重试。", "重试", "打开发布页", "check"},
+        {{S::Failed, P::Network, v, tag}, "无法检查或下载更新，请稍后重试。", "重试", "打开发布页", "download"},
+        {{S::Failed, P::NotPublished, {}, {}}, "暂无可用的正式版本。", "检查更新", "", "check"},
+        {{S::Failed, P::Invalid, v, tag}, "更新文件校验失败，未安装。", "重试", "打开发布页", "download"},
+        {{S::Failed, P::NotWritable, v, tag}, "启动器所在文件夹无法写入，请手动下载新版本。", "打开发布页", "", "open"},
+        {{S::Failed, P::DiskFull, v, tag}, "磁盘空间不足，无法下载更新。", "重试", "", "download"},
+        {{S::Failed, P::SelfCheck, v, tag}, "新版本无法在本机运行，已保留当前版本。", "打开发布页", "", "open"},
+    };
+    const auto place = [&](const QWidget *w) { return QRect(w->mapTo(&window, QPoint()), w->size()); };
+    // 切页动画期间坐标还在变：连续 200ms 不动才当基准。
+    QRect settled;
+    QElapsedTimer still;
+    still.start();
+    pumpUntil([&] {
+        const QRect now = place(primary);
+        if (now != settled) {
+            settled = now;
+            still.restart();
+        }
+        return still.elapsed() > 200;
+    }, 5000);
+    const QRect primaryAt = place(primary);
+    const QRect textAt = place(text);
+    for (const Case &c : cases) {
+        ui.setLauncherUpdateStatus(c.status);
+        app.processEvents();
+        const QString wantPrimary = QString::fromUtf8(c.primary);
+        const QString wantSide = QString::fromUtf8(c.side);
+        check(text->text() == QString::fromUtf8(c.text) && primary->isVisible() == !wantPrimary.isEmpty() &&
+                  (wantPrimary.isEmpty() || primary->text() == wantPrimary) &&
+                  side->isVisible() == !wantSide.isEmpty() && (wantSide.isEmpty() || side->text() == wantSide) &&
+                  primary->isEnabled() == (c.status.state != S::Checking),
+              "启动器更新：状态的文字和按钮", text->text());
+        check((!primary->isVisible() || (place(primary) == primaryAt && primary->width() >= primary->sizeHint().width())) &&
+                  (!side->isVisible() || side->width() >= side->sizeHint().width()) &&
+                  text->mapTo(&window, QPoint()) == textAt.topLeft(),
+              "启动器更新：换状态时按钮和状态行不挪位置，按钮文字放得下",
+              QStringLiteral("%1 主按钮 x=%2 宽=%3（基准 x=%4 宽=%5，要 %6）状态行 y=%7（基准 %8）")
+                  .arg(text->text()).arg(place(primary).x()).arg(primary->width()).arg(primaryAt.x())
+                  .arg(primaryAt.width()).arg(primary->sizeHint().width()).arg(place(text).y()).arg(textAt.y()));
+        sent.clear();
+        urls.last.clear();
+        primary->click();
+        const QString want = QString::fromUtf8(c.sent);
+        check(want == QStringLiteral("open") ? urls.last == QUrl(tagPage) && sent.isEmpty()
+                                             : sent == want && urls.last.isEmpty(),
+              "启动器更新：主按钮的去向", text->text() + QStringLiteral(" → ") + sent + urls.last.toString());
+    }
+    ui.setLauncherUpdateStatus({S::Available, P::None, v, tag});
+    urls.last.clear();
+    side->click();
+    check(urls.last == QUrl(tagPage), "启动器更新：版本记录打开新版本的发布页", urls.last.toString());
+
+    QComboBox *combo = ui.launcherUpdateModeCombo();
+    QStringList names;
+    for (int i = 0; i < combo->count(); ++i) names << combo->itemText(i);
+    check(names == QStringList{QStringLiteral("自动更新"), QStringLiteral("仅提示"), QStringLiteral("关闭")} &&
+              combo->currentIndex() == 0,
+          "启动器更新：三档文字与默认选中", names.join(QLatin1Char('/')));
+    QList<LauncherUpdateMode> modes;
+    QObject::connect(&controller, &C::launcherUpdateModeChanged, &window, [&](LauncherUpdateMode m) { modes << m; });
+    const QString key = QStringLiteral("launcher/updateMode");
+    for (const auto &[mode, stored] : {std::pair{LauncherUpdateMode::NotifyOnly, "notify"},
+                                       std::pair{LauncherUpdateMode::Off, "off"},
+                                       std::pair{LauncherUpdateMode::Automatic, "automatic"}}) {
+        combo->setCurrentIndex(combo->findData(int(mode)));
+        check(LauncherSettings().launcherUpdateMode() == mode && !modes.isEmpty() && modes.last() == mode &&
+                  QSettings().value(key).toString() == QLatin1String(stored),
+              "启动器更新：选中即落盘并发信号", QSettings().value(key).toString());
+    }
+    settings.setLauncherUpdateMode(LauncherUpdateMode::Off);
+    MainWindowUI reopened(new QMainWindow(&window));
+    LauncherPreferencesController again(&reopened, &settings, nullptr, nullptr, nullptr, {});
+    check(reopened.launcherUpdateModeCombo()->currentData().toInt() == int(LauncherUpdateMode::Off),
+          "启动器更新：重新打开时选中已存的一档");
+    settings.setLauncherUpdateMode(LauncherUpdateMode::Automatic);
+    QSettings().setValue(key, QStringLiteral("unknown"));
+    check(LauncherSettings().launcherUpdateMode() == LauncherUpdateMode::Automatic, "启动器更新：认不出的值按自动更新");
+    QSettings().remove(key);
+}
+
+/// 只翻主页那一行，看英文宽度。
+class HintTranslator : public QTranslator {
+public:
+    bool isEmpty() const override { return false; }
+    QString translate(const char *, const char *source, const char *, int) const override {
+        return qstrcmp(source, "新版本 %1") == 0 ? QStringLiteral("Version %1 available") : QString();
+    }
+};
+
+/// 主页「新版本」提示：各档位各状态出不出现、位置、点击、换页、拖窗区。
+void checkHomeUpdateHint(QApplication &app) {
+    using S = UpdateState;
+    using P = UpdateProblem;
+    using M = LauncherUpdateMode;
+    QSettings().remove(QStringLiteral("launcher/updateNotifiedVersion"));
+    QMainWindow window;
+    MainWindowUI ui(&window);
+    LauncherSettings settings;
+    LauncherPreferencesController controller(&ui, &settings, nullptr, nullptr, nullptr, {});
+    window.resize(900, 590);
+    window.show();
+    QTabWidget *tabs = ui.getTabWidget();
+    tabs->setCurrentIndex(MainWindowUI::homeTabIndex());
+    TitleBarButton *hint = ui.titleBar()->updateHint();
+    QWidget *strip = ui.titleBar()->captionStrip();
+    QComboBox *combo = ui.launcherUpdateModeCombo();
+    const auto setMode = [&](M mode) { combo->setCurrentIndex(combo->findData(int(mode))); };
+    const auto settled = [&](bool shown) {
+        // 「不出现」也等一会儿：淡入有 250ms，刚设完必然还没露出来。
+        if (shown) return pumpUntil([&] { return hint->isVisible() && hint->contentOpacity() >= 1.0; }, 3000);
+        pumpUntil([] { return false; }, 60);
+        return !hint->isVisible();
+    };
+    pumpUntil([&] { return Glass::Backdrop::of(strip)->heroOpacity() >= 1.0; }, 3000);
+
+    const QString v = QStringLiteral("0.8.2");
+    const QString tag = QStringLiteral("v0.8.2");
+    struct Case {
+        const char *name;
+        UpdateStatus status;
+        bool automatic, notify;  // 「关闭」那一档一律不出现
+    };
+    const Case cases[] = {
+        {"尚未检查", {S::Idle, P::None, {}, {}}, false, false},
+        {"已是最新", {S::UpToDate, P::None, v, tag}, false, false},
+        {"高于正式版", {S::Newer, P::None, v, tag}, false, false},
+        {"发现新版本", {S::Available, P::None, v, tag}, false, true},
+        {"已就绪", {S::Ready, P::None, v, tag}, false, false},
+        {"只能手动更新", {S::ManualOnly, P::None, v, tag}, true, true},
+        {"下载失败", {S::Failed, P::Network, v, tag}, true, true},
+        {"校验失败", {S::Failed, P::Invalid, v, tag}, true, true},
+        {"写不进", {S::Failed, P::NotWritable, v, tag}, true, true},
+        {"磁盘满", {S::Failed, P::DiskFull, v, tag}, true, true},
+        {"自检没过或已换回", {S::Failed, P::SelfCheck, v, tag}, true, true},
+        {"清单没取到", {S::Failed, P::Network, {}, {}}, false, false},
+        {"没有正式版", {S::Failed, P::NotPublished, {}, {}}, false, false},
+    };
+    for (const auto &[mode, modeName] : {std::pair{M::Automatic, "自动更新"}, std::pair{M::NotifyOnly, "仅提示"},
+                                         std::pair{M::Off, "关闭"}}) {
+        setMode(mode);
+        for (const Case &c : cases) {
+            ui.setLauncherUpdateStatus({});
+            ui.setLauncherUpdateStatus(c.status);
+            const bool want = mode == M::Automatic ? c.automatic : mode == M::NotifyOnly && c.notify;
+            check(settled(want), want ? "主页新版本提示：该出现" : "主页新版本提示：不该出现",
+                  QString::fromUtf8(modeName) + QLatin1Char('/') + QString::fromUtf8(c.name));
+        }
+    }
+
+    const UpdateStatus failed{S::Failed, P::Network, v, tag};
+    setMode(M::Automatic);
+    ui.setLauncherUpdateStatus({});
+    ui.setLauncherUpdateStatus({S::Checking, P::None, v, tag});
+    check(settled(false), "主页新版本提示：没显示时检查中不会冒出来");
+    ui.setLauncherUpdateStatus(failed);
+    check(settled(true) && hint->text() == QStringLiteral("新版本 0.8.2") && hint->accessibleName() == hint->text() &&
+              hint->focusPolicy() == Qt::NoFocus,
+          "主页新版本提示：文字、无障碍名，不进 Tab 序", hint->text());
+    bool kept = true;
+    for (const S state : {S::Checking, S::Downloading}) {
+        ui.setLauncherUpdateStatus({state, P::None, v, tag});
+        kept = kept && hint->isVisible() && hint->contentOpacity() >= 1.0;
+    }
+    check(kept, "主页新版本提示：检查中、下载中保持原样");
+    ui.setLauncherUpdateStatus({S::Ready, P::None, v, tag});
+    check(settled(false), "主页新版本提示：变成已就绪就收起");
+    ui.setLauncherUpdateStatus(failed);
+    check(settled(true), "主页新版本提示：又失败了再出现");
+    setMode(M::Off);
+    check(settled(false), "主页新版本提示：改成「关闭」当场收起");
+    setMode(M::Automatic);
+    check(settled(true), "主页新版本提示：改回来当场出现");
+
+    // 位置与窄窗（900）：紧挨切换 HUD 那颗；左边空着的地方照样是拖窗区；不压主页内容。中英文都看。
+    HintTranslator english;
+    const auto checkPlace = [&](const QString &language) {
+        const auto at = [&](const QWidget *w) { return QRect(w->mapTo(&window, QPoint()), w->size()); };
+        const QRect r = at(hint);
+        QStringList hit;
+        for (const QString &name : {QStringLiteral("homeHeroTitle"), QStringLiteral("titleBarLogo"),
+                                    MainWindowUI::accountSkinButtonName()}) {
+            const QWidget *w = window.findChild<QWidget *>(name);
+            if (w == nullptr || r.intersects(at(w))) hit << name;
+        }
+        check(settled(true) && r.right() + 1 == at(ui.titleBar()->hudButton()).left() && r.top() == 0 &&
+                  r.height() == TitleBar::barHeight() && r.left() > at(strip).left() + 100 && hit.isEmpty() &&
+                  strip->childAt(hint->x() - 10, 20) == nullptr && strip->childAt(hint->geometry().center()) == hint,
+              "主页新版本提示：位置、高度、不压别的内容、左边仍可拖窗",
+              QStringLiteral("%1 %2,%3 %4x%5 压到：%6").arg(language).arg(r.x()).arg(r.y()).arg(r.width()).arg(r.height())
+                  .arg(hit.join(QLatin1Char(' '))));
+    };
+    checkPlace(hint->text());
+    app.installTranslator(&english);
+    ui.setLauncherUpdateStatus({});
+    ui.setLauncherUpdateStatus(failed);
+    settled(true);
+    checkPlace(hint->text());
+    check(hint->text() == QStringLiteral("Version 0.8.2 available"), "主页新版本提示：英文", hint->text());
+    app.removeTranslator(&english);
+    ui.setLauncherUpdateStatus({});
+    ui.setLauncherUpdateStatus(failed);
+    settled(true);
+
+    // 换页：跟主页风景一起淡出，淡没了那一块就是空白拖窗区；回主页再淡回来。
+    const QPoint spot = hint->geometry().center();
+    bool between = !Anim::enabled();
+    tabs->setCurrentIndex(MainWindowUI::downloadTabIndex());
+    const bool gone = pumpUntil([&] {
+        between = between || (hint->isVisible() && hint->contentOpacity() > 0.0 && hint->contentOpacity() < 1.0);
+        return !hint->isVisible();
+    }, 3000);
+    check(gone && between && strip->childAt(spot) == nullptr, "主页新版本提示：换页时淡出，淡没了不占拖窗区");
+    tabs->setCurrentIndex(MainWindowUI::homeTabIndex());
+    check(settled(true), "主页新版本提示：回主页再出现");
+
+    hint->click();
+    check(!hint->isVisible() && LauncherSettings().updateNotifiedVersion() == v &&
+              tabs->currentIndex() == MainWindowUI::settingsTabIndex() &&
+              ui.getSettingsCategoryStack()->currentIndex() ==
+                  MainWindowUI::settingsCategoryKeys().indexOf(QStringLiteral("about")),
+          "主页新版本提示：点击后立即收起、记下版本号、到「关于」页", LauncherSettings().updateNotifiedVersion());
+    tabs->setCurrentIndex(MainWindowUI::homeTabIndex());
+    pumpUntil([&] { return Glass::Backdrop::of(strip)->heroOpacity() >= 1.0; }, 3000);
+    ui.setLauncherUpdateStatus({});
+    ui.setLauncherUpdateStatus(failed);
+    check(settled(false), "主页新版本提示：点过的版本不再出现");
+    ui.setLauncherUpdateStatus({S::Failed, P::Network, QStringLiteral("0.8.3"), QStringLiteral("v0.8.3")});
+    check(settled(true) && hint->text() == QStringLiteral("新版本 0.8.3"), "主页新版本提示：下一个版本照常出现", hint->text());
+    {
+        QMainWindow next;
+        MainWindowUI nextUi(&next);
+        LauncherSettings nextSettings;
+        LauncherPreferencesController nextController(&nextUi, &nextSettings, nullptr, nullptr, nullptr, {});
+        next.show();
+        nextUi.setLauncherUpdateStatus(failed);
+        pumpUntil([] { return false; }, 400);
+        check(!nextUi.titleBar()->updateHint()->isVisible(), "主页新版本提示：重启后点过的版本仍不出现");
+    }
+    QSettings().remove(QStringLiteral("launcher/updateNotifiedVersion"));
+    QSettings().remove(QStringLiteral("launcher/updateMode"));
+}
+
+/// 「已更新」「已换回」两条轻提示；主窗口没显示时攒到下次显示再说，只说一次。
+void checkLauncherUpdateNotices(MainWindow &window) {
+    const auto toast = [&] {
+        return dynamic_cast<SettingsParts::SavedToast *>(window.findChild<QWidget *>(QStringLiteral("startNoticeToast")));
+    };
+    window.notifyLauncherUpdateApplied(QStringLiteral("0.8.2"));
+    check(toast() && toast()->isVisible() && toast()->text() == QStringLiteral("启动器已更新至 0.8.2。"), "更新提示：已更新");
+    window.hide();
+    window.notifyLauncherUpdateRolledBack(QStringLiteral("0.8.3"));
+    check(toast() && toast()->text() == QStringLiteral("启动器已更新至 0.8.2。"), "更新提示：主窗口没显示时先不提示");
+    if (toast()) toast()->hide();
+    window.show();
+    check(pumpUntil([&] { return toast() && toast()->isVisible(); }, 3000) &&
+              toast()->text() == QStringLiteral("新版本 0.8.3 无法启动，已恢复原版本。"),
+          "更新提示：主窗口显示后补上「已换回」", toast() ? toast()->text() : QString());
+    if (toast()) toast()->hide();
+    window.hide();
+    window.show();
+    pumpUntil([] { return false; }, 100);
+    check(toast() && !toast()->isVisible(), "更新提示：补过一次就不再重复");
+}
+}  // namespace
+
 int MwWorkspaceCheck(QApplication &app) {
         // ---------- 主页「最近 / 收藏」两排：只有一个「当前」 ----------
         //
@@ -102,6 +438,9 @@ int MwWorkspaceCheck(QApplication &app) {
                     &about, nullptr, nullptr, nullptr, nullptr,
                     {.releaseApiUrl = QUrl(QStringLiteral("http://127.0.0.1:%1/releases/latest")
                                                .arg(releases.server.serverPort()))});
+                // 主窗口在不能自动更新的构建里就是这么接的（MainWindow::setupLauncherUpdates）。
+                QObject::connect(&controller, &LauncherPreferencesController::updateCheckRequested, &controller,
+                                 &LauncherPreferencesController::checkLauncherUpdate);
                 aboutWindow.show();
                 about.getTabWidget()->setCurrentIndex(MainWindowUI::settingsTabIndex());
                 about.showSettingsCategory(QStringLiteral("about"));
@@ -134,6 +473,7 @@ int MwWorkspaceCheck(QApplication &app) {
                         releases.body = body;
                         releases.status = httpStatus;
                         const int before = releases.requests;
+                        about.setLauncherUpdateStatus({});  // 上一条查到新版后主按钮是「打开发布页」
                         button->click();
                         check(!button->isEnabled() && status->text().contains(QStringLiteral("正在检查")),
                               "检查中显示状态并禁用按钮");
@@ -144,16 +484,29 @@ int MwWorkspaceCheck(QApplication &app) {
                               "检查结果和 GitHub 发布链接正确，连续点击只发一次请求",
                               status->text());
                     };
-                    checkResponse(R"({"tag_name":"v0.6.10","html_url":"https://example.invalid/"})", 200,
-                                  QStringLiteral("发现新版本 v0.6.10"), releaseList + QStringLiteral("/tag/v0.6.10"));
-                    checkResponse(R"({"tag_name":"v0.6.9"})", 200, QStringLiteral("已是最新"), releaseList);
-                    checkResponse(R"({"tag_name":"v0.6.8"})", 200, QStringLiteral("高于最新正式版"), releaseList);
+#ifdef Q_OS_LINUX
+                    checkResponse(R"({"tag_name":"v0.6.10","assets":[{"name":"WTFMinecraftLauncher-v0.6.10.exe"}]})",
+                                  200, QStringLiteral("暂无可用的正式版本。"), releaseList);
+                    checkResponse(R"({"tag_name":"v0.6.10","assets":[]})",
+                                  200, QStringLiteral("暂无可用的正式版本。"), releaseList);
+#endif
+                    checkResponse(R"({"tag_name":"v0.6.10","html_url":"https://example.invalid/",)"
+                                  R"("assets":[{"name":"WTFMinecraftLauncher-v0.6.10.AppImage"}]})", 200,
+                                  QStringLiteral("发现新版本 0.6.10。"), releaseList + QStringLiteral("/tag/v0.6.10"));
+                    checkResponse(R"({"tag_name":"v0.6.9","assets":[{"name":"WTFMinecraftLauncher-v0.6.9.AppImage"}]})",
+                                  200, QStringLiteral("已是最新"), releaseList + QStringLiteral("/tag/v0.6.9"));
+                    checkResponse(R"({"tag_name":"v0.6.8","assets":[{"name":"WTFMinecraftLauncher-v0.6.8.AppImage"}]})",
+                                  200, QStringLiteral("高于最新正式版"), releaseList + QStringLiteral("/tag/v0.6.8"));
                     checkResponse(R"({"tag_name":"v0.6.10-rc.1","prerelease":true})", 200,
-                                  QStringLiteral("无法识别"), releaseList);
+                                  QStringLiteral("暂无可用的正式版本。"), releaseList);
+                    checkResponse(QByteArrayLiteral("{}"), 404, QStringLiteral("暂无可用的正式版本。"), releaseList);
+                    checkResponse(QByteArrayLiteral("{}"), 429, QStringLiteral("请稍后重试"), releaseList);
                     checkResponse(QByteArrayLiteral("{}"), 500, QStringLiteral("请稍后重试"), releaseList);
                 }
             }
         }
+        checkLauncherUpdatePanel(app);
+        checkHomeUpdateHint(app);
         {
             QSettings parent(QStringLiteral("WTFML-check"), QStringLiteral("mw-module"));
             parent.setValue(QStringLiteral("Sandbox/ParentSentinel"), QStringLiteral("keep-parent"));
@@ -677,6 +1030,7 @@ int MwWorkspaceCheck(QApplication &app) {
               QStringLiteral("404 了 %1 发：%2")
                   .arg(fakeNet.notFound)
                   .arg(fakeNet.unrouted.mid(0, 8).join(QStringLiteral(", "))));
+        checkLauncherUpdateNotices(window);  // 会隐藏再显示主窗口，放在扫描、换页那些用例之后
         // 从真实执行入口建任务，不能手动 begin(..., target) 掩盖缺失的目标 ID 接线。
         if (auto *imports = window.findChild<ImportController *>()) {
             const QByteArray manifest = R"({"formatVersion":1,"game":"minecraft","name":"Target wiring","versionId":"1","dependencies":{"minecraft":"1.20.1"},"files":[{"path":"mods/probe.jar","hashes":{"sha1":"0000000000000000000000000000000000000000"},"downloads":["https://cdn.modrinth.com/data/test/versions/test/probe.jar"],"fileSize":1}]})";
@@ -695,3 +1049,4 @@ int MwWorkspaceCheck(QApplication &app) {
     return 0;
 }
 
+#include "MwWorkspaceCheck.moc"

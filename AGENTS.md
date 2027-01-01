@@ -59,7 +59,7 @@ WTFML 是 C++23 + Qt 6 Widgets 写的 Minecraft 启动器，支持 Windows x64 �
 - 不提交日志、`.dmp`、`.bak`、`.orig`、`.rej`、`.stackdump`、`.tmp`、临时导出物和构建产物（`build*/` 等）。
 - 不提交 `.tongxi/` 或其他个人 agent 的工作目录；不提交密钥、令牌、`dev-login.json`、`credential.json`。
 - 改动先推到 `dev`（直接推送或向 `dev` 提 PR），不直接推 `main`。
-- 推 `main` 之前先按「验证规则」跑一次全量；全部通过、`dev` 的 CI 也通过，再把 `main` 快进到 `dev`（`git merge --ff-only dev`）。发版标签只打在 `main` 上。
+- 推 `main` 之前先按「验证规则」跑一次全量；全部通过、`dev` 的 CI 也通过，再在 `main` 上放一个「发布 WTFML vX.Y.Z」提交：文件内容与 `dev` 的发布提交完全一致，父提交是当前的 `origin/main`，普通推送。`main` 每个版本只有这一个提交，发版标签打在它上面。
 - 紧急修复如果直接改了 `main`，随即把 `main` 合回 `dev`。
 - 不 force push，不改写已推送的历史。
 

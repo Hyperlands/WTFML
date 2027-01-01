@@ -125,6 +125,9 @@ Windows 系统 DLL。
 
 版本号**只有一个出处**：`CMakeLists.txt` 的 `project(... VERSION x.y.z)`，编成
 `WTFML_VERSION` 宏，设置 › 关于 显示的就是 `QCoreApplication::applicationVersion()` 带回的这一份。
+同一份版本号还会由 `configure_file` 写成构建目录里的 `wtfml_version.h`，给 `res/wtfml.rc`
+的 VERSIONINFO 用，所以资源管理器「属性 → 详细信息」的文件版本、产品版本也跟它一致；
+只改版本号时靠 `OBJECT_DEPENDS` 重编这份 `.rc`，不然 exe 里留的是旧号。
 
 ### 微软正版登录
 

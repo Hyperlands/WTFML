@@ -99,6 +99,8 @@ class ServerVersionPicker;
 class JavaSettingsController;
 class PresetController;
 class LauncherPreferencesController;
+class LauncherUpdater;
+struct LauncherUpdaterConfig;
 class CrashReportController;
 class IntegrityController;
 class ToolboxController;
@@ -196,6 +198,8 @@ class MainWindow : public QMainWindow {
 
 public:
     explicit MainWindow(QWidget *parent = nullptr);
+    /// @p updates 决定启动器更新走哪条路；产品用上面那个（`LauncherUpdaterConfig::production()`）。
+    MainWindow(QWidget *parent, LauncherUpdaterConfig updates);
     ~MainWindow() override;
 
     /// 这一窗里那个界面对象（`MainWindowUI`，不是 QObject，findChild 找不着它）。
@@ -205,6 +209,10 @@ public:
     /// 产品代码里**不要拿它抄近路** —— 那个类的方法本来就是给 MainWindow 调的，但绕开
     /// 这里去直接摆状态，等于把"谁说了算"挪到一个不该有决定权的地方。
     MainWindowUI *ui() const { return m_ui; }
+
+    /// 启动器更新后首次启动 / 换回旧版的轻提示。主窗口没显示（只开着 HUD）时先记着，下次显示再提示。
+    void notifyLauncherUpdateApplied(const QString &version);
+    void notifyLauncherUpdateRolledBack(const QString &version);
     /// 智能体控制器（Stage 1A：无工具对话）。验证工程用它注入假模型客户端。
     AgentController *agentController() const { return m_agentController; }
 
@@ -2153,6 +2161,9 @@ private:
     void appendLog(const QString &text);
     /// 「已开始 / 已排队」的轻提示（#168）：内容区底部居中淡入，不挡操作。
     void showStartNotice(const QString &text);
+    void showUpdateNotice(const QString &text);
+    /// 启动器更新：「关于」页的状态、按钮、三档和轻提示都接到 m_launcherUpdater（见 .cpp）。
+    void setupLauncherUpdates(LauncherUpdaterConfig config);
     /// 后台取一次游戏内提问模组的清单（步 148）：开关开着时启动器启动后取一次，设置页把开关
     /// 由关改开并保存时再取一次。取不到就用盘上那份，不提示（见 `AgentSettings::gameAskEnabled()`）。
     void refreshBridgeModManifest();
@@ -2921,6 +2932,7 @@ private:
     JavaSettingsController *m_javaSettingsController = nullptr;
     PresetController *m_presetController = nullptr;
     LauncherPreferencesController *m_launcherPreferences = nullptr;
+    LauncherUpdater *m_launcherUpdater = nullptr;
     CrashReportController *m_crashReports = nullptr;
     IntegrityController *m_integrityController = nullptr;
     /// 工具箱那九件小工具（第六个选项卡，入口是导航轨底部的「工具箱」）。页面、算术、后台线程全在它那儿。
@@ -2937,6 +2949,7 @@ private:
     /// 共享下载器排队（#355）：见 `controllers/DownloadQueueController.hpp`。
     DownloadQueueController *m_downloadQueue = nullptr;
     SettingsParts::SavedToast *m_startNotice = nullptr;
+    QString m_pendingUpdateNotice;  ///< 主窗口没显示时攒下的更新提示
     /// 共享下载器（VersionManager 那一份 DownloadManager 与它周边的单份状态）此刻是否空着。
     /// 原来六处各抄一份的判忙合成这一份，排队任务以它为「可以开始」的公共判据。
     bool sharedDownloaderIdle() const;

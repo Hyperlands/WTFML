@@ -243,8 +243,11 @@ inline QList<SurfaceFinding> scanWidgets(QWidget *root) {
                 QStringLiteral("%1 页，tabBar 原生类=%2").arg(tabs->count()).arg(classNameOf(tabs->tabBar())));
             continue;
         }
-        if (qobject_cast<QTabBar *>(w) != nullptr) {
-            add(QStringLiteral("tab-bar"), w, QStringLiteral("%1 页").arg(static_cast<QTabBar *>(w)->count()));
+        if (auto *tabs = qobject_cast<QTabBar *>(w)) {
+            // 自家子类自己画页签（设置页顶上那排 SettingsParts::SlidingTabs，外观由它自己接设计系统），
+            // 只有原生 QTabBar 才是「还长着 Qt 默认样子」。
+            if (tabs->metaObject() == &QTabBar::staticMetaObject)
+                add(QStringLiteral("tab-bar"), w, QStringLiteral("%1 页").arg(tabs->count()));
             continue;
         }
     }

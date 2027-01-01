@@ -63,7 +63,7 @@ exe 在 `build/verification-mingw13/WTFMinecraftLauncher.exe`，改完代码重�
 | `affected`（默认） | `tools/test-impact.ps1` 算出的模块（见「按改动选择模块」），排除 `visual` 标签；只改文档则跳过构建和测试 |
 | `quick` | `test-runner`、`test-modules`、`java-manage`、`mod-action-panel`、`workspace`、`activity-selection`、`theme`、`ui-refresh`、`install-layout`、`lifecycle`、`toolbox-polish`、`toolbox-layout`、`armor-trim`、`core-agent`、`ui-agent`、`main-window-agent` |
 | `full` | 全部非 `visual` 测试 |
-| `core` | `core` 标签：核心基线 + 12 个核心分片 + 引导检查 |
+| `core` | `core` 标签：核心基线 + 14 个核心分片 + 引导检查 |
 | `window` | `main-window`、`main-window-agent`、`window-chrome`（真 windows 平台插件，窗口摆屏外不激活：WM_NCHITTEST、系统标题栏、原生子窗口、隐藏再显示） |
 | `java` | `java-manage` |
 | `mods` | `mod-action-panel`（模组操作栏、迁移与依赖检查） |
@@ -144,6 +144,7 @@ ctest --preset visual                        # 只跑 visual 标签（完整历�
 | `WTFML_AGENT_LOG_SCALE_MB=<MB>` | `core-agent` 的日志索引用例生成一份该大小的合成日志并打印建索引/搜索耗时，只打印不断言（默认不设，CI 不跑） |
 | `WTFML_FILES_PAINT_PROBE_ROWS=<行数>` | `mw_check_mod_action_panel` 打印文件页首绘/重列/滚动耗时（只打印、不断言），见 [LIST_PAINT.md](perf-notes/LIST_PAINT.md) |
 | `WTFML_MOD_SELECTION_PROBE_ROWS=<行数>` | 同一专项里的反选规模测量 |
+| `WTFML_UPDATE_TEST_OLD_EXE` / `WTFML_UPDATE_TEST_PATCH` / `WTFML_UPDATE_TEST_NEW_EXE` | `core-update` 用真的旧程序、补丁和新程序核对还原（`UP3.9`），三个都是完整路径；不设则跳过 |
 | `WTFML_PRESET_SCALE_ROOT` / `WTFML_TEST_GTNH_ARCHIVE` / `WTFML_TEST_PACK_ARCHIVES` / `WTFML_LIVE_DIRECT_URL` | 可选的大规模预设、整合包样本、实网直链样本；不设则跳过对应分支 |
 
 受限环境下的典型用法（路径换成本机的）：

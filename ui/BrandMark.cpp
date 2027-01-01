@@ -180,10 +180,10 @@ double worstContrast(const QColor &c, const QList<QColor> &backgrounds) {
     return low;
 }
 
-QColor ensureGraphicContrast(QColor color, const QColor &ink, const QList<QColor> &backgrounds) {
-    // 小步挪（每步 5%），刚够 3:1 就停：离主题色越近越好（出厂暮色雪山的下端只需挪一点）。
+QColor ensureGraphicContrast(QColor color, const QColor &ink, const QList<QColor> &backgrounds, double target) {
+    // 小步挪（每步 5%），刚够 target 就停：离主题色越近越好（出厂暮色雪山的下端只需挪一点）。
     const QColor from = color;
-    for (int step = 1; step <= 20 && worstContrast(color, backgrounds) < 3.0; ++step)
+    for (int step = 1; step <= 20 && worstContrast(color, backgrounds) < target; ++step)
         color = blended(from, ink, step * 0.05);
     return color;
 }

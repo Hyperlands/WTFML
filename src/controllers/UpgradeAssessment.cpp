@@ -738,7 +738,7 @@ QString localState(const Mod &mod, const QString &game, const QString &loader,
 
 QList<Presets::ModReference> UpgradeAssessment::replacementReferences(
     const QStringList &files, const QVariantMap &info, QHash<QString, QVariantMap> *selectedByProject,
-    QString *badFile) {
+    QString *badFile, bool honorPlanLocks) {
     QList<Presets::ModReference> references;
     for (const QString &file : files) {
         const QVariantMap one = info.value(file).toMap();
@@ -753,13 +753,70 @@ QList<Presets::ModReference> UpgradeAssessment::replacementReferences(
         reference.projectId = one.value(QStringLiteral("projectId")).toString();
         reference.name = one.value(QStringLiteral("title")).toString();
         reference.required = true;
-        if (one.value(QStringLiteral("lockVersion")).toBool())
-            reference.versionId = one.value(QStringLiteral("versionId")).toString();
+        const bool lock = one.value(QStringLiteral("lockVersion")).toBool()
+            && (honorPlanLocks || !one.value(QStringLiteral("planResolved")).toBool());
+        if (lock) reference.versionId = one.value(QStringLiteral("versionId")).toString();
         if (one.value(QStringLiteral("oldFile")).toString().isEmpty()) references.prepend(reference);
         else references.append(reference);
         if (selectedByProject != nullptr) selectedByProject->insert(projectKey, one);
     }
     return references;
+}
+
+void UpgradeAssessment::applyResolvedVersions(InstanceSettingsDialog *dialog,
+                                              const QList<UpgradeModPreflight::ResolvedMod> &resolved) {
+    if (dialog == nullptr) return;
+    QVariantMap byProject;
+    for (const UpgradeModPreflight::ResolvedMod &one : resolved) {
+        if (one.projectKey.isEmpty() || one.versionId.isEmpty() || one.fileName.isEmpty()) continue;
+        byProject.insert(one.projectKey, QVariantMap{
+            {QStringLiteral("versionId"), one.versionId},
+            {QStringLiteral("versionNumber"), one.versionNumber},
+            {QStringLiteral("fileName"), one.fileName},
+            {QStringLiteral("sha1"), one.sha1},
+            {QStringLiteral("size"), one.size},
+            {QStringLiteral("url"), one.url},
+            {QStringLiteral("pinSources"), one.pinSources},
+        });
+    }
+    // 预检每次重跑都会走到这里：内容没变就不重画（重画会重建整张模组表）。
+    if (dialog->property("upgradeResolvedVersions").toMap() == byProject) return;
+    dialog->setProperty("upgradeResolvedVersions", byProject);
+    // 同步更新 upgradeModReplacements，避免 QueuedConnection 重画落地前读到旧预览版本。
+    QVariantMap replacements = dialog->property("upgradeModReplacements").toMap();
+    bool replacementsChanged = false;
+    for (auto it = replacements.begin(); it != replacements.end(); ++it) {
+        QVariantMap one = it.value().toMap();
+        const bool manualLock = one.value(QStringLiteral("lockVersion")).toBool()
+            && !one.value(QStringLiteral("planResolved")).toBool();
+        if (manualLock) continue;
+        const QString projectKey = one.value(QStringLiteral("projectKey")).toString();
+        if (byProject.contains(projectKey)) {
+            const QVariantMap resolvedOne = byProject.value(projectKey).toMap();
+            one.insert(QStringLiteral("versionId"), resolvedOne.value(QStringLiteral("versionId")));
+            one.insert(QStringLiteral("versionNumber"), resolvedOne.value(QStringLiteral("versionNumber")));
+            one.insert(QStringLiteral("fileName"), resolvedOne.value(QStringLiteral("fileName")));
+            one.insert(QStringLiteral("sha1"), resolvedOne.value(QStringLiteral("sha1")));
+            one.insert(QStringLiteral("size"), resolvedOne.value(QStringLiteral("size")));
+            one.insert(QStringLiteral("url"), resolvedOne.value(QStringLiteral("url")));
+            one.insert(QStringLiteral("pinSources"), resolvedOne.value(QStringLiteral("pinSources")));
+            one.insert(QStringLiteral("lockVersion"), true);
+            one.insert(QStringLiteral("planResolved"), true);
+            if (it.value().toMap() != one) {
+                it.value() = one;
+                replacementsChanged = true;
+            }
+        } else if (one.value(QStringLiteral("planResolved")).toBool()) {
+            one.remove(QStringLiteral("lockVersion"));
+            one.remove(QStringLiteral("planResolved"));
+            one.remove(QStringLiteral("pinSources"));
+            it.value() = one;
+            replacementsChanged = true;
+        }
+    }
+    if (replacementsChanged) dialog->setProperty("upgradeModReplacements", replacements);
+    // 空键 = 「不是某一行的选择变了，是整张预览要重画」（接在 attach() 里那个连接上）。
+    emit dialog->upgradeModChoiceChanged(QString());
 }
 
 QByteArray UpgradeAssessment::serverModSnapshot(const QString &root) {
@@ -1056,6 +1113,8 @@ void UpgradeAssessment::attach(InstanceSettingsDialog *dialog, VersionManager *v
         QVariantMap replacements;
         QStringList changes;
         QStringList unknownMods;
+        // 只读预检写回来的终态发行版（按 `平台:项目号` 认；见 applyResolvedVersions）。
+        const QVariantMap resolvedVersions = dialog->property("upgradeResolvedVersions").toMap();
         // 「Fabric API」那一行（#167）排第一：默认「安装」，列表没到 / 取不到 / 为空时只能
         // 选「不安装」，不挡升级。选「安装」时并进 replacements（oldFile 为空，锁定这一版）。
         if (state->ready && state->api != State::Api::None) {
@@ -1123,15 +1182,16 @@ void UpgradeAssessment::attach(InstanceSettingsDialog *dialog, VersionManager *v
                 if (file != nullptr) {
                     const QString platformName = mod.replacementSource == ResourceCatalog::Source::CurseForge
                         ? QStringLiteral("curseforge") : QStringLiteral("modrinth");
-                    replacements.insert(filename, QVariantMap{
+                    const QString projectKey = platformName + QLatin1Char(':')
+                        + (mod.replacementProjectId.isEmpty() ? mod.identity.projectId
+                                                               : mod.replacementProjectId);
+                    QVariantMap one{
                         {QStringLiteral("title"), mod.name},
                         {QStringLiteral("oldFile"), filename},
                         {QStringLiteral("platform"), platformName},
                         {QStringLiteral("projectId"), mod.replacementProjectId.isEmpty()
                             ? mod.identity.projectId : mod.replacementProjectId},
-                        {QStringLiteral("projectKey"), platformName + QLatin1Char(':')
-                            + (mod.replacementProjectId.isEmpty() ? mod.identity.projectId
-                                                                   : mod.replacementProjectId)},
+                        {QStringLiteral("projectKey"), projectKey},
                         {QStringLiteral("versionId"), mod.replacement.id},
                         {QStringLiteral("versionNumber"), version},
                         {QStringLiteral("fileName"), file->filename},
@@ -1141,10 +1201,36 @@ void UpgradeAssessment::attach(InstanceSettingsDialog *dialog, VersionManager *v
                         {QStringLiteral("fromVersion"), mod.localVersion},
                         {QStringLiteral("nestedCount"), mod.nested.size()},
                         {QStringLiteral("nestedNames"), mod.nested.mid(0, 5)},
-                    });
+                    };
+                    QString shownFile = file->filename;
+                    QString shownVersion = version;
+                    QString shownSha1 = file->sha1;
+                    // 只读预检的终态计划是唯一权威：它按**精确前置锁**改选过的那一版写回预览并锁定，
+                    // 下载阶段不再自己挑 —— 预览与实际下载永远是同一版。
+                    const QVariantMap resolved = resolvedVersions.value(projectKey).toMap();
+                    if (!resolved.isEmpty()) {
+                        one.insert(QStringLiteral("versionId"),
+                                   resolved.value(QStringLiteral("versionId")));
+                        one.insert(QStringLiteral("versionNumber"),
+                                   resolved.value(QStringLiteral("versionNumber")));
+                        one.insert(QStringLiteral("fileName"),
+                                   resolved.value(QStringLiteral("fileName")));
+                        one.insert(QStringLiteral("sha1"), resolved.value(QStringLiteral("sha1")));
+                        one.insert(QStringLiteral("size"), resolved.value(QStringLiteral("size")));
+                        one.insert(QStringLiteral("url"), resolved.value(QStringLiteral("url")));
+                        one.insert(QStringLiteral("lockVersion"), true);
+                        one.insert(QStringLiteral("planResolved"), true);
+                        one.insert(QStringLiteral("pinSources"),
+                                   resolved.value(QStringLiteral("pinSources")));
+                        shownFile = resolved.value(QStringLiteral("fileName")).toString();
+                        shownVersion = resolved.value(QStringLiteral("versionNumber")).toString();
+                        shownSha1 = resolved.value(QStringLiteral("sha1")).toString();
+                        if (!shownVersion.isEmpty()) replacementLabel = shownVersion;
+                    }
+                    replacements.insert(filename, one);
                     changes.append(QObject::tr("替换：mods/%1 → %2（%3 %4，SHA-1 %5…）")
-                                       .arg(filename, file->filename, mod.name, version,
-                                            file->sha1.left(12)));
+                                       .arg(filename, shownFile, mod.name, shownVersion,
+                                            shownSha1.left(12)));
                 }
             }
             QString nestedNote;
@@ -1216,7 +1302,8 @@ void UpgradeAssessment::attach(InstanceSettingsDialog *dialog, VersionManager *v
     // 信号，同步重画会把它自己删掉。
     QObject::connect(dialog, &InstanceSettingsDialog::upgradeModChoiceChanged, dialog,
         [render](const QString &file) {
-            if (file == UpgradeAssessment::fabricApiRowKey()) render();
+            // 空键 = applyResolvedVersions()：整张预览按只读预检的终态计划重画一遍。
+            if (file.isEmpty() || file == UpgradeAssessment::fabricApiRowKey()) render();
         }, Qt::QueuedConnection);
     const auto advance = std::make_shared<std::function<void()>>();
     *advance = [dialog, store, state, render] {
@@ -1392,6 +1479,8 @@ void UpgradeAssessment::attach(InstanceSettingsDialog *dialog, VersionManager *v
         state->target = target; state->platform.clear(); state->pending.clear(); state->attempts.clear(); state->index = 0; state->active.clear(); state->batchKey.clear(); ++state->generation;
         state->batchMods.clear();
         state->fallbackProjects.clear(); state->fallbackTried.clear(); state->resetApi();
+        // 换了目标：预检写回来的终态发行版只对上一个目标有效。
+        dialog->setProperty("upgradeResolvedVersions", QVariantMap());
         store->abortAll();
         const QString previousGame = state->game, previousLoader = state->loader;
         state->game.clear(); state->loader.clear();
@@ -1490,6 +1579,8 @@ void UpgradeAssessment::attach(InstanceSettingsDialog *dialog, VersionManager *v
         state->batchMods.clear();
         ++state->generation; store->abortAll();
         state->resetApi();
+        // 重新检查：预检写回来的终态发行版作废，重新算。
+        dialog->setProperty("upgradeResolvedVersions", QVariantMap());
         dialog->setProperty("upgradeAssessmentReading", true); render();
         setRefreshEnabled(false);
         auto *watcher = new QFutureWatcher<QPair<Scan, int>>(dialog);

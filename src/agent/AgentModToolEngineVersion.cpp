@@ -74,6 +74,7 @@ QJsonObject versionRow(const QJsonObject &object, bool includeDependencies) {
                     {QStringLiteral("sha1"), sha1}};
     if (includeDependencies) {
         QJsonArray required;
+        QJsonObject pinned;
         QSet<QString> seen;
         for (const QJsonValue &value : object.value(QStringLiteral("dependencies")).toArray()) {
             const QJsonObject dep = value.toObject();
@@ -81,12 +82,19 @@ QJsonObject versionRow(const QJsonObject &object, bool includeDependencies) {
                 continue;
             }
             const QString projectId = dep.value(QStringLiteral("projectId")).toString().trimmed();
+            const QString versionId = dep.value(QStringLiteral("versionId")).toString().trimmed();
+            if (!projectId.isEmpty() && !versionId.isEmpty()) {
+                pinned.insert(projectId, versionId);
+            }
             if (projectId.isEmpty() || seen.contains(projectId)) continue;
             seen.insert(projectId);
             required.append(projectId);
         }
         row.insert(QStringLiteral("fileName"), fileName);
         row.insert(QStringLiteral("requiredDependencies"), required);
+        if (!pinned.isEmpty()) {
+            row.insert(QStringLiteral("pinnedDependencies"), pinned);
+        }
     }
     return row;
 }

@@ -51,6 +51,7 @@
 #include "controllers/ServerWorkspaceController.hpp"
 #include "controllers/ToolboxController.hpp"
 #include "launcher/LauncherManager.hpp"
+#include "update/UpdateInstall.hpp"
 
 #include <QCloseEvent>
 #include <QSystemTrayIcon>
@@ -141,7 +142,8 @@ void MainWindow::closeEvent(QCloseEvent *event) {
     }
     // 有没有「还在跑的会话 + 看得见的实时日志窗」：只读地问一句，旗子等真要关那一刻才立
     // （见下面那段）。它决定这一趟要不要把游戏进程交出去 —— 留着日志窗的那几份要接着收输出。
-    const bool keepLiveLogs = m_gameSessionController->liveLogWindowsOpen();
+    // 「立即重启更新」不留日志窗：留着进程就不退出，换不了也起不来；游戏照常交出去，由新的那一份接回。
+    const bool keepLiveLogs = !Update::exitPlan().restart && m_gameSessionController->liveLogWindowsOpen();
     const QList<LauncherManager::GameSession> games = m_launcherManager->runningGames();
     // 还在跑的那些服务端（键 = serverId，**按名字排序** —— 提示里报出来的名字每次都得是
     // 同一个顺序，不然同一件事两句话看着像两件事）。

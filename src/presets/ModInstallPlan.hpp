@@ -127,6 +127,12 @@ struct ModInstallRow {
     QString problem;       ///< 一句人话（**原样能显示**）
     QStringList details;   ///< 逐条补充（可选依赖、替代候选……）
 
+    /// 这一行被**精确前置锁**（某个父发行版声明了 `version_id`）定到哪一版；空 = 没被锁。
+    /// 预览层与失败报告都读它：不然「为什么不是平台最新版」在两边都看不出来。
+    QString pinnedVersionId;
+    /// 谁锁的（「标题（平台:项目号）」），一条锁记一条。
+    QStringList pinSources;
+
     bool substituted = false;    ///< 这一行最后用的是替代项目
     QString substitutedKey;
     QStringList replacesKeys;
@@ -139,6 +145,14 @@ struct ModInstallRow {
                status == ModInstallStatus::AlternativeNeedsConfirm ||
                status == ModInstallStatus::Blocked;
     }
+};
+
+/// 一条生效的精确前置锁：父发行版声明「这一项必须是这一版」。
+struct ModInstallPin {
+    QString key;          ///< 被锁的那一行（`平台:项目号`）
+    QString versionId;    ///< 锁到哪一版（平台发行版 ID）
+    QString parentKey;    ///< 哪一行声明的
+    QString parentTitle;  ///< 那一行的名字（取不到退项目号）
 };
 
 /// 一条被按目标加载器筛掉的必要前置（留在计划里，报告要看得见）。
@@ -162,6 +176,8 @@ struct ModInstallPlan {
     QList<ModInstallFilteredDependency> filteredDependencies;
     /// 冲突的一句话（每一条都点名：谁和谁）。
     QStringList conflicts;
+    /// 这一趟里生效的精确前置锁（哪一行被谁锁到哪一版）。
+    QList<ModInstallPin> pins;
 
     int download = 0;
     int alreadyInstalled = 0;

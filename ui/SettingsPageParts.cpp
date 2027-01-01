@@ -34,6 +34,7 @@
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QVariantAnimation>
+#include <QWheelEvent>
 
 using namespace MainWindowPageLayout;
 
@@ -359,12 +360,32 @@ void SettingsGroup::position(const QWidget *row, int *index, int *count) {
 // SlidingTabs
 // ---------------------------------------------------------------------------
 
-SlidingTabs::SlidingTabs(QWidget *parent) : QWidget(parent) {
+namespace {
+
+/// 页签条那几档尺寸（设计稿 r2，别改）：条高 36、胶囊高 30、胶囊离条边 3、页签间隔 2、
+/// 页签宽 = 文字宽 + 28。
+constexpr int kTabsHeight = 36;
+constexpr int kCapsuleInset = 3;
+constexpr int kCapsuleHeight = 30;
+constexpr int kTabTextPad = 28;
+constexpr int kTabGap = 2;
+
+QFont tabsFont() { return uiFont(14, QFont::Medium); }
+
+}  // namespace
+
+SlidingTabs::SlidingTabs(QWidget *parent) : QTabBar(parent) {
     setFocusPolicy(Qt::TabFocus);
     // 焦点环只在键盘操作时画（F1）：由 Theme 那个焦点过滤器按"最后一次输入是不是键盘"挂 wtfmlKeyboardFocus。
     setProperty("wtfmlFocusRingOwner", true);
     setMouseTracking(true);
     setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    // 基类多出来的几样全关掉：不画底线、页签不拉伸、文字不省略、不要滚轮按钮。
+    // 滚轮切页由 wheelEvent() 吃掉，文字里的 `&` 由 event() 挡住（不当助记符快捷键）。
+    setDrawBase(false);
+    setExpanding(false);
+    setElideMode(Qt::ElideNone);
+    setUsesScrollButtons(false);
     m_anim = new QVariantAnimation(this);
     m_anim->setDuration(Theme::segmentSlideMs());
     m_anim->setEasingCurve(QEasingCurve::OutCubic);
@@ -372,62 +393,72 @@ SlidingTabs::SlidingTabs(QWidget *parent) : QWidget(parent) {
         m_indicator = v.toRectF();
         update();
     });
+    // 滑块挂在「当前页变了」这一条上：程序调 setCurrentIndex、鼠标点页签、键盘左右都只走它。
+    // 第一次 addTab 时基类也会发一次 currentChanged(0)：那时整条还没上屏，滑块直接落在第 0 个上。
+    connect(this, &QTabBar::currentChanged, this, [this](int index) {
+        const QRectF target = capsuleRect(index);
+        m_anim->stop();
+        if (Anim::enabled() && isVisible()) {
+            m_anim->setStartValue(m_indicator);
+            m_anim->setEndValue(target);
+            m_anim->start();
+        } else {
+            m_indicator = target;
+        }
+        update();
+    });
 }
 
-int SlidingTabs::addTab(const QString &text) {
-    m_texts.append(text);
-    updateGeometry();
-    m_indicator = tabRect(m_current);
-    update();
-    return m_texts.size() - 1;
-}
-
-QRect SlidingTabs::tabRect(int index) const {
-    const QFontMetrics fm(uiFont(14, QFont::Medium));
-    int x = 3;
-    for (int i = 0; i < m_texts.size(); ++i) {
-        const int w = fm.horizontalAdvance(m_texts.at(i)) + 28;
-        if (i == index) return QRect(x, 3, w, 30);
-        x += w + 2;
+QRect SlidingTabs::capsuleRect(int index) const {
+    if (index < 0 || index >= count()) return QRect();
+    const QFontMetrics fm(tabsFont());
+    int x = kCapsuleInset;
+    for (int i = 0; i < count(); ++i) {
+        const int w = fm.horizontalAdvance(tabText(i)) + kTabTextPad;
+        if (i == index) return QRect(x, kCapsuleInset, w, kCapsuleHeight);
+        x += w + kTabGap;
     }
     return QRect();
 }
 
+QSize SlidingTabs::tabSizeHint(int index) const {
+    // 基类按这个尺寸排页签、认鼠标点的是哪一个（`tabRect()` 就是它），读屏报的位置也是它。
+    // 点击区是「胶囊外扩 1px、上下 3px」摊平成拼满整条的一格格：首尾两个页签各多吃条边那 3px
+    // 内缩，中间的只多两边各 1px。各格加起来正好等于 sizeHint() 的整条宽。
+    if (index < 0 || index >= count()) return QSize();
+    const QRect capsule = capsuleRect(index);
+    if (capsule.isNull()) return QSize();
+    const int extra = count() == 1 ? 2 * kCapsuleInset : (index == 0 || index == count() - 1 ? 4 : 2);
+    return QSize(capsule.width() + extra, kTabsHeight);
+}
+
 QSize SlidingTabs::sizeHint() const {
-    if (m_texts.isEmpty()) return QSize(0, 36);
-    const QRect last = tabRect(m_texts.size() - 1);
-    return QSize(last.right() + 1 + 3, 36);
+    if (count() == 0) return QSize(0, kTabsHeight);
+    const QRect last = capsuleRect(count() - 1);
+    return QSize(last.right() + 1 + kCapsuleInset, kTabsHeight);
 }
 
-void SlidingTabs::setCurrentIndex(int index) {
-    if (index < 0 || index >= m_texts.size() || index == m_current) return;
-    m_current = index;
-    const QRectF target = tabRect(index);
-    m_anim->stop();
-    if (Anim::enabled() && isVisible()) {
-        m_anim->setStartValue(m_indicator);
-        m_anim->setEndValue(target);
-        m_anim->start();
-    } else {
-        m_indicator = target;
-    }
+void SlidingTabs::tabInserted(int index) {
+    QTabBar::tabInserted(index);
+    // 页签多了整条要宽一截；已经落定的滑块跟着当前页走（位置的算法变了）。
+    updateGeometry();
+    if (m_anim->state() != QAbstractAnimation::Running) m_indicator = capsuleRect(currentIndex());
     update();
-    emit currentChanged(index);
 }
 
-int SlidingTabs::indexAt(const QPoint &pos) const {
-    for (int i = 0; i < m_texts.size(); ++i)
-        if (tabRect(i).adjusted(-1, -3, 1, 3).contains(pos)) return i;
-    return -1;
+bool SlidingTabs::event(QEvent *event) {
+    // 基类给带 `&` 的页签文字抓助记符快捷键（Alt + 那个字母会切页）；这里文字原样画，不吃助记符。
+    if (event->type() == QEvent::Shortcut) return false;
+    return QTabBar::event(event);
 }
 
-void SlidingTabs::mousePressEvent(QMouseEvent *event) {
-    const int i = indexAt(event->position().toPoint());
-    if (i >= 0) setCurrentIndex(i);
+void SlidingTabs::wheelEvent(QWheelEvent *event) {
+    // 滚轮不切页（基类默认会切）：和改之前一样，滚轮往上交给页面。
+    event->ignore();
 }
 
 void SlidingTabs::mouseMoveEvent(QMouseEvent *event) {
-    const int i = indexAt(event->position().toPoint());
+    const int i = tabAt(event->position().toPoint());
     if (i != m_hover) {
         m_hover = i;
         update();
@@ -439,15 +470,9 @@ void SlidingTabs::leaveEvent(QEvent *) {
     update();
 }
 
-void SlidingTabs::keyPressEvent(QKeyEvent *event) {
-    if (event->key() == Qt::Key_Left) setCurrentIndex(qMax(0, m_current - 1));
-    else if (event->key() == Qt::Key_Right) setCurrentIndex(qMin(count() - 1, m_current + 1));
-    else QWidget::keyPressEvent(event);
-}
-
 void SlidingTabs::resizeEvent(QResizeEvent *event) {
-    QWidget::resizeEvent(event);
-    if (m_anim->state() != QAbstractAnimation::Running) m_indicator = tabRect(m_current);
+    QTabBar::resizeEvent(event);
+    if (m_anim->state() != QAbstractAnimation::Running) m_indicator = capsuleRect(currentIndex());
 }
 
 void SlidingTabs::paintEvent(QPaintEvent *) {
@@ -459,10 +484,11 @@ void SlidingTabs::paintEvent(QPaintEvent *) {
     p.drawRoundedRect(QRectF(rect()), 12, 12);
     p.setBrush(t.selected);
     p.drawRoundedRect(m_indicator, 9, 9);
-    p.setFont(uiFont(14, QFont::Medium));
-    for (int i = 0; i < m_texts.size(); ++i) {
-        p.setPen(i == m_current ? accentText() : (i == m_hover ? t.text : t.secondary));
-        p.drawText(tabRect(i), Qt::AlignCenter, m_texts.at(i));
+    p.setFont(tabsFont());
+    const int current = currentIndex();
+    for (int i = 0; i < count(); ++i) {
+        p.setPen(i == current ? accentText() : (i == m_hover ? t.text : t.secondary));
+        p.drawText(capsuleRect(i), Qt::AlignCenter, tabText(i));
     }
     // 鼠标点页签后焦点会被 Qt 从藏起来的那一页挪到这儿 —— 只认键盘到达，不然整条外面一圈绿框。
     if (hasFocus() && property("wtfmlKeyboardFocus").toBool()) {

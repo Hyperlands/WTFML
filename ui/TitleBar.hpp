@@ -66,6 +66,10 @@ public:
     /// 「切换到 HUD」（最小化左边那颗，#432 A2）。
     QAbstractButton *hudButton() const { return m_hud; }
     QAbstractButton *closeButton() const { return m_close; }
+    /// 主页「新版本」提示（窗口按钮左边那一行字）。
+    TitleBarButton *updateHint() const { return m_updateHint; }
+    /// @p version 空 = 收起。只在主页露出：跟主页风景的不透明度一起淡入淡出，淡没了就藏起来、那一块照样拖窗。
+    void setUpdateHint(const QString &version);
     /// 品牌标 W：点它（或 Tab 到它按回车 / 空格）收起 / 展开导航。
     QAbstractButton *logoButton() const { return m_logo; }
     /// 装着窗口按钮的那条透明条（调用方把它摆进右栏最上面；它也是一条拖窗区）。
@@ -94,6 +98,7 @@ signals:
     void maximizeRequested();
     void hudRequested();
     void closeRequested();
+    void updateHintClicked(const QString &version);
     void navRequested(int index);
     /// 根导航已经应用完成（从哪儿来 / 去哪儿 / 是否重点当前页）。
     void navigationApplied(int sourceIndex, int targetIndex, bool reselected);
@@ -111,6 +116,7 @@ private:
     void syncMaximizeButton();
     void applyWidth(bool animate);
     void layoutForWidth(int width);
+    void syncUpdateHint();
 
     QVBoxLayout *m_layout = nullptr;
     QVBoxLayout *m_navLayout = nullptr;
@@ -121,6 +127,9 @@ private:
     QAbstractButton *m_close = nullptr;
     QAbstractButton *m_hud = nullptr;
     QAbstractButton *m_logo = nullptr;
+    TitleBarButton *m_updateHint = nullptr;
+    QString m_updateVersion;
+    QVariantAnimation *m_updateReveal = nullptr;  ///< 出现时淡入
     QList<QAbstractButton *> m_navButtons;
     int m_currentNav = -1;
     bool m_applyingColors = false;
@@ -139,7 +148,7 @@ class TitleBarButton : public QAbstractButton {
     Q_OBJECT
 
 public:
-    enum class Glyph { Minimize, Maximize, Close, Text, Logo, Hud };
+    enum class Glyph { Minimize, Maximize, Close, Text, Logo, Hud, UpdateHint };
     enum class NavIcon { None, Home, Instances, Download, Multiplayer, Settings, Agent, Toolbox };
     /// 导航项上的状态点（联机会话）：运行 / 准备与连接 / 重连 / 出错。
     enum class NavDot { None, Ok, Busy, Warn, Danger };
@@ -168,6 +177,9 @@ public:
     /// 品牌标（Logo）写到哪：0 = 空着，1 = 写完（平常的样子）。开程序时从 0 走到 1。
     void setWriteProgress(qreal progress);
     qreal writeProgress() const { return m_writeProgress; }
+    /// 整颗的不透明度（主页「新版本」提示淡入淡出用）。
+    void setContentOpacity(qreal opacity);
+    qreal contentOpacity() const { return m_contentOpacity; }
 
 protected:
     void paintEvent(QPaintEvent *event) override;
@@ -193,4 +205,5 @@ private:
     bool m_restore = false;
     bool m_keyboardFocus = false;
     qreal m_writeProgress = 1.0;
+    qreal m_contentOpacity = 1.0;
 };

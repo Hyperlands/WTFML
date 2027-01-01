@@ -911,20 +911,26 @@ int UiThemeCheck(QApplication &app) {
             QImage bright(640, 400, QImage::Format_RGB32);
             bright.fill(QColor(246, 246, 248));
             bright.save(brightPath);
+            const QString darkPath = QDir(settingsDir.path()).filePath(QStringLiteral("dark-bg.png"));
+            QImage darkImage(640, 400, QImage::Format_RGB32);
+            darkImage.fill(QColor(20, 22, 28));
+            darkImage.save(darkPath);
             struct LogoCase {
                 QString preset;
                 bool brightImage;
+                bool darkImage = false;
             };
             const QList<LogoCase> cases{{QStringLiteral("dark"), false}, {QStringLiteral("emerald"), false},
-                                        {QStringLiteral("ocean"), false}, {QStringLiteral("dark"), true}};
+                                        {QStringLiteral("ocean"), false}, {QStringLiteral("dark"), true},
+                                        {QStringLiteral("emerald"), false, true}};
             const Theme::Spec restore = Theme::current();
-            bool same = true, readable = true, fades = true, captionReadable = true, captionKept = true;
+            bool same = true, readable = true, fades = true, captionReadable = true, captionKept = true, hintReadable = true;
             for (const LogoCase &c : cases) {
                 Theme::Spec spec = Theme::presetSpec(c.preset);
-                if (c.brightImage) {
+                if (c.brightImage || c.darkImage) {
                     Theme::PartStyle &page = spec.parts[int(Theme::Part::PageBackground)];
                     page.hasImage = true;
-                    page.imagePath = brightPath;
+                    page.imagePath = c.darkImage ? darkPath : brightPath;
                 }
                 Theme::setSpec(spec);
                 Theme::apply(app);
@@ -975,11 +981,43 @@ int UiThemeCheck(QApplication &app) {
                     const QColor expected = Theme::tokens().heroInk2;
                     const bool kept = qAbs(core.red() - expected.red()) <= 2 && qAbs(core.green() - expected.green()) <= 2 &&
                                       qAbs(core.blue() - expected.blue()) <= 2 && qAbs(core.alpha() - expected.alpha()) <= 3;
-                    if (c.brightImage) captionReadable = captionReadable && low >= 3.0;
+                    if (c.brightImage || c.darkImage) captionReadable = captionReadable && low >= 3.0;
                     else captionKept = captionKept && kept;
                     std::printf("  窗口按钮 %s%s：墨 %s α%d（主页字色 %s α%d），最差对比度 %.2f\n", qUtf8Printable(c.preset),
                                 c.brightImage ? "+亮背景图" : "", qUtf8Printable(core.name()), core.alpha(),
                                 qUtf8Printable(expected.name()), expected.alpha(), low);
+                }
+                // 同一排的「新版本」提示是文字，平时和悬停都要 4.5:1（按 4 倍像素画，取字形里最实的一点）。
+                {
+                    const bool animated = Anim::enabled();
+                    Anim::setEnabled(false);
+                    TitleBarButton *hint = windowUi.titleBar()->updateHint();
+                    windowUi.titleBar()->setUpdateHint(QStringLiteral("0.8.2"));
+                    app.processEvents();
+                    const QList<QColor> hintUnder = backdrop->colorsUnder(hint);
+                    for (const bool hover : {false, true}) {
+                        QHoverEvent event(hover ? QEvent::HoverEnter : QEvent::HoverLeave, QPointF(5, 5), QPointF(5, 5),
+                                          QPointF(-1, -1));
+                        QApplication::sendEvent(hint, &event);
+                        QImage img(hint->size() * 4, QImage::Format_ARGB32);
+                        img.setDevicePixelRatio(4);
+                        img.fill(Qt::transparent);
+                        hint->render(&img, QPoint(), QRegion(), QWidget::DrawChildren);
+                        QColor ink(0, 0, 0, 0);
+                        for (int y = 0; y < img.height(); ++y)
+                            for (int x = 0; x < img.width(); ++x)
+                                if (img.pixelColor(x, y).alpha() > ink.alpha()) ink = img.pixelColor(x, y);
+                        const QColor fill = hover ? Theme::tokens().hover : QColor(0, 0, 0, 0);
+                        double low = hint->isVisible() && !hintUnder.isEmpty() ? 21.0 : 0.0;
+                        for (const QColor &bg : hintUnder)
+                            low = qMin(low, Glass::contrast(Glass::over(ink, bg), Glass::over(fill, bg)));
+                        hintReadable = hintReadable && low >= 4.5;
+                        std::printf("  新版本提示 %s%s %s：墨 %s α%d，最差对比度 %.2f\n", qUtf8Printable(c.preset),
+                                    c.brightImage ? "+亮背景图" : c.darkImage ? "+暗背景图" : "", hover ? "悬停" : "平时",
+                                    qUtf8Printable(ink.name()), ink.alpha(), low);
+                    }
+                    windowUi.titleBar()->setUpdateHint(QString());
+                    Anim::setEnabled(animated);
                 }
                 const QImage manage = shoot(MainWindowUI::instancesTabIndex());
                 // 别的页此刻真正的底：W 那一块的磨砂底（风景淡出后只剩它）+ 主页那一份
@@ -1026,6 +1064,7 @@ int UiThemeCheck(QApplication &app) {
             expect(readable, "★ 品牌标 W 在主页风景和别的页磨砂底上都有 3:1（三套预设 + 亮背景图）");
             expect(fades, "窗口按钮墨色按风景不透明度在普通 / 主页字色之间渐变（一半时介于两者）");
             expect(captionReadable, "★ 亮背景图下主页三颗窗口按钮对实测底色有 3:1");
+            expect(hintReadable, "★ 主页「新版本」提示平时和悬停都有 4.5:1（三套预设 + 亮、暗背景图）");
             expect(captionKept, "★ 默认风景三套预设下主页窗口按钮墨色仍是主页字色（补对比度不改默认观感）");
         }
         {

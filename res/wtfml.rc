@@ -1,8 +1,8 @@
-// 两件事：exe 的应用图标 + res/wtfml.manifest。
+// 三件事：exe 的应用图标 + res/wtfml.manifest + 版本资源（VERSIONINFO）。
 //
-// 图标 ID **必须是 1**（IDI_ICON1）：资源管理器 / 固定到任务栏取的是第一组图标，
-// windres 按 ID 排序，ID 最小的排第一。它和下面 manifest 的 (类型 24, 编号 1) 是不同的
-// 资源类型，编号撞了不影响。
+// 图标的资源名**必须是字符串 IDI_ICON1**，不要改成数字，也不要 #define 它：Qt 的 Windows
+// 平台插件按这个名字取窗口类图标。资源管理器 / 固定到任务栏取的是第一组图标，这里只有一组。
+// 下面 manifest 的 (类型 24, 编号 1) 和版本资源的 (类型 16, 编号 1) 类型不同，编号相同不冲突。
 // 路径按 windres 的规矩相对这个 .rc 所在目录解析（下面 wtfml.manifest 就是这么写的）。
 // NOTE: windres 只看 .rc、不看它引用的 .ico —— 换图标后靠 CMakeLists.txt 里那条
 //       OBJECT_DEPENDS 让这份 .rc 重编，不然 exe 里还是旧图标。
@@ -12,3 +12,37 @@ IDI_ICON1 ICON "../assets/app/wtfml.ico"
 // 只做一件事：把 res/wtfml.manifest 绑到 exe 上（资源类型 24 = RT_MANIFEST，
 // 编号**必须是 1**，那是 Windows 认的那一个）。
 1 24 "wtfml.manifest"
+
+// 版本号来自构建目录里生成的 wtfml_version.h（CMakeLists.txt 的 configure_file
+// 从 `project(... VERSION ...)` 生成，模板是 res/wtfml_version.h.in）。
+#include "wtfml_version.h"
+
+// 版本资源（资源类型 16 = RT_VERSION，编号**必须是 1**）：资源管理器「属性 → 详细信息」
+// 读的就是这一块。语言是英文（040904B0 = 英语-美国 + Unicode 1200），字段值全部英文；
+// 不加版权字段，授权见程序里的「关于」与仓库 LICENSE。
+1 VERSIONINFO
+FILEVERSION WTFML_RC_VERSION_NUMERIC
+PRODUCTVERSION WTFML_RC_VERSION_NUMERIC
+FILEFLAGSMASK 0x3fL
+FILEFLAGS 0x0L
+FILEOS 0x40004L
+FILETYPE 0x1L
+FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "Hyperlands"
+            VALUE "FileDescription", "WTF Minecraft Launcher"
+            VALUE "FileVersion", WTFML_RC_VERSION_STRING
+            VALUE "OriginalFilename", "WTFMinecraftLauncher.exe"
+            VALUE "ProductName", "WTF Minecraft Launcher"
+            VALUE "ProductVersion", WTFML_RC_VERSION_STRING
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

@@ -25,6 +25,19 @@ QVariantMap makeReplacement(const QString &projectKey, const QString &oldFile, c
                        {QStringLiteral("title"), title}};
 }
 
+/// 计划里一条「要下」的行：发行版与主文件都齐了。
+Presets::ModInstallRow makeDownloadRow(const QString &key, const QString &title,
+                                       const QString &versionId, const QString &fileName) {
+    Presets::ModInstallRow row = makeRow(key, title, Presets::ModInstallStatus::Download);
+    row.version.id = versionId;
+    row.version.versionNumber = versionId;
+    row.file.filename = fileName;
+    row.file.sha1 = QStringLiteral("62a70961a5b3e06938e06ab5f2dc4c5a51cf3323");
+    row.file.size = 1885572;
+    row.file.url = QStringLiteral("https://cdn.example.invalid/") + fileName;
+    return row;
+}
+
 }  // namespace
 
 void runUpgradeModPreflightTests() {
@@ -141,5 +154,104 @@ void runUpgradeModPreflightTests() {
         const auto verdict = UpgradeModPreflight::judge(plan, {QStringLiteral("a.jar")}, replacements);
         check(!verdict.ok && verdict.blocked.isEmpty() && verdict.problem.contains(QStringLiteral("不能同时安装")),
               "UPF5 计划级冲突不放行，且原因写在 problem 里", verdict.problem);
+    }
+
+    // ---- 预览与计划挑了不同的发行版：以计划为准回写（精确前置锁） ----
+    {
+        Presets::ModInstallPlan plan;
+        plan.ok = true;
+        Presets::ModInstallRow sodium = makeDownloadRow(
+            QStringLiteral("modrinth:AANobbMI"), QStringLiteral("Sodium"),
+            QStringLiteral("xJZxADzI"), QStringLiteral("sodium-fabric-0.9.2+mc26.2.jar"));
+        sodium.pinnedVersionId = QStringLiteral("xJZxADzI");
+        sodium.pinSources = QStringList{QStringLiteral("Iris（modrinth:YL57xq9U）")};
+        plan.rows.append(sodium);
+        plan.rows.append(makeDownloadRow(QStringLiteral("modrinth:YL57xq9U"), QStringLiteral("Iris"),
+                                         QStringLiteral("gxZWWnKH"),
+                                         QStringLiteral("iris-fabric-1.11.4+mc26.2.jar")));
+
+        QVariantMap sodiumInfo = makeReplacement(QStringLiteral("modrinth:AANobbMI"),
+                                                 QStringLiteral("[钠] sodium.jar"),
+                                                 QStringLiteral("Sodium"));
+        sodiumInfo.insert(QStringLiteral("versionId"), QStringLiteral("ptevCkYt"));
+        QVariantMap irisInfo = makeReplacement(QStringLiteral("modrinth:YL57xq9U"),
+                                               QStringLiteral("iris.jar"), QStringLiteral("Iris"));
+        irisInfo.insert(QStringLiteral("versionId"), QStringLiteral("gxZWWnKH"));
+        const QVariantMap replacements{{QStringLiteral("[钠] sodium.jar"), sodiumInfo},
+                                      {QStringLiteral("iris.jar"), irisInfo}};
+
+        const auto verdict = UpgradeModPreflight::judge(
+            plan, {QStringLiteral("[钠] sodium.jar"), QStringLiteral("iris.jar")}, replacements);
+        check(verdict.ok && verdict.resolved.size() == 2,
+              "UPF6 每一根行都回写计划选中的发行版", QString::number(verdict.resolved.size()));
+        const auto &first = verdict.resolved.first();
+        check(first.rowKey == QStringLiteral("[钠] sodium.jar")
+                  && first.projectKey == QStringLiteral("modrinth:AANobbMI")
+                  && first.versionId == QStringLiteral("xJZxADzI")
+                  && first.previewVersionId == QStringLiteral("ptevCkYt")
+                  && first.fileName == QStringLiteral("sodium-fabric-0.9.2+mc26.2.jar")
+                  && first.sha1 == QStringLiteral("62a70961a5b3e06938e06ab5f2dc4c5a51cf3323")
+                  && first.size == 1885572
+                  && first.pinSources.size() == 1,
+              "UPF6 回写的是计划那一版，并带着预览原先那一版与锁的来源");
+        check(verdict.notes.size() == 1 && verdict.notes.first().contains(QStringLiteral("Iris"))
+                  && verdict.notes.first().contains(QStringLiteral("xJZxADzI")),
+              "UPF6 被前置锁改选的行要说一声", verdict.notes.value(0));
+    }
+
+    // ---- 预览里已经锁死的那一行（`lockVersion`）不回写 ----
+    {
+        const QString apiRowKey = QStringLiteral(":fabric-api");   // = UpgradeAssessment::fabricApiRowKey()
+        Presets::ModInstallPlan plan;
+        plan.ok = true;
+        plan.rows.append(makeDownloadRow(QStringLiteral("modrinth:P7dR8mSH"),
+                                         QStringLiteral("Fabric API"),
+                                         QStringLiteral("DObWGuFb"),
+                                         QStringLiteral("fabric-api-0.161.2+26.2.jar")));
+        QVariantMap info = makeReplacement(QStringLiteral("modrinth:P7dR8mSH"), QString(),
+                                           QStringLiteral("Fabric API"));
+        info.insert(QStringLiteral("versionId"), QStringLiteral("DObWGuFb"));
+        info.insert(QStringLiteral("lockVersion"), true);
+        const auto verdict = UpgradeModPreflight::judge(plan, {apiRowKey}, {{apiRowKey, info}});
+        check(verdict.ok && verdict.resolved.isEmpty() && verdict.notes.isEmpty(),
+              "UPF7 用户 / 评估层钉死的那一行不被预检改写");
+    }
+
+    // ---- 预检上一趟写回的那一行（`planResolved`）下一趟照样回写，否则锁定会被抹掉 ----
+    {
+        Presets::ModInstallPlan plan;
+        plan.ok = true;
+        plan.rows.append(makeDownloadRow(QStringLiteral("modrinth:AANobbMI"), QStringLiteral("Sodium"),
+                                         QStringLiteral("xJZxADzI"),
+                                         QStringLiteral("sodium-fabric-0.9.2+mc26.2.jar")));
+        QVariantMap info = makeReplacement(QStringLiteral("modrinth:AANobbMI"),
+                                           QStringLiteral("[钠] sodium.jar"), QStringLiteral("Sodium"));
+        info.insert(QStringLiteral("versionId"), QStringLiteral("xJZxADzI"));
+        info.insert(QStringLiteral("lockVersion"), true);
+        info.insert(QStringLiteral("planResolved"), true);
+        const auto verdict = UpgradeModPreflight::judge(
+            plan, {QStringLiteral("[钠] sodium.jar")}, {{QStringLiteral("[钠] sodium.jar"), info}});
+        check(verdict.ok && verdict.resolved.size() == 1 && verdict.notes.isEmpty(),
+              "UPF9 预检写回的锁定在下一趟预检里保持，不退回平台最新版");
+    }
+
+    // ---- 失败行与前置行不回写 ----
+    {
+        Presets::ModInstallPlan plan;
+        plan.ok = false;
+        Presets::ModInstallRow blocked = makeRow(QStringLiteral("modrinth:zoomify"),
+                                                 QStringLiteral("Zoomify"),
+                                                 Presets::ModInstallStatus::Unknown);
+        blocked.problem = QStringLiteral("必要前置未解决。");
+        plan.rows.append(blocked);
+        plan.rows.append(makeDownloadRow(QStringLiteral("modrinth:lib"), QStringLiteral("Some Library"),
+                                         QStringLiteral("lib-1"), QStringLiteral("lib.jar")));
+        const QVariantMap replacements{
+            {QStringLiteral("zoomify.jar"),
+             makeReplacement(QStringLiteral("modrinth:zoomify"), QStringLiteral("zoomify.jar"),
+                             QStringLiteral("Zoomify"))}};
+        const auto verdict = UpgradeModPreflight::judge(plan, {QStringLiteral("zoomify.jar")}, replacements);
+        check(!verdict.ok && verdict.resolved.isEmpty(),
+              "UPF8 失败行与前置行不写回预览");
     }
 }

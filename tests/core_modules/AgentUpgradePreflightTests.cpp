@@ -514,4 +514,155 @@ void runAgentUpgradePreflightTests() {
         check(!sawMissingDependency,
               "平台结果：排在前面依赖后排模组（Alpha -> fabric-api）不误报缺前置");
     }
+
+    // ---------- 精确前置锁：被锁的那一行写明锁到哪一版、谁锁的 ----------
+    {
+        QTemporaryDir temp;
+        check(temp.isValid(), "升级预检：精确前置锁测试临时目录可建");
+        if (!temp.isValid()) return;
+        const QString mods = temp.filePath(QStringLiteral("mods"));
+        const QByteArray parentBytes = QByteArrayLiteral("parent-jar-bytes");
+        writeFile(mods + QStringLiteral("/parent.jar"), parentBytes);
+
+        AgentUpgradePreflight::Request request;
+        request.modsDir = mods;
+        request.gameVersion = QStringLiteral("26.2");
+        request.loader = QStringLiteral("fabric");
+        AgentUpgradePreflight::Platform platform;
+        platform.lookupModrinth = [&](const QStringList &sha1s, QString *problem) {
+            if (problem != nullptr) problem->clear();
+            QList<AgentModCompat::PlatformEntry> entries;
+            if (sha1s.contains(sha1Of(parentBytes))) {
+                entries.append(platformHit(sha1Of(parentBytes), QStringLiteral("proj-parent")));
+            }
+            return entries;
+        };
+        platform.versions = [&](const QString &projectId, const QString &) {
+            AgentUpgradePreflight::VersionAnswer answer;
+            if (projectId == QStringLiteral("proj-parent")) {
+                ResourceCatalog::Dependency pin = requiredDependency(QStringLiteral("proj-sodium"));
+                pin.versionId = QStringLiteral("sodium-092");
+                answer.versions = {release(QStringLiteral("parent-262"), QStringLiteral("2.0.0"),
+                                           QStringLiteral("26.2"), QStringLiteral("fabric"), {pin})};
+            } else if (projectId == QStringLiteral("proj-sodium")) {
+                // 新的在前：计划按锁改选旧的那一版。
+                answer.versions = {release(QStringLiteral("sodium-094"), QStringLiteral("0.9.4"),
+                                           QStringLiteral("26.2"), QStringLiteral("fabric")),
+                                   release(QStringLiteral("sodium-092"), QStringLiteral("0.9.2"),
+                                           QStringLiteral("26.2"), QStringLiteral("fabric"))};
+            }
+            return answer;
+        };
+        const AgentUpgradePreflight::Result result = AgentUpgradePreflight::run(request, platform);
+        const QJsonObject data = result.data;
+        check(result.problem.isEmpty() && data.value(QStringLiteral("solvable")).toBool(),
+              "升级预检：精确前置锁那一趟可解", data.value(QStringLiteral("summary")).toString());
+        const QJsonObject sodium = findRow(data.value(QStringLiteral("dependencies")).toArray(),
+                                           QStringLiteral("proj-sodium"));
+        check(sodium.value(QStringLiteral("versionId")).toString() == QStringLiteral("sodium-092") &&
+                  sodium.value(QStringLiteral("pinnedVersionId")).toString() ==
+                      QStringLiteral("sodium-092") &&
+                  sodium.value(QStringLiteral("pinnedBy")).toArray().size() == 1 &&
+                  sodium.value(QStringLiteral("pinnedBy")).toArray().first().toString().contains(
+                      QStringLiteral("proj-parent")),
+              "升级预检：被精确前置锁改选的那一行写明锁到哪一版、谁锁的",
+              QString::fromUtf8(QJsonDocument(sodium).toJson(QJsonDocument::Compact)));
+        bool sawPinNote = false;
+        for (const QJsonValue &note : data.value(QStringLiteral("notes")).toArray()) {
+            if (note.toString().contains(QStringLiteral("proj-parent"))) sawPinNote = true;
+        }
+        check(sawPinNote, "升级预检：精确前置锁在 notes 里点名到锁的来源");
+    }
+
+    // ---------- 父模组排在被锁主模组前面 + 跨平台去重行透出 details ----------
+    {
+        QTemporaryDir temp;
+        check(temp.isValid(), "升级预检：去重与排序测试临时目录可建");
+        if (!temp.isValid()) return;
+        const QString mods = temp.filePath(QStringLiteral("mods"));
+        const QByteArray bopBytes = QByteArrayLiteral("bop-bytes");
+        const QByteArray irisBytes = QByteArrayLiteral("iris-bytes");
+        const QByteArray sodiumBytes = QByteArrayLiteral("sodium-bytes");
+        const QByteArray terraBytes = QByteArrayLiteral("terra-bytes");
+        writeFile(mods + QStringLiteral("/BiomesOPlenty.jar"), bopBytes);
+        writeFile(mods + QStringLiteral("/iris.jar"), irisBytes);
+        writeFile(mods + QStringLiteral("/sodium.jar"), sodiumBytes);
+        writeFile(mods + QStringLiteral("/TerraBlender.jar"), terraBytes);
+
+        AgentUpgradePreflight::Request request;
+        request.modsDir = mods;
+        request.gameVersion = QStringLiteral("26.2");
+        request.loader = QStringLiteral("fabric");
+        AgentUpgradePreflight::Platform platform;
+        platform.lookupModrinth = [&](const QStringList &sha1s, QString *problem) {
+            if (problem != nullptr) problem->clear();
+            QList<AgentModCompat::PlatformEntry> entries;
+            if (sha1s.contains(sha1Of(irisBytes))) {
+                entries.append(platformHit(sha1Of(irisBytes), QStringLiteral("YL57xq9U")));
+            }
+            if (sha1s.contains(sha1Of(sodiumBytes))) {
+                entries.append(platformHit(sha1Of(sodiumBytes), QStringLiteral("AANobbMI")));
+            }
+            if (sha1s.contains(sha1Of(terraBytes))) {
+                entries.append(platformHit(sha1Of(terraBytes), QStringLiteral("kkmrDlKT")));
+            }
+            return entries;
+        };
+        platform.lookupCurseForge = [&](const QStringList &, QString *problem) {
+            if (problem != nullptr) problem->clear();
+            return QList<AgentModCompat::PlatformEntry>{
+                platformHit(sha1Of(bopBytes), QStringLiteral("220318"))};
+        };
+        platform.versions = [&](const QString &projectId, const QString &source) {
+            AgentUpgradePreflight::VersionAnswer answer;
+            if (source == QStringLiteral("curseforge") && projectId == QStringLiteral("220318")) {
+                answer.versions = {release(QStringLiteral("bop-262"), QStringLiteral("26.2.0"),
+                                           QStringLiteral("26.2"), QStringLiteral("fabric"),
+                                           {requiredDependency(QStringLiteral("565956"))})};
+            } else if (source == QStringLiteral("curseforge") && projectId == QStringLiteral("565956")) {
+                ResourceCatalog::VersionEntry cfTerra = release(
+                    QStringLiteral("terra-cf-262"), QStringLiteral("26.2.0.0.2"),
+                    QStringLiteral("26.2"), QStringLiteral("fabric"));
+                cfTerra.files[0].filename = QStringLiteral("TerraBlender-fabric-26.2-26.2.0.0.2.jar");
+                cfTerra.files[0].sha1 = QString(40, QLatin1Char('3'));
+                answer.versions = {cfTerra};
+            } else if (projectId == QStringLiteral("kkmrDlKT")) {
+                ResourceCatalog::VersionEntry mrTerra = release(
+                    QStringLiteral("terra-mr-262"), QStringLiteral("26.2.0.0.2"),
+                    QStringLiteral("26.2"), QStringLiteral("fabric"));
+                mrTerra.files[0].filename = QStringLiteral("TerraBlender-fabric-26.2-26.2.0.0.2.jar");
+                mrTerra.files[0].sha1 = QString(40, QLatin1Char('2'));
+                answer.versions = {mrTerra};
+            } else if (projectId == QStringLiteral("YL57xq9U")) {
+                ResourceCatalog::Dependency pin = requiredDependency(QStringLiteral("AANobbMI"));
+                pin.versionId = QStringLiteral("xJZxADzI");
+                answer.versions = {release(QStringLiteral("gxZWWnKH"), QStringLiteral("1.11.4"),
+                                           QStringLiteral("26.2"), QStringLiteral("fabric"), {pin})};
+            } else if (projectId == QStringLiteral("AANobbMI")) {
+                answer.versions = {release(QStringLiteral("ptevCkYt"), QStringLiteral("0.9.4"),
+                                           QStringLiteral("26.2"), QStringLiteral("fabric")),
+                                   release(QStringLiteral("xJZxADzI"), QStringLiteral("0.9.2"),
+                                           QStringLiteral("26.2"), QStringLiteral("fabric"))};
+            }
+            return answer;
+        };
+        const AgentUpgradePreflight::Result result = AgentUpgradePreflight::run(request, platform);
+        const QJsonObject data = result.data;
+        const QJsonObject sodium = findRow(data.value(QStringLiteral("mods")).toArray(),
+                                           QStringLiteral("AANobbMI"));
+        check(result.problem.isEmpty() && data.value(QStringLiteral("solvable")).toBool() &&
+                  sodium.value(QStringLiteral("versionId")).toString() == QStringLiteral("xJZxADzI") &&
+                  sodium.value(QStringLiteral("pinnedVersionId")).toString() ==
+                      QStringLiteral("xJZxADzI") &&
+                  !sodium.value(QStringLiteral("fromDependency")).toBool(),
+              "升级预检：iris.jar 排在 sodium.jar 前时 Sodium 仍留在 mods[] 且保留精确锁来源",
+              QString::fromUtf8(QJsonDocument(sodium).toJson(QJsonDocument::Compact)));
+        const QJsonObject cfTerra = findRow(data.value(QStringLiteral("dependencies")).toArray(),
+                                            QStringLiteral("565956"));
+        check(cfTerra.value(QStringLiteral("status")).toString() ==
+                      QStringLiteral("already_installed") &&
+                  !cfTerra.value(QStringLiteral("details")).toArray().isEmpty(),
+              "升级预检：跨平台去重行透出 details 说明已合并跳过",
+              QString::fromUtf8(QJsonDocument(cfTerra).toJson(QJsonDocument::Compact)));
+    }
 }

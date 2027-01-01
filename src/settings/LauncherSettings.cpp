@@ -31,6 +31,8 @@ static constexpr const char kHomeQuickCollapsed[] = "Home/QuickCollapsed";
 static constexpr const char kAfterLaunch[] = "Launcher/AfterLaunch";
 // 启动时开哪个窗口（`full` / `hud`）。和 AfterLaunch 同一个前缀：都是"启动时怎么摆"。
 static constexpr const char kStartupView[] = "Launcher/StartupView";
+static constexpr const char kLauncherUpdateMode[] = "launcher/updateMode";
+static constexpr const char kUpdateNotifiedVersion[] = "launcher/updateNotifiedVersion";
 static constexpr const char kHudAnchor[] = "Launcher/HudAnchor";
 static constexpr const char kGameAskTile[] = "Launcher/GameAskTile";
 static constexpr const char kGameAskScale[] = "Launcher/GameAskScale";
@@ -271,6 +273,22 @@ void LauncherSettings::setStartupView(StartupView view) {
         return;
     }
     m_startupView = view;
+    save();
+}
+
+void LauncherSettings::setLauncherUpdateMode(LauncherUpdateMode mode) {
+    if (m_launcherUpdateMode == mode) {
+        return;
+    }
+    m_launcherUpdateMode = mode;
+    save();
+}
+
+void LauncherSettings::setUpdateNotifiedVersion(const QString &version) {
+    if (m_updateNotifiedVersion == version) {
+        return;
+    }
+    m_updateNotifiedVersion = version;
     save();
 }
 
@@ -601,6 +619,24 @@ ProcessPriority LauncherSettings::processPriorityFromKey(const QString &key) {
     return ProcessPriority::Normal;
 }
 
+QString LauncherSettings::launcherUpdateModeKey(LauncherUpdateMode mode) {
+    switch (mode) {
+    case LauncherUpdateMode::NotifyOnly:
+        return QStringLiteral("notify");
+    case LauncherUpdateMode::Off:
+        return QStringLiteral("off");
+    case LauncherUpdateMode::Automatic:
+        break;
+    }
+    return QStringLiteral("automatic");
+}
+
+LauncherUpdateMode LauncherSettings::launcherUpdateModeFromKey(const QString &key) {
+    if (key == QLatin1String("notify")) return LauncherUpdateMode::NotifyOnly;
+    if (key == QLatin1String("off")) return LauncherUpdateMode::Off;
+    return LauncherUpdateMode::Automatic;
+}
+
 QString LauncherSettings::gameLogWindowModeKey(GameLogWindowMode mode) {
     switch (mode) {
     case GameLogWindowMode::AutoCloseOnExit:
@@ -680,6 +716,9 @@ void LauncherSettings::load() {
         settings.value(kAfterLaunch, behaviourKey(m_launcherBehaviour)).toString());
     m_startupView = startupViewFromKey(
         settings.value(kStartupView, startupViewKey(m_startupView)).toString());
+    m_launcherUpdateMode = launcherUpdateModeFromKey(
+        settings.value(kLauncherUpdateMode, launcherUpdateModeKey(m_launcherUpdateMode)).toString());
+    m_updateNotifiedVersion = settings.value(kUpdateNotifiedVersion, m_updateNotifiedVersion).toString();
     if (const QVariant anchor = settings.value(kHudAnchor); anchor.canConvert<QPoint>() && !anchor.toPoint().isNull()) {
         m_hasHudAnchor = true;
         m_hudAnchor = anchor.toPoint();
@@ -830,6 +869,8 @@ QVariantMap LauncherSettings::persistedValues() const {
     values.insert(QString::fromLatin1(kFolderNames), m_folderNames);
     values.insert(QString::fromLatin1(kAfterLaunch), behaviourKey(m_launcherBehaviour));
     values.insert(QString::fromLatin1(kStartupView), startupViewKey(m_startupView));
+    values.insert(QString::fromLatin1(kLauncherUpdateMode), launcherUpdateModeKey(m_launcherUpdateMode));
+    values.insert(QString::fromLatin1(kUpdateNotifiedVersion), m_updateNotifiedVersion);
     if (m_hasHudAnchor) values.insert(QString::fromLatin1(kHudAnchor), QVariant(m_hudAnchor));
     if (m_gameAskTile) values.insert(QString::fromLatin1(kGameAskTile), QVariant(*m_gameAskTile));
     values.insert(QString::fromLatin1(kGameAskScale), QVariant(m_gameAskScale));

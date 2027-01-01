@@ -7,6 +7,8 @@
 #include "MainWindowPageLayout.hpp"
 #include "Popups.hpp"
 #include "TextMarks.hpp"
+#include <QAccessible>
+#include <QAccessibleWidget>
 #include <QDrag>
 #include <QMimeData>
 #include <QDragEnterEvent>
@@ -445,6 +447,20 @@ public:
             child->setAttribute(Qt::WA_TransparentForMouseEvents, true);
             child->installEventFilter(this);
         }
+
+        // 键盘和读屏软件（#539）：整行是一个能打开的项目。只收 Tab 焦点，鼠标点击照旧不挪焦点；
+        // 焦点框由 Theme 的焦点过滤器挂 `wtfmlKeyboardFocus`，只在键盘到达时画。
+        if (m_onActivate) {
+            setFocusPolicy(Qt::TabFocus);
+            setProperty("wtfmlFocusRingOwner", true);
+            setAccessibleName(QCoreApplication::translate("TaskCenterPanel", "%1：%2")
+                                  .arg(item.title, MainWindowUI::taskDetailStateText(item.state)));
+        }
+    }
+
+    void activate() {
+        const auto open = m_onActivate;  // 打开详情可能引起重建、把这一行删掉
+        if (open) open();
     }
 
     bool matches(const TaskCenter::Item &item, int index, quint64 revision) const {
@@ -492,13 +508,15 @@ protected:
     void leaveEvent(QEvent *event) override { QWidget::leaveEvent(event); update(); }
     void paintEvent(QPaintEvent *) override {
         const bool selected = property("taskCenterSelected").toBool();
-        if (!selected && !underMouse() && !m_dropHover) return;
+        const bool filled = selected || underMouse() || m_dropHover;
+        const bool ring = hasFocus() && property("wtfmlKeyboardFocus").toBool();
+        if (!filled && !ring) return;
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
         painter.setPen(Qt::NoPen);
         const QColor base = Theme::rowBase(palette());
         painter.setBrush(selected ? Theme::selectionFill(base) : Theme::rowHoverFill(base));
-        painter.drawRoundedRect(rect(), 10, 10);
+        if (filled) painter.drawRoundedRect(rect(), 10, 10);
         if (m_dropHover) {
             painter.setPen(QPen(Theme::focusRingColor(palette()), 2));
             const int y = m_dropAfter ? height() - 1 : 1;
@@ -507,6 +525,22 @@ protected:
         if (selected) {
             painter.setBrush(Theme::focusRingColor(palette()));
             painter.drawRoundedRect(QRectF(3, 12, 3, qMax(0, height() - 24)), 1.5, 1.5);
+        }
+        if (ring) {
+            painter.setBrush(Qt::NoBrush);
+            painter.setPen(QPen(Theme::focusRingColor(palette()), Theme::focusRingWidth()));
+            const qreal half = Theme::focusRingInset();
+            painter.drawRoundedRect(QRectF(rect()).adjusted(half, half, -half, -half), 10, 10);
+        }
+    }
+    void keyPressEvent(QKeyEvent *event) override {
+        const bool enter = event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter;
+        if (hasFocus() && m_onActivate && (enter || event->key() == Qt::Key_Space)) {
+            activate();
+        } else if (auto *button = qobject_cast<QAbstractButton *>(QApplication::focusWidget()); enter && button) {
+            button->click();  // 行内按钮自己只认空格；回车只给它，不落到整行上
+        } else {
+            QWidget::keyPressEvent(event);
         }
     }
     void mousePressEvent(QMouseEvent *event) override {
@@ -548,6 +582,22 @@ private:
     QFont m_parentFont;
     bool m_dropHover = false, m_dropAfter = false;
 };
+
+/// 读屏软件看到的任务行：一颗按钮，「按下」= 点这一行。
+class TaskRowAccessible final : public QAccessibleWidget {
+public:
+    explicit TaskRowAccessible(TaskCenterRowWidget *row) : QAccessibleWidget(row, QAccessible::Button) {}
+    QStringList actionNames() const override { return QStringList{pressAction()} + QAccessibleWidget::actionNames(); }
+    void doAction(const QString &name) override {
+        if (name == pressAction()) static_cast<TaskCenterRowWidget *>(widget())->activate();
+        else QAccessibleWidget::doAction(name);
+    }
+};
+
+QAccessibleInterface *taskRowAccessible(const QString &, QObject *object) {
+    auto *row = dynamic_cast<TaskCenterRowWidget *>(object);
+    return row && row->focusPolicy() != Qt::NoFocus ? new TaskRowAccessible(row) : nullptr;
+}
 
 }  // namespace
 
@@ -643,6 +693,8 @@ TaskCenterPanel::TaskCenterPanel(QWidget *anchor, const TaskCenter::ItemProvider
       m_provider(provider),
       m_onClear(onClear),
       m_embedded(embedded) {
+    static const bool accessibleRows = (QAccessible::installFactory(taskRowAccessible), true);
+    Q_UNUSED(accessibleRows)
     setObjectName(MainWindowUI::taskCenterPanelName());
     // 浮层那一档和别的浮层同一张磨砂面（paintEvent 里画），调色板只给行取色。
     // 整页那一档（嵌在覆盖层里）不铺底、不描边：直接站在整窗磨砂上，否则内容区中间
@@ -790,10 +842,17 @@ std::function<void()> TaskCenterPanel::rowActivate(const QString &key) {
         return {};
     }
     return [this, key]() {
+        // 鼠标按下时焦点框已经摘掉了，这里还挂着的就是键盘打开的。
+        const QWidget *focus = window()->focusWidget();
+        const bool ring = focus && focus->property("wtfmlKeyboardFocus").toBool();
         selectTask(m_selectedKey == key ? QString() : key);
         if (m_embedded && m_compact) {
             m_compactDetailOpen = !m_selectedKey.isEmpty();
             applyWorkspaceMode();
+            // 单栏：列表藏起来了，焦点进详情的第一处（#539）。
+            if (auto *back = m_detailContent->findChild<QPushButton *>(QStringLiteral("taskCenterCompactBack"));
+                back && m_compactDetailOpen)
+                back->setFocus(ring ? Qt::TabFocusReason : Qt::OtherFocusReason);
         } else if (!m_selectedKey.isEmpty() && m_compact && m_onRowActivated) {
             m_onRowActivated(key);
         }
@@ -994,6 +1053,19 @@ void TaskCenterPanel::rebuild() {
     auto *scrollBar = m_scroll->verticalScrollBar();
     const int scrollTop = scrollBar->value();
     const QSignalBlocker blockScroll(scrollBar);
+    const std::function<void()> restoreDetailFocus = holdDetailFocus();
+    // 变了的行会被删掉重建：焦点原在某一行（或行内按钮）上的，记下任务 key，建完还回去（#539）。
+    // 问 window() 而不是 QApplication：窗口切到后台时下载照样在跑。
+    QString focusKey;
+    qsizetype focusButton = -1;  // -1 = 行本身
+    bool focusRing = false;
+    if (QWidget *focus = window()->focusWidget(); focus && m_content->isAncestorOf(focus)) {
+        QWidget *row = focus;
+        while (row->parentWidget() != m_content) row = row->parentWidget();
+        focusKey = row->property(MainWindowUI::taskCenterPanelRowKeyProperty()).toString();
+        focusButton = row->findChildren<QPushButton *>().indexOf(focus);
+        focusRing = focus->property("wtfmlKeyboardFocus").toBool();
+    }
     QHash<QString, TaskCenterRowWidget *> reusable;
     // NOTE: 这里用的是 delete（不是 deleteLater）：下面马上要往同一个布局里摆新行，
     // 留着一批"待删"的老行只会让一帧里看到新旧两套。这个函数**不许**被某一行的
@@ -1136,10 +1208,32 @@ void TaskCenterPanel::rebuild() {
     revealBuiltChildren(m_content);
     revealBuiltChildren(m_detailContent);
     revealBuiltChildren(m_detailFooter);
+    // Tab 顺序跟着画面走（行、行内按钮、下一行）：焦点链按创建先后排，复用行和新行混着会乱。
+    QWidget *previous = m_clearFinished;
+    for (int i = 0; i < layout->count(); ++i) {
+        auto *row = dynamic_cast<TaskCenterRowWidget *>(layout->itemAt(i)->widget());
+        if (row == nullptr) continue;
+        const QList<QPushButton *> buttons = row->findChildren<QPushButton *>();
+        QWidget::setTabOrder(previous, row);
+        previous = row;
+        for (QPushButton *button : buttons) {
+            QWidget::setTabOrder(previous, button);
+            previous = button;
+        }
+        if (!focusKey.isEmpty() &&
+            row->property(MainWindowUI::taskCenterPanelRowKeyProperty()).toString() == focusKey) {
+            QWidget *target = row;
+            if (focusButton >= 0 && focusButton < buttons.size()) target = buttons.at(focusButton);
+            // 原来显示着焦点框的按键盘理由给，由焦点过滤器重新挂上；鼠标点过的不挂。
+            if (window()->focusWidget() != target)
+                target->setFocus(focusRing ? Qt::TabFocusReason : Qt::OtherFocusReason);
+        }
+    }
     // A top-aligned list needs no synchronous layout. Only settle geometry when
     // restoring an actual scroll offset; forcing it on first open delays the page.
     if (scrollTop > 0) layout->activate();
     scrollBar->setValue(scrollTop);
+    restoreDetailFocus();
 }
 
 void TaskCenterPanel::acknowledgeVisibleFailures() {
@@ -1204,10 +1298,36 @@ void TaskCenterPanel::selectTask(const QString &key) {
         m_onRowAction(key, TaskCenter::RowAction::Viewed);
     const QList<TaskCenter::Item> items =
         m_provider ? m_provider() : QList<TaskCenter::Item>();
+    const std::function<void()> restoreFocus = holdDetailFocus();
     rebuildDetail(items);
     syncSelection();
     revealBuiltChildren(m_detailContent);
     revealBuiltChildren(m_detailFooter);
+    restoreFocus();
+}
+
+QWidget *TaskCenterPanel::rowFor(const QString &key) const {
+    for (QWidget *row : m_content->findChildren<QWidget *>(QString(), Qt::FindDirectChildrenOnly))
+        if (row->property(MainWindowUI::taskCenterPanelRowKeyProperty()).toString() == key) return row;
+    return nullptr;
+}
+
+/// 详情栏每次重建，按钮都是新的（#539）：焦点原在里面的，记下是哪一颗；返回值在建完之后调，把焦点还回去。
+std::function<void()> TaskCenterPanel::holdDetailFocus() {
+    const QWidget *focus = window()->focusWidget();
+    if (!focus || !m_detailPane->isAncestorOf(focus)) return [] {};
+    return [this, name = focus->objectName(), key = m_detailContent->property("taskKey").toString(),
+            ring = focus->property("wtfmlKeyboardFocus").toBool()] {
+        // 详情换成了别的任务（鼠标点了另一行）就不管：同名按钮属于另一项，不能把焦点摆上去。
+        if (m_detailContent->property("taskKey").toString() != key) return;
+        QWidget *target = name.isEmpty() ? nullptr : m_detailPane->findChild<QWidget *>(name);
+        // 按钮没了（任务结束就没有「取消」）：落到这项任务的行上；单栏里行藏着，落到返回按钮。
+        if (!target || !target->isVisible()) target = rowFor(key);
+        if (!target || !target->isVisible())
+            target = m_detailPane->findChild<QWidget *>(QStringLiteral("taskCenterCompactBack"));
+        if (target && window()->focusWidget() != target)
+            target->setFocus(ring ? Qt::TabFocusReason : Qt::OtherFocusReason);
+    };
 }
 
 void TaskCenterPanel::syncSelection() {
@@ -1328,10 +1448,11 @@ void TaskCenterPanel::rebuildDetail(const QList<TaskCenter::Item> &items) {
         auto *back = new QPushButton(QCoreApplication::translate("TaskCenterPanel", "← 返回任务列表"), column);
         back->setObjectName(QStringLiteral("taskCenterCompactBack"));
         Theme::markButton(back, Theme::ButtonKind::Ghost);
-        connect(back, &QPushButton::clicked, back, [this]() {
+        connect(back, &QPushButton::clicked, back, [this, back]() {
             // 这一发**不能同步**做：`rebuildDetail()` 第一件事就是把这一栏（连同 `back`
             // 自己）删掉，而 `back` 正站在这条信号栈里。排到下一轮事件循环再做。
-            QTimer::singleShot(0, this, [this]() {
+            const bool ring = back->property("wtfmlKeyboardFocus").toBool();
+            QTimer::singleShot(0, this, [this, ring, key = m_selectedKey]() {
                 if (!m_compact) {
                     // 这一轮里面板换了形态/被关掉：「返回列表」这件事已经没有意义。
                     return;
@@ -1342,6 +1463,8 @@ void TaskCenterPanel::rebuildDetail(const QList<TaskCenter::Item> &items) {
                 // 窄屏那一档是"列表 ⇄ 详情"整块换的（见 applyWorkspaceMode()）—— 标志清了
                 // 得当场让它摆一次，不能等下面那一趟重建（那一趟是异步的，中间会空一帧）。
                 applyWorkspaceMode();
+                // 焦点回到原来那一行（#539）。
+                if (QWidget *row = rowFor(key)) row->setFocus(ring ? Qt::TabFocusReason : Qt::OtherFocusReason);
                 // 回到列表时顺手刷一次：这一页开着的这段时间里账本可能已经动过。
                 requestRefresh();
             });

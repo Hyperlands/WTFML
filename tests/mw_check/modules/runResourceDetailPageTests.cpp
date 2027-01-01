@@ -1,6 +1,7 @@
 #include "Support.hpp"
 #include "LoadingState.hpp"
 #include "controllers/ResourceSearchController.hpp"
+#include "download/ModNameIndex.hpp"
 void runResourceDetailPageTests() {
     {
         ResourceDetailPage page;
@@ -1039,6 +1040,162 @@ void runResourceDetailPageTests() {
               QStringLiteral("发了 %1 次 / isOpen %2")
                   .arg(navDismissCount)
                   .arg(overlay->isOpen()));
+
+        // ---- #544：头卡那颗「转到 XXX」跟着版本来源下拉框走 ----
+        {
+            // 百科索引读的是本地数据根，换到临时目录，不碰本机那一份。
+            QTemporaryDir dataRoot;
+            const QString previousDataRoot = AppPaths::localDataRootOverride();
+            AppPaths::setLocalDataRootOverride(dataRoot.path());
+            QFile map(dataRoot.filePath(QStringLiteral("mod-map.json")));
+            check(map.open(QIODevice::WriteOnly), "#544 临时数据根里写得进百科索引");
+            map.write(R"({"format":1,"entries":[
+              {"mcmod_id":99100001,"curseforge_id":1546263,"modrinth_id":"ArzTest1",
+               "modrinth":["https://modrinth.com/mod/arizona-a","https://modrinth.com/mod/arizona-b"]},
+              {"mcmod_id":99100002,"curseforge_id":2990000020,"modrinth_id":"NopTest1"},
+              {"mcmod_id":99100003,"curseforge_id":2990000021,
+               "modrinth":["https://modrinth.com/mod/only-other"]},
+              {"mcmod_id":99100004,"modrinth_id":"MrEntry1","curseforge_id":424242,
+               "curseforge":["https://www.curseforge.com/minecraft/mc-mods/entry-a",
+                             "https://www.curseforge.com/minecraft/mc-mods/entry-b"]}
+            ]})");
+            map.close();
+            ModNameIndex::releaseLocal();
+            UrlSpy spy;
+            QDesktopServices::setUrlHandler(QStringLiteral("https"), &spy, "handle");
+
+            const auto search = [&](const QString &source, const QByteArray &body, const QString &query) {
+                sourceCombo->setCurrentIndex(sourceCombo->findData(source));
+                api.searchBody = body;
+                searchEdit->setText(query);
+                searchButton->click();
+            };
+            const auto openRow = [&](const QString &name) -> ResourceDetailPage * {
+                QTreeWidgetItem *item = nullptr;
+                pumpUntil([&] {
+                    const auto found = tree->findItems(name, Qt::MatchExactly);
+                    item = found.isEmpty() ? nullptr : found.first();
+                    return item != nullptr;
+                }, 5000);
+                if (item == nullptr) return nullptr;
+                tree->scrollToItem(item);
+                QApplication::processEvents();
+                clickRow(tree, tree->visualItemRect(item).center());
+                if (!pumpUntil([&] { return overlay->pageOpen(); }, 5000)) return nullptr;
+                return w.findChild<ResourceDetailPage *>();
+            };
+            const auto closePage = [overlay] {
+                if (auto *back = overlay->findChild<QPushButton *>(OverlayHost::overlayBackButtonName()))
+                    back->click();
+                QApplication::processEvents();
+            };
+            // 按一下头卡那颗按钮，回它要打开的网址（没摆 = 空串）。
+            const auto openedBy = [&spy](ResourceDetailPage *page) {
+                spy.urls.clear();
+                auto *button = page->findChild<QPushButton *>(ResourceDetailPage::openButtonName());
+                if (button != nullptr && !button->isHidden()) button->click();
+                return spy.urls.join(QLatin1Char('|'));
+            };
+            const auto shows = [&openedBy](ResourceDetailPage *page, const QString &label, const QString &url) {
+                return page->openButtonText() == label && openedBy(page) == url;
+            };
+            const auto state = [&openedBy](ResourceDetailPage *page) {
+                return page->openButtonText() + QStringLiteral(" / ") + openedBy(page);
+            };
+            // 焦点停在下拉框上按方向键，和用户用键盘换来源是同一条路。
+            const auto arrow = [](QComboBox *combo, int key) {
+                QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier);
+                QApplication::sendEvent(combo, &press);
+            };
+
+            search(QStringLiteral("curseforge"), QByteArrayLiteral(R"({"data":[
+              {"id":1546263,"name":"Arizona","slug":"arizona"},
+              {"id":2990000020,"name":"No page","slug":"no-page"},
+              {"id":2990000021,"name":"No slug"}
+            ],"pagination":{"index":0,"pageSize":20,"resultCount":3,"totalCount":3}})"),
+                   QStringLiteral("544-cf"));
+            const QString cfUrl = QStringLiteral("https://www.curseforge.com/minecraft/mc-mods/arizona");
+            if (ResourceDetailPage *page = openRow(QStringLiteral("Arizona"))) {
+                auto *combo = page->findChild<QComboBox *>(QStringLiteral("resourceDetailVersionSource"));
+                bool menuLeft = false;
+                for (const auto *button : page->findChildren<QPushButton *>())
+                    menuLeft = menuLeft || button->text() == QStringLiteral("…");
+                check(!menuLeft, "#544 详情页上不再有「…」");
+                check(shows(page, QStringLiteral("转到 CurseForge"), cfUrl),
+                      "#544 进页时是进入时的来源", state(page));
+                saveDetailShot(QStringLiteral("source-curseforge"));
+                if (combo != nullptr && combo->count() == 2) {
+                    combo->setFocus(Qt::TabFocusReason);
+                    arrow(combo, Qt::Key_Down);
+                    check(page->openButtonText() == QStringLiteral("转到 Modrinth") &&
+                              w.focusWidget() == combo,
+                          "#544 换来源那一下按钮立刻跟着换，焦点还在下拉框", page->openButtonText());
+                    check(shows(page, QStringLiteral("转到 Modrinth"),
+                                QStringLiteral("https://modrinth.com/mod/ArzTest1")),
+                          "#544 索引给了多个网址时按项目编号打开（和版本列表同一个项目）", state(page));
+                    pumpUntil([] { return false; }, 600);
+                    check(page->openButtonText() == QStringLiteral("转到 Modrinth"),
+                          "#544 版本列表回来（或没取到）之后按钮不变", state(page));
+                    saveDetailShot(QStringLiteral("source-modrinth"));
+                    arrow(combo, Qt::Key_Up);
+                    check(shows(page, QStringLiteral("转到 CurseForge"), cfUrl), "#544 换回来也跟着换",
+                          state(page));
+                } else {
+                    check(false, "#544 两个来源时有下拉框");
+                }
+                closePage();
+            } else {
+                check(false, "#544 开得出 Arizona 那一页");
+            }
+
+            if (ResourceDetailPage *page = openRow(QStringLiteral("No page"))) {
+                auto *combo = page->findChild<QComboBox *>(QStringLiteral("resourceDetailVersionSource"));
+                auto *button = page->findChild<QPushButton *>(ResourceDetailPage::openButtonName());
+                if (combo != nullptr && button != nullptr && combo->count() == 2) {
+                    arrow(combo, Qt::Key_Down);
+                    check(button->isHidden() && page->openButtonText().isEmpty(),
+                          "#544 选中的那家拼不出网址时不摆这颗按钮", state(page));
+                    arrow(combo, Qt::Key_Up);
+                    check(!button->isHidden() && page->openButtonText() == QStringLiteral("转到 CurseForge"),
+                          "#544 换回有网址的来源又摆出来", state(page));
+                } else {
+                    check(false, "#544 两个来源时有下拉框");
+                }
+                closePage();
+            } else {
+                check(false, "#544 开得出 No page 那一页");
+            }
+
+            if (ResourceDetailPage *page = openRow(QStringLiteral("No slug"))) {
+                auto *combo = page->findChild<QComboBox *>(QStringLiteral("resourceDetailVersionSource"));
+                check(combo != nullptr && combo->isHidden() &&
+                          shows(page, QStringLiteral("转到 Modrinth"),
+                                QStringLiteral("https://modrinth.com/mod/only-other")),
+                      "#544 只有一个来源、它拼不出网址时仍回退到另一家的链接", state(page));
+                closePage();
+            } else {
+                check(false, "#544 开得出 No slug 那一页");
+            }
+
+            search(QStringLiteral("modrinth"), QByteArrayLiteral(
+                       R"({"hits":[{"project_id":"MrEntry1","slug":"mr-entry","title":"MR entry"}],
+                           "offset":0,"limit":20,"total_hits":1})"),
+                   QStringLiteral("544-mr"));
+            if (ResourceDetailPage *page = openRow(QStringLiteral("MR entry"))) {
+                auto *combo = page->findChild<QComboBox *>(QStringLiteral("resourceDetailVersionSource"));
+                if (combo != nullptr && combo->count() == 2) arrow(combo, Qt::Key_Down);
+                check(shows(page, QStringLiteral("转到 CurseForge"),
+                            QStringLiteral("https://www.curseforge.com/projects/424242")),
+                      "#544 CurseForge 有多个网址时同样按项目编号打开", state(page));
+                closePage();
+            } else {
+                check(false, "#544 开得出 MR entry 那一页");
+            }
+
+            QDesktopServices::unsetUrlHandler(QStringLiteral("https"));
+            AppPaths::setLocalDataRootOverride(previousDataRoot);
+            ModNameIndex::releaseLocal();
+        }
     }
 
     restoreBase();

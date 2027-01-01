@@ -326,6 +326,7 @@ int main(int argc, char *argv[]) {
     // （qsettings.cpp:1069-1073），那样是个"写得进去但状态报错"的假沙盒。
     QTemporaryDir processSandbox(QCoreApplication::applicationDirPath() + QStringLiteral("/mw-check-XXXXXX"));
     if (!processSandbox.isValid()) return 2;
+    AppPaths::setLocalDataRootOverride(processSandbox.filePath(QStringLiteral("local-data")));
     app.setProperty("wtfml.testDefaultMinecraftDir", processSandbox.filePath(QStringLiteral(".minecraft")));
     app.setProperty("wtfml.testLegacyLauncherPaths", true);
     app.setProperty("wtfml.testAgentDataDir", processSandbox.filePath(QStringLiteral("agent")));
@@ -349,6 +350,8 @@ int main(int argc, char *argv[]) {
     check(AppPaths::defaultMinecraftDir() == root.filePath(QStringLiteral(".minecraft")) &&
               AppPaths::minecraftDir() == AppPaths::defaultMinecraftDir(),
           "主窗口测试默认数据根属于本进程临时目录");
+    check(AppPaths::localDataRoot().startsWith(processSandbox.path() + QLatin1Char('/')),
+          "主窗口测试的本地数据根属于本进程临时目录", AppPaths::localDataRoot());
     // 每个 run 都从"从没启动过任何版本"开始，否则上一轮留下的记录会让冷启动断言失效
     QFile::remove(settingsDir + QStringLiteral("/WTFML-check/mw_check.ini"));
 
@@ -385,6 +388,7 @@ int main(int argc, char *argv[]) {
         runShutdownTests();
         return g_fail == 0 ? 0 : 1;
     }
+    if (app.arguments().contains(QStringLiteral("launcher-update-check"))) { runLauncherUpdateTests(); return g_fail == 0 ? 0 : 1; }
     if (app.arguments().contains(QStringLiteral("update-center-check"))) { runUpdateCenterActionTests(); return g_fail == 0 ? 0 : 1; }
     if (app.arguments().contains(QStringLiteral("instance-start-actions-check"))) {
         runInstanceStartActionsTests();
@@ -3651,6 +3655,9 @@ int main(int argc, char *argv[]) {
     // 量的是**关窗那一刻**：后台那几趟活、那几个子进程、还在飞的网络请求各自怎么收场。
     header("T43. 关窗收尾：worker 线程 / 子进程 / 还在飞的下载（离线）");
     runShutdownTests();
+
+    header("T43U. 启动器自动更新与主窗口的接线：检查走哪条路、立即重启与日志窗（离线）");
+    runLauncherUpdateTests();
 
     // 这一节不造 MainWindow、也不碰数据根目录：只立一张 QTreeWidget，量的是
     // "藏起来选完再显示时滚动条会怎么动"和 restoreTreeScroll() 那一下（见 Support.hpp）。
