@@ -25519,6 +25519,14 @@ Exit details: %4
             <source>无法暂存「%1」，请检查文件是否被占用。</source>
             <translation>Could not back up “%1”. Check if the file is in use.</translation>
         </message>
+        <message>
+            <source>是否清理已结束的失败记录？</source>
+            <translation>Clear the finished failure records?</translation>
+        </message>
+        <message>
+            <source>清理</source>
+            <translation>Clear</translation>
+        </message>
     </context>
     <context>
         <name>MainWindowDownloadPage</name>
@@ -42804,6 +42812,10 @@ Backup source: %2</translation>
         <message>
             <source>在等待队列中下移</source>
             <translation>Move down in queue</translation>
+        </message>
+        <message>
+            <source>转到智能体</source>
+            <translation>Go to agent</translation>
         </message>
     </context>
     <context>

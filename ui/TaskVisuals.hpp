@@ -175,8 +175,9 @@ public:
 
     /// @param primary 实心那一颗（可空）。@param secondaries 按优先级排好的次要钮（只放"该提供"的）。
     /// @param budget 这一排最多多宽（≤0 = 不限宽，只按 maxShown 收）；主钮、「更多…」都算在里头。
+    /// @param menuOnly 恒定收进菜单的那几颗（它们是 @p secondaries 的成员，只是不占这一排的位置）。
     void arrange(QPushButton *primary, const QList<QPushButton *> &secondaries, int maxShown, int budget = 0,
-                 int spacing = 8) {
+                 int spacing = 8, const QList<QPushButton *> &menuOnly = {}) {
         m_folded.clear();
         int used = 0;
         if (primary != nullptr) {
@@ -188,7 +189,7 @@ public:
         for (QPushButton *b : secondaries) {
             mark(b, Theme::ButtonKind::Ghost);
             const int w = b->sizeHint().width() + spacing;
-            if (shown.size() < maxShown && (budget <= 0 || used + w <= budget)) {
+            if (!menuOnly.contains(b) && shown.size() < maxShown && (budget <= 0 || used + w <= budget)) {
                 shown.append(b);
                 used += w;
             } else {

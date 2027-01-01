@@ -401,8 +401,10 @@ void ActivityPopover::rebuild() {
             clear->setToolTip(QCoreApplication::translate("ActivityPopover", "清除已结束记录，"
                                                                              "不影响已下载的文件"));
             connect(clear, &QPushButton::clicked, this, [this] {
-                if (m_handlers.clearFinished) m_handlers.clearFinished();
-                refresh();
+                // 确认框会进入嵌套事件循环。先收起浮层，避免它拦截 Esc 或在确认期间被销毁。
+                const auto confirm = m_handlers.clearFinished;
+                close();
+                if (confirm) confirm();
             });
         }
         m_bodyLayout->addWidget(sectionHeader(QCoreApplication::translate("ActivityPopover", "已结束"), clear));

@@ -25026,6 +25026,14 @@ Minecraft 版本：%3
             <source>无法暂存「%1」，请检查文件是否被占用。</source>
             <translation type="unfinished"></translation>
         </message>
+        <message>
+            <source>是否清理已结束的失败记录？</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>清理</source>
+            <translation type="unfinished"></translation>
+        </message>
     </context>
     <context>
         <name>MainWindowDownloadPage</name>
@@ -42186,6 +42194,10 @@ Minecraft %2 / %3
         </message>
         <message>
             <source>在等待队列中下移</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>转到智能体</source>
             <translation type="unfinished"></translation>
         </message>
     </context>

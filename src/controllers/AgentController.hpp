@@ -89,8 +89,8 @@ public:
     bool canCancelTask(Tasks::TaskId id) const { return m_taskLedger->canCancel(id); }
     /// 任务中心「取消」：收掉这一项并停下当前回复；计划任务另把工作流标为失败。
     bool cancelTask(Tasks::TaskId id);
-    /// 任务中心「查看会话」：会话还在 → 打开它并回 true；已删除 → 弹「会话不存在」并回 false。
-    bool openTaskSession(Tasks::TaskId id);
+    /// 「查看会话」在会话已删除时提示。「转到智能体」传 false，找不到会话时只切页。
+    bool openTaskSession(Tasks::TaskId id, bool notifyMissing = true);
     AgentFileToolEngine *toolEngine() { return m_toolEngine; }
     AgentCompositeToolEngine *compositeEngine() { return m_compositeEngine; }
     AgentWorkflow *workflow() { return &m_workflow; }
