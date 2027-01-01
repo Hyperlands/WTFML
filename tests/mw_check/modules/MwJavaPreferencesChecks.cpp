@@ -11,8 +11,11 @@ int MwJavaPreferencesChecks(const bool settingsWired, MainWindow &window, QCombo
         check(javaVersionCombo->itemText(0) == QStringLiteral("自动选择") &&
                   javaVersionCombo->currentIndex() == 0,
               "默认选中「自动选择」", javaVersionCombo->currentText());
-        check(javaVersionCombo->findData(QStringLiteral("__manage__")) >= 0,
-              "下拉框末尾仍保留「Java 管理…」入口");
+        const int browseIndex = javaVersionCombo->findData(QStringLiteral("__browse__"));
+        const int manageIndex = javaVersionCombo->findData(QStringLiteral("__manage__"));
+        check(browseIndex > 0 && browseIndex < manageIndex &&
+                  manageIndex == javaVersionCombo->count() - 1,
+              "全局 Java 下拉框保留手动指定路径和末尾的「Java 管理…」入口");
         check(javaVersionCombo->isEnabled(), "Java 版本下拉框开窗时可用");
         check(javaProbe.warnVersionMismatch(), "盘上记的是「提醒」（默认值）");
         check(javaWarn->isChecked(), "开窗时「实例指定的 Java 版本不符时提醒」是勾上的");

@@ -5,10 +5,16 @@
  */
 
 #include "JavaManageDialog.hpp"
+#include "ElidedLabel.hpp"
+#include "FlowLayout.hpp"
+#include "JavaPathRules.hpp"
 #include <QCoreApplication>
 #include "Theme.hpp"   // 「重新检测」那一颗的身份（一般性）
 
+#include <QAction>
+#include <QClipboard>
 #include <QComboBox>
+#include <QGuiApplication>
 #include <QFont>
 #include <QGridLayout>
 #include <QHBoxLayout>
@@ -119,7 +125,7 @@ QString JavaManageDialog::usedMarkText() {
 }
 
 QString JavaManageDialog::hintText() {
-    return QCoreApplication::translate("JavaManageDialog", "添加后点击「选用」可固定 Java。移除只取消登记，不删除文件。下载的 Java 保存在启动器目录的 WTFML 文件夹。");
+    return QCoreApplication::translate("JavaManageDialog", "「指定 Java」会同时添加并全局选用。「添加 Java」只登记路径，移除登记时保留文件。下载的 Java 保存在启动器目录的 WTFML 文件夹。");
 }
 
 QString JavaManageDialog::titleText() const {
@@ -136,14 +142,33 @@ JavaManageDialog::JavaManageDialog(QWidget *parent) : QDialog(parent) {
     outer->setContentsMargins(12, 12, 12, 12);
     outer->setSpacing(10);
 
+    // 选用和登记放在列表前。即使检测到很多同版运行时，手动指定也不必滚到底。
+    auto *pick = new FlowLayout;
+    m_specify = new QPushButton(tr("指定 Java…"), this);
+    m_specify->setObjectName(specifyButtonName());
+    m_specify->setAutoDefault(false);
+    m_specify->setToolTip(tr("选择本机的 Java 可执行文件，验证后设为全局默认。"));
+    Theme::markButton(m_specify, Theme::ButtonKind::Accent);
+    connect(m_specify, &QPushButton::clicked, this, &JavaManageDialog::specifyPathRequested);
+    pick->addWidget(m_specify);
+    m_manual = new QPushButton(manualText(), this);
+    m_manual->setObjectName(manualButtonName());
+    Theme::markButton(m_manual, Theme::ButtonKind::Neutral);
+    m_manual->setAutoDefault(false);
+    m_manual->setToolTip(tr("登记本机的 Java 可执行文件，保留当前选择。"));
+    pick->addWidget(m_manual);
+    outer->addLayout(pick);
+    auto *hint = new QLabel(hintText(), this);
+    hint->setObjectName(hintLabelName());
+    applyHintStyle(hint);
+    outer->addWidget(hint);
+
     m_grid = new QGridLayout;
     auto *grid = m_grid;
     grid->setContentsMargins(0, 0, 0, 0);
     grid->setHorizontalSpacing(10);
-    // 行距比列距大一点：路径折行之后两行会挨得很近，五行会糊成一片。
     grid->setVerticalSpacing(8);
-    // 文字那一列吃掉所有多余的宽度，右边两列保持自己的大小 —— 反过来的话
-    // 长路径会把两颗按钮挤成一条，而"路径太长"正是这一页的常态。
+    // 文字列吸收剩余宽度。选用、下载和移除各占固定列，缺失动作不会让其他按钮错位。
     grid->setColumnStretch(0, 1);
     grid->setColumnStretch(1, 0);
     grid->setColumnStretch(2, 0);
@@ -159,10 +184,10 @@ JavaManageDialog::JavaManageDialog(QWidget *parent) : QDialog(parent) {
 
     m_autoUse = new QPushButton(useButtonText(), this);
     m_autoUse->setObjectName(autoUseButtonName());
-    Theme::markButton(m_autoUse, Theme::ButtonKind::Accent);
+    Theme::markButton(m_autoUse, Theme::ButtonKind::Neutral);
     m_autoUse->setAutoDefault(false);
     m_autoUse->setToolTip(QCoreApplication::translate("JavaManageDialog", "不固定 Java，启动时按版本要求自动选择。"));
-    grid->addWidget(m_autoUse, 0, 1, Qt::AlignTop);
+    grid->addWidget(m_autoUse, 0, 1, Qt::AlignVCenter);
     connect(m_autoUse, &QPushButton::clicked, this, &JavaManageDialog::useAutoRequested);
 
     int row = 1;
@@ -174,19 +199,7 @@ JavaManageDialog::JavaManageDialog(QWidget *parent) : QDialog(parent) {
     }
     outer->addLayout(grid);
 
-    auto *hint = new QLabel(hintText(), this);
-    hint->setObjectName(hintLabelName());
-    applyHintStyle(hint);
-    outer->addWidget(hint);
-
-    m_scanDirsLabel = new QLabel(this);
-    m_scanDirsLabel->setObjectName(scanDirsLabelName());
-    applyHintStyle(m_scanDirsLabel);
-    m_scanDirsLabel->setVisible(false);
-    outer->addWidget(m_scanDirsLabel);
-
-    auto *sourceRow = new QHBoxLayout;
-    sourceRow->setContentsMargins(0, 0, 0, 0);
+    auto *sourceRow = new FlowLayout;
     m_sourceLabel = new QLabel(QCoreApplication::translate("JavaManageDialog", "下载来源"), this);
     m_sourceCombo = new QComboBox(this);
     m_sourceCombo->setObjectName(downloadSourceComboName());
@@ -197,7 +210,6 @@ JavaManageDialog::JavaManageDialog(QWidget *parent) : QDialog(parent) {
         "JavaManageDialog", "GraalVM CE / EE 只提供 Java 17、21、25；ZGC 与 ShenandoahGC 需要新版 Java。"));
     sourceRow->addWidget(m_sourceLabel);
     sourceRow->addWidget(m_sourceCombo);
-    sourceRow->addStretch(1);
     outer->addLayout(sourceRow);
     connect(m_sourceCombo, &QComboBox::currentIndexChanged, this, [this] {
         refreshRowAvailability();
@@ -205,26 +217,19 @@ JavaManageDialog::JavaManageDialog(QWidget *parent) : QDialog(parent) {
         emit downloadSourceChanged(downloadSource());
     });
 
-    auto *actions = new QHBoxLayout;
-    actions->setContentsMargins(0, 0, 0, 0);
+    auto *actions = new FlowLayout;
     m_downloadAll = new QPushButton(downloadAllText(), this);
     m_downloadAll->setObjectName(downloadAllButtonName());
-    Theme::markButton(m_downloadAll, Theme::ButtonKind::Accent);
+    Theme::markButton(m_downloadAll, Theme::ButtonKind::Neutral);
     m_downloadAll->setAutoDefault(false);
     m_downloadAll->setToolTip(
         QCoreApplication::translate("JavaManageDialog", "一次下载上方标记为「缺失」的全部 Java，"
                                                         "已有的保持不变。"));
     m_detect = new QPushButton(detectText(), this);
     m_detect->setObjectName(detectButtonName());
-    // 「重新检测」= 重扫一遍（一般性）；上面那些「选用」「下载」都是确认性。
     Theme::markButton(m_detect, Theme::ButtonKind::Neutral);
     m_detect->setAutoDefault(false);
     m_detect->setToolTip(QCoreApplication::translate("JavaManageDialog", "重新扫描本机已安装的 Java。"));
-    m_manual = new QPushButton(manualText(), this);
-    m_manual->setObjectName(manualButtonName());
-    Theme::markButton(m_manual, Theme::ButtonKind::Neutral);
-    m_manual->setAutoDefault(false);
-    m_manual->setToolTip(QCoreApplication::translate("JavaManageDialog", "手动选择本地 java.exe 文件。"));
     m_addScanDir = new QPushButton(addScanDirText(), this);
     m_addScanDir->setObjectName(addScanDirButtonName());
     Theme::markButton(m_addScanDir, Theme::ButtonKind::Neutral);
@@ -235,13 +240,17 @@ JavaManageDialog::JavaManageDialog(QWidget *parent) : QDialog(parent) {
     Theme::markButton(m_clearScanDirs, Theme::ButtonKind::Neutral);
     m_clearScanDirs->setAutoDefault(false);
     m_clearScanDirs->setVisible(false);
-    actions->addWidget(m_downloadAll);
+    sourceRow->addWidget(m_downloadAll);
     actions->addWidget(m_detect);
-    actions->addWidget(m_manual);
     actions->addWidget(m_addScanDir);
     actions->addWidget(m_clearScanDirs);
-    actions->addStretch(1);
     outer->addLayout(actions);
+    m_scanDirsLabel = new QLabel(this);
+    m_scanDirsLabel->setObjectName(scanDirsLabelName());
+    m_scanDirsLabel->setTextFormat(Qt::PlainText);
+    applyHintStyle(m_scanDirsLabel);
+    m_scanDirsLabel->setVisible(false);
+    outer->addWidget(m_scanDirsLabel);
 
     // 收尾的弹簧：多出来的高度全归它（见上面那段 ★）。
     outer->addStretch(1);
@@ -273,26 +282,34 @@ JavaManageDialog::Row JavaManageDialog::createRow(int major, bool primary) {
     auto *column = new QVBoxLayout(entry.description);
     column->setContentsMargins(0, 0, 0, 0);
     column->setSpacing(2);
-    entry.label = new QLabel(entry.description);
+    auto *path = new ElidedLabel(entry.description);
+    path->setElideMode(Qt::ElideMiddle);
+    path->setContextMenuPolicy(Qt::ActionsContextMenu);
+    entry.copyPath = path->addAction(tr("复制路径"));
+    connect(entry.copyPath, &QAction::triggered, path, [copy = entry.copyPath] {
+        const QString fullPath = copy->data().toString();
+        if (!fullPath.isEmpty()) QGuiApplication::clipboard()->setText(fullPath);
+    });
+    entry.label = path;
     entry.details = new QLabel(entry.description);
     applyHintStyle(entry.details);
     entry.details->hide();
     for (auto *label : {entry.label, entry.details}) {
         label->setTextFormat(Qt::PlainText);
-        label->setWordWrap(true);
-        label->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        label->setWordWrap(label == entry.details);
+        if (label == entry.details) label->setTextInteractionFlags(Qt::TextSelectableByMouse);
         label->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         column->addWidget(label);
     }
     entry.use = new QPushButton(useButtonText(), this);
     entry.use->setAutoDefault(false);
-    Theme::markButton(entry.use, Theme::ButtonKind::Accent);
+    Theme::markButton(entry.use, Theme::ButtonKind::Neutral);
     entry.remove = new QPushButton(tr("移除"), this);
     entry.remove->setAutoDefault(false);
     entry.remove->setObjectName(QStringLiteral("javaRemoveButton"));
     entry.remove->setToolTip(tr("仅移除手动记录。移除正在选用的 Java 后，全局设置将恢复自动选择。"));
     entry.remove->hide();
-    Theme::markButton(entry.remove, Theme::ButtonKind::Neutral);
+    Theme::markButton(entry.remove, Theme::ButtonKind::Ghost);
     connect(entry.remove, &QPushButton::clicked, this, [this, button = entry.remove] {
         emit removeRequested(button->property("javaPath").toString());
     });
@@ -302,7 +319,7 @@ JavaManageDialog::Row JavaManageDialog::createRow(int major, bool primary) {
         connect(entry.use, &QPushButton::clicked, this, [this, major] { emit useRuntimeRequested(major); });
         entry.button = new QPushButton(this);
         entry.button->setObjectName(rowButtonName(major));
-        Theme::markButton(entry.button, Theme::ButtonKind::Accent);
+        Theme::markButton(entry.button, Theme::ButtonKind::Ghost);
         entry.button->setAutoDefault(false);
         connect(entry.button, &QPushButton::clicked, this, [this, major] { emit downloadRequested(major); });
     } else {
@@ -316,9 +333,9 @@ JavaManageDialog::Row JavaManageDialog::createRow(int major, bool primary) {
 
 void JavaManageDialog::placeRow(const Row &entry, int index) {
     m_grid->addWidget(entry.description, index, 0);
-    m_grid->addWidget(entry.use, index, 1, Qt::AlignTop);
-    if (entry.button) m_grid->addWidget(entry.button, index, 2, Qt::AlignTop);
-    m_grid->addWidget(entry.remove, index, 3, Qt::AlignTop);
+    m_grid->addWidget(entry.use, index, 1, Qt::AlignVCenter);
+    if (entry.button) m_grid->addWidget(entry.button, index, 2, Qt::AlignVCenter);
+    m_grid->addWidget(entry.remove, index, 3, Qt::AlignVCenter);
 }
 
 void JavaManageDialog::setInventory(const QMap<int, QStringList> &paths,
@@ -356,7 +373,7 @@ void JavaManageDialog::setInventory(const QMap<int, QStringList> &paths,
             entry.use->setVisible(entry.installed);
             entry.use->setProperty("javaPath", path);
             entry.remove->setProperty("javaPath", path);
-            entry.remove->setVisible(added.contains(path, Qt::CaseInsensitive));
+            entry.remove->setVisible(added.contains(path, JavaPathRules::sensitivity));
             placeRow(entry, row++);
             primary = false;
         }
@@ -439,6 +456,7 @@ void JavaManageDialog::setBusy(bool busy) {
         it.value().use->setEnabled(!busy);
     }
     m_detect->setEnabled(!busy);
+    m_specify->setEnabled(!busy);
     if (m_manual != nullptr) m_manual->setEnabled(!busy);
     if (m_addScanDir != nullptr) m_addScanDir->setEnabled(!busy);
     if (m_clearScanDirs != nullptr) m_clearScanDirs->setEnabled(!busy && !m_clearScanDirs->isHidden());
@@ -491,10 +509,14 @@ void JavaManageDialog::refreshUsedMarks() {
     m_autoUse->setEnabled(!m_busy && !autoUsed);
 
     const auto update = [this](const Row &entry) {
-        const bool used = !m_autoSelect && entry.path.compare(m_selectedPath, Qt::CaseInsensitive) == 0
+        const bool used = !m_autoSelect && entry.path.compare(m_selectedPath, JavaPathRules::sensitivity) == 0
                           && !entry.path.isEmpty();
         const QString text = entry.major ? rowText(entry.major, entry.path) : entry.path;
         entry.label->setText(text + (used ? usedMarkText() : QString()));
+        const QString nativePath = QDir::toNativeSeparators(entry.path);
+        entry.label->setToolTip(nativePath);
+        entry.copyPath->setData(nativePath);
+        entry.copyPath->setEnabled(!entry.path.isEmpty());
         entry.use->setEnabled(!m_busy && entry.installed && !used);
         entry.remove->setEnabled(!m_busy);
     };

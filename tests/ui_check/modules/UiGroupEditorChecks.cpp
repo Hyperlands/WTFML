@@ -14,11 +14,12 @@ int UiGroupEditorChecks() {
         counts.insert(packId, 3);
         counts.insert(modId, 1);
 
-        // 六个默认分组（"恢复默认"要换成它们）。id 照产品里那六个写死的值 —— 这一节不
+        // 七个默认分组（"恢复默认"要换成它们）。id 照产品里那七个写死的值 —— 这一节不
         // 依赖 InstanceGroupStore（ui/ 不 include src/ 那条规矩），但**形状**要和它一样。
         QList<Group> defaults;
         defaults.append({QStringLiteral("default-pinned"), QStringLiteral("收藏"), true});
         defaults.append({QStringLiteral("default-moddable"), QStringLiteral("可装模组"), true});
+        defaults.append({QStringLiteral("default-modpack"), QStringLiteral("整合包"), true});
         defaults.append({QStringLiteral("default-vanilla"), QStringLiteral("原版"), true});
         defaults.append({QStringLiteral("default-snapshot"), QStringLiteral("快照版"), true});
         defaults.append({QStringLiteral("default-old"), QStringLiteral("远古版"), true});
@@ -864,19 +865,22 @@ int UiGroupEditorChecks() {
         // 直接驱动那一半（产品里走的是上面那个确认框，确认之后调的就是它）。
         const QList<Group> beforeRestore = dialog.groups();
         check(dialog.restoreDefaults(), "恢复默认分组设置");
-        check(dialog.groups() == defaults, "组清单换成六个默认分组（顺序也照默认那份）");
+        check(dialog.groups() == defaults, "组清单换成七个默认分组（顺序也照默认那份）");
         check(dialog.groups() != beforeRestore, "对照：换之前确实是另一份（这条防的是测试自己写错）");
-        check(list != nullptr && list->count() == 6, "列表里六条",
+        check(list != nullptr && list->count() == 7, "列表里七条",
               QString::number(list != nullptr ? list->count() : -1));
         check(list != nullptr && list->item(0) != nullptr &&
                   list->item(0)->text() ==
                       GroupDialog::groupItemText(QStringLiteral("收藏"), 0) &&
                   list->item(2) != nullptr &&
                   list->item(2)->text() ==
+                      GroupDialog::groupItemText(QStringLiteral("整合包"), 0) &&
+                  list->item(3) != nullptr &&
+                  list->item(3)->text() ==
                       GroupDialog::groupItemText(QStringLiteral("原版"), 2),
               "实例数跟着换成**恢复之后**那几个（进参里给的 defaultCounts），"
               "不是原来那些组里的数字",
-              list != nullptr && list->item(2) != nullptr ? list->item(2)->text() : QString());
+              list != nullptr && list->item(3) != nullptr ? list->item(3)->text() : QString());
 
         // ---- 确定 / 取消 ----
         {

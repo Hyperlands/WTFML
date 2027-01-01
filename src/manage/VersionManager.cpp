@@ -99,6 +99,7 @@ QJsonObject VersionManager::downloadContinuation() const {
         intent.insert("archive", QFileInfo(m_modpackInstall.zipPath).absoluteFilePath());
         intent.insert("coverCacheId", m_modpackInstall.pack.coverCacheId);
         intent.insert("packTitle", m_modpackInstall.pack.name);
+        intent.insert("modpack", m_modpackInstall.pack.installationOrigin().toJson());
         intent.insert("archiveSize", QString::number(m_modpackInstall.archiveSize));
         intent.insert("archiveModifiedMs", QString::number(m_modpackInstall.archiveModifiedMs));
         if (m_modpackInstall.phase == ModpackInstall::Phase::DownloadingFiles) {
@@ -678,9 +679,31 @@ bool VersionManager::retryDownload(QString *problem) {
         m_resourceDownload.running = true;
         m_resourceDownload.preserveExisting = batch.preserveExisting;
         m_resourceDownload.label = batch.label;
+        // 上一批收尾已清空写入路径。重试只占用失败项，目录重扫也要能认出正在写的实例。
+        m_resourceDownload.targetPaths.reserve(batch.jobs.size());
+        for (const DownloadManager::FailedJob &job : batch.jobs) {
+            m_resourceDownload.targetPaths.insert(QDir::cleanPath(job.destinationPath));
+        }
         downloadManager->setAllowOverwrite(!batch.preserveExisting);
     }
     m_currentVersionDownloading = batch.id;
+
+    // 预取失败时工作区已清理。重建安装计划并复用已校验文件，不能向旧目录重放下载。
+    if (batch.modpack.active() && batch.loader.neoOffline &&
+        batch.loader.phase == LoaderInstall::Phase::PrefetchingInstallerLibraries) {
+        m_loaderInstall.workDir.clear();
+        startInstallerDownload();
+        return true;
+    }
+
+    // 上次没拿到官方摘要时，失败记录只剩官方地址。用户重试要重新问摘要，恢复镜像和缓存校验。
+    if (batch.modpack.active() && batch.loader.phase == LoaderInstall::Phase::WaitingInstallerJar &&
+        (batch.loader.kind == LoaderKind::NeoForge || batch.loader.kind == LoaderKind::Forge) &&
+        batch.jobs.size() == 1 && batch.jobs.first().expectedSha1.isEmpty() &&
+        batch.jobs.first().destinationPath == batch.loader.installerPath) {
+        startInstallerDownload();
+        return true;
+    }
 
     QHash<QString, QStringList> modpackUrls;
     if (batch.modpack.phase == ModpackInstall::Phase::DownloadingFiles) {
@@ -2085,7 +2108,7 @@ bool VersionManager::copyInstanceFrom(const QString &sourceDir, const QString &s
 
     // ---------- 第 4 步：改这一份自己的 wtfml.meta ----------
     //
-    // 两件事，缺一不可：
+    // - 新副本没有自己的设置修改记录，不继承来源实例的时间线。
     // - `instanceId`（稳定 id）**必须换一个**：它是"从生到死跟着这个实例"的，两份实例
     // 共用一个 id，分组归属、图标这些认人的地方就会把副本当成源（那正是这个字段存在
     // 要挡的事）。
@@ -2099,7 +2122,8 @@ bool VersionManager::copyInstanceFrom(const QString &sourceDir, const QString &s
         QString metaError;
         if (!InstanceMetaFile::mergeWrite(
                 metaPath,
-                QJsonObject{{kDisplayNameField, name}, {kInstanceIdField, newInstanceId()}},
+                QJsonObject{{kDisplayNameField, name}, {kInstanceIdField, newInstanceId()},
+                            {QLatin1String(InstanceMetaFile::kSettingsHistoryKey), QJsonValue::Null}},
                 &metaError)) {
             // 读不懂就不合并（reason 由 mergeWrite 给：读不懂 / 版本不认识 / 写不进）。
             // 源目录里那份一个字都没动过，用户回去还看得见它。
@@ -2268,7 +2292,7 @@ QStringList VersionManager::versionJvmArgs(const QString &versionId) const {
     return args;
 }
 
-VersionDisplayParts VersionManager::displayParts(const QString &versionId) const {
+VersionDisplayParts VersionManager::displayParts(const QString &versionId, bool includeOrigin) const {
     // id 永远用参数填，不从文件里取：元数据文件是可以被用户手改的，而 id 是真正
     // 进 --version 和文件路径的那个值，必须由调用方（本地扫描 / 在线清单）决定。
     VersionDisplayParts parts;
@@ -2276,6 +2300,12 @@ VersionDisplayParts VersionManager::displayParts(const QString &versionId) const
 
     QString metaPath;
     const QJsonObject meta = readVersionMeta(versionId, &metaPath);
+    if (includeOrigin) {
+        // 旧实例可能只留有成功导入报告，不能等到 meta 非空才查。
+        const auto origin = ModpackInstallReport::installedOrigin(QFileInfo(metaPath).absolutePath(), meta);
+        parts.isModpack = origin.isPack();
+        parts.modpackName = origin.name;
+    }
     if (meta.isEmpty()) {
         return parts;
     }
@@ -2316,7 +2346,7 @@ VersionDisplayParts VersionManager::displayParts(const QString &versionId) const
 }
 
 VersionDisplayParts VersionManager::resolvedDisplayParts(const QString &versionId) const {
-    VersionDisplayParts parts = displayParts(versionId);
+    VersionDisplayParts parts = displayParts(versionId, true);
     if (parts.realVersion.trimmed().isEmpty()) {
         parts.realVersion = instanceDisplayGameVersion(versionId);
     }
@@ -2655,7 +2685,9 @@ void VersionManager::onAllDownloadsFinished(bool success) {
     } else {
         // 失败清单只列前 10 项，剩下的折成一行 —— 5000 个 asset 全列出来没人看。
         QStringList shown = stats.failedPaths.mid(0, 10);
-        if (m_resourceDownload.running || m_modpackInstall.phase == ModpackInstall::Phase::DownloadingFiles) {
+        if (m_resourceDownload.running || m_modpackInstall.phase == ModpackInstall::Phase::DownloadingFiles ||
+            m_loaderInstall.phase == LoaderInstall::Phase::WaitingInstallerJar ||
+            m_loaderInstall.phase == LoaderInstall::Phase::PrefetchingInstallerLibraries) {
             for (const auto &job : downloadManager->failedJobs()) {
                 const auto index = shown.indexOf(job.destinationPath);
                 if (index >= 0 && !job.reason.isEmpty()) {
@@ -2754,7 +2786,12 @@ void VersionManager::onAllDownloadsFinished(bool success) {
     if (m_loaderInstall.active()) {
         if (m_loaderInstall.phase == LoaderInstall::Phase::PrefetchingInstallerLibraries) {
             installerTimer->stop();
+            if (!success && m_loaderInstall.neoOffline) {
+                failLoaderInstall(tr("NeoForge 依赖未就绪，已停止安装。请重试以补齐文件。\n%1").arg(message));
+                return;
+            }
             if (!success) {
+                m_loaderInstall.mappingSha1.clear();
                 emit loaderInstallMessage(message);
                 m_failedBatch.reset();
             }

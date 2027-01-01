@@ -1987,10 +1987,8 @@ QWidget *MainWindowUI::setupInstancePage() {
             instanceSearchEdit = makeSearchEdit(instanceFilterRow, instanceSearchName(), instanceSearchPlaceholder());
             instanceSearchEdit->setFixedWidth(kListFilterSearchWidth);
 
-            // 三颗 chip **全都建着**（和下载页左栏那六个分类、文件页那四颗筛子同一套做法）：
-            // 会变的是"露不露"和"亮不亮"，不是"有没有这一颗"—— 建/不建会让"这一页该有什么"
-            // 散成两处知识。三颗恒露着。
-            for (int i = 0; i < 3; ++i) {
+            // 三种实例类型和独立的最近运行筛选。
+            for (int i = 0; i < instanceFilterButtonCount; ++i) {
                 const auto which = static_cast<InstanceFilterButton>(i);
                 auto *button = new QPushButton(instanceFilterText(which), instanceFilterRow);
                 button->setObjectName(instanceFilterButtonName(which));
@@ -2006,7 +2004,7 @@ QWidget *MainWindowUI::setupInstancePage() {
             row->addWidget(instanceSearchEdit);
         }
         clientLayout->addWidget(instanceFilterRow);
-        // Tab 顺序跟着设计稿的版面走（左→右）：页头胶囊 → 导入 → 分组设置；三颗 chip → 搜索框。
+        // Tab 顺序跟着设计稿的版面走（左→右）：页头胶囊 → 导入 → 分组设置；四颗 chip → 搜索框。
         QWidget::setTabOrder(folderPill, importModpackButton);
         QWidget::setTabOrder(importModpackButton, groupInstanceButton);
         QWidget::setTabOrder(instanceFilterButtons.last(), instanceSearchEdit);
@@ -2163,7 +2161,7 @@ QWidget *MainWindowUI::setupInstancePage() {
         }
         // 焦点链：左栏底下那两颗按钮 → 这一排模式 → 搜索框。
         // 这一排是这一页**最上面**那一行，可它是**最后**建的（筛选行 / 树那一整套先建，
-        // 这一排是最后建的），于是按 Tab 的顺序是"搜索框 → 三颗筛子 → 树 → 模式按钮"
+        // 这一排是最后建的），于是按 Tab 的顺序是"搜索框 → 四颗筛子 → 树 → 模式按钮"
         // ——焦点从下面那棵树又窜回到最上面这一行。串成"左栏 → 模式 → 搜索"，一路往下。
         // （左栏那两颗是建在这一排之前的，所以这里从它们接出去。）
         if (importModpackButton != nullptr && instanceModeButtons.size() == 3) {

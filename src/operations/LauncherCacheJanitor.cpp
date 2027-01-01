@@ -17,6 +17,7 @@
 #include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLockFile>
@@ -68,7 +69,11 @@ QString normalized(const QString &path) {
 }
 
 bool samePath(const QString &a, const QString &b) {
+#ifdef Q_OS_WIN
     return QString::compare(normalized(a), normalized(b), Qt::CaseInsensitive) == 0;
+#else
+    return normalized(a) == normalized(b);
+#endif
 }
 
 bool isLink(const QFileInfo &info) {
@@ -83,16 +88,19 @@ bool endedWorkspaceStatus(const QString &status) {
            status == QLatin1String("done") || status == QLatin1String("cleaned");
 }
 
-/// 一棵树的字节数。链接一律不跟进去数（删的时候也不跟）。
-qint64 treeBytes(const QString &path) {
-    qint64 total = 0;
-    QDirIterator it(path, QDir::Files | QDir::Hidden | QDir::System | QDir::NoSymLinks,
+/// 盘点体积时同时记录文件名、大小和修改时间。相加消除枚举顺序差异，不读文件正文。
+void measureTree(Item &item) {
+    quint64 revision = 0;
+    item.bytes = 0;
+    QDirIterator it(item.path, QDir::Files | QDir::Hidden | QDir::System | QDir::NoSymLinks,
                     QDirIterator::Subdirectories);
     while (it.hasNext()) {
         it.next();
-        total += it.fileInfo().size();
+        const QFileInfo info = it.fileInfo();
+        item.bytes += info.size();
+        revision += qHashMulti(0, it.filePath(), info.size(), info.lastModified().toMSecsSinceEpoch());
     }
-    return total;
+    item.treeRevision = revision;
 }
 
 /// 一次扫描里两类备份都要问的那几本账：只读一遍，别每个条目各读一次。
@@ -106,9 +114,23 @@ struct Context {
     QSet<QString> activeWorkspaces;
     /// 事务目录还在、状态不是 `committed` / `rolled_back` 的升级事务号（含记录读不动的）。
     QSet<QString> unfinishedUpgrades;
+    QHash<QString, QString> finishedUpgrades;  ///< 事务号 → 实例目录名，仅已结束且能取锁的事务。
     /// 事务记录里 `snapshotZip` 指着的那个文件名（小写）：那一趟升级的回滚依据。
     QSet<QString> journalSnapshots;
 };
+
+QJsonObject readUpgrade(const QString &root, const QString &id) {
+    QFile journal(root + QLatin1Char('/') + id + QStringLiteral("/journal.json"));
+    if (!AppPaths::ordinaryMigrationPath(journal.fileName()) || !QFileInfo(journal).isFile() ||
+        !journal.open(QIODevice::ReadOnly) || journal.size() > kJournalMaxBytes) return {};
+    const auto json = QJsonDocument::fromJson(journal.read(kJournalMaxBytes + 1)).object();
+    return json.value(QStringLiteral("transactionId")).toString() == id ? json : QJsonObject{};
+}
+
+bool upgradeEnded(const QJsonObject &json) {
+    const QString state = json.value(QStringLiteral("state")).toString();
+    return state == QLatin1String("committed") || state == QLatin1String("rolled_back");
+}
 
 Context buildContext(const QString &gameDir, const Options &options) {
     Context ctx;
@@ -126,31 +148,19 @@ Context buildContext(const QString &gameDir, const Options &options) {
 
     const QString root = upgradesRoot(gameDir);
     const QDir dir(root);
-    if (!dir.exists()) return ctx;
+    if (!AppPaths::ordinaryMigrationPath(root) || !dir.exists()) return ctx;
     static const QRegularExpression idShape(QStringLiteral("^[A-Za-z0-9-]{1,80}$"));
     const QStringList ids =
         dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks, QDir::Name);
     for (const QString &id : ids) {
         if (id == QLatin1String("core-staging")) continue;
         if (!idShape.match(id).hasMatch()) continue;
-        const QString transactionDir = root + QLatin1Char('/') + id;
-        // 记下记录里那份快照的名字；状态是不是"已经结束"另算。
-        bool finished = false;
-        QFile journal(transactionDir + QStringLiteral("/journal.json"));
-        if (!isLink(QFileInfo(transactionDir)) && !isLink(QFileInfo(journal.fileName())) &&
-            journal.open(QIODevice::ReadOnly) && journal.size() <= kJournalMaxBytes) {
-            const QJsonObject json = QJsonDocument::fromJson(journal.readAll()).object();
-            journal.close();
-            if (json.value(QStringLiteral("transactionId")).toString() == id) {
-                const QString snapshot = json.value(QStringLiteral("snapshotZip")).toString();
-                if (!snapshot.isEmpty()) {
-                    ctx.journalSnapshots.insert(QFileInfo(snapshot).fileName().toLower());
-                }
-                const QString state = json.value(QStringLiteral("state")).toString();
-                finished = state == QLatin1String("committed") ||
-                           state == QLatin1String("rolled_back");
-            }
-        }
+        const auto json = readUpgrade(root, id);
+        const QString snapshot = json.value(QStringLiteral("snapshotZip")).toString();
+        if (!snapshot.isEmpty()) ctx.journalSnapshots.insert(QFileInfo(snapshot).fileName().toLower());
+        const QString instance = json.value(QStringLiteral("instanceId")).toString();
+        bool finished = !instance.isEmpty() && upgradeEnded(json) &&
+                        !isLink(QFileInfo(root + QLatin1Char('/') + id + QStringLiteral(".lock")));
         if (finished) {
             // 记录说结束了、锁却拿不到：这一趟还在跑（比如刚写完 committed 还没收尾）。
             QLockFile lock(root + QLatin1Char('/') + id + QStringLiteral(".lock"));
@@ -161,7 +171,8 @@ Context buildContext(const QString &gameDir, const Options &options) {
                 finished = false;
             }
         }
-        if (!finished) ctx.unfinishedUpgrades.insert(id);
+        if (finished) ctx.finishedUpgrades.insert(id, instance);
+        else ctx.unfinishedUpgrades.insert(id);
     }
     return ctx;
 }
@@ -251,10 +262,13 @@ void scanWorkspaces(const QString &gameDir, const Options &options, const Contex
     const QDateTime cutoff =
         QDateTime::currentDateTimeUtc().addDays(-qMax(0, options.workspaceRetentionDays));
     for (const AgentWorkspaceRecord &record : records) {
-        if (!QFileInfo::exists(record.rootPath)) continue;  // 物理目录已经不在
+        if (!samePath(store.workspaceRoot(record.id), record.rootPath) ||
+            QDir::fromNativeSeparators(record.rootPath) != QDir::cleanPath(record.rootPath) ||
+            !AppPaths::ordinaryMigrationPath(record.rootPath) || !QFileInfo(record.rootPath).isDir()) continue;
         Item item;
         item.category = Category::AgentWorkspace;
         item.id = record.id;
+        item.instanceId = record.sourceInstanceId;
         item.path = record.rootPath;
         item.lastTouched = record.updatedAt.isValid() ? record.updatedAt : record.createdAt;
         if (!ctx.transactionProblem.isEmpty()) {
@@ -267,43 +281,32 @@ void scanWorkspaces(const QString &gameDir, const Options &options, const Contex
             item.reclaimable = true;
             item.autoClean = item.lastTouched.isValid() && item.lastTouched <= cutoff;
         }
-        if (item.reclaimable && options.measure) item.bytes = treeBytes(item.path);
+        if (item.reclaimable && options.measure) measureTree(item);
         items->append(item);
     }
 }
 
-void scanUpgradeRollback(const QString &gameDir, const Options &options, QList<Item> *items) {
-    const QString root = upgradesRoot(gameDir);
-    const QDir dir(root);
-    if (!dir.exists()) return;
-    static const QRegularExpression idShape(QStringLiteral("^[A-Za-z0-9-]{1,80}$"));
-    const QStringList ids =
-        dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks, QDir::Name);
-    for (const QString &id : ids) {
-        if (id == QLatin1String("core-staging")) continue;
-        if (!idShape.match(id).hasMatch()) continue;
-        const QString transactionDir = root + QLatin1Char('/') + id;
-        QFile journal(transactionDir + QStringLiteral("/journal.json"));
-        if (!journal.open(QIODevice::ReadOnly) || journal.size() > kJournalMaxBytes) continue;
-        const QJsonObject json = QJsonDocument::fromJson(journal.readAll()).object();
-        journal.close();
-        // 认不出是谁的事务就不动；没走到头的事务（prepared / original_retained /
-        // rollback_pending / copy_*）留着给启动恢复。
-        if (json.value(QStringLiteral("transactionId")).toString() != id) continue;
-        const QString state = json.value(QStringLiteral("state")).toString();
-        if (state != QLatin1String("committed") && state != QLatin1String("rolled_back")) continue;
+void scanUpgradeRollback(const QString &gameDir, const Options &options, const Context &ctx,
+                         QList<Item> *items) {
+    if (options.backupBusy || !ctx.transactionProblem.isEmpty()) return;
+    for (auto it = ctx.finishedUpgrades.cbegin(); it != ctx.finishedUpgrades.cend(); ++it) {
+        const QString id = it.key();
+        const QString instance = it.value();
+        if (options.busyInstanceIds.contains(instance) || ctx.repairBusyInstances.contains(instance)) continue;
+        const QString transactionDir = upgradesRoot(gameDir) + QLatin1Char('/') + id;
         for (const QString &part : {QStringLiteral("original"), QStringLiteral("replaced")}) {
             const QString path = transactionDir + QLatin1Char('/') + part;
-            if (!QFileInfo(path).isDir()) continue;
+            if (!AppPaths::ordinaryMigrationPath(path) || !QFileInfo(path).isDir()) continue;
             Item item;
             item.category = Category::UpgradeRollback;
+            item.instanceId = instance;
             item.id = id;
             item.path = path;
             item.lastTouched = QFileInfo(path).lastModified();
             // 回滚数据：只有用户明确点名才删，自动档一律不碰。
             item.reclaimable = true;
             item.autoClean = false;
-            if (options.measure) item.bytes = treeBytes(path);
+            if (options.measure) measureTree(item);
             items->append(item);
         }
     }
@@ -312,7 +315,7 @@ void scanUpgradeRollback(const QString &gameDir, const Options &options, QList<I
 void scanStaging(const QString &gameDir, const Options &options, QList<Item> *items) {
     for (const QString &root : stagingRoots(gameDir)) {
         const QDir dir(root);
-        if (!dir.exists()) continue;
+        if (!AppPaths::ordinaryMigrationPath(root) || !dir.exists()) continue;
         const QStringList names =
             dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks, QDir::Name);
         for (const QString &name : names) {
@@ -322,7 +325,7 @@ void scanStaging(const QString &gameDir, const Options &options, QList<Item> *it
             item.id = name;
             item.path = path;
             item.lastTouched = QFileInfo(path).lastModified();
-            if (!isSafeWorkDir(root, path)) {
+            if (!isSafeWorkDir(root, path) || isLink(QFileInfo(path + QStringLiteral(".lock")))) {
                 item.reason = QStringLiteral("不是本模块的 UUID 暂存");  // i18n-ignore
                 items->append(item);
                 continue;
@@ -343,7 +346,7 @@ void scanStaging(const QString &gameDir, const Options &options, QList<Item> *it
             }
             item.reclaimable = true;
             item.autoClean = true;
-            if (options.measure) item.bytes = treeBytes(path);
+            if (options.measure) measureTree(item);
             items->append(item);
         }
     }
@@ -444,7 +447,7 @@ void scanAgentFilesBackups(const QString &gameDir, const Options &options, const
         item.id = info.fileName();
         item.path = info.absoluteFilePath();
         item.lastTouched = info.lastModified();
-        if (isLink(info)) {
+        if (isLink(info) || isLink(QFileInfo(QDir(item.path).filePath(BackupFiles::manifestEntryName())))) {
             item.reason = QCoreApplication::translate("LauncherCacheJanitor", "是链接，不碰");
             found.append(item);
             continue;
@@ -492,7 +495,7 @@ void scanAgentFilesBackups(const QString &gameDir, const Options &options, const
         } else {
             item.bytes = 0;
         }
-        if (item.reclaimable && options.measure) item.bytes = treeBytes(item.path);
+        if (item.reclaimable && options.measure) measureTree(item);
         found.append(item);
     }
     // 每个实例最新 `filesExemptNewest` 份不自动删（沿用 pruneFilesBackups 的 exemptNewest）：
@@ -523,6 +526,8 @@ const Item *findRequested(const QList<Item> &requested, const QString &path) {
 }
 
 bool removeItem(const QString &gameDir, const Options &options, const Item &item, QString *problem) {
+    // 盘点与确认之间父目录也可能被换成链接。递归删除器只负责从目标向下的边界。
+    if (!AppPaths::ordinaryMigrationPath(item.path)) return false;
     switch (item.category) {
     case Category::AgentWorkspace: {
         AgentWorkspaceStore store(options.workspaceRecordsRoot, workspacesRoot(gameDir));
@@ -543,6 +548,11 @@ bool removeItem(const QString &gameDir, const Options &options, const Item &item
             if (problem != nullptr) *problem = QStringLiteral("升级事务正在运行");  // i18n-ignore
             return false;
         }
+        // 拿锁前读到的结束状态可能已被下一次回滚覆盖。
+        const auto journal = readUpgrade(root, transactionId);
+        if (!upgradeEnded(journal) || journal.value(QStringLiteral("instanceId")).toString() != item.instanceId ||
+            !AppPaths::ordinaryMigrationPath(item.path) || QFileInfo(item.path).lastModified() != item.lastTouched)
+            return false;
         const bool removed = removeTreeWithoutFollowingLinks(item.path);
         lock.unlock();
         if (!removed && problem != nullptr) {
@@ -601,6 +611,8 @@ bool removeItem(const QString &gameDir, const Options &options, const Item &item
             return refuse(QStringLiteral("清单里的目录名对不上文件名"));  // i18n-ignore
         }
         // 文件名里的安全记号和清单里的 `safety` 说的是同一件事；对不上就是认不出。
+        if (!AppPaths::ordinaryMigrationPath(item.path) || QFileInfo(item.path).lastModified() != item.lastTouched)
+            return false;
         if (manifest.safety != item.programCreated) {
             return refuse(QStringLiteral("文件名与清单对不上"));  // i18n-ignore
         }
@@ -617,7 +629,8 @@ bool removeItem(const QString &gameDir, const Options &options, const Item &item
             return false;
         };
         if (!samePath(info.absolutePath(), filesBackupsRoot(gameDir)) || !info.isDir() ||
-            isLink(info) || info.fileName().contains(QLatin1String(".pending-"))) {
+            isLink(info) || isLink(QFileInfo(QDir(item.path).filePath(BackupFiles::manifestEntryName()))) ||
+            info.fileName().contains(QLatin1String(".pending-"))) {
             return refuse(QStringLiteral("备份目录不在预期位置"));  // i18n-ignore
         }
         bool readable = false;
@@ -628,6 +641,7 @@ bool removeItem(const QString &gameDir, const Options &options, const Item &item
             programCreated(manifest) != item.programCreated) {
             return refuse(QStringLiteral("无法读取清单或与扫描时不一致"));  // i18n-ignore
         }
+        if (!AppPaths::ordinaryMigrationPath(item.path)) return false;
         const bool removed =
             removeTreeWithoutFollowingLinks(item.path) || !QFileInfo::exists(item.path);
         if (!removed && problem != nullptr) {
@@ -644,14 +658,16 @@ bool removeItem(const QString &gameDir, const Options &options, const Item &item
 
 QList<Item> scan(const QString &gameDir, const Options &options) {
     QList<Item> items;
-    if (gameDir.isEmpty()) return items;
+    if (gameDir.isEmpty() || !AppPaths::ordinaryMigrationPath(cacheRoot(gameDir))) return items;
     const Context ctx = buildContext(gameDir, options);
-    scanWorkspaces(gameDir, options, ctx, &items);
-    scanUpgradeRollback(gameDir, options, &items);
+    if (AppPaths::ordinaryMigrationPath(workspacesRoot(gameDir))) scanWorkspaces(gameDir, options, ctx, &items);
+    scanUpgradeRollback(gameDir, options, ctx, &items);
     scanStaging(gameDir, options, &items);
-    scanReports(gameDir, options, &items);
-    scanInstanceSnapshots(gameDir, options, ctx, &items);
-    scanAgentFilesBackups(gameDir, options, ctx, &items);
+    if (AppPaths::ordinaryMigrationPath(reportsRoot(gameDir))) scanReports(gameDir, options, &items);
+    // 不能安全读取升级记录时，也无法判断哪些快照仍被事务引用。
+    if (AppPaths::ordinaryMigrationPath(upgradesRoot(gameDir)) &&
+        AppPaths::ordinaryMigrationPath(snapshotsRoot(gameDir))) scanInstanceSnapshots(gameDir, options, ctx, &items);
+    if (AppPaths::ordinaryMigrationPath(filesBackupsRoot(gameDir))) scanAgentFilesBackups(gameDir, options, ctx, &items);
     return items;
 }
 
@@ -664,7 +680,17 @@ CleanResult clean(const QString &gameDir, const QList<Item> &requested, const Op
     for (const Item &item : fresh) {
         if (!item.reclaimable) continue;
         const Item *wanted = findRequested(requested, item.path);
-        if (wanted == nullptr) continue;  // 清单里没点名的路径一个字节都不动
+        if (!wanted || !wanted->reclaimable || wanted->category != item.category || wanted->id != item.id ||
+            wanted->instanceId != item.instanceId || wanted->programCreated != item.programCreated ||
+            wanted->lastTouched != item.lastTouched) continue;
+        if (!AppPaths::ordinaryMigrationPath(item.path)) continue;
+        if (wanted->treeRevision) {
+            Item measured = item;
+            measureTree(measured);
+            if (measured.bytes != wanted->bytes || measured.treeRevision != wanted->treeRevision) continue;
+        } else if (options.measure && (item.category == Category::OldReport ||
+                                      item.category == Category::InstanceSnapshot) &&
+                   QFileInfo(item.path).size() != wanted->bytes) continue;
         // 自动档：重扫后必须仍然是自动档（这期间被事务引用了、被占用了就不删）。
         if (rescan.autoPass && !item.autoClean) continue;
         QString problem;

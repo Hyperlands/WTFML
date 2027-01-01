@@ -22,6 +22,7 @@
 #include "controllers/AgentController.hpp"
 #include "controllers/GameAskController.hpp"
 #include "controllers/GameSessionController.hpp"
+#include "tasks/TaskHistory.hpp"
 
 #include <QProcess>
 
@@ -59,8 +60,10 @@ void MainWindow::onGameFinished(int sessionId, int exitCode, QProcess::ExitStatu
     m_gameSessionController->onGameFinished(sessionId, exitCode, exitStatus);
 }
 
-void MainWindow::onAdoptedSessionFinished(int sessionId, const QString &displayName, int exitCode,
-                                         qint64 startedAtMs) {
+void MainWindow::onAdoptedSessionFinished(int sessionId, const QString &displayName,
+                                         const QString &versionId, int exitCode,
+                                         qint64 startedAtMs, const QString &gameDir,
+                                         const QString &accountName) {
     // 游戏内提问（#204）：接回来的那一局结束了也一样 —— 令牌作废、模组的连接断开（小方随之
     // 收起）。恢复过的那一份在桥上有槽位；没恢复过的（旧账、开关关着）这三句是空操作。
     if (m_gameBridge != nullptr) m_gameBridge->endSession(GameBridge::sessionKey(sessionId));
@@ -68,7 +71,8 @@ void MainWindow::onAdoptedSessionFinished(int sessionId, const QString &displayN
     if (m_agentController != nullptr) m_agentController->forgetGameSession(GameBridge::sessionKey(sessionId));
     if (m_gameAsk != nullptr) m_gameAsk->gameEnded(sessionId);
     appendLog(tr("「%1」已结束，退出码：%2").arg(displayName).arg(exitCode));
-    m_gameSessionController->onAdoptedSessionFinished(sessionId, exitCode, startedAtMs);
+    m_gameSessionController->onAdoptedSessionFinished(sessionId, versionId, displayName, exitCode,
+                                                      startedAtMs, Tasks::gameScopeFor(gameDir), accountName);
 }
 
 QString MainWindow::launchingInstanceName() const {

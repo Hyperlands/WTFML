@@ -13,6 +13,7 @@
 #include "MainWindowPageLayout.hpp"
 #include <QCoreApplication>
 #include "InstanceSettingsDialog.hpp"
+#include "ElidedLabel.hpp"
 #include "InputSizing.hpp"
 #include "ResourcePackPage.hpp"
 #include "WheelSafeComboBox.hpp"
@@ -109,6 +110,62 @@ QString firstSentence(const QString &hint) {
 
 }  // namespace
 
+void InstanceSettingsDialog::setModpackOrigin(const QString &name, const QString &version, const QString &platform,
+                                              bool versionsAvailable) {
+    QStringList parts{tr("整合包")};
+    if (!name.isEmpty()) parts << name;
+    if (!version.isEmpty()) parts << version;
+    if (platform == QLatin1String("modrinth")) parts << QStringLiteral("Modrinth");
+    if (platform == QLatin1String("curseforge")) parts << QStringLiteral("CurseForge");
+    m_modpackTitle = parts.join(QStringLiteral(" · "));
+    m_modpackVersionsAvailable = versionsAvailable;
+    auto *row = m_modpackOverview->layout();
+    if (!row) {
+        row = new QHBoxLayout(m_modpackOverview);
+        row->setContentsMargins(0, 0, 0, 0);
+    }
+    if (auto *item = row->takeAt(0)) {
+        delete item->widget();
+        delete item;
+    }
+    row->addWidget(makeModpackNotice(m_modpackOverview, overviewCategoryKey()));
+    m_modpackOverview->show();
+}
+
+QWidget *InstanceSettingsDialog::makeModpackNotice(QWidget *parent, const QString &pageKey) {
+    if (m_modpackTitle.isEmpty()) return nullptr;
+    auto *row = new QWidget(parent);
+    row->setObjectName(QStringLiteral("modpackOrigin_") + pageKey);
+    auto *layout = new QHBoxLayout(row);
+    layout->setContentsMargins(0, 0, 0, 0);
+    if (pageKey == overviewCategoryKey()) {
+        auto *text = new ElidedLabel(row);
+        text->setTextFormat(Qt::PlainText);
+        text->setText(m_modpackTitle);
+        text->setToolTip(m_modpackTitle.toHtmlEscaped());
+        text->setMinimumWidth(1);
+        text->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        layout->addWidget(text, 1);
+    } else {
+        auto *text = new QLabel(row);
+        text->setTextFormat(Qt::PlainText);
+        text->setWordWrap(true);
+        text->setText(pageKey == QStringLiteral("mod")
+            ? tr("单独更新模组可能使整合包无法启动，建议优先更新整合包。")
+            : tr("更换游戏版本或加载器可能使整合包无法启动，建议先查看新版。"));
+        layout->addWidget(text, 1);
+    }
+    if (m_modpackVersionsAvailable) {
+        auto *button = new QPushButton(tr("查看整合包版本"), row);
+        button->setObjectName(QStringLiteral("modpackVersions_") + pageKey);
+        button->setToolTip(tr("在浏览器中打开整合包的版本列表。"));
+        Theme::markButton(button, Theme::ButtonKind::Neutral);
+        connect(button, &QPushButton::clicked, this, &InstanceSettingsDialog::modpackVersionsRequested);
+        layout->addWidget(button);
+    }
+    return row;
+}
+
 /// 概览那一栏（四行：图标+实例名 / 两颗按钮 / 置顶勾选框 / 导出）与它底下的维护入口。
 ///
 /// 从构造函数里按"一栏一摊"搬出来的第一摊。这几栏原来挤在同一个函数里、**共用一份 `grid`**
@@ -176,6 +233,9 @@ void InstanceSettingsDialog::setupOverviewPage(const QString &instanceId) {
         grid->addWidget(overviewSection(tr("基本"), this, true), row++, 0, 1, 2);
         grid->addWidget(MainWindowPageLayout::makeSettingRow(this, MainWindowPageLayout::makeSettingRowTitle(instanceNameText(), this), QString(), m_instanceNameEdit),
                         row++, 0, 1, 2);
+        m_modpackOverview = new QWidget(this);
+        m_modpackOverview->hide();
+        grid->addWidget(m_modpackOverview, row++, 0, 1, 2);
     }
 
     // ---------- 第二行：两颗按钮（更改图标 / 分组…），各开一个浮层 ----------

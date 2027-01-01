@@ -18,7 +18,7 @@ public:
     /// 有的话 `onStartButtonClicked()` 直接拒绝开始下一次启动，主页启动入口也据此禁用。
     bool launchInProgress() const;
     bool confirmLaunchWhileRunning(const QString &versionId);
-    QStringList launchArguments(const QString &versionId, const QJsonObject &versionJson, const EffectiveJavaSettings &javaSettings, const QString &token, bool offlineMode, const QuickPlay::Target &quickPlay) const;
+    QStringList launchArguments(const QString &versionId, const QJsonObject &versionJson, const EffectiveJavaSettings &javaSettings, const QString &token, bool offlineMode, const QuickPlay::Target &quickPlay, int javaMajorVersion = 0) const;
     void onStartButtonClicked();
     /// 启动指定的实例，走的仍是 `onStartButtonClicked()` 那一条路（令牌 / Java / 启动提醒那几道闸
     /// 一道不绕），只是**不动主页「已安装版本」下拉框**。联机页用它启动自己选的那个实例。

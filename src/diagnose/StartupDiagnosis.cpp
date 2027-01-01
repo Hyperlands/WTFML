@@ -2,6 +2,8 @@
  */
 
 #include "diagnose/StartupDiagnosis.hpp"
+#include "JvmMemoryArgs.hpp"
+#include "JavaPathRules.hpp"
 #include "manage/VersionIntegrity.hpp"
 #include <QCoreApplication>
 
@@ -78,16 +80,6 @@ void appendFinding(Report *report, Severity severity, const QString &title,
     report->findings.append(finding);
     if (severity == Severity::Problem) ++report->problems;
     if (severity == Severity::Warning) ++report->warnings;
-}
-
-QString javaExecutableOf(const QString &path) {
-    if (path.isEmpty()) return QString();
-    const QFileInfo info(path);
-    if (info.isDir()) {
-        const QString inside = path + QStringLiteral("/bin/java.exe");
-        return QFileInfo::exists(inside) ? inside : QString();
-    }
-    return path;
 }
 
 struct ModScan {
@@ -314,15 +306,15 @@ Report analyze(const Inputs &inputs) {
             appendFinding(&report, Severity::Problem,
                           QCoreApplication::translate("StartupDiagnosis", "Java 已设为「手动指定」，但路径为空"),
                           QCoreApplication::translate("StartupDiagnosis", "手动模式下启动器不会自动选择 Java。"),
-                          QCoreApplication::translate("StartupDiagnosis", "请在「启动设置」中指定 java.exe，或切换回「自动」。"));
+                          QCoreApplication::translate("StartupDiagnosis", "请在「启动设置」中指定 Java 可执行文件，或切换回「自动」。"));
         }
     } else {
-        const QString executable = javaExecutableOf(inputs.configuredJavaPath);
-        if (executable.isEmpty() || !QFileInfo::exists(executable)) {
+        const QString executable = JavaPathRules::javaExecutablePath(inputs.configuredJavaPath);
+        if (executable.isEmpty() || !QFileInfo(executable).isFile()) {
             appendFinding(&report, Severity::Problem,
                           QCoreApplication::translate("StartupDiagnosis", "指定的 Java 不可用"),
                           QCoreApplication::translate("StartupDiagnosis", "路径：%1").arg(inputs.configuredJavaPath),
-                          QCoreApplication::translate("StartupDiagnosis", "请将路径改为存在的 java.exe（或 JDK/JRE 目录），" "或切换回自动。"));
+                          QCoreApplication::translate("StartupDiagnosis", "请指定有效的 Java 可执行文件或 JDK/JRE 目录，或切换回自动。"));
         } else {
             appendFinding(
                 &report, Severity::Ok, QCoreApplication::translate("StartupDiagnosis", "已指定 Java"),
@@ -344,6 +336,12 @@ Report analyze(const Inputs &inputs) {
             memoryParts << QCoreApplication::translate("StartupDiagnosis", "设备总内存 %1 MB").arg(inputs.systemTotalMb);
         }
         const QString memoryDetail = memoryParts.join(QStringLiteral(" / "));
+        const auto conflict = JvmMemoryArgs::conflictReason(inputs.xmsMb, inputs.xmxMb);
+        if (!conflict.isEmpty()) {
+            appendFinding(&report, Severity::Problem,
+                          QCoreApplication::translate("LaunchController", "内存设置冲突"),
+                          memoryDetail, conflict);
+        }
 
         if (inputs.xmxMb > 0 && inputs.systemTotalMb > 0
             && inputs.xmxMb > inputs.systemTotalMb) {

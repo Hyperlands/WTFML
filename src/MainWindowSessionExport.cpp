@@ -25,14 +25,18 @@
 #include "MainWindow.hpp"
 
 #include "TextMarks.hpp"
-#include "..\ui\GameLogWindow.hpp"
-#include "..\ui\InlineMessage.hpp"
-#include "..\ui\MainWindowUI.hpp"
+#include "../ui/GameLogWindow.hpp"
+#include "../ui/InlineMessage.hpp"
+#include "../ui/MainWindowUI.hpp"
+#include "JavaPathRules.hpp"
+#include "JvmMemoryArgs.hpp"
 #include "auth/AccountStore.hpp"
 #include "auth/AuthManager.hpp"
 #include "controllers/AgentController.hpp"
+#include "controllers/AgentHandoffPicker.hpp"
 #include "controllers/CrashReportController.hpp"
 #include "controllers/GameSessionController.hpp"
+#include "controllers/JavaSettingsController.hpp"
 #include "controllers/ModpackExportController.hpp"
 #include "manage/InstanceExport.hpp"
 #include "manage/InstanceFiles.hpp"
@@ -124,6 +128,7 @@ void MainWindow::reportGameCrash(int sessionId, int exitCode, bool crashed) {
     facts.instanceId = launch.instanceId;
     facts.instanceName = launch.instanceName;
     facts.accountName = launch.accountName;
+    facts.gameScope = launch.gameScope;
     facts.processId = launch.processId;
     facts.startedAtMs = launch.startedAtMs;
     facts.requiredJavaMajor = launch.requiredJavaMajor;
@@ -148,13 +153,41 @@ void MainWindow::reportGameCrash(int sessionId, int exitCode, bool crashed) {
     m_crashReports->report(sessionId, exitCode, crashed, facts, errors, all);
 }
 
-void MainWindow::askAgentAboutCrash(const QString &context, const QString &instanceId,
-                                    const QString &crashKey) {
-    if (m_agentController == nullptr || m_ui->getTabWidget() == nullptr) {
-        return;
-    }
+void MainWindow::reportAdoptedGameCrash(const QString &instanceId, const QString &displayName,
+                                        int exitCode, qint64 startedAtMs,
+                                        const QString &logText, const QString &gameScope,
+                                        const QString &reportName, qint64 logBytes, const QString &accountName) {
+    // 接回的进程没有输出管道。原账号名只用于本次报告和日志脱敏。
+    CrashReportController::LaunchFacts facts;
+    facts.instanceId = instanceId;
+    facts.instanceName = displayName;
+    facts.startedAtMs = startedAtMs;
+    facts.accountName = accountName;
+    facts.gameScope = gameScope;
+    facts.adopted = true;
+    facts.reportName = reportName;
+    facts.logBytes = logBytes;
+    m_crashReports->report(0, exitCode, /*crashed=*/false, facts,
+                           GameSessionController::errorLinesOf(logText), logText);
+}
+
+bool MainWindow::askAgentAboutCrash(const QString &context, const QString &instanceId,
+                                   const QString &crashKey, const QString &sessionId) {
+    if (m_agentController == nullptr || m_ui->getTabWidget() == nullptr) return false;
+    const auto root = AppPaths::minecraftDir();
     m_ui->getTabWidget()->setCurrentIndex(MainWindowUI::agentTabIndex());
-    m_agentController->askAboutCrash(context, instanceId, crashKey);
+    if (AppPaths::minecraftDir() != root) return false;
+    return m_agentController->askAboutCrashInSession(sessionId, context, instanceId, crashKey);
+}
+
+bool MainWindow::pickAgentConversation(const QString &instanceId, QString *sessionIdOut) {
+    if (sessionIdOut != nullptr) sessionIdOut->clear();
+    if (m_agentController == nullptr) return false;
+    QList<AgentHandoffPicker::Conversation> conversations;
+    for (const AgentController::HandoffConversation &row : m_agentController->handoffConversations(instanceId)) {
+        conversations.append({row.id, row.title, row.instanceName});
+    }
+    return AgentHandoffPicker::ask(m_ui->overlay(), conversations, sessionIdOut);
 }
 
 void MainWindow::askAgentAboutMissingFiles(const QString &context, const QString &instanceId) {
@@ -371,15 +404,22 @@ void MainWindow::exportLaunchScript(const QString &versionId, const QString &pat
 
     // 这次要用的那一套 Java 值：和启动一样合成（全局 + 这个实例的覆盖），自动档的内存也在
     // 这一步按**这一刻**的机器状态定下来。
-    // NOTE: 这里**不挑 Java、也不下运行时**（ensureJavaForVersion 那一整套）：用户点的是
-    // "导出这个文件"，顺手在后台下几百 MB 的运行时不是他要的。路径空着就写裸 `java`，
-    // 和 LauncherManager 那边"从 PATH 找"是同一个兜底。
+    // 导出只读已经发现的运行时，不触发下载或修改全局选择。
     const JavaSettingsOverride override = javaOverrideForLaunch(versionId);
     // 全局包装器在 LauncherSettings 里，不在 GlobalJavaSettings 那份运行时设置里；
     // `resolveLaunchSettings()` 把它接进全局那一份再叠实例覆盖。
     EffectiveJavaSettings javaSettings = resolveLaunchSettings(
         m_javaSettings->effective(), m_settings->launchWrapper(), override);
     resolveMemoryForLaunch(versionId, javaSettings, override);
+    const auto conflict = JvmMemoryArgs::conflictReason(javaSettings.xms, javaSettings.xmx);
+    if (!conflict.isEmpty()) {
+        InlineMessage::warning(m_ui->overlay(), tr("导出失败"), conflict);
+        return;
+    }
+    const int major = requiredJavaMajor(versionId, versionJson);
+    javaSettings.javaPath = javaSettings.autoJava
+        ? m_javaSettingsController->detectedJava(major)
+        : JavaPathRules::javaExecutablePath(javaSettings.javaPath);
 
     // 正文（引号规矩、`%` 写两遍、本地代码页那句注释、令牌换成环境变量引用、拼完再过一道
     // 已知凭据）归 `LaunchScriptExport::compose()` —— 那些规矩错一个字节都要等用户双击脚本
@@ -398,7 +438,7 @@ void MainWindow::exportLaunchScript(const QString &versionId, const QString &pat
     }
     scriptInput.args = launchArguments(
         versionId, versionJson, javaSettings,
-        offlineMode ? token : LaunchScriptCredentials::placeholder(), offlineMode);
+        offlineMode ? token : LaunchScriptCredentials::placeholder(), offlineMode, {}, major);
     scriptInput.token = token;
     scriptInput.offlineMode = offlineMode;
     const QString script = LaunchScriptExport::compose(scriptInput);
@@ -435,7 +475,7 @@ void MainWindow::exportLaunchScript(const QString &versionId, const QString &pat
                              : tr("脚本不保存登录令牌。使用微软账号时建议从启动器启动；"
                                   "高级用法需在运行环境中提供 WTFML_MC_ACCESS_TOKEN。"));
     if (javaSettings.javaPath.isEmpty()) {
-        notes.append(tr("此实例未指定 Java。脚本将使用 PATH 中的 java 命令。"));
+        notes.append(tr("未找到可直接使用的 Java %1 路径。脚本将使用 PATH 中的 java 命令。").arg(major));
     }
     notes.append(tr("导出的是本次启动使用的参数。修改后可重新导出。"));
     InlineMessage::information(

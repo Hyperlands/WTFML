@@ -12,6 +12,7 @@
 #include "AutoHeight.hpp"
 #include "ElidedLabel.hpp"
 #include "Glass.hpp"
+#include "JvmMemoryHint.hpp"
 #include "MemoryControls.hpp"
 #include "MemorySlider.hpp"
 #include "SettingsPageParts.hpp"
@@ -293,8 +294,8 @@ void MainWindowUI::setupSettingsLaunchPanel(QStackedWidget *stack) {
     // 全局这一层挑中的 Java 对不上时直接报错，不替用户换也不问；实例层单独钉的 Java 对不上时会弹框问
     // 要不要改用匹配的（开关在「启动前」分组）。下拉框末尾的「Java 管理…」还会打开管理页。
     addRow(runtime, QCoreApplication::translate("MainWindowSettingsPage", "Java 版本"), javaVersionCombo,
-           Placement::Column, QString(),
-           QCoreApplication::translate("MainWindowSettingsPage", "自动选择符合游戏版本要求的 Java；可在实例设置中单独指定。"));
+           Placement::Column,
+           QCoreApplication::translate("MainWindowSettingsPage", "作为默认 Java。实例可单独选择自动匹配或指定路径。"));
 
     // ---------- 内存 ----------
     SettingsGroup *memory = addGroup(panel, QCoreApplication::translate("MainWindowSettingsPage", "内存"));
@@ -304,7 +305,9 @@ void MainWindowUI::setupSettingsLaunchPanel(QStackedWidget *stack) {
     memoryModeCombo->addItem(QCoreApplication::translate("MainWindowSettingsPage", "手动分配"), false);
     memoryModeCombo->setCurrentIndex(1);
     WheelGuard::install(memoryModeCombo);
-    addRow(memory, QCoreApplication::translate("MainWindowSettingsPage", "分配方式"), memoryModeCombo);
+    addRow(memory, QCoreApplication::translate("MainWindowSettingsPage", "分配方式"), memoryModeCombo, Placement::Column,
+           QCoreApplication::translate("MainWindowSettingsPage", "实例和服务端选择「跟随全局」时使用此设置。"));
+    QLabel *jvmMemoryHint = nullptr;
     {
         // 「最大内存」= 一根条 + 一个数字框（条是主入口，框用来打精确值）。
         auto *box = new QWidget(form);
@@ -334,6 +337,8 @@ void MainWindowUI::setupSettingsLaunchPanel(QStackedWidget *stack) {
         hint->setObjectName(memoryHintName());
         boxLayout->addWidget(hint);
         memoryHint = hint;
+        jvmMemoryHint = JvmMemoryHint::create(box, QStringLiteral("globalJvmMemoryHint"));
+        boxLayout->addWidget(jvmMemoryHint);
         addRow(memory, QCoreApplication::translate("MainWindowSettingsPage", "最大内存"), box, Placement::Wide);
     }
     // 「最小内存」（-Xms）不在界面上：值照旧存在设置里（默认 1024 MB，命令行照发）。
@@ -449,6 +454,10 @@ void MainWindowUI::setupSettingsLaunchPanel(QStackedWidget *stack) {
            QCoreApplication::translate("MainWindowSettingsPage", "ZGC 需要 Java 15 及以上，ShenandoahGC 需要 Java 17 及以上；不支持的版本会跳过。"));
     extraJvmArgsEdit = new QPlainTextEdit(form);
     extraJvmArgsEdit->setObjectName(extraJvmArgsEditName());
+    QObject::connect(extraJvmArgsEdit, &QPlainTextEdit::textChanged, jvmMemoryHint,
+                     [edit = extraJvmArgsEdit, jvmMemoryHint] {
+        JvmMemoryHint::update(jvmMemoryHint, edit->toPlainText(), false);
+    });
     extraJvmArgsEdit->setPlaceholderText(QStringLiteral("-XX:+UseG1GC -XX:MaxGCPauseMillis=50"));
     {
         QFont mono(QStringLiteral("Cascadia Mono"));
@@ -460,7 +469,7 @@ void MainWindowUI::setupSettingsLaunchPanel(QStackedWidget *stack) {
     // 失焦（或 Ctrl+Enter）即存：边打字边存会把半条参数写进命令行。
     extraJvmArgsCommit = new SettingsParts::CommitOnFocusOut(extraJvmArgsEdit);
     addRow(jvm, QCoreApplication::translate("MainWindowSettingsPage", "全局额外参数"), extraJvmArgsEdit, Placement::Wide,
-           QCoreApplication::translate("MainWindowSettingsPage", "实例参数优先于全局。"));
+           QCoreApplication::translate("MainWindowSettingsPage", "实例自定义的额外参数会替换这里的全部参数。追加参数最后生效。"));
 
     // 「启动包装器」：在 java 前面插一条命令与它的参数（BepInEx / 性能采样器 / 启动脚本
     // 那一类）。空着 = 不插，启动命令与从前逐字一致。
@@ -484,17 +493,11 @@ void MainWindowUI::setupSettingsLaunchPanel(QStackedWidget *stack) {
     addRow(data, QCoreApplication::translate("MainWindowSettingsPage", "启动器日志"), exportLauncherLogButton,
            Placement::Natural, QCoreApplication::translate("MainWindowSettingsPage",
                "反馈问题时请附上此文件。"));
-    clearLauncherCacheButton = new QPushButton(QCoreApplication::translate("MainWindowSettingsPage", "清除缓存…"), form);
-    clearLauncherCacheButton->setObjectName(QStringLiteral("clearLauncherCacheButton"));
-    Theme::markButton(clearLauncherCacheButton, Theme::ButtonKind::Accent);
-    addRow(data, QCoreApplication::translate("MainWindowSettingsPage", "本地缓存"), clearLauncherCacheButton,
-           Placement::Natural, QCoreApplication::translate("MainWindowSettingsPage", "清除外观、图标和服务器状态的缓存。"));
-    clearGameDirCacheButton = new QPushButton(QCoreApplication::translate("MainWindowSettingsPage", "清理缓存…"), form);
-    clearGameDirCacheButton->setObjectName(QStringLiteral("clearGameDirCacheButton"));
-    Theme::markButton(clearGameDirCacheButton, Theme::ButtonKind::Accent);
-    addRow(data, QCoreApplication::translate("MainWindowSettingsPage", "游戏目录缓存"), clearGameDirCacheButton,
-           Placement::Natural,
-           QCoreApplication::translate("MainWindowSettingsPage", "清理智能体工作区副本、过期暂存和旧报告；实例快照与智能体备份会单独询问。"));
+    manageStorageButton = new QPushButton(QCoreApplication::translate("MainWindowSettingsPage", "管理存储空间…"), form);
+    manageStorageButton->setObjectName(QStringLiteral("manageStorageButton"));
+    Theme::markButton(manageStorageButton, Theme::ButtonKind::Accent);
+    addRow(data, QCoreApplication::translate("MainWindowSettingsPage", "存储空间"), manageStorageButton,
+           Placement::Natural, QCoreApplication::translate("MainWindowSettingsPage", "查看缓存、临时文件与恢复数据的大小，按类别清理。"));
     {
         // 「自动清理旧备份」（#519）：默认开。checked 状态由 MainWindow 灌（值在 LauncherSettings）。
         auto *autoClean = new QCheckBox(
@@ -728,6 +731,15 @@ void MainWindowUI::setupSettingsLookPanel(QStackedWidget *stack) {
         addSwitch(look, colors, QCoreApplication::translate("MainWindowSettingsPage", "日志颜色"), QCoreApplication::translate("MainWindowSettingsPage", "对新日志窗口生效。"));
     }
     {
+        const QString label = QCoreApplication::translate("MainWindowSettingsPage", "减少动态效果");
+        auto *reduce = new QCheckBox(label, form);
+        reduce->setObjectName(QStringLiteral("reduceMotionCheck"));
+        reduce->setChecked(Anim::reduceMotionSetting());
+        QObject::connect(reduce, &QCheckBox::toggled, reduce, &Anim::setReduceMotionSetting);
+        addSwitch(look, reduce, label, QCoreApplication::translate(
+            "MainWindowSettingsPage", "开关窗口、切换页面和展开内容时跳过过渡动画。"));
+    }
+    {
         auto *hide = new QCheckBox(QCoreApplication::translate("MainWindowSettingsPage", "隐藏服务器地址"), form);
         hide->setObjectName(QStringLiteral("hideServerAddressCheck"));
         hide->setChecked(QSettings().value(QStringLiteral("Look/HideServerAddress"), false).toBool());
@@ -884,6 +896,12 @@ void MainWindowUI::setupSettingsDownloadPanel(QStackedWidget *stack) {
         boxLayout->addWidget(downloadProxyManualEdit);
         addRow(source, downloadProxyRowText(), box, Placement::Column, QCoreApplication::translate("MainWindowSettingsPage", "对之后发起的请求生效。"));
     }
+    const QString directLabel = QCoreApplication::translate("MainWindowSettingsPage", "代理失败时直连下载贴图");
+    directTexturesCheck = new QCheckBox(directLabel, form);
+    directTexturesCheck->setObjectName(QStringLiteral("directTexturesCheck"));
+    addSwitch(source, directTexturesCheck, directLabel,
+              QCoreApplication::translate("MainWindowSettingsPage", "仅限官方皮肤和披风。直连会向贴图服务器显示你的出口 IP。"),
+              QCoreApplication::translate("MainWindowSettingsPage", "连续两次失败后尝试直连一次。系统 VPN 或 TUN 仍可接管流量。"));
     // CurseForge 官方密钥可留空，所有地区均可使用社区镜像。
     curseForgeApiKeyEdit = new QLineEdit(form);
     curseForgeApiKeyEdit->setObjectName(curseForgeApiKeyEditName());

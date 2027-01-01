@@ -487,7 +487,7 @@ int runInstanceGroupTests(const QString &sandbox) {
               "Q13 新对象读回来的就是刚写的那一份");
     }
 
-    // ---------- Q14 六个默认组：什么时候种、什么时候一个字节都不写 ----------
+    // ---------- Q14 七个默认组：什么时候种、什么时候一个字节都不写 ----------
     // 要求：「把实例分组做个默认（可装模组，原版，快照版，远古版，愚人节版，置顶），
     // 默认可以删除」。**"默认可以删除"这件要求的全部实现就在 Q14b/Q14c 那两条上**：
     // 只有"文件不存在"才种，删过之后就再也不会长回来。
@@ -503,7 +503,7 @@ int runInstanceGroupTests(const QString &sandbox) {
         check(changed == 1, "Q14 种成功发了一次 groupsChanged", QString::number(changed));
         check(QFile::exists(groupFile), "Q14 种完文件真的落盘了");
 
-        // 六个 id 和名字都写死在这里（**不是**拿 defaultGroups() 跟自己比）：id 写歪了
+        // 七个 id 和名字都写死在这里（**不是**拿 defaultGroups() 跟自己比）：id 写歪了
         // 后果是"昨天分好的今天全回未分组"（自动归类按 id 找组，见 defaultGroupId()），
         // 那是这份文件里最不该漂的东西，值得在这里逐条钉住。
         const QList<InstanceGroupStore::Group> seeded = InstanceGroupStore().groups();
@@ -513,14 +513,15 @@ int runInstanceGroupTests(const QString &sandbox) {
         }
         check(seededPairs == QStringList({QStringLiteral("default-pinned=收藏"),
                                           QStringLiteral("default-moddable=可装模组"),
+                                          QStringLiteral("default-modpack=整合包"),
                                           QStringLiteral("default-vanilla=原版"),
                                           QStringLiteral("default-snapshot=快照版"),
                                           QStringLiteral("default-old=远古版"),
                                           QStringLiteral("default-aprilfools=愚人节版")}),
-              "Q14 种下去的就是那六个（id 写死、顺序就是界面上的顺序，收藏在最前）",
+              "Q14 种下去的就是那七个（id 写死、顺序就是界面上的顺序，收藏在最前）",
               seededPairs.join(QLatin1Char('|')));
-        check(InstanceGroupStore::defaultGroups().size() == 6,
-              "Q14 defaultGroups() 是六条",
+        check(InstanceGroupStore::defaultGroups().size() == 7,
+              "Q14 defaultGroups() 是七条",
               QString::number(InstanceGroupStore::defaultGroups().size()));
 
         // 读路径上的"表过态"：种子没给任何实例写归属。
@@ -540,8 +541,8 @@ int runInstanceGroupTests(const QString &sandbox) {
         check(readBytes() == before, "Q14b 文件逐字节没被动过");
     }
     {
-        // 用户把六个默认组**全删光**之后的样子：文件在、组清单是空的。
-        // 这一条是"默认可以删除"最容易被写漏的那一格 —— 判据从"有没有那六个组"
+        // 用户把七个默认组**全删光**之后的样子：文件在、组清单是空的。
+        // 这一条是"默认可以删除"最容易被写漏的那一格 —— 判据从"有没有那七个组"
         // 退化成"文件在不在"的话，用户删完一重启它们就全回来了。
         writeRaw(QByteArrayLiteral("{\"version\":1,\"groups\":[],\"members\":{}}"));
         const QByteArray before = readBytes();
@@ -566,7 +567,9 @@ int runInstanceGroupTests(const QString &sandbox) {
             "\"members\":{}}"));
         InstanceGroupStore migrated;
         const QList<InstanceGroupStore::Group> groups = migrated.groups();
-        check(groups.size() == 6 &&
+        check(groups.size() == 7 &&
+                  groups.at(2).id == QStringLiteral("default-modpack") &&
+                  groups.at(2).name == QStringLiteral("整合包") &&
                   groups.constLast().id == InstanceGroupStore::defaultGroupId(
                                               InstanceGroupStore::DefaultKind::AprilFools) &&
                   groups.constLast().name == QStringLiteral("愚人节版"),
@@ -576,12 +579,13 @@ int runInstanceGroupTests(const QString &sandbox) {
         // 用户把它删掉并写盘：记号跟着落盘，下一次读不许再补。
         QList<InstanceGroupStore::Group> kept = groups;
         kept.removeIf([](const InstanceGroupStore::Group &group) {
-            return group.id == InstanceGroupStore::defaultGroupId(
+            return group.id == QStringLiteral("default-modpack") || group.id == InstanceGroupStore::defaultGroupId(
                                    InstanceGroupStore::DefaultKind::AprilFools);
         });
         QString error;
         check(migrated.replaceGroups(kept, &error), "Q14e 删掉「愚人节版」并写盘", error);
-        check(readRaw().value(QStringLiteral("aprilFoolsGroupSeeded")).toBool(false),
+        check(readRaw().value(QStringLiteral("aprilFoolsGroupSeeded")).toBool(false) &&
+                  readRaw().value(QStringLiteral("modpackGroupSeeded")).toBool(false),
               "Q14e 写盘时留下「已补过」的记号");
         InstanceGroupStore reread;
         check(reread.groups().size() == 5 &&
@@ -601,23 +605,34 @@ int runInstanceGroupTests(const QString &sandbox) {
             "{\"id\":\"g1\",\"name\":\"可安装mod\"}],"
             "\"members\":{}}"));
         const QList<InstanceGroupStore::Group> groups = InstanceGroupStore().groups();
-        check(groups.size() == 3 && groups.at(0).name == QStringLiteral("可装模组"),
+        check(groups.size() == 4 && groups.at(0).name == QStringLiteral("可装模组"),
               "Q14f 旧文件里 default-moddable 的旧默认名读出来是新名「可装模组」",
               groups.isEmpty() ? QString() : groups.at(0).name);
-        check(groups.size() == 3 && groups.at(1).name == QStringLiteral("我的原版"),
+        check(groups.size() == 4 && groups.at(2).name == QStringLiteral("我的原版"),
               "Q14f 用户自己改过的默认组名不动");
-        check(groups.size() == 3 && groups.at(2).name == QStringLiteral("可安装mod"),
+        check(groups.size() == 4 && groups.at(3).name == QStringLiteral("可安装mod"),
               "Q14f 不是 default-moddable 的组即使叫旧名也不动");
 
         writeRaw(QByteArrayLiteral(
             "{\"version\":1,\"aprilFoolsGroupSeeded\":true,\"groups\":["
             "{\"id\":\"default-moddable\",\"name\":\"改装\"}],\"members\":{}}"));
         const QList<InstanceGroupStore::Group> custom = InstanceGroupStore().groups();
-        check(custom.size() == 1 && custom.constFirst().name == QStringLiteral("改装"),
+        check(custom.size() == 2 && custom.constFirst().name == QStringLiteral("改装"),
               "Q14f default-moddable 被用户改成别的名字时不动",
               custom.isEmpty() ? QString() : custom.constFirst().name);
     }
     {
+        writeRaw(QByteArrayLiteral(
+            "{\"version\":1,\"aprilFoolsGroupSeeded\":true,\"groups\":["
+            "{\"id\":\"default-moddable\",\"name\":\"可装模组\"},"
+            "{\"id\":\"my-packs\",\"name\":\"整合包\"}],\"members\":{\"abc\":\"my-packs\"}}"));
+        InstanceGroupStore conflict;
+        const auto added = conflict.groups();
+        check(added.size() == 3 && added.at(1).id == QStringLiteral("default-modpack") &&
+                  added.at(1).name != added.at(2).name && added.at(2).name == QStringLiteral("整合包") &&
+                  conflict.groupIdOf(QStringLiteral("abc")) == QStringLiteral("my-packs") &&
+                  conflict.replaceGroups(added),
+              "Q14f 同名自建分组保留名称和成员，整合包默认组独立且可写回");
         // 自定义组为主的文件不动；用户把默认组删光的空清单也不动。
         writeRaw(QByteArrayLiteral(
             "{\"version\":1,\"groups\":[{\"id\":\"g1\",\"name\":\"甲\"}],"
@@ -880,7 +895,7 @@ int runInstanceGroupTests(const QString &sandbox) {
                   "Q15 ★ 置顶组被删掉：指向它的归属和记录一起清（实例本身一个字节都不动）");
         }
         {
-            // (6e) 恢复默认：整张清单换成六个默认组（g1/g2 都是自定义的，一起没）。
+            // (6e) 恢复默认：整张清单换成七个默认组（g1/g2 都是自定义的，一起没）。
             seed(QByteArrayLiteral("{\"Q15-恢复默认\":\"g2\"}"),
                  QByteArrayLiteral("{\"Q15-恢复默认\":\"g1\"}"));
             InstanceGroupStore store;

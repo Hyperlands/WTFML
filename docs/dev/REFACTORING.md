@@ -43,7 +43,7 @@
 | `MainWindowResourceDependency.cpp` | 127 | 一键装前置的目标判据 |
 | `MainWindowSessionEvents.cpp` / `MainWindowSessionExport.cpp` | 63 / 415 | 游戏会话事件 / 日志、崩溃、导出 |
 | `MainWindowDropImport.cpp` | 131 | 拖放文件与导入整合包 |
-| `MainWindowUpdateCenter.cpp` | 243 | 实例更新检测与更新中心 |
+| `MainWindowModUpdates.cpp` | — | 模组检查、批量预览和收尾 |
 | `MainWindowEventFilter.cpp` | 257 | 画在行里的假按钮（代理画的，不是 QWidget）的事件路由 |
 | `MainWindowLifecycle.cpp` | 257 | 析构 / 外框消息 / 关窗：后台活逐条等收尾 |
 
@@ -57,7 +57,7 @@
 
 ### `src/controllers/`：状态所有者
 
-117 个文件、约 66 个控制器。从主窗口搬出来的有：`UpdateCenterController`、`ServerSettingsPageController`、`InstallPageController`（含"实例预设"那一行和点「安装」的判断）、`ServerRunController`（服务端起/停/崩溃重启）、`DownloadCompletionController`（`versionDownloadFinished` 一条信号六种来路的收尾）、`DownloadTaskLedgerController`（这一批下载的账）、`ServerMenuController`、`ResourceInstallController`（把一份资源装进实例，含前置依赖检查）、`ResourcePageController`、`DownloadFilterController`、`MainWindowViewData`（视图模型，纯函数）、`ResourceSearchController`、`InstanceUpdateCheckController`、`InstallOccupancy`（四档"这一批替谁做的"）、`FileOperationOccupancy`（后台搬文件的引用计数）、`NavigationReturn`（来路）。控制器要传 `QObject(owner)` 做 parent（2026-10-29 复核发现 `ResourceInstallController` 没传，关窗时不释放）。
+主窗口拆出的控制器包括 `ModUpdateController`、`ServerSettingsPageController`、`InstallPageController`（含"实例预设"那一行和点「安装」的判断）、`ServerRunController`（服务端起/停/崩溃重启）、`DownloadCompletionController`（`versionDownloadFinished` 一条信号六种来路的收尾）、`DownloadTaskLedgerController`（这一批下载的账）、`ServerMenuController`、`ResourceInstallController`（把一份资源装进实例，含前置依赖检查）、`ResourcePageController`、`DownloadFilterController`、`MainWindowViewData`（视图模型，纯函数）、`ResourceSearchController`、`InstanceUpdateCheckController`、`InstallOccupancy`（四档"这一批替谁做的"）、`FileOperationOccupancy`（后台搬文件的引用计数）、`NavigationReturn`（来路）。控制器要传 `QObject(owner)` 做 parent（2026-10-29 复核发现 `ResourceInstallController` 没传，关窗时不释放）。
 
 ### 其它拆分
 

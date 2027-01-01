@@ -27,6 +27,7 @@
 | [HUD.md](features/HUD.md) | HUD 小窗形态：打开与切换、胶囊输入条与浮层、实例列表、登录、位置与置顶、托盘与限制 |
 | [MULTIPLAYER.md](features/MULTIPLAYER.md) | 联机：EasyTier 接入与 Scaffolding 兼容层、房间码、状态来源、无网卡端口转发、认人与准入、设置与未覆盖项 |
 | [MODPACK_IMPORT.md](features/MODPACK_IMPORT.md) | 整合包导入的支持范围与安全边界：声明式启动补丁（GTNH）、MCLib AssetDirector 首启资源预取、缺项报告 |
+| [MOTION.md](features/MOTION.md) | 减少动态效果的入口、偏好和过渡动画收尾规则 |
 | [PRESETS.md](features/PRESETS.md) | 实例预设的使用方式与边界：清单校验、综合预设投影、模组执行保护、查询/确认/恢复 |
 | [INSTANCE_UPGRADE.md](features/INSTANCE_UPGRADE.md) | 实例版本更新：向导、模组适配替换/声明覆盖、两种模组判断分开显示、原地升级与回滚的数据保护 |
 | [LAUNCHER_UPDATE.md](features/LAUNCHER_UPDATE.md) | 启动器自动更新：检查、补丁与整包、自检、退出时替换、换回，发布文件格式，怎么加线路和本机测 |

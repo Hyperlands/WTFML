@@ -21,6 +21,8 @@
 #include <QCryptographicHash>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
+#include <QJsonObject>
 #include <QString>
 
 #include "manage/InstanceFiles.hpp"
@@ -48,6 +50,31 @@ inline bool isSha1Hex(const QString &hash) {
         }
     }
     return true;
+}
+
+/// 同一个音效等资源可以有多个逻辑名。下载和体检按实际文件计数，磁盘上的原始索引保留所有名字。
+inline QJsonObject uniqueObjects(const QJsonObject &objects) {
+    QHash<QString, QString> names;
+    names.reserve(objects.size());
+    QJsonObject files;
+    for (auto it = objects.constBegin(); it != objects.constEnd(); ++it) {
+        const auto object = it.value().toObject();
+        QString hash = object.value(QStringLiteral("hash")).toString();
+        if (!isSha1Hex(hash)) continue;
+#ifdef Q_OS_WIN
+        hash = hash.toLower();
+#endif
+        const auto previous = names.constFind(hash);
+        if (previous != names.cend()) {
+            // 旧索引有时只给其中一个名字填了大小，保留能校验字节数的那条。
+            if (object.value(QStringLiteral("size")).toInteger() <= 0 ||
+                files.value(*previous).toObject().value(QStringLiteral("size")).toInteger() > 0) continue;
+            files.remove(*previous);
+        }
+        names.insert(hash, it.key());
+        files.insert(it.key(), object);
+    }
+    return files;
 }
 
 /// @p id 能不能当 `<assets>/indexes/<id>.json` 里那一段。判据只有一份（见文件头）。

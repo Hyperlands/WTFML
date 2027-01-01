@@ -48,26 +48,42 @@ using namespace AgentControllerInternals;
 
 bool AgentController::askAboutCrash(const QString &context, const QString &instanceId,
                                     const QString &crashKey, const QString &serverRootId) {
+    return forwardCrash(context, instanceId, crashKey, serverRootId, {});
+}
+
+bool AgentController::askAboutCrashInSession(const QString &sessionId, const QString &context,
+                                             const QString &instanceId, const QString &crashKey) {
+    return forwardCrash(context, instanceId, crashKey, {}, sessionId);
+}
+
+bool AgentController::forwardCrash(const QString &context, const QString &instanceId,
+                                   const QString &crashKey, const QString &serverRootId,
+                                   const QString &chosenSession) {
     const bool server = !serverRootId.isEmpty();
     const auto target = findInstance(instanceId, server);
     if (m_page == nullptr || m_page->composer() == nullptr) return false;
-    // 没配模型时先把设置页摆出来，别先切走用户的会话再报错。
+    // 新建和切换会话都可能取消当前回合，必须在两条路径之前检查。
+    if (m_loop->busy() || m_imageProbePending) {
+        m_page->showNotice(tr("当前对话正在执行，请等它结束或先停止后再试。"));
+        return false;
+    }
+    refreshApiState();
     const QString problem = configurationProblem();
     if (!problem.isEmpty()) {
         m_page->showNotice(problem);
         openSettings();
         return false;
     }
-    if (server && (!target.isValid() || !target.exists || target.gameRootId != serverRootId)) {
-        m_page->showNotice(tr("此服务端已不在当前游戏目录。"));
+    if (!target.isValid() || !target.exists || (server && target.gameRootId != serverRootId)) {
+        m_page->showNotice(server ? tr("此服务端已不在当前游戏目录。")
+                                  : tr("实例「%1」已不在当前游戏目录。").arg(instanceId));
         return false;
     }
     const auto sameTarget = [&](const AgentInstanceLock &lock) {
-        return lock.id == instanceId && lock.server == server &&
-            (!server || lock.gameRootId == serverRootId);
+        return AgentInstanceLocks::isUsable(lock, target);
     };
     // 同一目标、同一次崩溃复用已有会话。
-    if (!crashKey.isEmpty() && !instanceId.isEmpty()) {
+    if (chosenSession.isEmpty() && !crashKey.isEmpty()) {
         const auto matchesKey = [&](const QString &sessionId) {
             if (sessionId.isEmpty()) return false;
             if (sessionId == m_session.meta.id && m_execution != nullptr &&
@@ -91,20 +107,44 @@ bool AgentController::askAboutCrash(const QString &context, const QString &insta
             if (!sameTarget(meta.instanceLock)) continue;
             if (!matchesKey(meta.id)) continue;
             selectSession(meta.id);
+            if (m_session.meta.id != meta.id || !sameTarget(m_session.meta.instanceLock)
+                || !matchesKey(meta.id)) return false;
             refreshSessions();
             return true;
         }
     }
-    // 其他情况另起一条会话：旧对话里的证据、计划和实例锁都属于另一次事故。
-    if (!ensureBlankSession()) return false;
+    if (chosenSession.isEmpty()) {
+        if (!ensureBlankSession()) return false;
+    } else {
+        // 弹窗打开后会话可能被归档、删除或换锁。切换前只查元数据，不改动原会话。
+        const auto rows = handoffConversations(instanceId);
+        if (std::none_of(rows.cbegin(), rows.cend(), [&](const auto &row) { return row.id == chosenSession; })) {
+            m_page->showNotice(tr("无法打开所选的对话。"));
+            return false;
+        }
+        if (m_session.meta.id != chosenSession) selectSession(chosenSession);
+        if (m_session.meta.id != chosenSession) {
+            m_page->showNotice(tr("无法打开所选的对话。"));
+            return false;
+        }
+    }
     if (!m_workflow.skill().promptAvailable()) {
         logPromptProblem(m_workflow.skill());
         m_page->showNotice(QCoreApplication::translate(
             "AgentController", "智能体提示词不可用，请重启启动器后再试。"));
         return false;
     }
-    // 这次崩的是哪个实例，就锁哪个：用户点的是这张卡片，算他认了这个实例。
-    if (!lockInstanceForHandoff(target) && server) return false;
+    // 载入会话可能经过嵌套事件循环。不能覆盖另一实例的锁，也不能在锁定失败后回落到主页。
+    const auto current = findInstance(instanceId, server);
+    const auto &meta = m_session.meta;
+    if (m_loop->busy() || m_imageProbePending || !current.exists || !current.isValid()
+        || current.gameRootId != target.gameRootId || meta.corrupt || meta.archived
+        || meta.deletionState != QLatin1String("none")
+        || (meta.instanceLock.isValid() && !sameTarget(meta.instanceLock))) {
+        m_page->showNotice(tr("无法打开所选的对话。"));
+        return false;
+    }
+    if (!lockInstanceForHandoff(current) || !sameTarget(m_session.meta.instanceLock)) return false;
     // 崩溃转发是新的一次处置：盘上记 new_crash 起因并写入 crashKey，实例归属取刚锁上的那台。
     startIncident(AgentRepairState::Reason::kNewCrash, crashKey);
     // 首条用户消息附上崩溃手册（#317 E3）：系统提示不变，正文随这条消息进 modelContext。
@@ -123,8 +163,46 @@ bool AgentController::askAboutCrash(const QString &context, const QString &insta
             .arg(instanceLabel(instanceId), context.left(6000));
     m_page->composer()->setPlainText(prompt);
     m_page->composer()->setFocus(Qt::OtherFocusReason);
+    // 纯文本在 onSend 内同步入账。上一轮失败的回复可能被移除，不能只比消息总数。
+    const auto latestUser = [this]() -> QString {
+        for (auto it = m_session.messages.crbegin(); it != m_session.messages.crend(); ++it)
+            if (it->role == Agent::Role::User) return it->id;
+        return {};
+    };
+    const auto destination = m_session.meta.id;
+    const auto previous = latestUser();
     onSend(prompt, {});
-    return true;
+    return m_session.meta.id == destination && latestUser() != previous;
+}
+
+QList<AgentController::HandoffConversation> AgentController::handoffConversations(const QString &instanceId) {
+    QList<HandoffConversation> out;
+    const auto target = findInstance(instanceId, false);
+    if (!target.isValid() || !target.exists) return out;
+    QList<AgentSessionMeta> metas;
+    m_store.list(&metas, nullptr);
+    const QList<AgentSessionMeta> &rows = metas;
+    for (const AgentSessionMeta &meta : rows) {
+        // 和左侧会话列表同一套过滤（见 `viewMetas()`）：损坏 / 归档 / 待删的不给，
+        // 空白「新对话」也不占一行。
+        if (meta.corrupt || meta.archived || meta.deletionState != QLatin1String("none")) continue;
+        // 绑定服务端的那几条不列：这一颗问的是客户端实例的崩溃，交给服务端对话只会锁错对象。
+        if (meta.instanceLock.server ||
+            (meta.instanceLock.isValid() && !AgentInstanceLocks::isUsable(meta.instanceLock, target))) continue;
+        if (meta.messageCount == 0 && !meta.pinned && !meta.encrypted &&
+            !meta.instanceLock.isValid() && AgentSessionTitle::isDefault(meta.title)) {
+            continue;
+        }
+        HandoffConversation row;
+        row.id = meta.id;
+        row.title = meta.title.isEmpty() ? AgentSessionTitle::defaultTitle() : meta.title;
+        row.instanceName = meta.instanceLock.isValid()
+                               ? (meta.instanceLock.name.isEmpty() ? meta.instanceLock.id
+                                                                  : meta.instanceLock.name)
+                               : QString();
+        out.append(row);
+    }
+    return out;
 }
 
 bool AgentController::askAboutMissingFiles(const QString &context, const QString &instanceId) {
@@ -382,7 +460,10 @@ AgentInstanceInfo AgentController::findInstance(const QString &id, bool server) 
 
 AgentInstanceInfo AgentController::lockedInstance() const {
     const auto &lock = m_session.meta.instanceLock;
-    return findInstance(lock.id, lock.server);
+    if (!lock.isValid()) return {};
+    const auto current = findInstance(lock.id, lock.server);
+    // 概况、现场指纹和修复事务也要核对目录，不能只在工具开工时检查。
+    return AgentInstanceLocks::isUsable(lock, current) ? current : AgentInstanceInfo{};
 }
 
 QString AgentController::lockedClientId() const {

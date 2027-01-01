@@ -73,6 +73,7 @@ private:
         QString loaderType;
         ResourceCatalog::Source source = ResourceCatalog::Source::Modrinth;
         QString modpackTitle;
+        ResourceCatalog::Hit modpackProject;
         ResourceCatalog::VersionEntry modpack;  ///< 含下载地址，只在本层用
         /// 搜索时记下的那条 hit 的图标身份（实例图标用它，方案 §1 #13）；空 = 没有。
         QString iconId;

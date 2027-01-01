@@ -13,6 +13,7 @@
 #include <QFrame>
 #include <QFontMetrics>
 #include <QHBoxLayout>
+#include <QHash>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QPainter>
@@ -643,11 +644,47 @@ QString ResourceDetailPage::chipKeyAt(int index) const {
 
 // ---------- 版本列表 ----------
 
-void ResourceDetailPage::setGroups(const QList<Group> &groups, int initialGroup) {
+void ResourceDetailPage::setGroups(const QList<Group> &groups, int initialGroup, bool preserveView) {
     if (groups.isEmpty()) {
         // 空表**不摆一片空白**：一个资源还没发过版本是正常的（刚建的项目），
         // 一片空白看着像"读失败了"。
         showPlaceholder(tr("此资源未发布任何版本"));
+        return;
+    }
+    if (preserveView) {
+        // 补齐后页时保留用户在首批结果上做的展开、收起和滚动。
+        const int position = m_list->verticalScrollBar()->value();
+        const auto *top = m_list->itemAt(QPoint(2, 1));
+        const QString groupTitle = top ? (top->parent() ? top->parent() : top)->text(0) : QString();
+        const QString rowKey = top ? top->data(0, rowKeyRole()).toString() : QString();
+        const int topOffset = top ? m_list->visualItemRect(top).top() : 0;
+        QHash<QString, bool> expanded;
+        for (int i = 0; i < m_list->topLevelItemCount(); ++i) {
+            const auto *item = m_list->topLevelItem(i);
+            if (item->childCount()) expanded.insert(item->text(0), item->isExpanded());
+        }
+        auto updated = groups;
+        for (auto &group : updated) group.expanded = expanded.value(group.title, group.expanded);
+        fillGroups(updated);
+        m_list->doItemsLayout();
+        // 补齐时可能插入行，按文件编号定位才不会滚到另一个版本。
+        for (int i = 0; i < m_list->topLevelItemCount(); ++i) {
+            auto *group = m_list->topLevelItem(i);
+            if (group->text(0) != groupTitle) continue;
+            auto *anchor = group;
+            for (int j = 0; !rowKey.isEmpty() && j < group->childCount(); ++j) {
+                auto *row = group->child(j);
+                if (row->data(0, rowKeyRole()).toString() == rowKey && !row->data(0, rowServerPackRole()).toBool()) {
+                    anchor = row;
+                    break;
+                }
+            }
+            m_list->scrollToItem(anchor, QAbstractItemView::PositionAtTop);
+            if (m_list->verticalScrollMode() == QAbstractItemView::ScrollPerPixel)
+                m_list->verticalScrollBar()->setValue(m_list->verticalScrollBar()->value() - topOffset);
+            return;
+        }
+        m_list->verticalScrollBar()->setValue(position);
         return;
     }
     fillGroups(groups);

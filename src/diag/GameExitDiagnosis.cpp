@@ -2,9 +2,7 @@
  * @file GameExitDiagnosis.cpp
  * @brief `GameExitDiagnosis` 的实现（见 .hpp 的文件头：为什么这些规则单独放一层）。
  *
- * NOTE: 这里回出去的全是普通字符串字面量（和 `util/ErrorReport` 一个路数）。整个仓库没有
- * 翻译那一层（没有 .ts、没有 `installTranslator`），所以那些 `QObject::tr(...)` 只是
- * 原样把字面量还回来 —— 在这一层里写它只会让每一行多一段噪音。
+ * 日志只提供证据。这里返回建议，不修改实例、不联网。
  */
 
 #include "GameExitDiagnosis.hpp"
@@ -13,6 +11,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
+#include <QRegularExpression>
 
 namespace {
 
@@ -89,17 +88,40 @@ bool isAbnormal(const Facts &facts) {
 }
 
 bool logShowsMissingDependency(const QString &logText) {
-    // 三句**加载器自己打的**原文（大小写不敏感，因为有的加载器把整行大写）：
+    // 仅有版本要求不代表前置缺失，需同时看到加载器的缺失结论。
     // Forge / NeoForge：`Missing or unsupported mandatory dependencies:`（ModSorter.verifyDependencyVersions）
     // Fabric：`requires ... which is missing!`（ModResolver）
-    // Fabric（另一种收尾）：`requires any version of ...`（ModResolver）
     // 认的是"它说了"，不是"我们按清单猜"—— 猜错了用户会去删一个没问题的模组。
     static const char *const kNeedles[] = {
         "missing or unsupported mandatory dependencies",
         "which is missing!",
-        "requires any version of",
     };
     return containsAny(logText, kNeedles);
+}
+
+QStringList missingDependencyIds(const QString &logText) {
+    // Fabric 明示缺少，Forge 要求实际版本为 MISSING。版本不匹配时不建议重复安装。
+    static const QRegularExpression evidence(QStringLiteral(
+        R"re(\brequires [^\r\n]{0,160}?\bof (?:mod )?['"]?([a-z][a-z0-9_.-]{0,63})['"]?, which is missing!|\bMod ID: ['"]([a-z][a-z0-9_.-]{0,63})['"],[^\r\n]{0,320}?Actual version: ['"]?\[?MISSING\b)re"),
+        QRegularExpression::CaseInsensitiveOption);
+    QStringList ids;
+    auto matches = evidence.globalMatch(logText);
+    while (ids.size() < 5 && matches.hasNext()) {
+        const auto match = matches.next();
+        const QString id = match.captured(match.capturedLength(1) > 0 ? 1 : 2);
+        if (!ids.contains(id)) ids.append(id);
+    }
+    return ids;
+}
+
+Recovery recoveryFor(const Facts &facts) {
+    if (facts.sawManualDebugCrash) return Recovery::None;
+    if (facts.sawMissingDependency) return Recovery::Mods;
+    if (facts.sawOutOfMemory ||
+        (facts.usedJavaMajor > 0 && facts.requiredJavaMajor > 0 && facts.usedJavaMajor != facts.requiredJavaMajor)
+        || (facts.totalMemoryMb > 0 && facts.xmxMb > facts.totalMemoryMb)) return Recovery::LaunchSettings;
+    if (facts.sawModLoadingFailure) return Recovery::History;
+    return Recovery::Diagnosis;
 }
 
 bool logShowsModLoadingFailure(const QString &logText) {
@@ -234,6 +256,8 @@ QStringList hints(const Facts &facts) {
         say(QCoreApplication::translate("GameExitDiagnosis", "日志显示这是手动触发的调试崩溃（F3+C）。如果仅用于测试，松开 F3+C 后无需等待倒计时，崩溃就不会发生；这次退出不代表游戏或模组有问题。"));
     }
 
+    if (facts.sawManualDebugCrash) return out;
+
     // ① Java 版本对不上。**两个数都非 0 才说话** —— 只拿到一个的时候分不出"对得上"和
     // "没测出来"，那时候说"版本不匹配"就是猜。
     if (facts.requiredJavaMajor > 0 && facts.usedJavaMajor > 0
@@ -277,7 +301,12 @@ QStringList hints(const Facts &facts) {
     // 不是我们按清单猜的 —— 退出这一刻去联网问一遍每个模组的前置，用户只会看到启动器
     // 卡在那里。所以这里**不报个数**：我们手上确实没有那个数。
     if (facts.sawMissingDependency) {
-        say(QCoreApplication::translate("GameExitDiagnosis", "日志显示缺少前置模组。请在「文件」页选择「检查更新」，查看所需的前置模组。"));
+        if (facts.missingIds.isEmpty()) {
+            say(QCoreApplication::translate("GameExitDiagnosis", "加载器提示可能缺少前置模组或版本不符。请在模组页核对前置和版本。"));
+        } else {
+            say(QCoreApplication::translate("GameExitDiagnosis", "加载器报告缺少前置模组：%1。请在模组页选择相关模组并补全前置。")
+                    .arg(facts.missingIds.join(QStringLiteral(", "))));
+        }
     }
 
     // ④b 模组加载失败（未命中缺前置时单说，避免重复）。

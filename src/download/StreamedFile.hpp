@@ -64,11 +64,12 @@ public:
             return QStringLiteral("SHA1 verification failed");
         if (zip && sha1.isEmpty() && !ZipMagic::looksLikeZipHead(prefix))
             return QStringLiteral("Not a zip archive (expected a jar/zip body)");
+        // 和打开、写入失败一样记录本地错误，防止目标变动后还向下一个源重复请求。
         if (!allowOverwrite && (QFileInfo::exists(file.fileName()) || QFileInfo(file.fileName()).isSymLink()))
-            return QCoreApplication::translate("StreamedFile", "目标文件已存在，未覆盖。请更换文件名或确认覆盖。");
-        if (commitGuard) { const auto problem = commitGuard(); if (!problem.isEmpty()) return problem; }
-        if (!file.commit()) return file.errorString();
-        return {};
+            error = QCoreApplication::translate("StreamedFile", "目标文件已存在，未覆盖。请更换文件名或确认覆盖。");
+        if (error.isEmpty() && commitGuard) error = commitGuard();
+        if (error.isEmpty() && !file.commit()) error = file.errorString();
+        return error;
     }
     QSaveFile file;
     QCryptographicHash hash;

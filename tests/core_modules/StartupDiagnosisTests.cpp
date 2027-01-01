@@ -91,6 +91,18 @@ void runStartupDiagnosisTests() {
                   && hasTitle(report, QStringLiteral("指定的 Java 不可用")),
               "★ DX3 指定的 Java 路径不存在 ⇒ 问题", textOf(report));
 
+        auto javaHome = baseInputs();
+        javaHome.autoSelectJava = false;
+        javaHome.configuredJavaPath = root + QStringLiteral("/test-jdk");
+#ifdef Q_OS_WIN
+        writeFileAt(javaHome.configuredJavaPath + "/bin/java.exe", "fixture");
+#else
+        writeFileAt(javaHome.configuredJavaPath + "/bin/java", "fixture");
+#endif
+        const auto fromDirectory = StartupDiagnosis::analyze(javaHome);
+        check(fromDirectory.problems == 0 && hasTitle(fromDirectory, QStringLiteral("已指定 Java")),
+              "DX3 指定 JDK 目录时按平台寻找 Java 可执行文件", textOf(fromDirectory));
+
         StartupDiagnosis::Inputs manualEmpty = baseInputs();
         manualEmpty.autoSelectJava = false;
         manualEmpty.configuredJavaPath.clear();
@@ -114,6 +126,12 @@ void runStartupDiagnosisTests() {
         const StartupDiagnosis::Report report = StartupDiagnosis::analyze(over);
         check(report.problems == 1 && hasTitle(report, QStringLiteral("超过设备总内存")),
               "★★ DX4 Xmx 比机器总内存还大 ⇒ 问题", textOf(report));
+
+        auto conflict = baseInputs();
+        conflict.xmsMb = 4096;
+        const auto mismatch = StartupDiagnosis::analyze(conflict);
+        check(mismatch.problems == 1 && hasTitle(mismatch, QStringLiteral("内存设置冲突")),
+              "DX4 预检会指出手写初始内存高于最大内存", textOf(mismatch));
 
         StartupDiagnosis::Inputs high = baseInputs();
         high.xmxMb = 7000;

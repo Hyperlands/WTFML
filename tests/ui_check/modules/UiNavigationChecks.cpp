@@ -216,7 +216,8 @@ int UiNavigationChecks(QMainWindow &window, MainWindowUI &ui, QComboBox * &insta
                                  QStringLiteral("instanceModeClient"),      QStringLiteral("instanceModeServer"),
                                  QStringLiteral("newClientButton"),
                                  QStringLiteral("newServerButton"),         QStringLiteral("instanceFilterVanilla"),
-                                 QStringLiteral("instanceFilterModded"),    QStringLiteral("instanceFilterRecent"),
+                                 QStringLiteral("instanceFilterModded"),    QStringLiteral("instanceFilterModpack"),
+                                 QStringLiteral("instanceFilterRecent"),
                                  QStringLiteral("serverFilter0"),
                                  QStringLiteral("serverFilter1"),           QStringLiteral("serverFilter2"),
                                  QStringLiteral("serverFilter3")};
@@ -255,7 +256,7 @@ int UiNavigationChecks(QMainWindow &window, MainWindowUI &ui, QComboBox * &insta
               // 建入口）。
               // 实例行行尾那三颗（齿轮/上箭头/垃圾桶）**不是按钮**：它们是代理画出来的格子，
               // 数不进来（它们的命中在 mw_check 里量）。
-              "实例页是「左文件夹 + 右实例」两张列表 + 模式行三颗 + 三颗页面按钮 + 三颗筛选 chip",
+              "实例页是「左文件夹 + 右实例」两张列表 + 模式行三颗 + 三颗页面按钮 + 四颗筛选 chip",
               (instanceButtonNames() - expectedInstanceButtons()).values().join(QLatin1Char(',')) + QStringLiteral(" / 缺：") +
                   (expectedInstanceButtons() - instanceButtonNames()).values().join(QLatin1Char(',')));
         // 「停止游戏…」删干净了没有 —— 按 objectName **反着找**（照上面「移除文件夹…」

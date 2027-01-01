@@ -178,7 +178,7 @@ int labeledButtonWidth(const QPushButton *button, const QString &text) {
     QSize content = button->fontMetrics().size(Qt::TextShowMnemonic, text);
     if (!option.icon.isNull()) content.rwidth() += option.iconSize.width() + 4;
     // 此刻收成图标的钮内边距是 6，带上字是 16（见 fitSelectionLabels）。
-    if (button->text().isEmpty() && !button->property("wtfmlRoomy").toBool() &&
+    if (!button->property("wtfmlRoomy").toBool() &&
         button->property("wtfmlButtonKind").toString() != QLatin1String("primary"))
         content.rwidth() += 2 * (16 - 6);
     return button->style()->sizeFromContents(QStyle::CT_PushButton, &option, content, button).width();
@@ -210,6 +210,7 @@ bool InstanceFilesPage::fitSelectionLabels(QWidget *bar, int available, int rese
     const auto buttons = bar->findChildren<QPushButton *>();
     if (bar->layout() != nullptr) bar->layout()->activate();
     int labeled = bar->sizeHint().width() + reserve;
+    int actions = 0;
     for (auto *button : buttons) {
         // 这一页用不上的按钮（资源包/数据包/光影包的启用禁用、模组的复制移动等）是显式藏着的；
         // 它们不占布局宽度，也不能参与「带字时排不排得下」的判定。否则当前收成图标时，它们
@@ -217,17 +218,22 @@ bool InstanceFilesPage::fitSelectionLabels(QWidget *bar, int available, int rese
         // 死区（用户反馈：默认宽度收着，拉宽一点才展开）。
         if (button->isHidden()) continue;
         const QVariant label = button->property("actionLabel");
-        if (label.isValid()) labeled += labeledButtonWidth(button, label.toString()) - button->sizeHint().width();
+        if (label.isValid()) {
+            labeled += labeledButtonWidth(button, label.toString()) - button->sizeHint().width();
+            ++actions;
+        }
     }
-    const bool compact = labeled > available;
+    // 先缩小左右留白，再考虑收起文字。保留右侧全选和反选的独立空间。
+    const bool roomy = labeled <= available;
+    const bool compact = labeled - actions * 2 * (16 - 6) > available;
     for (auto *button : buttons) {
         const QVariant label = button->property("actionLabel");
         if (!label.isValid()) continue;
         const QString text = compact ? QString() : label.toString();
-        if (button->text() == text) continue;
+        if (button->text() == text && button->property("wtfmlRoomy").toBool() == roomy) continue;
         button->setText(text);
         // 只剩图标就不吃文字按钮那档左右内边距；属性变了要重挑样式规则。
-        button->setProperty("wtfmlRoomy", !compact);
+        button->setProperty("wtfmlRoomy", roomy);
         button->style()->unpolish(button);
         button->style()->polish(button);
     }
@@ -396,6 +402,24 @@ void InstanceFilesPage::buildActionPanel() {
                 });
             }
             menu.addSeparator();
+            if (paths.size() == 1 && m_updateInfo.contains(paths.first())) {
+                const auto path = paths.first();
+                const auto info = m_updateInfo.value(path);
+                if (info.canIgnore || info.ignored) {
+                    auto *ignore = menu.addAction(info.ignored ? tr("不再忽略") : tr("忽略此版本"));
+                    ignore->setObjectName(QStringLiteral("modIgnoreUpdate"));
+                    connect(ignore, &QAction::triggered, this, [this, path, info] {
+                        emit ignoreUpdateRequested(path, !info.ignored);
+                    });
+                }
+                if (info.canPin || info.pinned) {
+                    auto *pin = menu.addAction(info.pinned ? tr("不再固定") : tr("固定此版本"));
+                    pin->setObjectName(QStringLiteral("modPinUpdate"));
+                    connect(pin, &QAction::triggered, this, [this, path, info] {
+                        emit pinUpdateRequested(path, !info.pinned);
+                    });
+                }
+            }
             auto *inspect = menu.addAction(menuIcon(7), tr("前置与冲突"));
             inspect->setObjectName(QStringLiteral("modInspectDependencies"));
             inspect->setEnabled(!paths.isEmpty());
@@ -675,8 +699,8 @@ void InstanceFilesPage::repositionSelectionBar() {
                 if (!selectionButtonAt(static_cast<int>(action))->isHidden())
                     trailing += m_selectionTools->layout()->spacing() + selectionButtonAt(static_cast<int>(action))->sizeHint().width();
             // 计数那句按预留宽度算：`sizeHint()` 只按此刻的文字量，选中数一变它就窄了。
-            fitSelectionLabels(m_selectionBar, available - trailing,
-                               qMax(0, m_selectionCountWidth - m_selectionCount->sizeHint().width()));
+            // minimumWidth 已计入整行的 sizeHint，不能再加一遍计数预留。
+            fitSelectionLabels(m_selectionBar, available - trailing);
             if (qMax(rowNeed(idle), rowNeed(m_selectionBar)) + trailing <= available) break;
         }
         int trailing = 0;

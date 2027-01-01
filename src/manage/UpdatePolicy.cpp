@@ -92,11 +92,12 @@ int dropStalePins(Store &store, const QString &instanceId,
         // 指不到任何东西了，留着只是让文件越来越大。
         const QString sha1 = currentSha1ByKey.value(e.key());
         if (pinIsStale(e.value(), sha1) || (sha1.isEmpty() && !currentSha1ByKey.contains(e.key()))) {
+            // 保留忽略记录时也要把这次取消固定写回磁盘。
+            if (!e.value().pinnedSha1.isEmpty()) ++dropped;
             e.value().pinnedSha1.clear();
         }
         if (e.value().isEmpty()) {
             e = entries.erase(e);
-            ++dropped;
         } else {
             ++e;
         }

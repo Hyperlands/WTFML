@@ -84,18 +84,20 @@ public:
         QString preferredLoader;
         /// 保留精确版本供匹配，顶排只按所在系列预选。
         QString preselectedGameVersion;
-        /// **全量**那份版本清单（chip 只是从它里面筛）。
+        /// 当前可用的版本。整合包允许先看首批，后续分页仍在传输。
         QList<ResourceCatalog::VersionEntry> versions;
+        bool preview = false;
+        QString partialProblem;
         /// 成功取得清单，清单允许为空。
         bool loaded = false;
         /// chip 那一排和版本列表中间那一行说的是"哪几条前置"。
         ///
         /// 取优先展开的实例分组里的第一版，没有匹配时取列表第一版。切换筛选后重新计算。
         QList<ResourceCatalog::Dependency> dependencies;
-        /// 问那几个前置**叫什么**的那一发（`ModDependencies::projectsKeyFor("detail", …)`）。
-        /// 空串 = 这一页这会儿没有在问名字。
-        QString dependencyRequestKey;
-        /// **这一页已经问过名字、而且没问着的**那几个项目号（R3）。
+        QStringList dependencyParentLoaders;
+        /// 首批版本、完整清单和切换筛选可能各自查询不同前置。每个请求只在回信时结算。
+        QSet<QString> dependencyRequestKeys;
+        /// 本页已经查询过的项目号，含正在等待的请求。
         ///
         /// "名字缓存里没有"不等于"该再问一次"：项目被删了（200 + 空数组）、被限流、网络
         /// 一时没通，这几种都会让名字永远进不了缓存 —— 而名字没到的那一格如果还是"该问"，
@@ -130,9 +132,10 @@ public:
     void onChipChanged(const QString &gameVersion);
     /// 详情页上方那个「显示快照版」勾选框被拨了。
     void onShowSnapshotsChanged(bool showSnapshots);
-    void setVersions(const QList<ResourceCatalog::VersionEntry> &versions, const QString &problem);
+    void setVersions(const QList<ResourceCatalog::VersionEntry> &versions, const QString &problem,
+                     bool preview = false);
     /// 按当下这颗 chip 从**全量**那份清单里筛出来、分组、摆进页面（空的那一对也走它）。
-    void fillGroups(bool positionInitialVersion = false);
+    void fillGroups(bool positionInitialVersion = false, bool preserveView = false);
     /// 详情页那一发"前置叫什么"回来了。
     void onProjectsFinished(const QString &requestKey, const QList<ResourceCatalog::Hit> &hits,
                             const QString &problem);
@@ -140,7 +143,7 @@ public:
     void downloadVersion(const QString &versionId);
     /// 详情页上点了某一版的**服务端包**那一行（`Row::key` = 那一版的 `VersionEntry::id`）。
     ///
-    /// 清单里已经带着能用的地址就直接下；否则按 `serverPackFileId` 去单文件接口问一次
+    /// 清单已提供地址或标记不可用时直接处理。仅有文件号时按 `serverPackFileId` 补查一次
     /// （`ResourceStore::fetchCurseForgeServerPack`），回来走 `onServerPackFinished()`。
     void downloadServerPack(const QString &versionId);
     /// 那一发服务端包回来了（不是这一页等的那一发就丢）。

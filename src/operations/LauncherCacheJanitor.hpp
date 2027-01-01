@@ -34,6 +34,7 @@
 #include <QSet>
 #include <QString>
 #include <QStringList>
+#include <optional>
 
 namespace LauncherCacheJanitor {
 
@@ -67,7 +68,7 @@ struct Item {
     QString path;          ///< 绝对路径
     qint64 bytes = 0;      ///< 这一份占多少字节（`Options::measure` 为假时是 0）
     QDateTime lastTouched; ///< 落盘时间（判保留期用）：快照取文件的修改时间，Files 备份取清单里的 `createdAt`
-    /// 这一份属于哪个实例（实例快照 / Files 备份；其余类别空）。
+    /// 这一份属于哪个实例（工作区副本 / 实例快照 / Files 备份 / 升级回滚数据）。
     QString instanceId;
     /// 程序自己做出来的（还原前、升级前、智能体写 / 修 / 装之前），不是用户点出来的。
     /// zip 按文件名里的安全记号认，Files 备份按清单里的 `trigger` 认。
@@ -77,6 +78,7 @@ struct Item {
     /// 启动时的保守档会删它（只有"确定没人要"的那几类）。
     bool autoClean = false;
     QString reason;        ///< 不动它的原因（两类备份那几条是给用户看的，其余是内部文字）
+    std::optional<quint64> treeRevision; ///< 手动盘点的目录元数据摘要，防止确认期间新增的内容被一起删除。
 };
 
 struct Options {
@@ -115,8 +117,7 @@ struct CleanResult {
     qint64 freedBytes = 0; ///< 按调用方给的那份清单算出来的释放量
 };
 
-/// 手动「清理缓存…」按类别分堆的结果（#519）。**一堆问一次**，顺序照成员声明的次序：
-/// 先问 `safe`，再问 `snapshots`、`filesBackups`，最后问 `rollback`。
+/// 存储空间页按类别分组。恢复数据只能通过对应类别单独确认。
 struct PromptPlan {
     QList<Item> safe;         ///< 工作区副本、过期暂存、旧报告
     QList<Item> snapshots;    ///< 实例快照
@@ -125,8 +126,7 @@ struct PromptPlan {
     /// 两类备份里认不出、被占用、被事务引用的那些：一条都不动，列给用户看原因。
     QList<Item> skipped;
 
-    /// 四堆按问的先后排好（空的也在）：工作区 / 暂存 / 报告 → 实例快照 → 智能体文件备份
-    /// → 升级回滚数据。**一堆问一次**，`MainWindow::onClearGameDirCache()` 照这个次序走。
+    /// 按存储空间页上的显示顺序返回四组，含空组。
     QList<QList<Item>> order() const;
 };
 

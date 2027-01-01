@@ -827,6 +827,7 @@ private:
         QString originalUrl;
         QStringList remainingUrls;
         QStringList attemptedHosts;
+        bool installer = false;
 
         void noteHost(const QString &host, bool newAttempt = false);
         QString failureReason(const QString &reason) const;

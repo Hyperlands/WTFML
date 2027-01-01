@@ -291,7 +291,11 @@ public:
     /// 设置档位并立刻落盘。
     void setProxyMode(DownloadProxy::Mode mode);
 
-    /// 手动那一档填的地址（原样存；空串 = 还没填）。别的不档位不读它。
+    /// 用户允许时，官方皮肤和披风最后一次下载可跳过应用代理。
+    bool allowDirectTextures() const { return m_allowDirectTextures; }
+    void setAllowDirectTextures(bool enabled);
+
+    /// 手动那一档填的地址（原样存；空串 = 还没填）。
     QString proxyManualText() const { return m_proxyManualText; }
 
     /// 设置手动地址并立刻落盘（两头的空白会修掉；不在这里校验格式 —— 认不认得出由
@@ -578,6 +582,7 @@ private:
     /// 代理档位 / 手动地址（见上面那一节）。默认取判据层那个出厂值 = 跟随系统。
     DownloadProxy::Mode m_proxyMode = DownloadProxy::kDefaultMode;
     QString m_proxyManualText;
+    bool m_allowDirectTextures = false;
     bool m_downloadAutoIntoInstance = true;
     /// 点下载模组 / 光影包时要不要先查前置（见上面那一节）。默认勾上。
     bool m_warnMissingDependencies = true;

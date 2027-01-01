@@ -220,19 +220,15 @@ void ServerRunController::start(const QString &serverId, bool automatic) {
     m_owner.appendLog(MainWindow::tr("服务端启动使用 Java：%1").arg(QDir::toNativeSeparators(java)));
 
     // 那条命令 + 宽限那两个入参（模组数量 / 存档大小，见 ServerRun.hpp 那张表）。
-    // 服务端未单独设置上限时，保留启动脚本里的上限，其次用全局设置。
     const int mods = m_owner.countServerMods(entry.dirPath);
-    int memoryMb = info.memoryMb;
-    if (memoryMb <= 0 && (info.autoMemory || plan.maximumHeapBytes <= 0)) {
-        if (info.autoMemory || m_owner.m_javaSettings->autoMemory()) {
-            const auto usage = SystemMemory::read();
-            memoryMb = GlobalJavaSettings::suggestXmxMb(usage.totalMb,
-                usage.totalMb > 0 ? usage.availableMb : -1, mods);
-        } else {
-            memoryMb = m_owner.m_javaSettings->xmx();
-        }
-    }
-    const QStringList arguments = ServerRun::launchArguments(plan, memoryMb, QProcess::splitCommand(info.jvmArguments));
+    const auto &global = *m_owner.m_javaSettings;
+    const auto usage = SystemMemory::read();
+    const int suggested = GlobalJavaSettings::suggestXmxMb(usage.totalMb,
+        usage.totalMb > 0 ? usage.availableMb : -1, mods);
+    const auto heap = ServerRun::launchHeap(info, plan, global.autoMemory(), global.xmx(),
+                                             global.usesDefaultMemory() ? 0 : global.xms(), suggested);
+    const auto arguments = ServerRun::launchArguments(plan, heap.maximumMb,
+        QProcess::splitCommand(info.jvmArguments), heap.initialMb);
     const qint64 worldBytes = m_owner.serverWorldBytes(entry.dirPath);
     const int gracefulMs = ServerRun::gracefulStopMs(mods, worldBytes);
     m_owner.appendLog(MainWindow::tr("启动服务端 %1：%2 个模组、存档 %3，停止时最多等待 %4 秒。")

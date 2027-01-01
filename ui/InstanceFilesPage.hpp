@@ -870,6 +870,8 @@ signals:
     /// NOTE: 接的人**并成一批下**（不是逐条走安装那条路 —— `downloadResourceFiles()` 一次
     /// 只收一批，见 MainWindow::updateInstanceFiles() 里那段）。
     void batchUpdateRequested(const QStringList &paths);
+    void ignoreUpdateRequested(const QString &path, bool ignored);
+    void pinUpdateRequested(const QString &path, bool pinned);
 
     /// 用户右键了名字后面那颗更新箭头，并选定了要看更新日志的那个网站。**这一层不自己开**
     /// （开浏览器是接的人的事）。两边都有来源时已经问过「要在哪个网站上查看更新日志？」。

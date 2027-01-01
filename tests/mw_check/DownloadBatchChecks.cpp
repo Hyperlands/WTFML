@@ -298,6 +298,29 @@ int runDownloadBatchChecks(QApplication &app) {
                "changed, cancelled or revoked initialization never runs its installer");
         expect(DownloadCheckpoint::fingerprint(config) == preserved, "configuration verification retains external and original contents");
     }
+    for (const QString mode : {QString("live-update"), QString("legacy-update"), QString("staged-update"), QString("regular")}) {
+        const auto root = fixture.filePath("update-guard-" + mode);
+        const auto target = root + (mode == "staged-update" ? "/.wtfml-mod-update-123456" : "/mods") + "/example.jar";
+        QDir().mkpath(QFileInfo(target).absolutePath());
+        ActivityCenterController activity;
+        activity.tasks()->setHistoryPath(root + "/tasks.json");
+        const QString title = mode == "legacy-update" ? "Update 1 mods in \"test\"" : "download";
+        const auto id = activity.begin(Tasks::TaskKind::Download, title, "test");
+        DownloadCheckpoint receipt;
+        receipt.path = root + "/download-batches/one.receipt";
+        receipt.context = {{"title", title}, {"target", "test"}, {"task", QString::number(id)}};
+        if (mode == "live-update") receipt.context.insert("continuation", QJsonObject{{"kind", "mod-update-live"}});
+        expect(receipt.add({url, target, sha1, {}, payload.size(), {{"exists", false}}}) && receipt.save(),
+               "simulate an interrupted batch with no active executor");
+        receipt.lock.reset();
+        activity.finish(id, false, "interrupted", false);
+        DownloadManager downloads;
+        DownloadBatchController batches(&activity, &downloads, [] { return Tasks::invalidTaskId(); });
+        batches.load();
+        expect(activity.tasks()->snapshot(id).capabilities.canRecover == (mode == "regular") &&
+                   batches.owns(id) == (mode == "regular") && !QFileInfo::exists(target),
+               "mod updates require a new preview after restart while ordinary downloads remain resumable");
+    }
     for (const QString mode : {QString("accept"), QString("cancel"), QString("destroy"),
                                QString("revoke"), QString("changed"), QString("publish-race")}) {
         const auto root = fixture.filePath("async-files-" + mode);

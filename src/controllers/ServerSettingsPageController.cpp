@@ -23,6 +23,7 @@
 #include "ServerSettingsPage.hpp"
 #include "InstanceFilesPage.hpp"
 #include "controllers/InstanceUpdateCheckController.hpp"
+#include "controllers/JavaSettingsController.hpp"
 #include "server/ServerContent.hpp"
 #include "tools/FileHash.hpp"
 #include "controllers/InstanceEditorController.hpp"
@@ -56,6 +57,7 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFutureWatcher>
+#include <QSpinBox>
 #include <QImage>
 #include <QRegularExpression>
 #include <QSaveFile>
@@ -102,7 +104,13 @@ void ServerSettingsPageController::open(const QString &serverId) {
         // 父对象是主窗口、不是这一层：这一页在覆盖层里的生命周期和别的那几页一样，
         // 归主窗口管（这一层只是拿着一个不拥有的指针）。
         m_page = new ServerSettingsPage(&m_owner);
-        m_page->setLaunchMemoryCapMb(MainWindowUI::memoryCapForTotalMb(SystemMemory::read().totalMb));
+        connect(m_owner.m_javaSettingsController, &JavaSettingsController::javaDefaultChanged,
+                m_page, &ServerSettingsPage::setGlobalJava);
+        connect(m_owner.m_javaSettingsController, &JavaSettingsController::memoryDefaultsChanged,
+                m_page, [page = m_page](int maximumMb, int, bool automatic, int capMb) {
+                    page->setLaunchMemoryCapMb(capMb);
+                    page->setGlobalMemory(maximumMb, automatic);
+                });
         // NOTE: 这一批只接一次（页面复用）。**认人认 `m_serverId`，不认"列表上现在
         // 选中谁"** —— 同控制台那一页那条理由。
         connect(m_page, &ServerSettingsPage::sectionChanged, this,
@@ -343,43 +351,10 @@ void ServerSettingsPageController::open(const QString &serverId) {
                 };
                 if (!canUpdate()) return;
                 const QString key = QStringLiteral("server:") + id;
-                const auto targets = m_owner.m_instanceUpdateTargets.value(key);
-                QStringList selected, lines;
-                QHash<QString, FileHash::Stamp> stamps;
-                for (const auto &path : paths) {
-                    const QFileInfo info(path);
-                    const auto version = targets.value(path);
-                    const auto *file = version.primaryFile();
-                    if (!file || !info.isFile() || info.isSymLink() || info.isJunction()
-                        || info.absolutePath() != QDir(folder).absolutePath()
-                        || !ServerContent::isContentFileName(ServerContent::Kind::Mods, info.fileName())
-                        || ServerContent::isDisabledName(info.fileName()) || selected.contains(path)) continue;
-                    stamps.insert(path, FileHash::stampOf(path));
-                    selected.append(path);
-                    lines.append(QStringLiteral("%1 → %2").arg(info.fileName(), version.versionNumber));
-                }
-                if (selected.isEmpty()) {
-                    m_owner.checkServerModUpdates(id);
-                    return;
-                }
-                if (!InlineMessage::question(m_owner.m_ui->overlay(), MainWindow::tr("更新服务端模组"),
-                        MainWindow::tr("更新「%1」的 %2 个模组？请确认新版本所需的前置已安装。\n\n%3")
-                            .arg(id).arg(selected.size()).arg(lines.join(QLatin1Char('\n'))),
-                        MainWindow::tr("更新"), MainWindow::tr("取消"), false) || !canUpdate()) return;
-                const auto current = m_owner.m_instanceUpdateTargets.value(key);
-                for (const auto &path : selected) {
-                    const auto now = current.value(path);
-                    const auto before = targets.value(path);
-                    if (now.id != before.id || !now.primaryFile()
-                        || now.primaryFile()->sha1 != before.primaryFile()->sha1
-                        || now.primaryFile()->size != before.primaryFile()->size
-                        || !FileHash::sameStamp(stamps.value(path), FileHash::stampOf(path))) {
-                        InlineMessage::warning(m_owner.m_ui->overlay(), MainWindow::tr("更新清单已变化"),
-                            MainWindow::tr("检测结果或本地文件在确认期间发生变化，请重新查看清单。"));
-                        return;
-                    }
-                }
-                m_owner.updateInstanceFiles(key, QStringLiteral("mod"), selected, false);
+                QStringList selected = paths;
+                MainWindow::ModUpdateReview review;
+                if (m_owner.reviewModUpdates(key, selected, review) && canUpdate())
+                    m_owner.updateInstanceFiles(key, QStringLiteral("mod"), selected, review);
             });
         }
         connect(m_page, &ServerSettingsPage::contentFileActivateRequested, this,
@@ -422,12 +397,14 @@ void ServerSettingsPageController::open(const QString &serverId) {
     const auto usage = SystemMemory::read();
     const int autoMb = GlobalJavaSettings::suggestXmxMb(usage.totalMb,
         usage.totalMb > 0 ? usage.availableMb : -1, m_owner.countServerMods(entry.dirPath));
-    m_page->setLaunchDefaults(int(plan.maximumHeapBytes >> 20), m_owner.m_javaSettings->xmx(),
+    const int scriptMb = plan.maximumHeapBytes > 0 ? qMax(1, int(plan.maximumHeapBytes >> 20)) : 0;
+    m_page->setLaunchMemoryCapMb(m_owner.m_ui->getMemoryMaxSpin()->maximum());
+    m_page->setLaunchDefaults(scriptMb, m_owner.m_javaSettings->xmx(),
         m_owner.m_javaSettings->autoMemory(),
         m_owner.m_settings->serverConsoleStyle() == ServerConsoleStyle::SystemNative, autoMb);
     m_page->setGlobalJava(m_owner.m_javaSettings->javaPath(), m_owner.m_javaSettings->autoSelectJava());
     m_page->setLaunchSettings({info.javaPath, info.memoryMb, info.jvmArguments, info.nativeConsole, info.autoJava,
-                               info.autoMemory, info.builtinConsole});
+                               info.autoMemory, info.builtinConsole, info.usesScriptMemory(plan.maximumHeapBytes)});
     m_page->setPlayerList(0);
     if (!m_upgradePicker) m_upgradePicker = new ServerVersionPicker(m_page, m_owner.m_versionManager);
     const auto defaultTargets = m_owner.m_versionManager->upgradeGameVersions({upgradeGame}, false);
@@ -1073,7 +1050,9 @@ void ServerSettingsPageController::saveLaunchSettings() {
     QString problem;
     auto info = ServerRegistry::readMeta(m_serverId, &problem);
     const auto settings = m_page->launchSettings();
-    if (problem.isEmpty() && !settings.javaPath.isEmpty() && !QFileInfo(settings.javaPath).isExecutable()) {
+    const QFileInfo java(settings.javaPath);
+    if (problem.isEmpty() && !settings.javaPath.isEmpty() &&
+        (!java.isAbsolute() || !java.isFile() || !java.isExecutable())) {
         problem = MainWindow::tr("请选择有效的 Java 可执行文件。");
     }
     if (problem.isEmpty()) {
@@ -1083,6 +1062,7 @@ void ServerSettingsPageController::saveLaunchSettings() {
         info.builtinConsole = settings.builtinConsole;
         info.autoMemory = settings.autoMemory;
         info.memoryMb = settings.memoryMb;
+        info.followGlobalMemory = !settings.scriptMemory && !settings.autoMemory && settings.memoryMb <= 0;
         info.jvmArguments = settings.jvmArguments;
         if (ServerRegistry::writeMeta(m_serverId, info, &problem)) {
             m_page->setLaunchSettings(settings);
@@ -1195,7 +1175,7 @@ void ServerSettingsPageController::createUpgradeCopy() {
         return;
     }
     QString java;
-    if (!m_owner.pickServerInstallerJava(request, &java)) return;
+    if (!m_owner.pickServerInstallerJava(request, &java, id)) return;
     const QString root = ServerRegistry::rootDir();
     const QString loader = ServerInstall::flavorToken(request.flavor);
     using Flavor = ServerInstall::Flavor;

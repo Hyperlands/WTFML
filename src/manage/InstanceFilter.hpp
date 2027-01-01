@@ -10,13 +10,13 @@
  *
  * 【"搜什么"就写在这儿】
  *
- * 要求「搜索实例名、版本号、加载器」。那三样在界面上落在**八个**串里（显示名是
- * 按用户那几个开关拼出来的，可能只显示其中一段），所以这一层不挑，`textsFor()` 把八个
+ * 要求「搜索实例名、版本号、加载器」。那三样在界面上落在**九个**串里（显示名是
+ * 按用户那几个开关拼出来的，可能只显示其中一段），所以这一层不挑，`textsFor()` 把九个
  * 全交上去、命中任意一个即算匹配。少交一个的症状是"明明屏幕上写着那几个字，搜不出来"。
  *
  * 【三档筛子是"与"关系】
  *
- * 类型（原版 / 模组）是一对**互斥**的档，最近运行独立 —— 但它们一起加在
+ * 类型（原版 / 模组 / 整合包）互斥，最近运行独立 —— 但它们一起加在
  * 搜索词上时全是**与**：词命中 **且** 类型对 **且**（勾了最近运行就得真有记录）……
  * 只有"一个都没勾"才是"全都要"（`isActive()` 为假，调用方连筛都不用筛）。
  */
@@ -31,7 +31,7 @@
 
 namespace InstanceFilter {
 
-/// 实例类型的两个档（外加"不管"）。
+/// 整合包按已安装来源单列，剩余实例再按加载器区分。
 ///
 /// 判据是**加载器名有没有检测出来** —— 和实例行左边那个图标、`instanceLoaderName()`
 /// 同一个来源（调用方用 `InstancePagesController::loaderName()` 判好再放进 `hasLoader`，
@@ -40,9 +40,10 @@ namespace InstanceFilter {
 /// 不是"没装模组"（光看 mods 目录里有没有文件的话，一个装过又删干净的实例会被算成原版，
 /// 而它其实带着 Forge）。
 enum class Kind {
-    Any,      ///< 不管（两颗筛选按钮都没勾）
+    Any,      ///< 不管
     Vanilla,  ///< 「原版」：没检测到模组加载器
     Modded,   ///< 「模组」：检测到了模组加载器
+    Modpack,  ///< 「整合包」：有导入来源，不限加载器
 };
 
 /// 一条实例参与筛选的那几样**事实**。
@@ -54,15 +55,16 @@ struct Facts {
     QStringList texts;
     bool hasLoader = false;   ///< 检测到模组加载器
     bool recent = false;      ///< 启动账本上留有它的记录
+    bool isModpack = false;
 };
 
-/// 此刻的搜索词 + 三颗筛选按钮。
+/// 此刻的搜索词与筛选按钮。
 struct Query {
     QString text;                        ///< 搜索框里那一行（原样，分词见 searchTokens）
-    Kind kind = Kind::Any;               ///< 「原版」/「模组」
+    Kind kind = Kind::Any;               ///< 「原版」/「模组」/「整合包」
     bool recentOnly = false;             ///< 「最近运行」
 
-    /// 现在到底在不在筛。**假的时候调用方一条都不该滤掉**（全空的搜索词 + 三颗都没勾
+    /// 现在到底在不在筛。**假的时候调用方一条都不该滤掉**（全空的搜索词 + 四颗都没勾
     /// 的结果恒等于"原样"，但那是巧合，不是判据 —— 判据就是这一句）。
     bool isActive() const {
         return !text.trimmed().isEmpty() || kind != Kind::Any || recentOnly;
@@ -88,14 +90,17 @@ inline QStringList searchTokens(const QString &text) {
 inline bool matches(const Query &query, const Facts &facts) {
     switch (query.kind) {
     case Kind::Vanilla:
-        if (facts.hasLoader) {
+        if (facts.isModpack || facts.hasLoader) {
             return false;
         }
         break;
     case Kind::Modded:
-        if (!facts.hasLoader) {
+        if (facts.isModpack || !facts.hasLoader) {
             return false;
         }
+        break;
+    case Kind::Modpack:
+        if (!facts.isModpack) return false;
         break;
     case Kind::Any:
         break;
@@ -122,7 +127,7 @@ inline bool matches(const Query &query, const Facts &facts) {
  * 够不着 `controllers`，所以判据由调用方用 `InstancePagesController::loaderName()` 算好
  * 再传进来；这一层不写第二份判据。
  *
- * 八个串，按"用户最可能打的那一个"排在前面（顺序不影响结果，只影响人读它的时候）：
+ * 九个串，按"用户最可能打的那一个"排在前面（顺序不影响结果，只影响人读它的时候）：
  * ① 显示名 —— `formatVersionName()` 拼出来的那一串（带版本号与加载器名）；
  * ①' 实例名 —— `instanceTitle()`，屏幕上写着的那个名字（主页、列表、下拉框都是它）；
  * ② 目录名 —— 真机上它还带着用户自己起的名字（`1.18.2-Forge_40.3.12` 这种），
@@ -144,7 +149,7 @@ inline QStringList textsFor(const VersionDisplayParts &parts,
                             const QString &gameVersion) {
     const QStringList candidates{formatVersionName(parts), instanceTitle(parts), parts.id,
                                  parts.customName, parts.realVersion, gameVersion, loaderName,
-                                 loaderVersion};
+                                 loaderVersion, parts.modpackName};
     QStringList texts;
     texts.reserve(candidates.size());
     for (const QString &candidate : candidates) {

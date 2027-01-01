@@ -4,6 +4,7 @@
  * @note 持久化键和内存自动分配规则见 .hpp。
  */
 #include "GlobalJavaSettings.hpp"
+#include "JavaPathRules.hpp"
 #include "net/DownloadRequest.hpp"
 #include "util/RegionPolicy.hpp"
 #include <QCoreApplication>
@@ -35,8 +36,10 @@
 #include <QTemporaryFile>
 #include <QThread>
 #include <QUuid>
+#include <utility>
 
 #include "../net/ControlGet.hpp"
+#include "../manage/InstanceFiles.hpp"
 #include "../util/AppPaths.hpp"
 #include "../util/MemoryBudget.hpp"
 #include "../util/SettingsSyncRetry.hpp"
@@ -44,6 +47,9 @@
 #include "../util/ZipUtil.hpp"
 
 namespace {
+using JavaPathRules::javaExecutablePath;
+using JavaPathRules::kJavaExe;
+
 static constexpr const char kAddedPaths[] = "Java/AddedPaths";
 static constexpr const char kJavaPath[] = "Java/Path";
 static constexpr const char kXmx[] = "Java/Xmx";
@@ -144,10 +150,45 @@ std::atomic<qint64> g_javaVersionSpawnAttempts{0};
 /// 它是"问一次版本"可能花掉的时间的一部分，所以下面那道 deadline 要把它算进去。
 static constexpr int kProcessReapMs = 2000;
 
+#ifdef Q_OS_WIN
+// Oracle 在系统公共目录放的是转发程序，和 JDK/bin/java.exe 是不同文件。
+// 只认安装器的入口，不把项目自带的同名目录当成转发程序。
+bool isOracleJavaPath(const QString &path) {
+    const QString exe = QDir::fromNativeSeparators(path);
+    static const QRegularExpression suffix(
+        QStringLiteral("/Oracle/Java/javapath(?:_target_[0-9]+)?/java\\.exe$"),
+        QRegularExpression::CaseInsensitiveOption);
+    const auto match = suffix.match(exe);
+    if (!match.hasMatch()) return false;
+    for (const char *key : {"CommonProgramFiles", "CommonProgramFiles(x86)", "CommonProgramW6432"}) {
+        const QString base = qEnvironmentVariable(key);
+        const QString normalized = QDir::cleanPath(QDir::fromNativeSeparators(base));
+        if (!base.isEmpty() && exe.left(match.capturedStart()).compare(normalized, Qt::CaseInsensitive) == 0)
+            return true;
+    }
+    return false;
+}
+#endif
+
+// Qt 的 canonicalFilePath 在 Windows 上会留下中间目录联接。
+// 仅在已经找到 java.exe 时解析，不给每个遍历过的目录增加句柄查询。
+QString javaFileKey(const QString &path) {
+#ifdef Q_OS_WIN
+    return InstanceFiles::canonicalPath(path).toCaseFolded();
+#else
+    return QFileInfo(path).canonicalFilePath();
+#endif
+}
+
 /// 真的起一次 `java -version`（默认的探针）。只在 runVersionProbeWithDeadline 那条线程上跑。
 bool runJavaVersionProcess(const QString &exe, QString *versionOutput, int timeoutMs) {
     QString stderrOutput;
-    if (!runProcess(exe, {QStringLiteral("-version")}, nullptr, &stderrOutput, timeoutMs)) {
+    QStringList arguments{QStringLiteral("-version")};
+#ifdef Q_OS_WIN
+    // 沿用版本探针和它的截止，不再额外启动一次 JVM。
+    if (isOracleJavaPath(exe)) arguments.prepend(QStringLiteral("-XshowSettings:properties"));
+#endif
+    if (!runProcess(exe, arguments, nullptr, &stderrOutput, timeoutMs)) {
         return false;
     }
     if (versionOutput != nullptr) {
@@ -228,11 +269,6 @@ bool runVersionProbeWithDeadline(const GlobalJavaSettings::JavaVersionVerify &ve
     }
     delete worker;  // wait() 已经等到头，这时删不会撞上"线程还在跑"
     return answered;
-}
-
-QString javaExecutablePath(const QString &path) {
-    if (path.isEmpty() || !QFileInfo(path).isDir()) return path;
-    return QDir(path).absoluteFilePath(QStringLiteral("bin/java.exe"));
 }
 
 bool verifyJavaExecutable(const QString &path, QString *versionOut = nullptr,
@@ -1192,7 +1228,8 @@ bool GlobalJavaSettings::looksLikeWindowsExecutableImage(const QString &path) {
 
 int GlobalJavaSettings::probeJavaMajorVersion(const QString &javaExe, QString *versionOutput,
                                               int verifyTimeoutMs,
-                                              const JavaVersionVerify &verify) {
+                                              const JavaVersionVerify &verify, QString *oracleHome) {
+    if (oracleHome) oracleHome->clear();
     const QFileInfo exeInfo(javaExe);
     if (!exeInfo.isFile()) {
         return -1;
@@ -1207,6 +1244,7 @@ int GlobalJavaSettings::probeJavaMajorVersion(const QString &javaExe, QString *v
         int major = -1;
         QString version;
         qint64 releaseStamp;
+        QString home;
     };
     static QMutex cacheMutex;
     static QHash<QString, CachedProbe> cache;
@@ -1214,19 +1252,26 @@ int GlobalJavaSettings::probeJavaMajorVersion(const QString &javaExe, QString *v
     runtimeRoot.cdUp();
     const QFileInfo releaseInfo(runtimeRoot.absoluteFilePath(QStringLiteral("release")));
     const qint64 releaseStamp = releaseInfo.lastModified().toMSecsSinceEpoch();
+#ifdef Q_OS_WIN
+    const bool oracle = isOracleJavaPath(exeInfo.absoluteFilePath());
+    const QString cacheKey = oracle ? javaFileKey(javaExe) : exeInfo.absoluteFilePath();
+#else
     const QString cacheKey = exeInfo.absoluteFilePath();
+#endif
     const qint64 stamp = exeInfo.lastModified().toMSecsSinceEpoch();
     {
         const QMutexLocker locker(&cacheMutex);
         const auto it = cache.constFind(cacheKey);
         if (it != cache.constEnd() && it->stamp == stamp && it->releaseStamp == releaseStamp) {
             if (versionOutput != nullptr) *versionOutput = it->version;
+            if (oracleHome) *oracleHome = it->home;
             return it->major;
         }
     }
 
     int major = -1;
     QString version;
+    QString home;
     // release 文件在 java.exe 的上一层：<运行时根>/bin/java.exe → <运行时根>/release
     QFile releaseFile(releaseInfo.absoluteFilePath());
     if (releaseFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
@@ -1238,16 +1283,28 @@ int GlobalJavaSettings::probeJavaMajorVersion(const QString &javaExe, QString *v
         QString probed;
         if (!verifyJavaExecutable(javaExe, &probed, verifyTimeoutMs, verify)) {
             const QMutexLocker locker(&cacheMutex);
-            cache.insert(cacheKey, CachedProbe{stamp, -1, QString(), releaseStamp});
+            cache.insert(cacheKey, CachedProbe{stamp, -1, QString(), releaseStamp, {}});
             return -1;
         }
         version = probed;
-        major = parseJavaMajorVersion(probed);
+#ifdef Q_OS_WIN
+        if (oracle) {
+            // 其他 JVM 属性可能包含用户名、工作目录和参数，不能缓存或展示。
+            static const QRegularExpression homeLine(
+                QStringLiteral("(?:^|\\n)[ \\t]*java\\.home[ \\t]*=[ \\t]*([^\\r\\n]+)"));
+            static const QRegularExpression versionLine(
+                QStringLiteral("(?:^|\\n)((?:java|openjdk) version \"[^\"\\r\\n]+\"[^\\r\\n]*)"));
+            home = QDir::fromNativeSeparators(homeLine.match(probed).captured(1).trimmed());
+            version = versionLine.match(probed).captured(1);
+        }
+#endif
+        major = parseJavaMajorVersion(version);
     }
     {
         const QMutexLocker locker(&cacheMutex);
-        cache.insert(cacheKey, CachedProbe{stamp, major, version, releaseStamp});
+        cache.insert(cacheKey, CachedProbe{stamp, major, version, releaseStamp, home});
     }
+    if (oracleHome) *oracleHome = home;
     if (versionOutput != nullptr) *versionOutput = version;
     return major;
 }
@@ -1461,11 +1518,8 @@ QStringList GlobalJavaSettings::javaExecutablesInRoots(const QStringList &rootDi
         ++visited;
         const QString candidate = current.absoluteFilePath(QStringLiteral("java.exe"));
         if (QFileInfo::exists(candidate)) {
-            QString key = QFileInfo(candidate).canonicalFilePath();
+            QString key = javaFileKey(candidate);
             if (key.isEmpty()) key = QFileInfo(candidate).absoluteFilePath();
-#ifdef Q_OS_WIN
-            key = key.toCaseFolded();
-#endif
             if (!seenFiles.contains(key)) {
                 seenFiles.insert(key);
                 found.append(QFileInfo(candidate).absoluteFilePath());
@@ -1528,6 +1582,7 @@ QString GlobalJavaSettings::javaPath() const { return m_javaPath; }
 EffectiveJavaSettings GlobalJavaSettings::effective() const {
     EffectiveJavaSettings settings;
     settings.javaPath = m_javaPath;
+    settings.autoJava = m_autoSelectJava;
     settings.xmx = m_xmx;
     settings.xms = m_xms;
     settings.autoMemory = m_memoryAuto;
@@ -1904,13 +1959,13 @@ QStringList GlobalJavaSettings::addedJavaPaths() {
 bool GlobalJavaSettings::setJavaRegistered(const QString &absolutePath, bool registered) {
     const QString path = QDir::cleanPath(QDir::fromNativeSeparators(absolutePath));
     if (!QDir::isAbsolutePath(path) || QFileInfo(path).fileName().compare(
-            QStringLiteral("java.exe"), Qt::CaseInsensitive) != 0) return false;
+            QLatin1String(kJavaExe), JavaPathRules::sensitivity) != 0) return false;
     return SettingsSyncRetry::write([&](QSettings &settings) {
         const QString key = QLatin1String(kAddedPaths);
         QStringList paths = settings.value(key).toStringList();
-        if (paths.contains(path, Qt::CaseInsensitive) == registered) return;
+        if (paths.contains(path, JavaPathRules::sensitivity) == registered) return;
         if (registered) paths.append(path);
-        else paths.removeIf([&](const QString &p) { return !p.compare(path, Qt::CaseInsensitive); });
+        else paths.removeIf([&](const QString &p) { return !p.compare(path, JavaPathRules::sensitivity); });
         if (paths.isEmpty()) settings.remove(key);
         else settings.setValue(key, paths);
     });
@@ -1948,24 +2003,41 @@ QStringList commonJavaPaths(bool refresh) {
 }
 }
 
-QMap<int, QStringList> GlobalJavaSettings::scanAvailableJavaPaths(const QString &javaDir, bool refresh) {
+QMap<int, QStringList> GlobalJavaSettings::scanAvailableJavaPaths(const QString &javaDir, bool refresh,
+                                                                const QString &pinned) {
     QMap<int, QStringList> versions;
-    QSet<QString> seen;
-    const auto add = [&](const QString &path, int knownMajor = -1) {
+    QSet<QString> files;
+    QMap<int, QSet<QString>> seen;
+    QStringList forwarders;
+    const auto add = [&](const QString &path, int knownMajor = -1, bool explicitPath = false) {
         if (path.isEmpty()) return;
         const QFileInfo file(path);
-        QString key = file.canonicalFilePath();
-        if (key.isEmpty()) return;
+        if (!file.isFile()) return;
 #ifdef Q_OS_WIN
-        key = key.toCaseFolded();
+        // 自动发现的转发入口排最后，优先展示有 release、可查看发行商的实际安装。
+        if (!explicitPath && isOracleJavaPath(file.absoluteFilePath())) {
+            forwarders.append(path);
+            return;
+        }
+#else
+        Q_UNUSED(explicitPath);
 #endif
-        if (seen.contains(key)) return;
-        seen.insert(key);
-        const int major = knownMajor > 0 ? knownMajor : probeJavaMajorVersion(path);
-        if (major > 0) versions[major].append(file.absoluteFilePath());
+        QString key = javaFileKey(path);
+        if (key.isEmpty() || files.contains(key)) return;
+        files.insert(key);
+        QString home;
+        const int major = knownMajor > 0 ? knownMajor : probeJavaMajorVersion(path, nullptr, 5000, {}, &home);
+        if (major <= 0) return;
+        // java.home 只和独立发现的候选做比较，不访问它给出的路径，也不拿它替换启动命令。
+        if (!home.isEmpty() && QDir::isAbsolutePath(home)) {
+            key = QDir::cleanPath(home + QStringLiteral("/bin/java.exe")).toCaseFolded();
+        }
+        if (seen[major].contains(key)) return;
+        seen[major].insert(key);
+        versions[major].append(file.absoluteFilePath());
     };
-    // 先收录用户登记的路径，避免它被同一文件的别名盖掉而无法移除。
-    for (const QString &path : addedJavaPaths()) add(path);
+    add(pinned, -1, true);
+    for (const QString &path : addedJavaPaths()) add(path, -1, true);
     for (const QString &path : javaPathsInRuntimeDir(javaDir)) add(path);
     if (javaDir == AppPaths::javaDir()) visitLegacyJava(add);
     const auto vanilla = scanVanillaRuntimeComponents();
@@ -1977,6 +2049,7 @@ QMap<int, QStringList> GlobalJavaSettings::scanAvailableJavaPaths(const QString 
     }
     add(QStandardPaths::findExecutable(QStringLiteral("java")));
     for (const QString &path : commonJavaPaths(refresh)) add(path);
+    for (const QString &path : std::as_const(forwarders)) add(path, -1, true);
     return versions;
 }
 
@@ -2055,7 +2128,8 @@ bool GlobalJavaSettings::serverJavaFor(int requiredMajor, const QString &configu
     if (javaPathOut) javaPathOut->clear();
     if (reasonOut) reasonOut->clear();
     if (!automatic) {
-        const int major = probeJavaMajorVersion(configuredPath);
+        const QString executable = javaExecutablePath(configuredPath);
+        const int major = probeJavaMajorVersion(executable);
         if (major <= 0) {
             if (reasonOut) *reasonOut = QCoreApplication::translate("GlobalJavaSettings",
                 "指定的 Java 不可用。请在服务端启动设置或 Java 管理中检查路径。");
@@ -2067,7 +2141,7 @@ bool GlobalJavaSettings::serverJavaFor(int requiredMajor, const QString &configu
                 .arg(requiredMajor).arg(major);
             return false;
         }
-        if (javaPathOut) *javaPathOut = configuredPath;
+        if (javaPathOut) *javaPathOut = executable;
         return true;
     }
     if (requiredMajor <= 0) return installerJavaFor(0, configuredPath, javaPathOut, reasonOut);

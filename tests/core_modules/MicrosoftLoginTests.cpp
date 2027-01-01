@@ -989,11 +989,12 @@ void runMicrosoftLoginTests() {
         // 里用户照样点得到取消。答复回来时这一轮已经作废：不许写 device_code、不许发
         // deviceCodeReady、不许排轮询，也不许发成功/失败。
         {
-            mock.deviceCodeHits = 0;
-            mock.tokenHits = 0;
-            mock.deviceCodeDelayMs = 300;
-            setRepeatedTokenScript(mock, pendingBody(), 400, 40);
-            AuthManager::setEndpointOverridesForTest(mock.overrides(40, 40));
+            // ZC10 取消前的最后一发轮询可能还在路上。让它继续落到原端口，不计入本轮。
+            MockLoginServer cancelled;
+            check(cancelled.start(), "ZC11 使用独立的本机模拟端口");
+            cancelled.deviceCodeDelayMs = 300;
+            setRepeatedTokenScript(cancelled, pendingBody(), 400, 40);
+            AuthManager::setEndpointOverridesForTest(cancelled.overrides(40, 40));
 
             AuthManager auth;
             LoginProbe probe;
@@ -1002,11 +1003,11 @@ void runMicrosoftLoginTests() {
             QTimer::singleShot(50, &auth, [&auth] { auth.cancelLogin(); });
             const bool started = auth.loginMicrosoft();
             check(!started, "ZC11 申请代码期间被取消：loginMicrosoft() 返回 false");
-            check(mock.deviceCodeHits == 1 && mock.tokenHits == 0,
+            check(cancelled.deviceCodeHits == 1 && cancelled.tokenHits == 0,
                   "ZC11 只问了那一发申请代码，令牌端点一次都没问",
                   QStringLiteral("devicecode=%1 token=%2")
-                      .arg(mock.deviceCodeHits)
-                      .arg(mock.tokenHits));
+                      .arg(cancelled.deviceCodeHits)
+                      .arg(cancelled.tokenHits));
             check(probe.deviceCodes.isEmpty() && probe.failed.isEmpty() &&
                       probe.succeeded.isEmpty(),
                   "ZC11 取消之后不发 deviceCodeReady，也不发成功或失败",
@@ -1014,9 +1015,8 @@ void runMicrosoftLoginTests() {
                       probe.failed.join(QLatin1Char(',')));
             check(!auth.loginInFlight(), "ZC11 答复回来之后不再是等待状态");
             spinFor(200);  // 再等一会儿：万一有人偷偷排了轮询，这里会露出请求
-            check(mock.tokenHits == 0, "ZC11 之后也没有任何轮询发出去",
-                  QString::number(mock.tokenHits));
-            mock.deviceCodeDelayMs = 0;
+            check(cancelled.tokenHits == 0, "ZC11 之后也没有任何轮询发出去",
+                  QString::number(cancelled.tokenHits));
         }
 
         AuthManager::setEndpointOverridesForTest({});

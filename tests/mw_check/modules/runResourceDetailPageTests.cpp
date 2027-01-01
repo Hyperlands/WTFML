@@ -1,5 +1,6 @@
 #include "Support.hpp"
 #include "LoadingState.hpp"
+#include "controllers/ResourcePageController.hpp"
 #include "controllers/ResourceSearchController.hpp"
 #include "download/ModNameIndex.hpp"
 void runResourceDetailPageTests() {
@@ -51,6 +52,15 @@ void runResourceDetailPageTests() {
         tree->topLevelItem(0)->setExpanded(true);
         QApplication::processEvents();
         check(tree->itemAt(QPoint(30, 2)) == tree->topLevelItem(0), "用户先展开其他分组时取消延迟定位");
+        for (int i = 0; i < groups[0].rows.size(); ++i) groups[0].rows[i].key = QString::number(i);
+        page.setGroups(groups);
+        tree->topLevelItem(0)->setExpanded(true);
+        tree->scrollToItem(tree->topLevelItem(0)->child(15), QAbstractItemView::PositionAtTop);
+        groups[0].rows.prepend(ResourceDetail::Row{});
+        page.setGroups(groups, -1, true);
+        check(tree->topLevelItem(0)->isExpanded() &&
+                  tree->itemAt(QPoint(30, 2)) == tree->topLevelItem(0)->child(16),
+              "补齐整合包版本时保持用户展开的组和视口顶部的文件");
     }
     {
         // 服务端包那一行：它紧跟在客户端那一行下面、方块不是渠道色、点它发的是**另一条信号**。
@@ -308,6 +318,181 @@ void runResourceDetailPageTests() {
         // ---- 翻页：先关预取，单独量失败/重试/回退 ----
         ResourceSearchController::setPrefetchNextPageForTest(false);
         api.holdCurseForgeSearchReplies = false;
+        {
+            const QString pack = ResourceCatalog::kindKey(ResourceCatalog::Kind::Modpack);
+            auto *source = ui->getDownloadFilterSourceCombo(pack);
+            auto *edit = ui->getDownloadSearchEdit(pack);
+            auto *submit = ui->getDownloadFilterSearchButton(pack);
+            auto *results = ui->getDownloadResourceTree(pack);
+            auto *pager = ui->getDownloadResourcePager(pack);
+            auto *next = ui->getDownloadResourceNextPage(pack);
+            auto *prev = ui->getDownloadResourcePrevPage(pack);
+            const int cf = source ? source->findData(ResourceCatalog::sourceKey(ResourceCatalog::Source::CurseForge)) : -1;
+            const bool ready = cf >= 0 && edit && submit && results && pager && next && prev;
+            check(ready, "ZJ1 整合包分页与来源选择控件齐全");
+            if (ready) {
+                source->setCurrentIndex(cf);
+                api.requests.clear();
+                api.searchBody = QByteArrayLiteral(R"({"data":[
+                  {"id":88001,"name":"Atmosphere","slug":"atmosphere","downloadCount":100000},
+                  {"id":88002,"name":"All the Mods 10","slug":"all-the-mods-10"}
+                ],"pagination":{"index":0,"pageSize":20,"resultCount":2,"totalCount":4}})");
+                edit->setText(QStringLiteral("1.21.1 AtM"));
+                submit->click();
+                const bool first = pumpUntil([&] {
+                    return results->topLevelItemCount() == 2 && results->topLevelItem(0)->text(0) ==
+                           QStringLiteral("All the Mods 10") && !pager->isHidden() && next->isEnabled();
+                }, 5000);
+                const auto requests = api.requests.filter(QStringLiteral("classId=4471"));
+                check(first && requests.size() == 2 && requests.filter(QStringLiteral("gameVersion=1.21.1")).size() == 2 &&
+                          requests.filter(QStringLiteral("searchFilter=atm")).size() == 1 &&
+                          requests.filter(QStringLiteral("searchFilter=all%20the%20mods")).size() == 1,
+                      "ZJ1 整合包全名和缩写查询共用筛选，合并真实结果并按系列优先排序",
+                      requests.join(QLatin1Char('\n')));
+                if (first) {
+                    api.searchBody = QByteArrayLiteral(R"({"data":[
+                      {"id":88002,"name":"All the Mods 10","slug":"all-the-mods-10"},
+                      {"id":88003,"name":"All the Mods 9","slug":"all-the-mods-9",
+                       "latestFilesIndexes":[{"gameVersion":"1.20.1"},{"gameVersion":"26.2"}]}
+                    ],"pagination":{"index":2,"pageSize":20,"resultCount":2,"totalCount":4}})");
+                    next->click();
+                    const bool second = pumpUntil([&] {
+                        return results->topLevelItemCount() == 1 && results->topLevelItem(0)->text(0) ==
+                               QStringLiteral("All the Mods 9") && !next->isEnabled();
+                    }, 5000);
+                    const auto pages = api.requests.filter(QStringLiteral("classId=4471"));
+                    check(second && pages.filter(QStringLiteral("index=2")).size() == 2,
+                          "ZJ1 各词独立翻页，上一页已出现的项目不再重复");
+                    if (second) {
+                        const auto savedFiles = api.filesBody;
+                        const auto complete = QByteArrayLiteral(R"({"data":[
+                            {"id":711,"fileName":"old.zip","gameVersions":["1.20.1","Forge"]},
+                            {"id":712,"fileName":"new.zip","gameVersions":["26.2","NeoForge"]}
+                        ]})");
+                        // 镜像在请求第二页时仍回相同的首页。保留首批，让用户在详情中手动重试。
+                        api.filesBody = QByteArrayLiteral(R"({"data":[
+                            {"id":711,"fileName":"old.zip","gameVersions":["1.20.1","Forge"]}
+                        ],"pagination":{"index":0,"pageSize":1,"totalCount":2}})");
+                        for (int i = 0; i < categories->count(); ++i) {
+                            if (categories->item(i)->data(Qt::UserRole).toString() == pack) categories->setCurrentRow(i);
+                        }
+                        QApplication::processEvents();
+                        auto *hit = results->topLevelItem(0);
+                        check(hit && hit->childCount() == 2 && results->isVisible(),
+                              "ZJ1 ATM9 整合包下载树有精确版本与系列行");
+                        if (hit && hit->childCount() == 2) {
+                            const QRect hitRect = results->visualItemRect(hit);
+                            clickRow(results, VersionTreeDelegate::arrowRect(hitRect).center());
+                            QApplication::processEvents();
+                            auto *series = hit->child(0);
+                            auto *exact = hit->child(1);
+                            clickRow(results, results->visualItemRect(exact).center());
+                            clickRow(results, hitRect.center());
+                            const auto readyDetail = [&] {
+                                auto *detail = w.findChild<ResourceDetailPage *>();
+                                return overlay->pageOpen() && detail && detail->versionRowCount() == 2;
+                            };
+                            const auto files = [&] { return api.requests.filter(QStringLiteral("/mods/88003/files")); };
+                            const auto retryAt = [&]() -> QRect {
+                                auto *detail = w.findChild<ResourceDetailPage *>();
+                                if (!overlay->pageOpen() || !detail || detail->versionRowCount() != 1) return {};
+                                return LoadingState::rowRetryRect(detail->versionList()->model()->index(0, 0));
+                            };
+                            const bool partial = pumpUntil([&] { return !retryAt().isEmpty(); }, 5000);
+                            check(partial && exact->childCount() == 2 && exact->child(1)->text(0) == QStringLiteral("old.zip") &&
+                                      files().size() == 2 && !files().first().contains(QStringLiteral("gameVersion=")),
+                                  "ZJ1 ATM9 树与详情共用两页请求，第二页异常仍可下载首批", files().join(' '));
+                            api.filesBody = complete;
+                            if (partial) clickRow(w.findChild<ResourceDetailPage *>()->versionList(), retryAt().center());
+                            const bool shown = pumpUntil(readyDetail, 5000);
+                            check(shown && exact->childCount() == 1 && exact->child(0)->text(0) == QStringLiteral("old.zip") &&
+                                      files().size() == 3,
+                                  "ZJ1 仅在详情重试后树同步恢复，精确行只列对应版本，详情列全", files().join(' '));
+                            if (overlay->pageOpen()) overlay->closeOverlay();
+                            QApplication::processEvents();
+                            clickRow(results, results->visualItemRect(series).center());
+                            check(pumpUntil([&] { return series->childCount() == 1 &&
+                                            series->child(0)->text(0) == QStringLiteral("new.zip"); }, 3000) &&
+                                      files().size() == 3,
+                                  "ZJ1 回到树展开 26.x 在同一份整合包清单中筛选", files().join(' '));
+                            clickRow(results, hitRect.center());
+                            check(pumpUntil(readyDetail, 3000) && files().size() == 3,
+                                  "ZJ1 再次打开整合包详情命中缓存", files().join(' '));
+                            if (overlay->pageOpen()) overlay->closeOverlay();
+                            QApplication::processEvents();
+
+                            auto *store = w.findChild<ResourceStore *>(QString(), Qt::FindDirectChildrenOnly);
+                            check(store != nullptr, "ZJ1 使用主窗口的资源缓存");
+                            if (store) {
+                                const auto hasFile = [](QTreeWidgetItem *row, const QString &name) {
+                                    return row->childCount() == 1 && row->child(0)->text(0) == name;
+                                };
+                                // 两行之前都成功了，详情取到的新清单也要同步到树里的两个系列。
+                                store->releaseMemoryCache();
+                                api.filesBody.replace("old.zip", "fresh.zip").replace("new.zip", "fresh26.zip");
+                                clickRow(results, results->visualItemRect(hit).center());
+                                check(pumpUntil([&] {
+                                          return readyDetail() && hasFile(exact, QStringLiteral("fresh.zip")) &&
+                                                 hasFile(series, QStringLiteral("fresh26.zip"));
+                                      }, 5000) && files().size() == 4,
+                                      "ZJ1 详情刷新同步已加载的树行，保留各自的游戏版本筛选", files().join(' '));
+                                if (overlay->pageOpen()) overlay->closeOverlay();
+                                QApplication::processEvents();
+
+                                const auto reopen = [&] {
+                                    if (exact->isExpanded()) clickRow(results, results->visualItemRect(exact).center());
+                                    clickRow(results, results->visualItemRect(exact).center());
+                                };
+                                reopen();
+                                check(hasFile(exact, QStringLiteral("fresh.zip")) && files().size() == 4,
+                                      "ZJ1 折叠重展仍有效的清单无需再次查询");
+                                store->releaseMemoryCache();
+                                api.filesBody.replace("fresh.zip", "next.zip").replace("fresh26.zip", "next26.zip");
+                                reopen();
+                                check(pumpUntil([&] {
+                                          return hasFile(exact, QStringLiteral("next.zip")) &&
+                                                 hasFile(series, QStringLiteral("next26.zip"));
+                                      }, 5000) && files().size() == 5,
+                                      "ZJ1 释放缓存后重新展开会更新同一项目的所有已加载行", files().join(' '));
+                            }
+                        }
+                        api.filesBody = savedFiles;
+                        categories->setCurrentRow(kindRow);
+                        QApplication::processEvents();
+                    }
+                    prev->click();
+                    check(results->topLevelItemCount() == 2 &&
+                              api.requests.filter(QStringLiteral("classId=4471")).size() == pages.size(),
+                          "ZJ1 回翻使用整合包结果缓存，保留同前缀的真实项目");
+                }
+                const int both = source->findData(QStringLiteral("all"));
+                check(both >= 0, "ZJ1 整合包可同时搜索两个来源");
+                if (both >= 0) {
+                    source->setCurrentIndex(both);
+                    api.curseForgeSearchStatus = 522;
+                    api.holdSearchFragment = QStringLiteral("query=atm");
+                    api.searchBody = QByteArrayLiteral(R"({"hits":[
+                      {"project_id":"atm10","title":"All the Mods 10","slug":"all-the-mods-10"}
+                    ],"offset":0,"limit":20,"total_hits":1})");
+                    edit->setText(QStringLiteral("atm"));
+                    submit->click();
+                    const auto shown = [&] {
+                        return results->topLevelItemCount() >= 1 &&
+                               results->topLevelItem(0)->text(0) == QStringLiteral("All the Mods 10");
+                    };
+                    check(pumpUntil([&] { return !api.heldSearchReplies.isEmpty() && shown(); }, 5000),
+                          "ZJ1 缩写查询未回时立即显示 Modrinth 全名查询的首屏");
+                    api.holdSearchFragment.clear();
+                    api.releaseSearchReplies();
+                    check(pumpUntil([&] {
+                        return shown() && results->topLevelItemCount() == 2 &&
+                               next->toolTip().contains(QStringLiteral("522"));
+                    }, 10000), "ZJ1 CurseForge 镜像 522 只增加失败提示，Modrinth 成功行仍保留且不重复");
+                    api.curseForgeSearchStatus = 0;
+                }
+                api.requests.clear();
+            }
+        }
         api.searchBody = QByteArrayLiteral(R"({"data":[
           {"id":2990000000,"name":"Page one","slug":"page-one",
             "latestFilesIndexes":[{"gameVersion":"1.21.1","modLoader":4}]}
@@ -1238,6 +1423,62 @@ void runResourceDetailPageTests() {
             QDesktopServices::unsetUrlHandler(QStringLiteral("https"));
             AppPaths::setLocalDataRootOverride(previousDataRoot);
             ModNameIndex::releaseLocal();
+        }
+
+        // 清单和单文件两条路径都要保留平台的不可用原因，并指出具体版本。
+        auto *controller = w.findChild<ResourcePageController *>();
+        check(controller != nullptr, "ZJ8 能取得资源详情控制器");
+        if (controller) {
+            controller->setup();
+            auto &detailState = controller->state();
+            detailState = {};
+            detailState.open = true;
+            detailState.kind = ResourceCatalog::Kind::Modpack;
+            detailState.source = ResourceCatalog::Source::CurseForge;
+            detailState.projectId = QStringLiteral("490660");
+            detailState.title = QStringLiteral("Example");
+
+            // 在同一事件循环内接连交付预览和完整清单，确保名字回信晚于两次渲染。
+            const auto withDependency = ResourceCatalog::parseCurseForgeVersions(QByteArrayLiteral(
+                R"({"data":[{"id":43,"fileName":"pack.zip","gameVersions":["1.20.1","Forge"],
+                    "dependencies":[{"modId":999551,"relationType":3}]}]})"));
+            const int before = api.projectBatchHits;
+            api.projectBatchBody = QByteArrayLiteral(
+                R"({"data":[{"id":999551,"name":"Late dependency","slug":"late-dependency"}]})");
+            controller->setVersions(withDependency, {}, true);
+            controller->setVersions(withDependency, {}, false);
+            auto *dependencies = controller->page()->findChild<QLabel *>(ResourceDetailPage::dependenciesLabelName());
+            check(dependencies && dependencies->text() == ModDependencies::detailPrerequisiteCountText(1),
+                  "ZJ8 补齐清单后仍显示待查询的前置数量");
+            check(pumpUntil([&] {
+                      return dependencies && dependencies->text().contains(QStringLiteral("Late dependency"));
+                  }, 5000) && api.projectBatchHits == before + 1,
+                  "ZJ8 晚于完整清单的前置名称正常显示，同一项目只查一次",
+                  dependencies ? dependencies->text() : QString());
+            detailState.versions = ResourceCatalog::parseCurseForgeVersions(QByteArrayLiteral(R"({"data":[
+                {"id":41,"displayName":"Pack 8.1","serverPackFileId":51},
+                {"id":51,"isServerPack":true,"fileName":"blocked.zip","isAvailable":false},
+                {"id":42,"displayName":"Pack 8.2","serverPackFileId":52},
+                {"id":52,"isServerPack":true}]})"));
+            const auto warningFor = [&](const QString &id, const QString &version) {
+                PromptAnswerer prompts({0});
+                prompts.start();
+                controller->downloadServerPack(id);
+                pumpUntil([&] { return !prompts.answered.isEmpty(); }, 5000);
+                prompts.stop();
+                return prompts.answered.size() == 1 && prompts.answered.first().title.contains(version) &&
+                       prompts.answered.first().text.contains(QStringLiteral("文件不可用"));
+            };
+            api.singleFileHits = 0;
+            api.singleFileStatus = 404;
+            check(warningFor(QStringLiteral("41"), QStringLiteral("Pack 8.1")) && api.singleFileHits == 0,
+                  "ZJ8 清单已标记服务端包不可用时显示版本和原因，不再查询单文件");
+            api.singleFileStatus = 200;
+            api.singleFileBody = QByteArrayLiteral(R"({"data":{"id":52,"modId":490660,"isServerPack":true,
+                "fileName":"blocked.zip","isAvailable":false}})");
+            check(warningFor(QStringLiteral("42"), QStringLiteral("Pack 8.2")) && api.singleFileHits == 1,
+                  "ZJ8 清单只有文件号时补查，HTTP 200 但不可用仍提示对应版本和原因");
+            detailState = {};
         }
     }
 

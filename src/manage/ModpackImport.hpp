@@ -81,6 +81,20 @@ struct BundledLibrary {
     QString sha1;
 };
 
+/// 已安装整合包的来历。来源只取自下载时的平台响应，压缩包自身只能提供显示名和版本文字。
+/// releaseId 是平台的发行版 / 文件 ID，与包内清单的 versionId（作者写的版本号）分开。
+struct Origin {
+    bool imported = false;
+    QString name, version;
+    QString platform, projectId, releaseId, slug;
+
+    bool isPack() const { return imported; }
+    bool hasProject() const;
+    QString versionsUrl() const;
+    QJsonObject toJson() const;
+    static Origin fromJson(const QJsonObject &value);
+};
+
 /// 一份解析好的整合包清单。
 struct Pack {
     Format format = Format::Unknown;
@@ -138,6 +152,9 @@ struct Pack {
     int recommendedMemoryMb = 0;
     /// 包内与 instance.cfg 同级的 MultiMC / Prism 图标条目。
     QString instanceIconEntry;
+    Origin origin;
+    /// 本地导入和旧版续装也留标记，不从名称、图标、包格式或包内模组推断平台项目。
+    Origin installationOrigin() const;
     /// 清单里点了名的文件总数（**不管下不下得成**）。确认框上那句"要下载的文件：N 个"
     /// 用它：CurseForge 的 N 条在这一步还只是号，但用户要知道的正是"这个包有多大"。
     int fileCount() const { return files.size() + pendingRefs.size(); }
@@ -396,6 +413,16 @@ CurseForgeFiles parseCurseForgeFileInfo(const QByteArray &json, const QList<Pack
 /// CurseForge 网页自己的公开文件列表地址（`pageIndex` 从 0 开始，`pageSize <= 50`）。
 QString curseForgeWebFilesUrl(int projectId, int pageIndex, int pageSize = 50);
 
+/**
+ * @brief CurseForge 网页自己的**单文件**地址（免密钥）。
+ * @param projectId / @param fileId 正整数；不是就回空串（那两个号是要拼进地址里的）。
+ * @param webBase 非空则用它当根（验证工程拿它指到本机的假服务器上）；空 = 官方那个网站根。
+ *
+ * 清单里没有服务端包、社区镜像的单文件接口也 404 时，改问这一发：它给 `fileName` +
+ * `fileLength`（够拼官方 CDN 地址了），不给 `downloadUrl`、不给 sha1、也不给 `isAvailable`。
+ */
+QString curseForgeWebFileUrl(qint64 projectId, qint64 fileId, const QString &webBase = QString());
+
 /// 解析公开文件列表的一页：只保留编号、文件名、字节数，以及分页信息。
 CurseForgeWebFilePage parseCurseForgeWebFilePage(const QByteArray &json);
 
@@ -475,6 +502,25 @@ QHash<int, int> parseCurseForgeClassIds(const QByteArray &json, QString *problem
  * （见 VersionManager）。
  */
 QString curseForgeApiBase(const QString &apiKey, const QString &override = QString());
+
+/**
+ * @brief 这条接口根是不是那台不要 key 的社区镜像（`curseForgeApiBase()` 没填 key 时的那一台）。
+ * @param apiBase `curseForgeApiBase()` 的返回值。
+ *
+ * 镜像和官方**不是一回事**：镜像不同步多数服务端包（实测：客户端文件条条带
+ * `serverPackFileId`，清单里一条服务端包都没有；单文件接口对它们一律 404）。所以同一发
+ * 404 在两台机器上说的是两件事，报错那句要分开写（见 ResourceStore 里服务端包那一发）。
+ */
+bool curseForgeBaseIsCommunityMirror(const QString &apiBase);
+
+/**
+ * @brief 这条接口根是不是官方那一台（`api.curseforge.com`，要 `x-api-key`）。
+ * @param apiBase `curseForgeApiBase()` 的返回值。
+ *
+ * 官方说"没有这个文件"就是没有（服务端包这条路上它给得全）；镜像和自定义接口说没有，
+ * 还该去网站那套免密钥接口再问一次（见 `curseForgeWebFileUrl()`）。
+ */
+bool curseForgeBaseIsOfficial(const QString &apiBase);
 
 /**
  * @brief 记一次「这个 CurseForge 接口端点刚刚网关级失败」（552 / 520–527 / 530）。

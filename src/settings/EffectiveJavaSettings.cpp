@@ -105,8 +105,11 @@ EffectiveJavaSettings resolveJavaSettings(const EffectiveJavaSettings &global,
                                           const JavaSettingsOverride &override) {
     EffectiveJavaSettings result = global;
 
+    result.autoJava = override.usesAutomaticJava(global.autoJava);
     if (override.javaPath.has_value()) {
         result.javaPath = *override.javaPath;
+    } else if (override.autoJava) {
+        result.javaPath.clear();
     }
     if (override.extraJvmArgs.has_value()) {
         result.extraJvmArgs = *override.extraJvmArgs;
@@ -127,14 +130,6 @@ EffectiveJavaSettings resolveJavaSettings(const EffectiveJavaSettings &global,
     result.autoMemory =
         override.autoMemory.value_or(global.autoMemory && !override.xmx.has_value());
 
-    return result;
-}
-
-JavaSettingsOverride withoutMemoryOverride(const JavaSettingsOverride &override) {
-    JavaSettingsOverride result = override;
-    result.xmx.reset();
-    result.xms.reset();
-    result.autoMemory.reset();
     return result;
 }
 

@@ -20,11 +20,14 @@
 
 QJsonObject MainWindow::snapshotDownloadContinuation() const {
     if (m_serverInstall && m_serverInstall->ownsDownloadBatch()) return m_serverInstall->downloadContinuation();
+    // 暂停时原更新任务仍持有预检结果、还原点和发布计划，不能脱离该任务重放文件。
+    if (m_updateBatch.task != Tasks::invalidTaskId() && m_downloadTaskLedger->task() == Tasks::invalidTaskId())
+        return {{"kind", "mod-update-live"}};
     const auto pending = m_pendingModpackImports.constFind(m_downloadTaskLedger->resourceLabel());
     if (pending != m_pendingModpackImports.cend() && pending->taskId == m_downloadTaskLedger->task()) {
         return {{"kind", "modpack"}, {"root", pending->gameRoot}, {"instance", pending->instanceName},
                 {"archive", QFileInfo(pending->path).absoluteFilePath()}, {"coverCacheId", pending->coverCacheId},
-                {"packTitle", pending->packTitle}};
+                {"packTitle", pending->packTitle}, {"modpack", pending->packOrigin.toJson()}};
     }
     auto intent = m_versionManager->downloadContinuation();
     if (intent.isEmpty() || intent.value("kind") == "modpack" ||
@@ -91,9 +94,10 @@ bool MainWindow::continueDownloadInstallation(Tasks::TaskId id, const QJsonObjec
         beginFolderSwitchHold();
         const QString coverCacheId = intent.value("coverCacheId").toString();
         const QString packTitle = intent.value("packTitle").toString();
-        QTimer::singleShot(0, this, [this, archive, instance, id, coverCacheId, packTitle] {
+        const auto origin = ModpackImport::Origin::fromJson(intent.value("modpack").toObject());
+        QTimer::singleShot(0, this, [this, archive, instance, id, coverCacheId, packTitle, origin] {
             m_importController->importModpackOneClick(archive, instance, id, /*allowRename=*/false, coverCacheId,
-                                                      packTitle);
+                                                      packTitle, origin);
             endFolderSwitchHold();
         });
         return true;

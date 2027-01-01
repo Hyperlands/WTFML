@@ -57,6 +57,9 @@ struct VersionDisplayParts {
     /// 一个地方单独去读一次，实例树每一行就多一次文件打开。图标和显示名是同一次
     /// 读取的两半。
     QString icon;
+    // 实例树刷新时一并取来源。包名可能为空，不能拿名称充当整合包身份。
+    bool isModpack = false;
+    QString modpackName{};
 
     bool operator==(const VersionDisplayParts &) const = default;
 };

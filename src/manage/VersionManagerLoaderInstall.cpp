@@ -58,6 +58,7 @@
 #include "../download/InstallerFailure.hpp"
 #include "../download/LegacyForgeInstall.hpp"
 #include "../download/LoaderMeta.hpp"
+#include "../download/NeoForgeInstall.hpp"
 #include "../download/LocalFileReuse.hpp"
 #include "../download/ResourceCatalog.hpp"
 #include "../launcher/LibraryRules.hpp"
@@ -411,7 +412,6 @@ void VersionManager::startLoaderInstall(const QString &gameVersion, LoaderKind k
     m_loaderInstall.reset();
     m_installerSourceOverrideSet = false;
     m_installerSourceSwitched = false;
-    m_installerClasspathAddon.clear();
     if (installerProcess) {
         installerProcess->setProperty("wtfmlCertificateRetried", false);
         // 卡死重起只给一次（见 kInstallerStallTimeoutMs）；这两个计数每次新安装都从零开始。
@@ -858,34 +858,56 @@ void VersionManager::startInstallerDownload() {
     m_loaderInstall.installerPath =
         AppPaths::installerCacheDir() + QLatin1Char('/') + m_loaderInstall.installerFileName;
 
+    m_loaderInstall.phase = LoaderInstall::Phase::FetchingInstallerToken;
     emit loaderInstallMessage(tr("正在下载 %1 %2 安装器…")
                                   .arg(m_loaderInstall.loaderName, m_loaderInstall.loaderVersion));
+    if (m_loaderInstall.phase != LoaderInstall::Phase::FetchingInstallerToken) return;
 
     if (m_loaderInstall.kind == LoaderKind::OptiFine) {
         downloadInstallerJar({});
         return;
     }
 
-    // 摘要只问发布方，且必须与当前 Maven 坐标对应。旧版 Forge 切换坐标时也重新查询。
-    m_loaderInstall.phase = LoaderInstall::Phase::FetchingInstallerToken;
-    const QUrl checksumUrl(m_loaderInstall.installerUrl + QStringLiteral(".sha1"));
+    m_loaderInstall.neoOffline = m_loaderInstall.kind == LoaderKind::NeoForge &&
+                                 downloadManager->useMirror() && !RegionPolicy::restricted();
+    const QString cdn = m_loaderInstall.neoOffline ? NeoForgeInstall::cdnUrl(official) : QString();
+    const QString url = cdn.isEmpty() ? m_loaderInstall.installerUrl : cdn;
+    requestInstallerChecksum(QUrl(url + QStringLiteral(".sha1")), !cdn.isEmpty());
+}
+
+void VersionManager::requestInstallerChecksum(const QUrl &checksumUrl, bool fromCdn) {
     QNetworkRequest request(checksumUrl);
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::SameOriginRedirectPolicy);
     const auto index = m_loaderInstall.listJobs.size();
     m_loaderInstall.listJobs.append(RequestBudget::ControlGet::start(
         this, loaderNetworkManager(), request, 8000,
-        [this, index, checksumUrl](QNetworkReply *reply, const QString &) {
+        [this, index, checksumUrl, fromCdn](QNetworkReply *reply, const QString &) {
             m_loaderInstall.listJobs[index] = nullptr;
             if (reply) reply->deleteLater();
             if (m_loaderInstall.phase != LoaderInstall::Phase::FetchingInstallerToken) return;
             QString sha1;
             if (reply && reply->error() == QNetworkReply::NoError && reply->url() == checksumUrl &&
                 reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 200 &&
+                !reply->property(RequestBudget::kBodyTooLargeProperty).toBool() &&
+                !reply->property(RequestBudget::kDeadlineExpiredProperty).toBool() &&
                 reply->bytesAvailable() <= 1024) {
                 sha1 = LoaderMeta::installerSha1(reply->readAll(), m_loaderInstall.installerFileName);
             }
+            if (sha1.isEmpty() && fromCdn) {
+                emit loaderInstallMessage(tr("NeoForge 镜像校验信息不可用，正在向官方源查询…"));
+                if (m_loaderInstall.phase == LoaderInstall::Phase::FetchingInstallerToken)
+                    requestInstallerChecksum(QUrl(m_loaderInstall.installerUrl + QStringLiteral(".sha1")), false);
+                return;
+            }
+            if (sha1.isEmpty()) {
+                qWarning() << "Installer SHA-1 unavailable; official download only:"
+                           << checksumUrl.host() << "http="
+                           << (reply ? reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() : 0)
+                           << "error=" << (reply ? int(reply->error()) : -1)
+                           << "timeout=" << (reply && reply->property(RequestBudget::kDeadlineExpiredProperty).toBool());
+            }
             downloadInstallerJar(sha1);
-        }, 1024));
+        }, 1024, 2));
 }
 
 void VersionManager::downloadInstallerJar(const QString &expectedSha1) {
@@ -897,18 +919,16 @@ void VersionManager::downloadInstallerJar(const QString &expectedSha1) {
     m_loaderInstall.phase = LoaderInstall::Phase::WaitingInstallerJar;
     // 无可信摘要时只从官方重新下载。取得摘要后，镜像响应和旧缓存都须逐字节校验。
     const QString officialUrl = m_loaderInstall.installerUrl;
+    m_loaderInstall.installerSha1 = expectedSha1;
     if (expectedSha1.isEmpty()) {
         downloadManager->downloadFile(officialUrl, m_loaderInstall.installerPath,
                                       {}, -1, VerifyMode::AlwaysDownload);
     } else {
-        const QString installerUrl = downloadManager->endpoint(officialUrl);
-        QString fallbackUrl = officialUrl;
-        if (!RegionPolicy::restricted() && m_loaderInstall.kind == LoaderKind::NeoForge && installerUrl == officialUrl &&
-            !downloadManager->isMirrorDemoted()) {
-            fallbackUrl = DownloadManager::mirrorUrl(officialUrl);
-        }
+        // NeoForge 用官方坐标登记作业，下载器在实际入队时按镜像状态选源，重试时重新选择。
+        const QString installerUrl = m_loaderInstall.kind == LoaderKind::NeoForge
+                                         ? officialUrl : downloadManager->endpoint(officialUrl);
         downloadManager->downloadFile(installerUrl, m_loaderInstall.installerPath,
-                                      expectedSha1, -1, VerifyMode::SizeAndSha1, fallbackUrl);
+                                      expectedSha1, -1, VerifyMode::SizeAndSha1, officialUrl);
     }
     endOwnBatch();
 }
@@ -984,6 +1004,8 @@ VersionManager::InstallerOptions VersionManager::parseInstallerHelp(const QStrin
     // 不需要更细的解析 —— 真要按行解析 joptsimple 的排版反而更容易被下一个版本改坏。
     options.supportsInstallClient = helpText.contains(QStringLiteral("--installClient"));
     options.supportsMirror = helpText.contains(QStringLiteral("--mirror"));
+    static const QRegularExpression offline(QStringLiteral(R"((?:^|\s)--offline(?:\s|$))"));
+    options.supportsOffline = offline.match(helpText).hasMatch();
     return options;
 }
 
@@ -1031,7 +1053,8 @@ QStringList VersionManager::installerArgumentsWithClasspath(
 
 bool VersionManager::switchInstallerSource() {
     // 老安装器没有 --mirror，换根没有意义；已经切过一次也不再绕圈。
-    if (RegionPolicy::restricted() || m_installerSourceSwitched || !m_installerOptions.supportsMirror ||
+    if (m_loaderInstall.neoOffline || RegionPolicy::restricted() || m_installerSourceSwitched ||
+        !m_installerOptions.supportsMirror ||
         m_loaderInstall.kind == LoaderKind::OptiFine) {
         return false;
     }
@@ -1117,6 +1140,17 @@ void VersionManager::probeInstallerOptions() {
     emit loaderInstallMessage(tr("正在检查 %1 安装器支持的命令行选项…")
                                   .arg(m_loaderInstall.loaderName));
 
+    if (m_loaderInstall.phase != LoaderInstall::Phase::ProbingInstallerOptions) return;
+    if (m_loaderInstall.neoOffline) {
+        // 没有远端摘要时，只允许官方重新下载的字节作为后续两次核对的基准。
+        const QString sha1 = fileSha1Hex(m_loaderInstall.installerPath);
+        if (sha1.isEmpty() || (!m_loaderInstall.installerSha1.isEmpty() &&
+                               sha1 != m_loaderInstall.installerSha1)) {
+            failLoaderInstall(tr("NeoForge 安装器文件已更改，请重试。"));
+            return;
+        }
+        m_loaderInstall.installerSha1 = sha1;
+    }
     installerProcess->setProgram(m_installerProgram);
     installerProcess->setArguments({QStringLiteral("-jar"), m_loaderInstall.installerPath,
                                     QStringLiteral("--help")});
@@ -1151,6 +1185,11 @@ void VersionManager::onProbeFinished(int exitCode, bool crashed) {
                  << m_installerOptions.supportsInstallClient << m_installerOptions.supportsMirror;
     }
 
+    if (m_loaderInstall.neoOffline &&
+        (!m_installerOptions.supportsInstallClient || !m_installerOptions.supportsOffline)) {
+        failLoaderInstall(tr("此 NeoForge 安装器不支持离线安装。请更换加载器版本或在下载设置中选择官方源。"));
+        return;
+    }
     if (!m_installerOptions.supportsInstallClient) {
         // 老安装器把"装客户端"做成了图形界面（不给参数就弹窗等人点），命令行里没有这条路。
         // 别在这儿判死刑 —— 那个年代的安装器把自己该做的事全写在自己 jar 里那份
@@ -1161,7 +1200,7 @@ void VersionManager::onProbeFinished(int exitCode, bool crashed) {
         return;
     }
 
-    if (m_installerOptions.probed && !m_installerOptions.supportsMirror &&
+    if (!m_loaderInstall.neoOffline && m_installerOptions.probed && !m_installerOptions.supportsMirror &&
         downloadManager->mirrorPreferred()) {
         emit loaderInstallMessage(tr("安装器不支持 --mirror，将从官方源下载其依赖。启动器负责的下载仍使用当前镜像。"));
     }
@@ -1169,106 +1208,66 @@ void VersionManager::onProbeFinished(int exitCode, bool crashed) {
 }
 
 bool VersionManager::prefetchNeoForgeInstallerLibraries() {
-    if (m_loaderInstall.kind != LoaderKind::NeoForge || m_loaderInstall.triedInstallerLibraryPrefetch)
-        return false;
-    m_loaderInstall.triedInstallerLibraryPrefetch = true;
-
+    if (m_loaderInstall.kind != LoaderKind::NeoForge) return false;
+    if (m_loaderInstall.neoOffline && fileSha1Hex(m_loaderInstall.installerPath) != m_loaderInstall.installerSha1) {
+        failLoaderInstall(tr("NeoForge 安装器文件已更改，请重试。"));
+        return true;
+    }
     const auto readProfile = [this](const QString &name) {
         QByteArray contents;
-        if (ZipUtil::readEntry(m_loaderInstall.installerPath, name, &contents) != ZipUtil::EntryStatus::Ok)
+        if (ZipUtil::readEntry(m_loaderInstall.installerPath, name, &contents, nullptr,
+                               QString(), 16LL * 1024 * 1024) != ZipUtil::EntryStatus::Ok)
             return QJsonObject();
         return QJsonDocument::fromJson(contents).object();
     };
-    const auto installProfile = readProfile(QStringLiteral("install_profile.json"));
-    const auto launchProfile = readProfile(QStringLiteral("version.json"));
-    if (installProfile.value("minecraft").toString() != m_loaderInstall.gameVersion ||
-        !LoaderMeta::checkInstallerResult(launchProfile, m_loaderInstall.gameVersion, m_loaderInstall.loaderId).ok())
-        return false;
+    // 扁平安装没有 versions/<原版>；只用本次取到的原版清单。
+    const auto plan = NeoForgeInstall::inputs(readProfile(QStringLiteral("install_profile.json")),
+                                               readProfile(QStringLiteral("version.json")),
+                                               m_loaderInstall.vanillaJson, m_loaderInstall.gameVersion,
+                                               m_loaderInstall.loaderId);
+    if (!plan.valid) {
+        if (!m_loaderInstall.neoOffline) return false;
+        failLoaderInstall(tr("无法核对 NeoForge 客户端安装清单或映射信息。请检查游戏与加载器版本。"));
+        return true;
+    }
 
-    static const QRegularExpression sha1Pattern(QStringLiteral("^[0-9a-fA-F]{40}$"));
-    const QUrl repository(LoaderMeta::neoForgeMavenRoot());
-    QMap<QString, Library> libraries;
-    for (const auto &profile : {installProfile, launchProfile}) {
-        for (const auto &library : downloadManager->extractLibraries(profile)) {
-            const QUrl url(library.url);
-            if (url.scheme() != repository.scheme() || url.host() != repository.host() ||
-                url.port() != -1 || !url.userInfo().isEmpty() || !url.path().startsWith(repository.path()) ||
-                !sha1Pattern.match(library.sha1).hasMatch() || library.size <= 0)
-                continue;
-            const QString pathKey = library.path.toCaseFolded();
-            const auto previous = libraries.constFind(pathKey);
-            if (previous != libraries.constEnd() &&
-                (previous->size != library.size ||
-                 previous->sha1.compare(library.sha1, Qt::CaseInsensitive) != 0)) return false;
-            libraries.insert(pathKey, library);
+    m_loaderInstall.patchedClient = plan.patched;
+    m_loaderInstall.mappingSha1 = plan.mappings.sha1;
+    // 两种预取模式都会向共享库写文件。补丁虽由安装器生成，也在入队前检查它的最终落点。
+    const QString root = resolvedLibraryRoot(AppPaths::libraryDir());
+    if (!safeLibraryDestination(root, plan.patched)) {
+        failLoaderInstall(tr("NeoForge 依赖路径超出了运行库目录，已停止安装。"));
+        return true;
+    }
+    for (const auto &file : plan.libraries) {
+        if (!safeLibraryDestination(root, file.path)) {
+            failLoaderInstall(tr("NeoForge 依赖路径超出了运行库目录，已停止安装。"));
+            return true;
         }
     }
+    const auto count = plan.libraries.size() + (plan.mappings.valid() ? 1 : 0);
+    beginOwnBatch();
+    m_loaderInstall.phase = LoaderInstall::Phase::PrefetchingInstallerLibraries;
+    m_installerClock.start();
+    installerTimer->start();
+    emit loaderInstallMessage(tr("正在下载并校验 NeoForge 依赖（%1 个文件）…").arg(count));
+    if (m_loaderInstall.phase != LoaderInstall::Phase::PrefetchingInstallerLibraries) return true;
 
-    // NeoForge 安装器在跑 processor 时会自己请求 Mojang 的映射表。那条 Java
-    // HttpURLConnection 这条链在日志里会 SSL 握手断掉，官方和镜像的 Maven 库却都正常。
-    // 安装器优先从自己的 classpath 里找 `maven/minecraft/<版本>/client_mappings.txt`，
-    // 所以把同一份官方映射按 SHA-1 和字节数预取到旁路目录，启动时接到 classpath 上。
-    const QJsonObject mappingObject = getVersionJson(m_loaderInstall.gameVersion)
-                                          .value(QStringLiteral("downloads"))
-                                          .toObject()
-                                          .value(QStringLiteral("client_mappings"))
-                                          .toObject();
-    const QUrl mappingUrl(mappingObject.value(QStringLiteral("url")).toString());
-    const QString mappingSha1 = mappingObject.value(QStringLiteral("sha1")).toString();
-    const qint64 mappingSize =
-        mappingObject.value(QStringLiteral("size")).toVariant().toLongLong();
-    const bool mappingsUsable =
-        LoaderMeta::isSafeVersionId(m_loaderInstall.gameVersion) &&
-        mappingUrl.scheme() == QLatin1String("https") &&
-        mappingUrl.host() == QLatin1String("piston-data.mojang.com") &&
-        sha1Pattern.match(mappingSha1).hasMatch() && mappingSize > 0;
-    if (mappingsUsable) {
-        m_installerClasspathAddon = AppPaths::installerCacheDir() +
-                                    QStringLiteral("/neoforge-mappings-") +
-                                    m_loaderInstall.gameVersion;
-        const QString mappingPath =
-            QDir(m_installerClasspathAddon)
-                .filePath(QStringLiteral("maven/minecraft/") + m_loaderInstall.gameVersion +
-                          QStringLiteral("/client_mappings.txt"));
-        if (!QDir().mkpath(QFileInfo(mappingPath).absolutePath())) return false;
-        beginOwnBatch();
-        m_loaderInstall.phase = LoaderInstall::Phase::PrefetchingInstallerLibraries;
-        m_installerClock.start();
-        installerTimer->start();
-        downloadManager->downloadFile(mappingUrl.toString(), mappingPath, mappingSha1.toLower(),
-                                      mappingSize, VerifyMode::SizeAndSha1);
+    if (plan.mappings.valid()) {
+        const auto &file = plan.mappings;
+        const QString cache = AppPaths::installerCacheDir() + QStringLiteral("/mappings/") + file.sha1;
+        const QString url = m_loaderInstall.neoOffline
+                                ? DownloadManager::mirrorBase() + QUrl(file.url).path() : file.url;
+        downloadManager->downloadFile(url, cache, file.sha1, file.size, VerifyMode::SizeAndSha1,
+                                      url == file.url ? QString() : file.url);
     }
-    if (libraries.isEmpty() && !mappingsUsable) return false;
-
-    emit loaderInstallMessage(tr("正在并行下载并校验 NeoForge 依赖与 Mojang 映射，最多等待 %1 秒…")
-                                  .arg(kNeoForgeAttemptTimeoutMs / 1000));
-    if (!mappingsUsable) {
-        beginOwnBatch();
-        m_loaderInstall.phase = LoaderInstall::Phase::PrefetchingInstallerLibraries;
-        m_installerClock.start();
-        installerTimer->start();
-    }
-    const QString libraryRoot = AppPaths::libraryDir();
-    // 安装器 jar 那一发如果先慢过一次，整个镜像主机会被降级 5 分钟；那会让下面
-    // 这批明明能从 BMCLAPI 拿到的库全部绕回官方。预取开始前先清掉这个降级。
-    downloadManager->clearMirrorDemotion();
-    for (const auto &library : libraries) {
-        // BMCLAPI 对部分 NeoForge 大文件会 302 到 openbmclapi 的随机端口，代理/VPN
-        // 常常只放行 443；CreeperHost 是同一批 Maven 内容的直连镜像，先走它。
-        // 再退回原官方地址；两条都带 SHA-1 和大小，谁成功都要过校验。
-        QString preferred = library.url;
-        const QUrl officialUrl(library.url);
-        if (!RegionPolicy::restricted() && officialUrl.host() == QLatin1String("maven.neoforged.net") &&
-            officialUrl.path().startsWith(QLatin1String("/releases/"))) {
-            preferred = QStringLiteral("https://maven.creeperhost.net/") +
-                        officialUrl.path().mid(10);
-        }
-        const QString fallback = preferred != library.url ? library.url : QString();
-        const QString primary = preferred;
-        qInfo().noquote() << "NeoForge prefetch source:" << primary
-                          << "fallback:" << (fallback.isEmpty() ? QStringLiteral("-") : fallback);
-        downloadManager->downloadFile(primary, QDir(libraryRoot).filePath(library.path),
-                                      library.sha1.toLower(), library.size, VerifyMode::SizeAndSha1, fallback);
+    for (const auto &file : plan.libraries) {
+        if (m_loaderInstall.phase != LoaderInstall::Phase::PrefetchingInstallerLibraries) return true;
+        // NeoForge Maven 路由由下载器按原坐标重建。Mojang / Forge 的库走已有镜像规则。
+        const bool neo = file.url.startsWith(LoaderMeta::neoForgeMavenRoot());
+        const QString url = neo ? file.url : downloadManager->endpoint(file.url);
+        downloadManager->downloadFile(url, QDir(root).filePath(file.path), file.sha1.toLower(), file.size,
+                                      VerifyMode::SizeAndSha1, url == file.url ? QString() : file.url);
     }
     endOwnBatch();
     return true;
@@ -1438,6 +1437,22 @@ void VersionManager::startInstallerProcess() {
     }
     m_installerTargetDir = loaderWorkMinecraftDir();
 
+    // 仅把这一份已核对的资源加到 classpath，不能把可写的共享缓存作为类目录。
+    QString mappingRoot;
+    if (!m_loaderInstall.mappingSha1.isEmpty()) {
+        const QString cache = AppPaths::installerCacheDir() + QStringLiteral("/mappings/") +
+                              m_loaderInstall.mappingSha1;
+        mappingRoot = loaderWorkRoot() + QStringLiteral("/resources");
+        const QString path = QDir(mappingRoot).filePath(NeoForgeInstall::mappingPath(m_loaderInstall.gameVersion));
+        if (mappingRoot.contains(QDir::listSeparator()) ||
+            !QDir().mkpath(QFileInfo(path).absolutePath()) ||
+            (!QFileInfo::exists(path) && !QFile::copy(cache, path)) ||
+            fileSha1Hex(path) != m_loaderInstall.mappingSha1) {
+            failLoaderInstall(tr("无法在隔离工作区准备已校验的客户端映射。"));
+            return;
+        }
+    }
+
     m_installerOutput.clear();
     m_installerTicks = 0;
     m_installerClock.start();
@@ -1445,7 +1460,10 @@ void VersionManager::startInstallerProcess() {
     // phase 要在 start() **之前**设：进程起不来时 errorOccurred 会回来，那条路要靠
     // phase 认出"这次是安装器的事"。
     m_loaderInstall.phase = LoaderInstall::Phase::RunningInstaller;
-    if (optifine) {
+    if (m_loaderInstall.neoOffline) {
+        emit loaderInstallMessage(tr("正在离线安装 NeoForge %1 并生成客户端补丁…")
+                                      .arg(m_loaderInstall.loaderVersion));
+    } else if (optifine) {
         emit loaderInstallMessage(
             tr("正在运行 %1 %2 的安装器…（安装器本身为图形程序，此处使用其无界面入口；此步骤耗时最长："
                "需将原版客户端 jar 复制到新版本目录，并放置两个库）")
@@ -1454,6 +1472,14 @@ void VersionManager::startInstallerProcess() {
         emit loaderInstallMessage(
             tr("正在运行 %1 %2 的安装器…（此步骤耗时最长：需下载十余个库，并对原版客户端 jar 打两遍补丁）")
                 .arg(m_loaderInstall.loaderName, m_loaderInstall.loaderVersion));
+    }
+
+    if (m_loaderInstall.phase != LoaderInstall::Phase::RunningInstaller) return;
+    // 预取可能耗时数分钟。运行前重新核对，避免执行期间被替换的共享缓存文件。
+    if (m_loaderInstall.neoOffline && (m_loaderInstall.installerSha1.isEmpty() ||
+        fileSha1Hex(m_loaderInstall.installerPath) != m_loaderInstall.installerSha1)) {
+        failLoaderInstall(tr("NeoForge 安装器文件已更改，请重试。"));
+        return;
     }
 
     // program 和 arguments 都是**常驻**的（和下面那个环境一样）：`start()` 不带参数走的
@@ -1496,14 +1522,10 @@ void VersionManager::startInstallerProcess() {
                                                                 : LoaderMeta::forgeMavenRoot());
         QStringList arguments = forgeInstallerArguments(
             m_loaderInstall.installerPath, m_installerTargetDir, mavenRoot,
-            m_installerOptions.supportsMirror);
-        // `-jar` 只能带一个归档；装上映射旁路时改用 `-cp`，让安装器按它自己的
-        // `Downloader.LOCAL` 只读查找本项目预取的那份映射，避免 Java 再直连 Mojang。
-        if (m_loaderInstall.kind == LoaderKind::NeoForge &&
-            !m_installerClasspathAddon.isEmpty()) {
-            arguments = installerArgumentsWithClasspath(
-                m_loaderInstall.installerPath, m_installerClasspathAddon, arguments);
-        }
+            !m_loaderInstall.neoOffline && m_installerOptions.supportsMirror);
+        if (m_loaderInstall.neoOffline) arguments << QStringLiteral("--offline");
+        if (!mappingRoot.isEmpty())
+            arguments = installerArgumentsWithClasspath(m_loaderInstall.installerPath, mappingRoot, arguments);
         installerProcess->setArguments(arguments);
     }
     installerProcess->setProcessEnvironment(env);
@@ -1552,11 +1574,12 @@ QString VersionManager::installerLastOutputLine() const {
 void VersionManager::onInstallerTick() {
     const qint64 elapsed = m_installerClock.elapsed();
     if (m_loaderInstall.phase == LoaderInstall::Phase::PrefetchingInstallerLibraries) {
-        if (elapsed >= kNeoForgeAttemptTimeoutMs) {
+        const int timeout = m_loaderInstall.neoOffline ? kNeoForgeOfflinePrefetchMs : kNeoForgeAttemptTimeoutMs;
+        if (elapsed >= timeout) {
             installerTimer->stop();
             cancelOwnBatch();
             failLoaderInstall(tr("NeoForge 依赖下载达到 %1 秒上限，已停止。已下载的依赖会保留。")
-                                  .arg(kNeoForgeAttemptTimeoutMs / 1000));
+                                  .arg(timeout / 1000));
         }
         return;
     }
@@ -1572,7 +1595,8 @@ void VersionManager::onInstallerTick() {
     if (m_loaderInstall.phase != LoaderInstall::Phase::RunningInstaller) {
         return;
     }
-    if (m_loaderInstall.kind == LoaderKind::NeoForge && elapsed >= kNeoForgeAttemptTimeoutMs) {
+    if (m_loaderInstall.kind == LoaderKind::NeoForge && !m_loaderInstall.neoOffline &&
+        elapsed >= kNeoForgeAttemptTimeoutMs) {
         if (switchInstallerSource()) {
             installerProcess->setProperty("wtfmlStallRestarts", 1);
             installerProcess->setProperty("wtfmlStallRestartPending", true);
@@ -1589,7 +1613,7 @@ void VersionManager::onInstallerTick() {
     // 先看"还活不活"，再看"跑了多久"：前者是真正的卡死（死连接），后者只是慢。
     const qint64 lastOutput = installerProcess->property("wtfmlLastOutputMs").toLongLong();
     const qint64 silentMs = elapsed - lastOutput;
-    if (silentMs >= kInstallerStallTimeoutMs) {
+    if (!m_loaderInstall.neoOffline && silentMs >= kInstallerStallTimeoutMs) {
         const QString last = installerLastOutputLine();
         const int restarts = installerProcess->property("wtfmlStallRestarts").toInt();
         // 卡住的第一反应不是原样重起，而是换一条下载源；老安装器没有 --mirror 时
@@ -1611,6 +1635,11 @@ void VersionManager::onInstallerTick() {
     }
 
     if (elapsed >= kInstallerTimeoutMs) {
+        if (m_loaderInstall.neoOffline) {
+            abortInstaller(tr("NeoForge 离线安装超过 %1 分钟，已停止。最后输出：%2")
+                               .arg(elapsed / 60000).arg(installerLastOutputLine()));
+            return;
+        }
         if (switchInstallerSource()) {
             // 和卡死重启走同一条收尾：kill 之后由 finished 统一排下一趟。
             installerProcess->setProperty("wtfmlStallRestarts", 1);
@@ -1642,25 +1671,18 @@ void VersionManager::onInstallerTick() {
 }
 
 void VersionManager::onInstallerError(int processError) {
-    if (m_loaderInstall.phase == LoaderInstall::Phase::ProbingInstallerOptions) {
-        // 探针没能起来：**不在这里报错**，按"宁可信其有"往下走 —— 真正那一次安装会撞上
-        // 同一个错、报出给用户看的那句话（"安装器起不来，到设置里换一个 Java"）。
-        if (static_cast<QProcess::ProcessError>(processError) != QProcess::FailedToStart) {
-            return;  // 别的错误都跟着一个 finished 信号，那条路会收尾
-        }
-        if (installerTimer != nullptr) {
-            installerTimer->stop();
-        }
-        m_installerOptions = InstallerOptions();
-        startInstallerProcess();
-        return;
-    }
-    if (m_loaderInstall.phase != LoaderInstall::Phase::RunningInstaller) {
-        return;
-    }
+    const bool probing = m_loaderInstall.phase == LoaderInstall::Phase::ProbingInstallerOptions;
+    if (!probing && m_loaderInstall.phase != LoaderInstall::Phase::RunningInstaller) return;
     // FailedToStart 是唯一**不会**跟着一个 finished 信号的错误（进程压根没起来），
     // 所以要在这里收尾。别的（Crashed / Timedout）都会走到 finished。
     if (static_cast<QProcess::ProcessError>(processError) != QProcess::FailedToStart) {
+        return;
+    }
+    // 镜像模式的探针若未启动，不能跳过清单检查和预取直接启动 Java。
+    if (probing && !m_loaderInstall.neoOffline) {
+        if (installerTimer != nullptr) installerTimer->stop();
+        m_installerOptions = InstallerOptions();
+        startInstallerProcess();
         return;
     }
     abortInstaller(tr("无法启动 %1 安装器的 Java 进程。\n请在「设置」中选择可用的 Java 后重试。")
@@ -1720,7 +1742,7 @@ void VersionManager::onInstallerFinished(int exitCode, bool crashed) {
                            QStringLiteral(".json");
     const bool badCertificate = InstallerFailure::certificateFailure(m_installerOutput);
     const bool missingProfile = producedJsonPath.isEmpty() || !QFileInfo::exists(producedJsonPath);
-    if (!crashed && badCertificate && (exitCode != 0 || missingProfile)) {
+    if (!m_loaderInstall.neoOffline && !crashed && badCertificate && (exitCode != 0 || missingProfile)) {
         QString replacement, reason;
         if (!installerProcess->property("wtfmlCertificateRetried").toBool() &&
             GlobalJavaSettings::installerJavaFor(17, m_installerProgram, &replacement, &reason) &&
@@ -1785,6 +1807,15 @@ void VersionManager::onInstallerFinished(int exitCode, bool crashed) {
     }
 
     const QString workLibs = workMcDir + QStringLiteral("/libraries");
+    if (m_loaderInstall.neoOffline) {
+        const QString relative = QStringLiteral("libraries/") + m_loaderInstall.patchedClient;
+        const QFileInfo patched(QDir(workMcDir).filePath(relative));
+        if (!safeLibraryDestination(workMcDir, relative) ||
+            !patched.isFile() || patched.size() <= 0) {
+            failLoaderInstall(tr("NeoForge 未生成客户端补丁文件，安装已停止。"));
+            return;
+        }
+    }
     if (QDir(workLibs).exists() && !syncLibrariesInto(workLibs, AppPaths::libraryDir())) {
         failLoaderInstall(tr("无法将 %1 %2 生成的运行库同步至共享目录（%3），安装已取消。")
                               .arg(name, version, AppPaths::libraryDir()));
