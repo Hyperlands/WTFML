@@ -529,13 +529,14 @@ void runUpgradeCases(FabricApiFixtureServer &server, const QByteArray &versions)
               pageApi != nullptr ? pageApi->currentText() : QString());
     }
 
-    // ---- T46.27 新增项排第一，新增和替换都锁定预览版本。信息不全时整批不开始。----
+    // ---- T46.27 新增项排第一，手动选定的替换项锁版，自动推荐可按前置要求改选。----
     const QString apiId = FabricApi::modrinthProjectId();
     const QVariantMap info{
         {QStringLiteral("parent.jar"), QVariantMap{
             {QStringLiteral("title"), QStringLiteral("Parent")}, {QStringLiteral("oldFile"), QStringLiteral("parent.jar")},
             {QStringLiteral("platform"), QStringLiteral("modrinth")}, {QStringLiteral("projectId"), QStringLiteral("parent-mod")},
-            {QStringLiteral("projectKey"), QStringLiteral("modrinth:parent-mod")}, {QStringLiteral("versionId"), QStringLiteral("parent-2")}}},
+            {QStringLiteral("projectKey"), QStringLiteral("modrinth:parent-mod")}, {QStringLiteral("versionId"), QStringLiteral("parent-2")},
+            {QStringLiteral("lockVersion"), true}}},
         {key, QVariantMap{
             {QStringLiteral("title"), FabricApi::title()}, {QStringLiteral("oldFile"), QString()},
             {QStringLiteral("platform"), QStringLiteral("modrinth")}, {QStringLiteral("projectId"), apiId},
@@ -549,7 +550,16 @@ void runUpgradeCases(FabricApiFixtureServer &server, const QByteArray &versions)
     check(bad.isEmpty() && references.size() == 2 && references.at(0).projectId == apiId
               && references.at(0).versionId == QStringLiteral("fa-v4") && references.at(1).projectId == QStringLiteral("parent-mod")
               && references.at(1).versionId == QStringLiteral("parent-2") && selected.size() == 2,
-          "★ T46.27 新增的 Fabric API 排第一，普通替换项和新增项都锁定预览版本");
+          "★ T46.27 新增的 Fabric API 排第一，手选替换项和新增项都锁定预览版本");
+    QVariantMap recommended = info;
+    QVariantMap automaticParent = recommended.value(QStringLiteral("parent.jar")).toMap();
+    automaticParent.remove(QStringLiteral("lockVersion"));
+    recommended.insert(QStringLiteral("parent.jar"), automaticParent);
+    const auto automaticRefs = UpgradeAssessment::replacementReferences(
+        {QStringLiteral("parent.jar"), key}, recommended, nullptr, &bad, false);
+    check(bad.isEmpty() && automaticRefs.size() == 2 && automaticRefs.at(0).versionId == QStringLiteral("fa-v4")
+              && automaticRefs.at(1).projectId == QStringLiteral("parent-mod") && automaticRefs.at(1).versionId.isEmpty(),
+          "T46.27 自动推荐的替换项不因有预览版本就锁定，保留前置要求的改选空间");
     QVariantMap broken = info;
     broken.insert(QStringLiteral("parent.jar"), QVariantMap{{QStringLiteral("title"), QStringLiteral("Parent")},
                                                              {QStringLiteral("oldFile"), QStringLiteral("parent.jar")}});
