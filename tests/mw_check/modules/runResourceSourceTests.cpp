@@ -297,6 +297,10 @@ void runResourceSourceTests() {
         const ServerPackAnswer missing = ask(QStringLiteral("490660"), QStringLiteral("10565893"));
         check(missing.done && !missing.problem.isEmpty() && missing.file.filename.isEmpty(),
               "ZH6 接口回 404 时如实报错（不拿半个文件去解压）", missing.problem);
+        // 镜像那句"未同步服务端包"只给社区镜像那一台；验证工程指的本机假接口不是镜像，照旧报 HTTP 404。
+        check(missing.problem.contains(QStringLiteral("HTTP 404")) &&
+                  !missing.problem.contains(QStringLiteral("社区镜像")),
+              "ZH6 非镜像的接口回 404 时照旧报 HTTP 404（不套社区镜像那句话）", missing.problem);
 
         // 回信里的身份和问的对不上：按失败算。
         api.singleFileStatus = 200;

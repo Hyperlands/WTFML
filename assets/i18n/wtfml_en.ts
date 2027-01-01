@@ -39326,12 +39326,20 @@ Current file: %2</translation>
             <translation>Loading version list…</translation>
         </message>
         <message>
+            <source>%1 的服务端包</source>
+            <translation>Server pack for %1</translation>
+        </message>
+        <message>
             <source>此游戏版本暂无可下载的版本。</source>
             <translation>No downloads available for this game version.</translation>
         </message>
         <message>
             <source>未获取到前置模组的名称：%1</source>
             <translation>Couldn't get dependency name: %1</translation>
+        </message>
+        <message>
+            <source>无法下载「%1」的服务端包</source>
+            <translation>Can't download the server pack for “%1”</translation>
         </message>
         <message>
             <source>整合包文件已下载，正在解析清单…</source>
@@ -39388,10 +39396,6 @@ Current file: %2</translation>
         <message>
             <source>未获取到「%1」的服务端包：%2</source>
             <translation>Could not get the server pack for “%1”: %2</translation>
-        </message>
-        <message>
-            <source>无法下载服务端包</source>
-            <translation>Can't download server pack</translation>
         </message>
         <message>
             <source>服务端包已下载，正在解压…</source>
@@ -39506,6 +39510,14 @@ Current file: %2</translation>
         <message>
             <source>精确前置文件响应缺少项目身份或文件 ID 不匹配。</source>
             <translation>Exact dependency file response lacks project ID or file ID mismatches.</translation>
+        </message>
+        <message>
+            <source>读取服务端包文件失败（HTTP 404）：社区镜像未同步这一版的服务端包。在「设置 → 下载」中填写 CurseForge API 密钥后重试。</source>
+            <translation>Couldn't read the server pack file (HTTP 404): the community mirror doesn't sync this version's server pack. Add your own CurseForge API key in Settings → Download and try again.</translation>
+        </message>
+        <message>
+            <source>读取服务端包文件失败（HTTP 404）：官方接口暂时不可用，已改走社区镜像，而镜像未同步这一版的服务端包。稍后重试。</source>
+            <translation>Couldn't read the server pack file (HTTP 404): the official API is temporarily unavailable, so the request went to the community mirror, which doesn't sync this version's server pack. Try again later.</translation>
         </message>
         <message>
             <source>读取资源信息</source>

@@ -745,6 +745,17 @@ void runCurseForgeTests() {
         // 只有空白的 key 等于没填（从网页上复制很容易带一个尾随空格）。
         check(ModpackImport::curseForgeApiBase(QStringLiteral("   ")) == noKeyBase,
               "ZG5 只有空白的 key 当没填（带空格的 key 会一路变成 403）");
+        // 镜像和官方**不是一回事**：镜像不同步多数服务端包（单文件接口 404），报错那句要分开写。
+        check(ModpackImport::curseForgeBaseIsCommunityMirror(noKeyBase) &&
+                  !ModpackImport::curseForgeBaseIsCommunityMirror(
+                      QStringLiteral("https://api.curseforge.com/v1")) &&
+                  !ModpackImport::curseForgeBaseIsCommunityMirror(
+                      QStringLiteral("http://127.0.0.1:8123/v1")),
+              "ZG5 只有默认那台算社区镜像（官方与验证工程的假接口都不算）");
+        // 同一个主机上还挂着 Modrinth 的备用入口：只看主机会把那一条也当成 CurseForge 镜像。
+        check(!ModpackImport::curseForgeBaseIsCommunityMirror(
+                  QStringLiteral("https://mod.mcimirror.top/modrinth/v2")),
+              "ZG5 同一主机上的 Modrinth 入口不算 CurseForge 镜像");
 
         const RegionScope region(u"US");
         const QString official = QStringLiteral("https://api.curseforge.com/v1");

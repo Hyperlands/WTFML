@@ -417,7 +417,12 @@ void ResourcePageController::fillGroups(bool positionInitialVersion) {
                 ResourceDetail::Row packRow;
                 packRow.key = entry.id;
                 packRow.serverPack = true;
-                packRow.title = tr("服务端包");
+                // 正文写**这一版的版本号**（和上面客户端那一行同一个字符串）：一屏几十条
+                // 版本，只写"服务端包"认不出是哪一版的。版本号读不出来时退回原来那两个字
+                // （`displayName` 缺失是接口的锅，不该摆一个空的「」上去）。
+                packRow.title = entry.versionNumber.isEmpty()
+                                    ? tr("服务端包")
+                                    : tr("%1 的服务端包").arg(entry.versionNumber);
                 // 清单里带着文件时写文件名（和客户端那一行的小字同一套）；没带着就只说
                 // 「点一下去问」—— 文件号对用户没有意义，不摆上去。
                 packRow.subText = entry.serverPack.file.filename.isEmpty()
@@ -601,8 +606,13 @@ void ResourcePageController::onServerPackFinished(const QString &requestKey,
         return;
     }
     if (!problem.isEmpty()) {
-        m_owner.appendLog(tr("未获取到「%1」的服务端包：%2").arg(m_state.title, problem));
-        InlineMessage::warning(m_owner.m_ui->overlay(), tr("无法下载服务端包"), problem);
+        // 报的是**哪一版**（这一页一屏几十条版本，只说整合包名认不出是哪一条）；版本号
+        // 读不出来时退回整合包名。
+        const QString version =
+            chosen->versionNumber.isEmpty() ? m_state.title : chosen->versionNumber;
+        m_owner.appendLog(tr("未获取到「%1」的服务端包：%2").arg(version, problem));
+        InlineMessage::warning(m_owner.m_ui->overlay(), tr("无法下载「%1」的服务端包").arg(version),
+                               problem);
         return;
     }
     m_owner.installModpackServerPack(m_state.title, *chosen, file);

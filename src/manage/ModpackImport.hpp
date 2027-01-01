@@ -477,6 +477,16 @@ QHash<int, int> parseCurseForgeClassIds(const QByteArray &json, QString *problem
 QString curseForgeApiBase(const QString &apiKey, const QString &override = QString());
 
 /**
+ * @brief 这条接口根是不是那台不要 key 的社区镜像（`curseForgeApiBase()` 没填 key 时的那一台）。
+ * @param apiBase `curseForgeApiBase()` 的返回值。
+ *
+ * 镜像和官方**不是一回事**：镜像不同步多数服务端包（实测：客户端文件条条带
+ * `serverPackFileId`，清单里一条服务端包都没有；单文件接口对它们一律 404）。所以同一发
+ * 404 在两台机器上说的是两件事，报错那句要分开写（见 ResourceStore 里服务端包那一发）。
+ */
+bool curseForgeBaseIsCommunityMirror(const QString &apiBase);
+
+/**
  * @brief 记一次「这个 CurseForge 接口端点刚刚网关级失败」（552 / 520–527 / 530）。
  * @param official true = 官方 `api.curseforge.com`；false = 社区镜像。
  *
