@@ -5,6 +5,7 @@
 #include "auth/AccountStore.hpp"
 #include <QAction>
 #include <QClipboard>
+#include <utility>
 
 #include "GameLogWindow.hpp"
 #include "InlineMessage.hpp"
@@ -125,23 +126,25 @@ void GameSessionController::beginSession(int sessionId, const QString &displayNa
     }
 }
 
-bool GameSessionController::liveLogWindowsOpen() const {
-    if (m_launcherManager == nullptr) return false;
-    for (const auto &game : m_launcherManager->runningGames()) {
-        const GameLogWindow *window = m_gameLogWindows.value(game.sessionId, nullptr);
-        if (window != nullptr && window->isVisible()) return true;
+void GameSessionController::resumeLiveLogs() {
+    if (!m_keepLiveLogs) return;
+    m_keepLiveLogs = false;
+    for (auto *window : std::as_const(m_gameLogWindows)) {
+        if (window) window->setAttribute(Qt::WA_QuitOnClose, false);
     }
-    return false;
 }
 
-bool GameSessionController::keepLiveLogsOnClose() {
-    // 先清掉再按此刻的现场重算：调用点只在「真要关主窗」那一刻来一次，旗子不留陈旧值。
-    m_keepLiveLogs = false;
+bool GameSessionController::isLogWindowVisible(int sessionId) const {
+    const auto *window = gameLogWindow(sessionId);
+    return window && window->isVisible();
+}
+
+bool GameSessionController::keepLiveLogsOnClose(bool consoleOpen) {
+    m_keepLiveLogs = consoleOpen;
     for (const auto &game : m_launcherManager->runningGames()) {
-        if (auto *window = m_gameLogWindows.value(game.sessionId); window && window->isVisible()) {
-            // 留着这几扇窗让事件循环继续跑（顶层 QDialog 构造时就带着 WA_QuitOnClose；这里再钉
-            // 一次，是把「最后一扇日志关掉才退出」这件事写在这一层）。
-            window->setAttribute(Qt::WA_QuitOnClose);
+        if (isLogWindowVisible(game.sessionId)) {
+            // 与控制台共用 Qt 的最后一扇窗口退出机制。
+            gameLogWindow(game.sessionId)->setAttribute(Qt::WA_QuitOnClose);
             m_keepLiveLogs = true;
         }
     }
@@ -446,6 +449,7 @@ GameLogWindow *GameSessionController::ensureGameLogWindow(int sessionId, bool us
     // 风格，所以只能不给它主。代价是"跟着启动器一起关掉"要自己接
     // （见 closeAllGameLogWindows()）。
     window = new GameLogWindow(live.displayName, nullptr, displayNumber);
+    window->setAttribute(Qt::WA_QuitOnClose, false);
     wireLogCopy(window, {live.accountName, live.displayName, live.versionId});
     if (m_host.openLauncher) {
         window->openLauncherAction()->setVisible(true);

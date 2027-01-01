@@ -4,6 +4,7 @@
  */
 
 #include "ServerSettingsPage.hpp"
+#include "GameLogWindow.hpp"
 #include "InstanceFilesPage.hpp"
 #include "JavaRuntimeCombo.hpp"
 #include "AutoHeight.hpp"
@@ -14,6 +15,7 @@
 #include <QCheckBox>
 #include <QDragEnterEvent>
 #include <QDropEvent>
+#include <QElapsedTimer>
 #include <QFileDialog>
 #include <QFormLayout>
 #include <QFont>
@@ -28,16 +30,20 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QScrollBar>
+#include <QSettings>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QTextCursor>
+#include <QTimer>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
 #include <QVBoxLayout>
 
 #include "DesignDefaults.hpp"
 #include "MainWindowUI.hpp"
+#include "MemoryControls.hpp"
 #include "MemorySlider.hpp"
 #include "InstanceSettingsDialog.hpp"
 #include "RowActivation.hpp"
@@ -173,6 +179,80 @@ QVBoxLayout *addViewportSectionPage(QStackedWidget *stack, const QString &object
 }
 
 }  // namespace
+
+/// 导出使用完整脱敏快照。预览按事件循环分批排版，切换文件时直接取消上一批。
+class ServerLogPreview final : public RuntimeLogView {
+public:
+    ServerLogPreview() {
+        setUndoRedoEnabled(false);
+        m_next.setSingleShot(true);
+        connect(&m_next, &QTimer::timeout, this, &ServerLogPreview::renderBatch);
+    }
+
+    QString snapshot() const { return m_text; }
+
+    void showSnapshot(const QString &text) {
+        m_next.stop();
+        clear();
+        m_text = text;
+        m_colors = QSettings().value(QStringLiteral("Look/LogColors"), true).toBool();
+        m_level = GameLogWindow::LogLevel::Info;
+        m_offset = 0;
+        // 极多空行时也保持与日志窗相同的显示上限，避免构造几十万个文本块。
+        qsizetype pos = text.size() - (text.endsWith(QLatin1Char('\n')) ? 1 : 0);
+        for (int n = 0; n < RuntimeOutputModel::defaultCapacity() && pos > 0; ++n) {
+            pos = text.lastIndexOf(QLatin1Char('\n'), pos - 1);
+            if (pos < 0) break;
+            if (n + 1 == RuntimeOutputModel::defaultCapacity()) m_offset = pos + 1;
+        }
+        m_first = true;
+        if (!text.isEmpty()) renderBatch();
+    }
+
+private:
+    void renderBatch() {
+        QElapsedTimer budget;
+        budget.start();
+        const bool follow = verticalScrollBar()->value() >= verticalScrollBar()->maximum() - 1;
+        QTextCursor cursor(document());
+        cursor.movePosition(QTextCursor::End);
+        cursor.beginEditBlock();
+        const auto start = m_offset;
+        int rows = 0;
+        do {
+            const qsizetype newline = m_text.indexOf(QLatin1Char('\n'), m_offset);
+            const qsizetype end = newline < 0 ? m_text.size() : newline;
+            const auto line = QStringView(m_text).sliced(m_offset, end - m_offset);
+            m_level = GameLogWindow::classifyLine(line.first(qMin<qsizetype>(512, line.size())).toString(), m_level);
+            if (!m_first) cursor.insertBlock();
+            m_first = false;
+            const int before = cursor.position();
+            // 单个异常长行也可能独占排版线程。只缩短预览，导出仍使用完整快照。
+            constexpr qsizetype half = 4096;
+            if (line.size() > 2 * half) {
+                const auto head = half - int(line[half - 1].isHighSurrogate());
+                const auto tail = half - int(line[line.size() - half].isLowSurrogate());
+                cursor.insertText(line.first(head).toString() + QStringLiteral(" […] ") + line.last(tail).toString());
+            } else {
+                cursor.insertText(line.toString());
+            }
+            QTextCursor span(cursor);
+            span.setPosition(before, QTextCursor::KeepAnchor);
+            GameLogWindow::formatLogRange(span, m_level, palette(), m_colors);
+            m_offset = end + 1;
+        } while (m_offset <= m_text.size() && ++rows < 256 && m_offset - start < 16384 && budget.elapsed() < 4);
+        cursor.endEditBlock();
+        if (follow) verticalScrollBar()->setValue(verticalScrollBar()->maximum());
+        if (m_offset <= m_text.size()) m_next.start(1);
+    }
+
+    QTimer m_next;
+    QString m_text;
+    qsizetype m_offset = 0;
+    GameLogWindow::LogLevel m_level = GameLogWindow::LogLevel::Info;
+    bool m_colors = true;
+    bool m_first = true;
+};
 
 ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
     setAcceptDrops(true);
@@ -340,6 +420,7 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
             if (m_settingRaw) {
                 return;
             }
+            m_rawSource.clear();
             m_rawEdited = true;
             refreshSaveBar();
             emit edited();
@@ -529,12 +610,18 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
             m_playerSelector->addItem(MainWindowUI::serverSettingsPlayerListTitle(index));
         }
         tools->addWidget(m_playerSelector);
+        auto *reloadPlayers = new QPushButton(tr("刷新名单"));
+        reloadPlayers->setObjectName(QStringLiteral("serverPlayersRefresh"));
+        Theme::markButton(reloadPlayers, Theme::ButtonKind::Neutral);
+        connect(reloadPlayers, &QPushButton::clicked, this, [this] { emit playerListChanged(playerList()); });
+        tools->addWidget(reloadPlayers);
         Theme::addScrollGutterAligned(layout, tools);
         connect(m_playerSelector, &QComboBox::currentIndexChanged, this, [this](int index) {
             setPlayerList(index);
             emit playerListChanged(index);
         });
         m_playerNote = makeNoteLabel(nullptr, QString());
+        m_playerNote->setTextFormat(Qt::PlainText);
         m_playerNote->setObjectName(MainWindowUI::serverSettingsPlayerNoteName());
         Theme::addScrollGutterAligned(layout, m_playerNote);
 
@@ -686,6 +773,10 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
     }
     {
         auto *layout = addSectionPage(m_stack, QStringLiteral("serverSettingsLaunch"));
+        auto *modes = new QFormLayout;
+        modes->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+        modes->setRowWrapPolicy(QFormLayout::WrapLongRows);
+        layout->addLayout(modes);
         auto *java = new QHBoxLayout;
         m_launchJavaCombo = new WheelSafeComboBox(this);
         m_launchJavaCombo->setObjectName(QStringLiteral("serverSettingsJavaCombo"));
@@ -698,7 +789,6 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         setGlobalJava({}, false);
         m_launchBrowse = new QPushButton(tr("浏览…"));
         Theme::markButton(m_launchBrowse, Theme::ButtonKind::Accent);
-        java->addWidget(new QLabel(tr("Java 路径")));
         java->addWidget(m_launchJavaCombo);
         java->addWidget(m_launchJava, 1);
         java->addWidget(m_launchBrowse);
@@ -717,38 +807,30 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
             m_launchJava->setText(path);
             m_launchJava->setCursorPosition(0);
         });
-        layout->addLayout(java);
-        auto *modes = new QFormLayout;
+        modes->addRow(tr("Java 路径"), java);
         m_memoryMode = new WheelSafeComboBox(this);
         m_memoryMode->setObjectName(QStringLiteral("serverMemoryMode"));
+        m_memoryMode->setAccessibleName(tr("内存分配"));
         m_memoryMode->addItems({tr("跟随全局"), tr("自动分配"), tr("手动分配")});
-        modes->addRow(tr("分配方式"), m_memoryMode);
+        modes->addRow(tr("内存分配"), m_memoryMode);
+        auto *memoryBox = new QVBoxLayout;
+        memoryBox->setSpacing(4);
+        auto *memory = new QHBoxLayout;
+        m_launchMemoryCapMb = MainWindowUI::memoryLimitMaxMb();
+        m_launchMemorySlider = new MemorySlider(this);
+        m_launchMemorySlider->setObjectName(QStringLiteral("serverSettingsMemorySlider"));
+        m_launchMemory = new QSpinBox(this);
+        m_launchMemory->setObjectName(QStringLiteral("serverSettingsMemory"));
+        MemoryControls::addTo(memory, m_launchMemorySlider, m_launchMemory, m_launchMemoryCapMb, tr("最大内存"));
+        memoryBox->addLayout(memory);
+        m_launchHint = makeHintLabel(this, {});
+        m_launchHint->setObjectName(QStringLiteral("serverMemoryHint"));
+        memoryBox->addWidget(m_launchHint);
+        modes->addRow(tr("最大内存"), memoryBox);
         m_consoleMode = new WheelSafeComboBox(this);
         m_consoleMode->setObjectName(QStringLiteral("serverConsoleMode"));
         m_consoleMode->addItems({tr("跟随全局"), tr("启动器内置控制台"), tr("系统原生控制台")});
         modes->addRow(tr("控制台"), m_consoleMode);
-        layout->addLayout(modes);
-        m_manualMemory = new QWidget(this);
-        auto *memory = new QHBoxLayout(m_manualMemory);
-        memory->setContentsMargins(0, 0, 0, 0);
-        m_launchMemoryCapMb = MainWindowUI::memoryLimitMaxMb();
-        m_launchMemorySlider = new MemorySlider(this);
-        m_launchMemorySlider->setObjectName(QStringLiteral("serverSettingsMemorySlider"));
-        m_launchMemorySlider->setAccessibleName(tr("最大内存"));
-        m_launchMemorySlider->setRangeMb(MainWindowUI::memoryMaxMinMb(), m_launchMemoryCapMb);
-        WheelGuard::install(m_launchMemorySlider);
-        m_launchMemory = new QSpinBox;
-        m_launchMemory->setObjectName(QStringLiteral("serverSettingsMemory"));
-        m_launchMemory->setRange(MainWindowUI::memoryMaxMinMb(), m_launchMemoryCapMb);
-        m_launchMemory->setSuffix(QStringLiteral(" MB"));
-        m_launchMemory->setSingleStep(MainWindowUI::memoryStepMb());
-        WheelGuard::install(m_launchMemory);
-        memory->addWidget(new QLabel(tr("最大内存")));
-        memory->addWidget(m_launchMemorySlider, 1);
-        memory->addWidget(m_launchMemory);
-        layout->addWidget(m_manualMemory);
-        m_launchHint = makeHintLabel(this, {});
-        layout->addWidget(m_launchHint);
         m_launchJvm = new QPlainTextEdit;
         AutoHeight::install(m_launchJvm, 76);
         m_launchJvm->setObjectName(QStringLiteral("serverSettingsJvm"));
@@ -762,13 +844,12 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         layout->addStretch();
         connect(m_launchJava, &QLineEdit::textChanged, this, &ServerSettingsPage::refreshSectionActions);
         connect(m_launchJvm, &QPlainTextEdit::textChanged, this, &ServerSettingsPage::refreshSectionActions);
-        connect(m_launchMemory, &QSpinBox::valueChanged, this, [this] {
-            setLaunchMemoryCapMb(m_launchMemoryCapMb);
+        connect(m_launchMemory, &QSpinBox::valueChanged, this, [this](int mb) {
+            if (m_memoryMode->currentIndex() == 2) m_manualMemoryMb = mb;
             refreshSectionActions();
         });
         connect(m_launchMemorySlider, &QSlider::valueChanged, this, [this] {
-            const QSignalBlocker block(m_launchMemory);
-            m_launchMemory->setValue(m_launchMemorySlider->valueMb());
+            if (m_memoryMode->currentIndex() == 2) m_manualMemoryMb = m_launchMemorySlider->valueMb();
             refreshSectionActions();
         });
     }
@@ -789,14 +870,12 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         Theme::markButton(m_exportLog, Theme::ButtonKind::Accent);
         tools->addWidget(m_exportLog);
         layout->addLayout(tools);
-        layout->addWidget(makeNoteLabel(nullptr, tr("预览和导出均已脱敏，最多保留末尾 512 KiB。分享前请检查聊天等内容。")));
+        layout->addWidget(makeNoteLabel(nullptr, tr("预览和导出均已脱敏，最多保留末尾 512 KiB。预览显示最后 2 万行，超长行折叠中段。分享前请检查聊天内容。")));
         connect(m_logChoices, &QComboBox::currentIndexChanged, this, &ServerSettingsPage::refreshLogRequested);
         connect(refresh, &QPushButton::clicked, this, &ServerSettingsPage::refreshLogRequested);
-        m_log = new QPlainTextEdit;
+        m_log = new ServerLogPreview;
         m_log->setObjectName(QStringLiteral("serverLogPreview"));
-        connect(m_exportLog, &QPushButton::clicked, this, [this] { emit exportLogRequested(m_log->toPlainText()); });
-        m_log->setReadOnly(true);
-        m_log->setLineWrapMode(QPlainTextEdit::NoWrap);
+        connect(m_exportLog, &QPushButton::clicked, this, [this] { emit exportLogRequested(m_log->snapshot()); });
         Theme::applyViewportScrollGutter(m_log);
         layout->addWidget(m_log, 1);
     }
@@ -973,7 +1052,9 @@ void ServerSettingsPage::setOverview(const QList<QPair<QString, QString>> &facts
 }
 
 void ServerSettingsPage::setRunButtons(bool running, bool stopping, const QString &idleAction,
-                                      const QString &idleToolTip) {
+                                      const QString &idleToolTip, bool external) {
+    m_consoleButton->setEnabled(!external);
+    m_consoleButton->setToolTip(external ? idleToolTip : QString());
     m_running = running;
     m_stopping = stopping;
     m_idleRunAction = idleAction;
@@ -997,34 +1078,35 @@ void ServerSettingsPage::setLaunchSettings(const LaunchSettings &settings) {
     m_launchJava->setPlaceholderText(settings.autoJava ? tr("自动选择") : m_globalJavaHint);
     m_launchJava->setText(settings.javaPath);
     m_launchJava->setCursorPosition(0);
+    m_manualMemoryMb = settings.memoryMb > 0 ? settings.memoryMb
+        : qBound(MainWindowUI::memoryMaxMinMb(), settings.autoMemory ? m_suggestedMemoryMb : m_defaultMemoryMb,
+                 m_launchMemoryCapMb);
     m_memoryMode->setCurrentIndex(settings.memoryMb > 0 ? 2 : settings.autoMemory ? 1 : 0);
-    // 旧记录若高于当前机器上限，保留原值供查看，避免改 Java 时静默篡改内存。
-    const int minimum = MainWindowUI::memoryMaxMinMb();
-    m_launchMemory->setRange(settings.memoryMb > 0 ? qMin(settings.memoryMb, minimum) : minimum,
-                             qMax(settings.memoryMb, m_launchMemoryCapMb));
-    m_launchMemory->setValue(settings.memoryMb > 0 ? settings.memoryMb : qMin(2048, m_launchMemoryCapMb));
     m_launchJvm->setPlainText(settings.jvmArguments);
     m_consoleMode->setCurrentIndex(settings.nativeConsole ? 2 : settings.builtinConsole ? 1 : 0);
     refreshSectionActions();
 }
 
-void ServerSettingsPage::setLaunchDefaults(int scriptMb, int globalMb, bool globalAuto, bool globalNative) {
+void ServerSettingsPage::setLaunchDefaults(int scriptMb, int globalMb, bool globalAuto, bool globalNative,
+                                           int automaticMb) {
+    m_suggestedMemoryMb = automaticMb > 0 ? automaticMb : globalMb;
+    m_defaultMemoryAuto = scriptMb <= 0 && globalAuto;
+    m_defaultMemoryMb = scriptMb > 0 ? scriptMb : globalAuto ? m_suggestedMemoryMb : globalMb;
     m_memoryMode->setItemText(0, scriptMb > 0 ? tr("沿用启动脚本") : tr("跟随全局"));
     m_defaultMemoryHint = scriptMb > 0 ? tr("启动脚本指定的最大内存为 %1 MB。").arg(scriptMb)
-        : globalAuto ? tr("跟随全局，启动时自动分配内存。") : tr("跟随全局，最大内存为 %1 MB。").arg(globalMb);
+        : globalAuto ? tr("跟随全局，当前为自动分配。显示的是预估值，启动时会重新计算。")
+                     : tr("跟随全局，最大内存为 %1 MB。").arg(globalMb);
     m_consoleMode->setItemText(0, tr("跟随全局（%1）").arg(m_consoleMode->itemText(globalNative ? 2 : 1)));
     refreshSectionActions();
 }
 
 void ServerSettingsPage::setLaunchMemoryCapMb(int capMb) {
-    m_launchMemoryCapMb = capMb;
-    const int mb = m_launchMemory->value();
-    m_launchMemory->setMaximum(qMax(capMb, m_savedLaunch.memoryMb));
-    const QSignalBlocker block(m_launchMemorySlider);
-    if (m_launchMemorySlider->maximumMb() != capMb) {
-        m_launchMemorySlider->setRangeMb(MainWindowUI::memoryMaxMinMb(), capMb);
+    m_launchMemoryCapMb = qMax(MainWindowUI::memoryMaxMinMb(), capMb);
+    if (m_launchMemorySlider->maximumMb() != m_launchMemoryCapMb) {
+        const QSignalBlocker block(m_launchMemorySlider);
+        m_launchMemorySlider->setRangeMb(MainWindowUI::memoryMaxMinMb(), m_launchMemoryCapMb);
     }
-    m_launchMemorySlider->setValueMb(mb);
+    refreshSectionActions();
 }
 
 ServerSettingsPage::LaunchSettings ServerSettingsPage::launchSettings() const {
@@ -1089,8 +1171,7 @@ void ServerSettingsPage::setLogChoices(const QStringList &files, const QString &
 
 void ServerSettingsPage::setLogText(const QString &text, bool exportable) {
     m_exportLog->setEnabled(exportable && !text.isEmpty());
-    m_log->setPlainText(text);
-    m_log->moveCursor(QTextCursor::End);
+    m_log->showSnapshot(text);
 }
 
 QString ServerSettingsPage::upgradeVersion() const { return m_upgradeVersion->currentText().trimmed(); }
@@ -1214,6 +1295,7 @@ void ServerSettingsPage::setFields(const QList<FieldView> &fields) {
     // 名字列按最长的名字实测取宽：132 作下限、220 作上限（中文仍是 132，英文长名不再被硬切）。
     int labelWidth = kFieldLabelWidth;
     for (const FieldView &field : fields) {
+        if (field.extra && field.label == field.key) continue;
         labelWidth = qMax(labelWidth, m_formBody->fontMetrics().horizontalAdvance(field.label) + 4);
     }
     m_fieldLabelWidth = qMin(labelWidth, 220);
@@ -1321,6 +1403,7 @@ void ServerSettingsPage::setRawText(const QString &text) {
     }
     // 行尾记在手边：文本框只认 `\n`（见 `m_rawCrlf` 那段），盘上那份是 CRLF ——
     // 回来的时候要按它自己的规矩补回去，不然"只改了一个端口"会把整份文件的行尾翻掉。
+    m_rawSource = text;
     m_rawCrlf = text.contains(QStringLiteral("\r\n"));
     QString body = text;
     if (m_rawCrlf) {
@@ -1338,6 +1421,7 @@ QString ServerSettingsPage::rawText() const {
     if (m_rawEdit == nullptr) {
         return QString();
     }
+    if (!m_rawSource.isNull()) return m_rawSource;
     QString body = m_rawEdit->toPlainText();
     if (m_rawCrlf) {
         body.replace(QStringLiteral("\n"), QStringLiteral("\r\n"));
@@ -1507,8 +1591,10 @@ void ServerSettingsPage::setPlayerRows(const QList<PlayerRow> &rows) {
     refreshPlayerActions();
 }
 
-void ServerSettingsPage::setPlayerNote(const QString &text) {
+void ServerSettingsPage::setPlayerNote(const QString &text, bool readable) {
+    m_playerListReadable = readable;
     if (m_playerNote != nullptr) m_playerNote->setText(text);
+    refreshPlayerActions();
 }
 
 QString ServerSettingsPage::selectedPlayerIdentity() const {
@@ -1633,15 +1719,17 @@ void ServerSettingsPage::addFieldRow(const FieldView &field) {
     layout->setSpacing(12);
 
     auto *label = new QLabel(field.label, row);
-    label->setWordWrap(field.extra);
-    label->setFixedWidth(field.extra ? kFieldEditorWidth : m_fieldLabelWidth);
+    label->setTextFormat(Qt::PlainText);
+    label->setWordWrap(true);
+    label->setFixedWidth(m_fieldLabelWidth);
+    label->setToolTip(field.key.toHtmlEscaped());
     layout->addWidget(label);
 
     QWidget *editor = nullptr;
     switch (field.kind) {
     case Kind::Text: {
         auto *edit = new QLineEdit(row);
-        if (!field.preview && !field.extra) edit->setFixedWidth(kFieldEditorWidth);
+        if (!field.preview && (!field.extra || !field.hint.isEmpty())) edit->setFixedWidth(kFieldEditorWidth);
         if (field.secret) edit->setEchoMode(QLineEdit::PasswordEchoOnEdit);
         // 接在**摆默认值之后**：`addItem` / `setRange` 这一类也会发信号，接早了会在
         // 搭界面这一路就把 `edited()` 发出去（那时页面还没搭完）。
@@ -1671,7 +1759,7 @@ void ServerSettingsPage::addFieldRow(const FieldView &field) {
         break;
     }
     case Kind::Choice: {
-        auto *combo = new QComboBox(row);
+        auto *combo = new WheelSafeComboBox(row);
         combo->setFixedWidth(kFieldEditorWidth);
         for (int i = 0; i < field.choiceTokens.size(); ++i) {
             combo->addItem(field.choiceNames.value(i), field.choiceTokens.at(i));
@@ -1683,6 +1771,9 @@ void ServerSettingsPage::addFieldRow(const FieldView &field) {
     }
     // 认人走这个名字（前缀 + `server.properties` 里那个键），不认行号、也不认那一行的字。
     editor->setObjectName(MainWindowUI::serverSettingsFieldName(field.key));
+    label->setBuddy(editor);
+    editor->setAccessibleName(field.label);
+    editor->setAccessibleDescription(field.hint);
     editor->setEnabled(m_editable);
     // 挂着预览的那一格：**敲一个字画一次**（预览就是给人边改边看的）。程序摆值那一趟
     // （`setEditorValue()` 走 `setText()`）也走这里 —— 那也是"这一格现在写着什么"。
@@ -1698,7 +1789,7 @@ void ServerSettingsPage::addFieldRow(const FieldView &field) {
     if (field.kind == Kind::Switch) {
         layout->addWidget(editor, 0, Qt::AlignLeft);
     } else {
-        layout->addWidget(editor, field.preview || field.extra ? 1 : 0);
+        layout->addWidget(editor, field.preview || (field.extra && field.hint.isEmpty()) ? 1 : 0);
     }
 
     // 「选择本地 zip…」：只为那一格服务。选文件、验 zip、算 SHA-1 全在 `MainWindow`
@@ -1927,12 +2018,13 @@ void ServerSettingsPage::refreshSectionActions() {
     m_launchBrowse->setEnabled(m_editable);
     const int mode = m_memoryMode->currentIndex();
     m_memoryMode->setEnabled(m_editable);
-    m_manualMemory->setVisible(mode == 2);
-    m_launchMemory->setEnabled(m_editable && mode == 2);
-    m_launchMemorySlider->setEnabled(m_editable && mode == 2);
+    const int shownMb = mode == 2 ? m_manualMemoryMb : mode == 1 ? m_suggestedMemoryMb : m_defaultMemoryMb;
+    const bool automatic = mode == 1 || (mode == 0 && m_defaultMemoryAuto);
+    MemoryControls::display(m_launchMemorySlider, m_launchMemory, shownMb, automatic, m_editable && mode == 2);
     m_launchHint->setText(mode == 0 ? m_defaultMemoryHint
-        : mode == 1 ? tr("启动时根据可用内存和启用的模组数量自动分配。")
-                    : tr("此服务端的最大内存为 %1 MB。").arg(m_launchMemory->value()));
+        : mode == 1 ? tr("显示的是预估值。启动时根据可用内存和启用的模组数量自动分配。")
+        : shownMb > m_launchMemoryCapMb ? tr("已保存的值超过本机上限 %1 MB，请调整后再启动。").arg(m_launchMemoryCapMb)
+        : tr("可拖动滑条或输入数值，本机上限为 %1 MB。").arg(m_launchMemoryCapMb));
     m_launchJvm->setReadOnly(!m_editable);
     m_consoleMode->setEnabled(m_editable);
     m_worldSelector->setEnabled(m_editable && m_worldSelector->count() > 0);
@@ -2009,12 +2101,12 @@ void ServerSettingsPage::refreshContentActions() {
 void ServerSettingsPage::refreshPlayerActions() {
     // 「加」那一颗：只读时点不动（服务端退出时会把它内存里那份名单写回来，见 `setEditable`）。
     if (m_playerAddButton != nullptr) {
-        m_playerAddButton->setEnabled(m_editable);
+        m_playerAddButton->setEnabled(m_editable && m_playerListReadable);
     }
     // 「移除」还要选中一行才有意义。
     if (m_playerRemoveButton != nullptr) {
         m_playerRemoveButton->setEnabled(
-            m_editable && m_playerTree != nullptr && m_playerTree->currentItem() != nullptr);
+            m_editable && m_playerListReadable && m_playerTree != nullptr && m_playerTree->currentItem() != nullptr);
     }
     // 「踢出」跟着**进程在不在**走（和上面两颗相反 —— 见 `setPlayerKickAvailable()`），
     // 再有就是得选中一行、而且那一行得有名字（封禁 IP 那一档没有玩家名可踢）。

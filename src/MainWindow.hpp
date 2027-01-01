@@ -2474,9 +2474,8 @@ private:
     void openNewServerPage();
     /// 从游戏安装页点「服务端」直接打开同一版本的服务端安装页；无对应服务端时退回列表并提示。
     void openServerPageForGameVersion(const QString &gameVersion);
+    QJsonObject knownServerVersionJson(const QString &version, QString *manifestUrl = nullptr) const;
     void showNewServerForm(const QString &selected, bool fromDownload);
-    void startServerVersionProbe(const QString &version, const QString &url,
-                                 const QString &fallbackUrl, int generation);
     void fallbackToServerVersionList(const QString &title, const QString &message,
                                      bool isWarning = false);
     void cancelPendingServerVersionProbe();
@@ -2898,8 +2897,8 @@ private:
     QNetworkAccessManager *m_serverProbeNetwork = nullptr;
     QPointer<QObject> m_serverProbeRequest;
     int m_serverProbeGeneration = 0;
-    QHash<QString, bool> m_serverAvailabilityCache;
-    QHash<QString, QJsonObject> m_probedServerVersionJsons;
+    // 只缓存已核对的网络结果。相同版本号的清单地址变化时不复用旧结果。
+    QHash<QString, QPair<QString, QJsonObject>> m_probedServerVersionJsons;
     bool m_suppressGameInstallServerJump = false;
     /// 服务端安装那四段的驱动（构造里建一次，和 `m_versionManager` 一样常驻）。
     ///

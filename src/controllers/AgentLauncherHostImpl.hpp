@@ -90,7 +90,8 @@ public:
                            QString *problem) override;
     bool restoreBackupAsync(const QString &sessionId, const QString &backupId,
                             const BackupRestoreCompletion &done, QString *problem) override;
-    bool upgradeInspect(const QString &instanceId, QJsonObject *data, QString *problem) override;
+    bool upgradeInspect(const QString &instanceId, const QString &targetId,
+                        QJsonObject *data, QString *problem) override;
     bool loaderVersions(const QString &instanceId, const QString &loader,
                         const QString &minecraftVersion, QStringList *versionsOut,
                         QList<bool> *stableOut, QString *problem,

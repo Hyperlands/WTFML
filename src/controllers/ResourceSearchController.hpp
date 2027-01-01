@@ -16,6 +16,12 @@ class ResourceSearchController final : public QObject {
 public:
     explicit ResourceSearchController(MainWindow *owner);
     void startResourceSearch(ResourceCatalog::Kind kind);
+    struct DetailFilters {
+        QString gameVersion;
+        QString loader;
+    };
+    /// 直接查看实例文件用实例条件。从下载树进入时只采纳同一来路已提交的搜索。
+    DetailFilters detailFilters(ResourceCatalog::Kind kind, const QString &instanceId, bool fromSearch) const;
     void clearResourceSearch(ResourceCatalog::Kind kind);
     void loadNextPage(ResourceCatalog::Kind kind);
     void loadPreviousPage(ResourceCatalog::Kind kind);
@@ -46,6 +52,8 @@ private:
     struct SearchBatch {
         QString query;
         QString gameVersion;
+        QString instanceId;
+        QString loaderName;
         QString category;
         QHash<ResourceCatalog::Source, QString> loaders;
         /// 取第 N 页要带上的游标；`pageCursors[1]` 是空表（第一页不需要游标）。

@@ -21,6 +21,7 @@
 
 #include <QComboBox>
 #include <QDoubleSpinBox>
+#include <QFontMetrics>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -225,7 +226,12 @@ AgentSettingsPage::AgentSettingsPage(QWidget *parent) : QDialog(parent) {
         noteLine->addWidget(m_modelNote, 1);
         noteLine->addWidget(m_manualToggle, 0, Qt::AlignVCenter);
         // 高度由这根撑杆定，不靠标签和按钮的最小高度：它们换字色、换字时重新上样式，会有一帧量矮。
-        noteLine->addStrut(qMax(2 * m_modelNote->fontMetrics().lineSpacing(), Theme::actionHeight()));
+        // 默认字体没有汉字时，回退字体可能更高。按实际说明文字排两行来预留高度。
+        const auto metrics = m_modelNote->fontMetrics();
+        const QString sample = QCoreApplication::translate("AgentSettingsPage", "已获取 %1 个模型。").arg(1);
+        const int twoLines = metrics.boundingRect(QRect(0, 0, 4096, 4096), Qt::TextWordWrap,
+                                                  sample + QLatin1Char('\n') + sample).height();
+        noteLine->addStrut(qMax(qMax(2 * metrics.lineSpacing(), twoLines), Theme::actionHeight()));
         layout->addLayout(noteLine);
         layout->addWidget(m_modelInfo);
         layout->addWidget(m_catalogNote);

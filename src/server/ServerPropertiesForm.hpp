@@ -101,6 +101,18 @@ struct Field {
 /// 常用字段表。**顺序就是界面上从上到下的顺序**（基本 → 规则 → 性能，见 .cpp 里那段）。
 const QList<Field> &commonFields();
 
+/// 应用服务端版本和已有值的写法，保持下拉框的顺序与显示名称不变。
+QList<Field> fieldsFor(const ServerModel::Properties &properties, const QString &gameVersion = {});
+
+/// 扩展属性仅在原文件中存在时显示，未识别的键保留原名和文本框。
+struct ExtraField {
+    QString label;
+    QString hint;
+    bool isSwitch = false;
+};
+const ExtraField *extraFieldFor(const QString &key);
+QStringList extraKeys(const ServerModel::Properties &properties);
+
 /// 表里那一项（认不出来回 nullptr）。界面据 key 反查那一行的规格时用它。
 const Field *fieldFor(const QString &key);
 
@@ -166,7 +178,7 @@ Values valuesOf(const ServerModel::Properties &properties, const QList<Field> &f
  * 字节都不动 —— 靠的是 `Properties::setValue()` 那条"改第一个出现的同名键、没有就追加"
  * 的路。所以这一层写出来的文件是"用户那份 + 他改的那几项"，不是"我们重新生成的一份"。
  */
-int applyEdits(ServerModel::Properties &properties, const Values &edits);
+int applyEdits(ServerModel::Properties &properties, const Values &edits, const QString &gameVersion = {});
 
 // ---------------------------------------------------------------------------
 // 体检：文件里现在有哪几项不对劲（`ServerCheck` 拿它当一条原料）
@@ -178,6 +190,7 @@ struct ValueProblem {
     QString label;    ///< 那一项的中文名（`Field::label`，界面照抄）
     QString value;    ///< 文件里现在写着的那个值（原样）
     QString problem;  ///< 为什么不收（`accepts()` 的那句话）
+    QString fallback; ///< 与服务端使用相同格式的默认值
 };
 
 /**
@@ -187,15 +200,14 @@ struct ValueProblem {
  * NOTE: 只查**文件里真写着的**项 —— 缺省值来自这张表、它按定义就是合法的，报出来只会
  * 制造噪音（那也正是"新装的、还没跑过的服务端"这一页打开时的样子）。
  */
-QList<ValueProblem> problemsIn(const ServerModel::Properties &properties);
+QList<ValueProblem> problemsIn(const ServerModel::Properties &properties, const QString &gameVersion = {});
 
 /// 文件里写了**两次以上**的键（值还不同的那些才报 —— 值一样的是无意义的重复，服务端自己
 /// 也只看最后一个）。Java 的 Properties 语义是"后面盖前面"，用户很可能没意识到自己手写的那
 /// 一行被下面那行盖掉了。
 QStringList duplicateKeys(const ServerModel::Properties &properties);
 
-/// 文件里没有专用控件的键（`commonFields()` 以外）。用于「其他属性」。
-/// 这不是错误：整合包和插件会往里加自己的键，那些键这一页一个都不动（原样留着）。
+/// 未提供中文说明的自定义键。诊断页只提示这类键。
 QStringList unknownKeys(const ServerModel::Properties &properties);
 
 /// `level-name` 指的那个目录在服务端目录底下的相对名（值合法时就是它，不合法回空串）。

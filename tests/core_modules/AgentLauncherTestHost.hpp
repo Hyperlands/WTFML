@@ -445,10 +445,20 @@ public:
         discardedResourceTokens.append(token);
     }
 
-    bool upgradeInspect(const QString &instanceId, QJsonObject *data, QString *problem) override {
-        Q_UNUSED(instanceId);
+    bool upgradeInspect(const QString &instanceId, const QString &targetId,
+                        QJsonObject *data, QString *problem) override {
         Q_UNUSED(problem);
-        *data = QJsonObject{{QStringLiteral("targets"), upgradeTargets}};
+        QStringList installed;
+        for (const auto &value : upgradeTargets)
+            installed.append(value.toObject().value(QStringLiteral("id")).toString());
+        qsizetype total = 0;
+        const auto ids = selectUpgradeTargetIds(installed, instanceId, targetId, total);
+        QJsonArray targets;
+        for (const auto &value : upgradeTargets) {
+            if (ids.contains(value.toObject().value(QStringLiteral("id")).toString()))
+                targets.append(value);
+        }
+        *data = QJsonObject{{QStringLiteral("targets"), targets}, {QStringLiteral("total"), qint64(total)}};
         return true;
     }
 

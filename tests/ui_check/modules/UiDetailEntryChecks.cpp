@@ -89,6 +89,9 @@ int UiDetailEntryChecks(const QString &instanceDisplayName, const QString &insta
                    QStringList(), true);
         linked.setInstanceDir(root2);
         linked.setFileDirs(dirs2);
+        QPixmap earlyIcon(16, 16);
+        earlyIcon.fill(Qt::magenta);
+        linked.setFileIcon(packPath, earlyIcon);
         linked.showPage(QStringLiteral("resourcepack"));
         linked.show();
 
@@ -106,6 +109,12 @@ int UiDetailEntryChecks(const QString &instanceDisplayName, const QString &insta
             }
             return -1;
         };
+        auto *earlyPage = linked.existingFilesPage(QStringLiteral("resourcepack"));
+        const int earlyRow = rowForPath(linked, QStringLiteral("resourcepack"), packPath);
+        const auto earlyImage = earlyPage && earlyRow >= 0
+            ? earlyPage->list()->item(earlyRow)->data(Qt::DecorationRole).value<QPixmap>().toImage() : QImage();
+        check(!earlyImage.isNull() && earlyImage.pixelColor(earlyImage.rect().center()) == QColor(Qt::magenta),
+              "概览时收到的图标在首次打开资源包页后显示");
         // 名字那一格：条目上的名字 + 那一行挂的悬停提示（行首图标、名字两格都挂整条路径）。
         struct NameCell {
             QString text;

@@ -102,14 +102,14 @@ UpgradeReportDialog::UpgradeReportDialog(QWidget *parent) : ChromeDialog(parent,
     root->setSpacing(10);
 
     auto *tools = new QHBoxLayout;
-    m_search = MainWindowPageLayout::makeSearchEdit(this, searchName(), tr("搜索模组名或依据"));
+    m_search = MainWindowPageLayout::makeSearchEdit(this, searchName(), tr("搜索模组、版本或依据"));
     m_bucket = new QComboBox(this);
     m_bucket->setObjectName(bucketFilterName());
     m_bucket->addItem(tr("全部"), -1);
     for (const UpgradeReport::Bucket bucket : UpgradeReport::buckets()) {
         m_bucket->addItem(UpgradeReport::bucketTitle(bucket), int(bucket));
     }
-    m_showCompatible = new QCheckBox(tr("显示正常兼容项"), this);
+    m_showCompatible = new QCheckBox(tr("显示可直接使用的项目"), this);
     m_showCompatible->setObjectName(showCompatibleName());
     m_showCompatible->setChecked(false);
     tools->addWidget(m_search, 1);
@@ -119,7 +119,7 @@ UpgradeReportDialog::UpgradeReportDialog(QWidget *parent) : ChromeDialog(parent,
 
     m_tree = new ReportTree(this);
     m_tree->setObjectName(treeName());
-    m_tree->setHeaderLabels({tr("项目"), tr("依据")});
+    m_tree->setHeaderLabels({tr("项目"), tr("建议与依据")});
     m_tree->setRootIsDecorated(true);
     m_tree->setFrameShape(QFrame::NoFrame);  // 不描框：列表那块淡底自己就是边界
     m_tree->header()->setSectionResizeMode(QHeaderView::Stretch);
@@ -168,19 +168,16 @@ void UpgradeReportDialog::refresh() {
     const bool hasOnly = only >= 0;
     const UpgradeReport::Bucket bucket = hasOnly ? UpgradeReport::Bucket(only)
                                                   : UpgradeReport::Bucket::Compatible;
-    const QList<UpgradeReport::Row> visible =
-        UpgradeReport::filtered(m_rows, m_search->text(), hasOnly, bucket,
-                                m_showCompatible->isChecked());
-    const QHash<UpgradeReport::Bucket, int> counts = UpgradeReport::counts(m_rows);
+    const bool searching = !m_search->text().trimmed().isEmpty();
+    // 主动搜索或选择分组时直接展示命中项，避免用户还得额外勾选和展开。
+    m_showCompatible->setEnabled(!hasOnly && !searching);
+    const QList<UpgradeReport::Row> visible = UpgradeReport::filtered(
+        m_rows, m_search->text(), hasOnly, bucket, m_showCompatible->isChecked() || searching || hasOnly);
+    const auto counts = UpgradeReport::counts(visible);
 
     m_tree->clear();
     for (const UpgradeReport::Bucket group : UpgradeReport::buckets()) {
-        if (hasOnly && group != bucket) {
-            continue;
-        }
-        if (!m_showCompatible->isChecked() && group == UpgradeReport::Bucket::Compatible) {
-            continue;
-        }
+        if (!counts.value(group)) continue;
         auto *header = new QTreeWidgetItem(m_tree);
         header->setText(0, QStringLiteral("%1 (%2)")
                               .arg(UpgradeReport::bucketTitle(group))
@@ -189,7 +186,7 @@ void UpgradeReportDialog::refresh() {
         font.setBold(true);
         header->setFont(0, font);
         header->setFirstColumnSpanned(true);
-        header->setExpanded(!UpgradeReport::foldedByDefault(group));
+        header->setExpanded(hasOnly || searching || !UpgradeReport::foldedByDefault(group));
         for (const UpgradeReport::Row &row : visible) {
             if (row.bucket != group) {
                 continue;
@@ -202,11 +199,16 @@ void UpgradeReportDialog::refresh() {
         }
     }
 
+    const auto all = UpgradeReport::counts(m_rows);
     const int unresolved = UpgradeReport::unresolvedRequired(m_rows);
-    if (unresolved > 0) {
-        m_summary->setText(tr("尚有 %1 项必要内容需处理。").arg(unresolved));
-    } else {
-        m_summary->setText(tr("必要内容均已明确处理。"));
-    }
+    const auto overview = tr("可直接使用 %1 项，建议替换 %2 项。")
+                              .arg(all.value(UpgradeReport::Bucket::Compatible))
+                              .arg(all.value(UpgradeReport::Bucket::Replaceable));
+    const auto remaining = unresolved > 0 ? tr("尚有 %1 项必要内容需处理。").arg(unresolved)
+                                          : tr("必要内容均已明确处理。");
+    const auto summary = overview + QLatin1Char(' ') + remaining;
+    m_summary->setText(visible.isEmpty() && (searching || hasOnly)
+                           ? tr("没有符合筛选条件的项目。") + QLatin1Char(' ') + summary
+                           : summary);
 }
 

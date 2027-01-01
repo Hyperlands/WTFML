@@ -166,6 +166,7 @@ void ServerProcess::start(const QString &serverId, const QString &dir, const QSt
 
 bool ServerProcess::requestStop() {
     if (m_hostSocket) {
+        if (!m_hostConfirmed && !m_hostStarting) return false;
         if (m_pendingHostStop || m_status == ServerModel::Status::Stopping) return true;
         m_pendingHostStop = true;
         if (m_hostConfirmed && writeHost(QStringLiteral("stop"))) {
@@ -199,15 +200,14 @@ void ServerProcess::forceKill() {
     if (m_hostSocket) {
         if (m_hostConfirmed && writeHost(QStringLiteral("kill"))) return;
         // 会话连不上（或命令写不进去）：按记下的 host PID 收整棵进程树（java 是它的子进程）。
-        if (m_hostPid > 0) {
+        if (killVerifiedHost()) {
             m_killed = true;
             emit message(tr("%1：无法连接后台控制台，按进程树结束服务端（PID %2）。")
                              .arg(m_serverId)
                              .arg(m_hostPid));
-            QProcess::execute(QStringLiteral("taskkill"),
-                              {QStringLiteral("/PID"), QString::number(m_hostPid),
-                               QStringLiteral("/T"), QStringLiteral("/F")});
             finishHosted(ServerModel::Status::Stopped, -1);
+        } else {
+            emit message(tr("未能安全结束服务端后台进程，正在重新确认会话。"));
         }
         return;
     }

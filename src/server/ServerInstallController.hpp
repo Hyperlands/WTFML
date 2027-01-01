@@ -39,6 +39,7 @@
 #include <QJsonObject>
 #include <QNetworkAccessManager>
 #include <QObject>
+#include <QPointer>
 #include <QSet>
 #include <QElapsedTimer>
 #include <QString>
@@ -53,10 +54,6 @@ class DownloadManager;
 class QNetworkReply;
 class QProcess;
 class QTimer;
-
-namespace RequestBudget {
-class ControlGet;
-}
 
 namespace ServerInstallRun {
 
@@ -168,7 +165,7 @@ private:
     int m_installerRetries = 0;
     bool m_installerRestartPending = false;
     int m_installerSilentMs = 180000, m_installerTotalMs = 600000;
-    RequestBudget::ControlGet *m_metadataReply = nullptr;
+    QPointer<QObject> m_metadataReply;
 
     bool m_running = false;
     bool m_cancelling = false;

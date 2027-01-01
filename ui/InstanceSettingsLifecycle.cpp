@@ -730,6 +730,7 @@ void InstanceSettingsDialog::setUpgradeContext(const QString &text) {
 
 void InstanceSettingsDialog::setUpgradeModChecks(const QList<QStringList> &rows, const QString &summary) {
     // 页可能是后建的（见 ensurePage()）：先存着，那一页建出来时 replayTransferPage() 再摆。
+    setProperty("upgradeRowsRevision", property("upgradeRowsRevision").toULongLong() + 1);
     m_upgradeModRows = rows;
     m_upgradeModSummary = summary;
     if (auto *tree = findChild<QTreeWidget *>(QStringLiteral("instanceUpgradeModChecks"))) {

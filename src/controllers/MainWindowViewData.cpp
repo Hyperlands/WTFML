@@ -9,7 +9,9 @@
  */
 
 #include "controllers/MainWindowViewData.hpp"
+#include "server/ServerModel.hpp"
 
+#include <QCoreApplication>
 #include <QFileInfo>
 #include <QScrollBar>
 #include <QTimer>
@@ -566,7 +568,7 @@ static QPixmap runningActionIcon(const QString &name, const QColor &ink) {
 /// 运行中进程行尾的三颗按钮（客户端和服务端位置、图标一致）：
 /// 电源（0）= 结束/停止，齿轮（1）= 实例或服务端设置，日志图标（2）= 打开日志窗/控制台。
 /// @param ink 图标那一档颜色（和底栏那几行字同一个墨色 —— 画的图标不带自己的颜色）。
-QList<MainWindowUI::PanelAction> runningPanelActions(const QColor &ink) {
+QList<MainWindowUI::PanelAction> runningPanelActions(const QColor &ink, bool adopted) {
     MainWindowUI::PanelAction stop;
     stop.icon = runningActionIcon(QStringLiteral("process-power"), ink);
     // 图标按钮**必须**有 tooltip：一个电源符号说明不了"点了会把游戏直接杀掉、不会存档"。
@@ -576,30 +578,39 @@ QList<MainWindowUI::PanelAction> runningPanelActions(const QColor &ink) {
     settings.tooltip = QObject::tr("打开此实例的设置");
     MainWindowUI::PanelAction log;
     log.icon = runningActionIcon(QStringLiteral("process-log"), ink);
-    log.tooltip = QObject::tr("打开本次游戏的日志窗口");
+    log.tooltip = adopted ? QObject::tr("打开实例日志文件（logs/latest.log）")
+                          : QObject::tr("打开本次游戏的日志窗口");
     return {stop, settings, log};
 }
 
-QList<MainWindowUI::PanelAction> runningServerPanelActions(const QColor &ink, bool stopping,
-                                                           bool forceKillAllowed) {
+QList<MainWindowUI::PanelAction> runningServerPanelActions(const QColor &ink, const RunningProcesses::Entry &proc) {
     MainWindowUI::PanelAction stop;
     stop.icon = runningActionIcon(QStringLiteral("process-power"), ink);
-    if (!stopping) {
-        stop.enabled = true;
-        stop.tooltip = QObject::tr("停止此服务端（先保存存档并正常退出）");
-    } else if (forceKillAllowed) {
-        stop.enabled = true;
-        stop.tooltip = QObject::tr("等待存档保存已超时，点击强制结束此服务端");
-    } else {
+    if (proc.serverForceKillAllowed) {
+        stop.tooltip = QObject::tr("强制结束此服务端，未保存的进度可能丢失");
+    } else if (proc.serverStopping) {
         stop.enabled = false;
         stop.tooltip = QObject::tr("正在发送停服指令，等待存档保存并退出…");
+    } else if (proc.adopted && proc.serverConnecting) {
+        stop.enabled = false;
+        stop.tooltip = QObject::tr("正在确认后台会话，连接后可停止服务端");
+    } else if (proc.serverNativeConsole) {
+        stop.tooltip = QObject::tr("在系统控制台输入 stop 以保存并停止服务端");
+    } else {
+        stop.tooltip = QObject::tr("停止此服务端（先保存存档并正常退出）");
     }
     MainWindowUI::PanelAction settings;
     settings.icon = runningActionIcon(QStringLiteral("gear"), ink);
     settings.tooltip = QObject::tr("打开此服务端的设置");
     MainWindowUI::PanelAction console;
     console.icon = runningActionIcon(QStringLiteral("process-log"), ink);
-    console.tooltip = QObject::tr("打开服务端控制台");
+    console.tooltip = proc.serverNativeConsole ? QObject::tr("在系统控制台查看输出和输入命令")
+                                              : QObject::tr("打开服务端控制台");
+    if (proc.serverExternal) {
+        stop.enabled = console.enabled = false;
+        stop.tooltip = QCoreApplication::translate("MainWindow", "此服务端由外部程序运行，请先在原控制台停服。");
+        console.tooltip = QCoreApplication::translate("MainWindow", "请在原控制台查看输出和输入命令。");
+    }
     return {stop, settings, console};
 }
 
@@ -908,6 +919,30 @@ QString homeGroupIdOf(const InstanceGroupStore *groups, const QString &key,
     return knownGroupIds.contains(origin) ? origin : QString();
 }
 
+/// 将类型和连接状态放在时长前面，同名的客户端与服务端、多开使用的账号都能分清。
+static QString processDetail(const RunningProcesses::Entry &proc) {
+    using Status = ServerModel::Status;
+    const bool server = proc.kind == RunningProcesses::Entry::Kind::Server;
+    QStringList parts{MainWindowUI::instanceModeText(server ? MainWindowUI::InstanceMode::Server
+                                                           : MainWindowUI::InstanceMode::Client)};
+    if (server && proc.serverExternal) {
+        parts << QCoreApplication::translate("MainWindow", "外部运行");
+    } else if (server && proc.serverForceKillAllowed) {
+        parts << QObject::tr("可强制结束");
+    } else if (server && proc.serverStopping) {
+        parts << ServerModel::statusName(Status::Stopping);
+    } else if (server && proc.serverConnecting && (proc.adopted || !proc.serverStarting)) {
+        parts << QObject::tr("正在重连");
+    } else if ((server && proc.serverStarting) || (!server && proc.startedAtMs <= 0 && !proc.adopted)) {
+        parts << ServerModel::statusName(Status::Starting);
+    } else {
+        parts << (proc.adopted ? QObject::tr("已接回") : ServerModel::statusName(Status::Running));
+    }
+    if (server && proc.serverNativeConsole) parts << QObject::tr("系统控制台");
+    if (!server && !proc.accountName.isEmpty()) parts << proc.accountName;
+    return parts.join(QStringLiteral(" · "));
+}
+
 /// **一行 = 一个运行中进程**（客户端会话或服务端进程），按启动时间倒序排（最新启动的在最上面）。
 QList<MainWindowUI::PanelRow> runningGamePanelRows(QList<RunningProcesses::Entry> processes,
                                                    const VersionManager *versions, const QColor &ink,
@@ -928,58 +963,30 @@ QList<MainWindowUI::PanelRow> runningGamePanelRows(QList<RunningProcesses::Entry
     const int iconSize = MainWindowUI::bottomBarPanelIconSize();
     for (const RunningProcesses::Entry &proc : processes) {
         MainWindowUI::PanelRow row;
+        row.processDetail = processDetail(proc);
         if (proc.kind == RunningProcesses::Entry::Kind::Server) {
             row.icon = serverRowMark(proc.serverFlavor, proc.serverId, iconSize);
-            row.title = proc.displayName;
-            const auto serverSubtitle = [startedAtMs = proc.startedAtMs,
-                                         stopping = proc.serverStopping]() -> QString {
-                if (startedAtMs <= 0) {
-                    return stopping ? QObject::tr("正在停止（保存存档中）") : QObject::tr("服务端");
-                }
-                const QString dur = MainWindowUI::runningDurationText(
-                    startedAtMs, QDateTime::currentMSecsSinceEpoch());
-                return stopping ? QObject::tr("正在停止 · %1").arg(dur)
-                                : QObject::tr("服务端 · %1").arg(dur);
-            };
-            if (proc.startedAtMs <= 0) {
-                row.subtitle = serverSubtitle();
-            } else {
-                const QString dur = MainWindowUI::runningDurationText(proc.startedAtMs, nowMs);
-                row.subtitle = proc.serverStopping
-                                   ? QObject::tr("正在停止 · %1").arg(dur)
-                                   : QObject::tr("服务端 · %1").arg(dur);
-                row.liveSubtitle = serverSubtitle;
-            }
-            row.actions = runningServerPanelActions(ink, proc.serverStopping,
-                                                    proc.serverForceKillAllowed);
+            row.title = proc.displayName.isEmpty() ? proc.serverId : proc.displayName;
+            row.actions = runningServerPanelActions(ink, proc);
             row.key = proc.key.isEmpty() ? RunningProcesses::makeServerKey(proc.serverId) : proc.key;
-            rows.append(row);
-            continue;
+        } else {
+            row.icon = instanceRowMark(versions->displayParts(proc.versionId), versions, iconSize);
+            row.title = RunningProcesses::numberedName(proc.displayName.isEmpty() ? proc.versionId : proc.displayName,
+                                                       proc.instanceNumber);
+            row.actions = runningPanelActions(ink, proc.adopted);
+            row.key = proc.key.isEmpty() ? QString::number(proc.sessionId) : proc.key;
         }
-        // 图标走**和实例树同一个函数**（instanceRowMark）：用户挑过就画他挑的那张，没挑过
-        // 才按版本分类 / 加载器给。
-        row.icon = instanceRowMark(versions->displayParts(proc.versionId), versions, iconSize);
-        row.title = RunningProcesses::numberedName(proc.displayName, proc.instanceNumber);
-        // 接回来的会话没有游玩计时（那一段启动器不在场），副标题走「已运行」那一档，并标一句来源。
-        const bool adopted = proc.adopted;
-        const auto subtitleText = [playTimeText, adopted](int sessionId, qint64 startedAtMs, qint64 at) {
-            const QString text = playTimeText(sessionId);
-            const QString base =
-                text.isEmpty() ? MainWindowUI::runningDurationText(startedAtMs, at) : text;
-            return adopted ? QObject::tr("%1 · 启动器重启后接回").arg(base) : base;
-        };
-        row.subtitle = subtitleText(proc.sessionId, proc.startedAtMs, nowMs);
-        // 即使第一次取不到游玩计时（会话还没登记），这一行也挂上每秒刷新：
-        // 等计时可用后自动切换过去，而不是把“已运行”冻在第一秒。
+        // 重启后接回的游戏按实际启动时间显示，未知启动时刻不拿时间戳 0 计算。
         if (proc.startedAtMs > 0) {
-            row.liveSubtitle = [subtitleText, sessionId = proc.sessionId,
-                                startedAtMs = proc.startedAtMs] {
-                return subtitleText(sessionId, startedAtMs, QDateTime::currentMSecsSinceEpoch());
+            const bool tracked = proc.kind == RunningProcesses::Entry::Kind::Client && !proc.adopted;
+            const auto duration = [startedAtMs = proc.startedAtMs, sessionId = proc.sessionId,
+                                   tracked, playTimeText](qint64 at) {
+                const QString text = tracked && playTimeText ? playTimeText(sessionId) : QString();
+                return text.isEmpty() ? MainWindowUI::runningDurationText(startedAtMs, at) : text;
             };
+            row.subtitle = duration(nowMs);
+            row.liveSubtitle = [duration] { return duration(QDateTime::currentMSecsSinceEpoch()); };
         }
-        row.actions = runningPanelActions(ink);
-        // 这一行是谁 = 那一份会话的编号（回来时按它认人，**不按"第几行"**）。
-        row.key = proc.key.isEmpty() ? QString::number(proc.sessionId) : proc.key;
         rows.append(row);
     }
     return rows;

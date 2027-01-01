@@ -63,6 +63,12 @@ void runServerPlayersTests() {
         check(broken.problem.contains(QStringLiteral("whitelist.json"))
                   && broken.problem.contains(QStringLiteral("未修改该文件")),
               "★ ZAE1 那句毛病点了文件名、并且说清楚**没有改动它**", broken.problem);
+        const auto missingComma = ServerPlayers::parse(ServerPlayers::List::Whitelist,
+            QByteArrayLiteral("[\r\n  {\r\n    \"uuid\":\"id\",\r\n    \"name\":\"Alex\"\r\n  }\r\n  {\"name\":\"Steve\"}\r\n]"));
+        check(!missingComma.ok && missingComma.problem.contains(QStringLiteral("第 6 行"))
+                  && missingComma.problem.contains(QStringLiteral("逗号"))
+                  && !missingComma.problem.contains(QStringLiteral("Steve")),
+              "ZAE1 相邻玩家记录缺逗号时给出行号和中文提示，不显示名单内容", missingComma.problem);
         const ServerPlayers::Content notArray =
             ServerPlayers::parse(ServerPlayers::List::Ops, QByteArrayLiteral("{\"a\":1}"));
         check(!notArray.ok && notArray.problem.contains(QStringLiteral("应为数组")),

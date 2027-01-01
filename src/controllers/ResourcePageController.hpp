@@ -78,16 +78,11 @@ public:
         /// `InstanceFiles` 时就是那个实例的目录名，`Download` 时是"用户上一次是从哪个
         /// 实例进下载页的"（`m_downloadReturn.instanceId`）。
         ///
-        /// 它只喂两件事：开页那一下 chip 预选到**哪个**游戏版本、以及哪个加载器的组排前面。
-        /// **存下来**而不是开页时用一次就扔：勾「显示快照版」那一下会把 chip 那一排整个
-        /// 重摆，那时还得知道"预选的是哪一个"—— 否则用户拨一下勾选框，按着的那一颗就被
-        /// 甩回「全部」了。
+        /// 浏览时更改的搜索条件不改变安装和返回所指的实例。
         QString instanceId;
-        /// 上面那个实例的加载器，**换算成小写那一套**（`VersionGroup::loader` 的写法，
-        /// 见 ResourceCatalog::groupVersions 的 preferredLoader）。
+        /// 有实例来路的下载页使用已提交的筛选。加载器用小写名称。
         QString preferredLoader;
-        /// 从实例进来时那个实例的**原样**游戏版本（`1.20.1`，空 = 没有预选）。顶排 chip 预选到它
-        /// 的大版本（`1.20`），下面只把细版本正好是它的那几组展开，其余组默认收起。
+        /// 保留精确版本供匹配，顶排只按所在系列预选。
         QString preselectedGameVersion;
         /// **全量**那份版本清单（chip 只是从它里面筛）。
         QList<ResourceCatalog::VersionEntry> versions;
@@ -95,9 +90,7 @@ public:
         bool loaded = false;
         /// chip 那一排和版本列表中间那一行说的是"哪几条前置"。
         ///
-        /// 来源是**这一页当下摆在最上面那一版**的 `dependencies`（见 fillGroups）
-        /// —— 存下来而不是每次重算，是因为名字那一发是异步的：回来的时候"最上面那一版"
-        /// 可能已经跟着 chip 换掉了，而这一发回来该填的是**发出去时那一份**。
+        /// 取优先展开的实例分组里的第一版，没有匹配时取列表第一版。切换筛选后重新计算。
         QList<ResourceCatalog::Dependency> dependencies;
         /// 问那几个前置**叫什么**的那一发（`ModDependencies::projectsKeyFor("detail", …)`）。
         /// 空串 = 这一页这会儿没有在问名字。
@@ -164,6 +157,7 @@ public:
     const State &state() const { return m_state; }
 
 private:
+    void selectInitialFilters(DetailSource from);
     void refreshVersions();
     void selectVersionSource(const QString &key);
     void applyChips();

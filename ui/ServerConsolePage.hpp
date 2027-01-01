@@ -33,6 +33,8 @@ public:
     void setServerName(const QString &name);
     /// 状态那行小字（`ServerModel::statusName()` 的结论，**由 `MainWindow` 翻好**）。
     void setStatusText(const QString &text);
+    /// 只剩实时输出窗口时，允许从控制台直接回到启动器。
+    void setLauncherClosed(bool closed);
     void setExportFeedback(const QString &text);
     /// 「停止服务端」那颗能不能点（在跑、而且还没在停的时候才是亮的）。
     void setStopAvailable(bool available);
@@ -94,6 +96,7 @@ public:
     static QString hintLabelName() { return QStringLiteral("serverConsoleHintLabel"); }
 
 signals:
+    void openLauncherRequested();
     /// 用户提交的一批命令，每行一条。
     void commandSubmitted(const QString &command);
     /// 用户按了「停止服务端」（走 `ServerProcess::requestStop()`）。
@@ -111,6 +114,7 @@ protected:
 private:
     QLabel *m_titleLabel = nullptr;
     QLabel *m_statusLabel = nullptr;
+    QPushButton *m_openLauncher = nullptr;
     QLabel *m_exportFeedback = nullptr;
     QLabel *m_hintLabel = nullptr;
     QPlainTextEdit *m_logView = nullptr;

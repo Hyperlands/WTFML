@@ -16,16 +16,17 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QPainter>
-#include <QPersistentModelIndex>
 #include <QPushButton>
 #include <QResizeEvent>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QShowEvent>
 #include <QSignalBlocker>
 #include <QTimer>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
 #include <QVBoxLayout>
+#include <array>
 
 #include "Animations.hpp"
 #include "FlowLayout.hpp"
@@ -410,6 +411,12 @@ ResourceDetailPage::ResourceDetailPage(QWidget *parent) : QDialog(parent) {
     outer->addWidget(m_list, 1);
     // 展开/折叠动画（规则见 ui/Animations.hpp）。
     Anim::animateExpansion(m_list);
+    // 第一次布局尚未完成时，用户自己的滚动和展开操作优先。
+    const auto cancelPosition = [this] { m_pendingGroup = QPersistentModelIndex(); };
+    connect(m_list->verticalScrollBar(), &QScrollBar::actionTriggered, this, cancelPosition);
+    connect(m_list->verticalScrollBar(), &QScrollBar::sliderPressed, this, cancelPosition);
+    connect(m_list, &QTreeWidget::itemExpanded, this, cancelPosition);
+    connect(m_list, &QTreeWidget::itemCollapsed, this, cancelPosition);
 
     // 组头那一行是**开关**（点一下展开、再点一下收起），版本那一行是**动作**（下它）——
     // 这两档的分别正是 connectRowActivation() 那个判据在管的事（点得快的时候开关行
@@ -644,45 +651,57 @@ void ResourceDetailPage::setGroups(const QList<Group> &groups, int initialGroup)
         return;
     }
     fillGroups(groups);
+    m_list->scrollToTop();
     if (initialGroup >= 0 && initialGroup < m_list->topLevelItemCount()) {
-        const QPersistentModelIndex anchor(m_list->model()->index(initialGroup, 0));
-        QTimer::singleShot(0, this, [this, anchor] {
-            if (isVisible() && anchor.isValid()) {
-                m_list->doItemsLayout();
-                m_list->scrollTo(anchor, QAbstractItemView::PositionAtTop);
-            }
-        });
+        m_pendingGroup = m_list->model()->index(initialGroup, 0);
+        if (isVisible()) QTimer::singleShot(0, this, &ResourceDetailPage::positionPendingGroup);
     }
+}
+
+void ResourceDetailPage::positionPendingGroup() {
+    // 覆盖层隐藏时保留定位请求。清空列表会自动使旧索引失效。
+    if (!isVisible() || !m_pendingGroup.isValid()) return;
+    const QPersistentModelIndex anchor = m_pendingGroup;
+    m_pendingGroup = QPersistentModelIndex();
+    m_list->doItemsLayout();
+    m_list->scrollTo(anchor, QAbstractItemView::PositionAtTop);
 }
 
 void ResourceDetailPage::fillGroups(const QList<Group> &groups) {
     LoadingState::finish(m_list);
     m_list->clear();
     m_placeholder.clear();
+    // 完整清单可能有上千条文件。同一轮只绘制用到的正式版、测试版、早期测试版、未知和服务端徽标。
+    std::array<QPixmap, 5> badges;
+    const int size = ResourceDetailMarks::badgeSize();
+    QList<QTreeWidgetItem *> roots;
+    roots.reserve(groups.size());
     for (const Group &group : groups) {
-        auto *groupItem = new QTreeWidgetItem(m_list);
+        auto *groupItem = new QTreeWidgetItem;
+        roots.append(groupItem);
         groupItem->setText(0, group.title);
         for (const Row &row : group.rows) {
             auto *item = new QTreeWidgetItem(groupItem);
             item->setText(0, row.title);
             item->setData(0, MainWindowUI::rowSubTextRole(), row.subText);
-            item->setData(0, MainWindowUI::rowIconRole(),
-                          row.serverPack
-                              ? ResourceDetailMarks::serverPackBadge(ResourceDetailMarks::badgeSize())
-                              : ResourceDetailMarks::channelBadge(row.channel,
-                                                                  ResourceDetailMarks::badgeSize()));
+            const int channel = row.channel >= 0 && row.channel <= 2 ? row.channel : 3;
+            auto &badge = badges[row.serverPack ? 4 : channel];
+            if (badge.isNull()) {
+                badge = row.serverPack ? ResourceDetailMarks::serverPackBadge(size)
+                                       : ResourceDetailMarks::channelBadge(channel, size);
+            }
+            item->setData(0, MainWindowUI::rowIconRole(), badge);
             item->setData(0, rowKeyRole(), row.key);
             item->setData(0, rowServerPackRole(), row.serverPack);
             if (!row.tooltip.isEmpty()) {
                 item->setToolTip(0, row.tooltip);
             }
         }
-        // 组头默认**收起**，点标题行才展开；只有调用方标了 `expanded` 的（从实例进来、
-        // 细版本正好是实例版本的那几组）才摊开。
-        // NOTE: 换一颗 chip 会把整份列表重建（分组的算法在业务层），展开状态也就跟着复位 ——
-        // 这是有意接受的（要留住它得按组名记一份，而组名会随 chip 改）。用户自己点开、收起
-        // 一个组不触发重建，也不改变顶排选中的大版本。
-        groupItem->setExpanded(group.expanded);
+    }
+    // 先在树外填完各行，避免逐字段通知视图。展开状态需要等组头挂到树上再设。
+    m_list->addTopLevelItems(roots);
+    for (qsizetype i = 0; i < groups.size(); ++i) {
+        if (groups.at(i).expanded) roots.at(i)->setExpanded(true);
     }
 }
 
@@ -811,6 +830,7 @@ void ResourceDetailPage::resizeEvent(QResizeEvent *event) {
 
 void ResourceDetailPage::showEvent(QShowEvent *event) {
     QDialog::showEvent(event);
+    if (m_pendingGroup.isValid()) QTimer::singleShot(0, this, &ResourceDetailPage::positionPendingGroup);
     // 摆上去那一刻这一页才拿到最终宽度（覆盖层给的），所以这里再催一次。
     m_title->update();
     m_description->update();

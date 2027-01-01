@@ -34,6 +34,7 @@
 #include <QPair>
 #include <QString>
 #include <QStringList>
+#include <algorithm>
 
 #include "download/ServerInstall.hpp"
 // 重启策略那两格：判据全在 `ServerRestart`，这里只负责把它们记进 `.wtfml-server`。
@@ -310,7 +311,7 @@ struct Properties {
     struct Line {
         QString key;    ///< 空 = 原样保留行
         QString value;  ///< key 非空时才有意义
-        QString raw;    ///< key 为空时**原样**吐出去的那一行（含缩进；**不含**行尾的 \r\n）
+        QString raw;    ///< 未改动的原行，保留缩进、分隔符和原有转义，不含行尾
         /// 这一行原来是用 `\r\n` 结尾的吗。★ 必须记着它，不然"没动过的文件解了再写出来"
         /// 会把整份文件的行尾从 CRLF 翻成 LF —— 那是**整份文件每一个字节都变了**，而用户
         /// 只是想让表单里的端口多一格。
@@ -320,6 +321,7 @@ struct Properties {
     /// 这份文件的行尾是不是 CRLF（解析时看出来的）。**新加的行**跟着它走，别在一份 CRLF 的
     /// 文件里凭空插进一行 LF。
     bool crlf = false;
+    bool finalNewline = true;
 
     /// 找某一项的**最后一个**值（后面的盖前面的，和 Properties 语义一致）。找不到回默认。
     QString value(const QString &key, const QString &fallback = QString()) const {
@@ -359,6 +361,7 @@ struct Properties {
                     return false;
                 }
                 line.value = newValue;
+                line.raw.clear();
                 return true;
             }
         }
@@ -366,6 +369,8 @@ struct Properties {
         added.key = key;
         added.value = newValue;
         added.cr = crlf;  // 跟着这份文件原来的行尾走（别在一份 CRLF 里插一行 LF）
+        if (!finalNewline && !lines.isEmpty()) lines.last().cr = crlf;
+        if (!finalNewline) added.cr = false;
         lines.append(added);
         return true;
     }
@@ -374,16 +379,15 @@ struct Properties {
     QString toString() const {
         QString out;
         for (const Line &line : lines) {
-            if (line.key.isEmpty()) {
+            if (line.key.isEmpty() || !line.raw.isEmpty()) {
                 out += line.raw;
             } else {
-                // 键和值都按 Java Properties 的规矩转义（非 ASCII 写成 `\uXXXX`，
-                // 见 escapePropertyText 那段）。没动过的纯 ASCII 行转义前后逐字一样，
-                // 所以"解了再写出去逐字不变"那条仍然成立。
+                // 变更的行及含非 ASCII 的原始赋值行按 Java Properties 规则重新转义。
                 out += escapePropertyText(line.key, true) + QLatin1Char('=') +
                        escapePropertyText(line.value, false);
             }
-            out += line.cr ? QStringLiteral("\r\n") : QStringLiteral("\n");
+            if (line.cr) out += QLatin1Char('\r');
+            if (finalNewline || &line != &lines.last()) out += QLatin1Char('\n');
         }
         return out;
     }
@@ -392,6 +396,7 @@ struct Properties {
 /// 解一份 `server.properties`。**不抛、不报错**：读不懂的行原样留着。
 inline Properties parseProperties(const QString &text) {
     Properties props;
+    props.finalNewline = text.isEmpty() || text.endsWith(QLatin1Char('\n'));
     // 行尾那个 `\r` 要**记下来**（不是丢掉）：Windows 上游戏自己写出来的是 CRLF，而
     // "解了再写回去要逐字一样"是这一页两种编辑方式（表单 / 原始文本）都靠的那条命根子。
     const QStringList lines = text.split(QLatin1Char('\n'));
@@ -437,9 +442,8 @@ inline Properties parseProperties(const QString &text) {
         }
         out.key = unescapePropertyText(trimmed.left(sep).trimmed());
         out.value = unescapePropertyText(trimmed.mid(sep + 1).trimmed());
-        // NOTE: 这里把原值两侧的空白裁掉是刻意的（写回去时由 toString() 重新拼 `key=value`）；
-        // 换行那一位**没有**裁掉（走 out.cr），所以"没改过的文件解了再写"仍是逐字一样。
-        // 转义在裁空白**之后**还原：值里的 `\uXXXX` 解开是普通字符，不影响两端的裁法。
+        // 未编辑的赋值保留原始写法。非 ASCII 仍由写出端转义，兼容按 Latin-1 读配置的服务端。
+        if (std::all_of(line.cbegin(), line.cend(), [](QChar ch) { return ch.unicode() < 0x80; })) out.raw = line;
         props.lines.append(out);
     }
     return props;

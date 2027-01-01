@@ -126,6 +126,7 @@ private:
     ServerVersionPicker *m_upgradePicker = nullptr;
     /// 这一页**现在说的是哪一个**服务端（见文件头：认它，不问列表选中谁）。
     QString m_serverId;
+    QString m_propertiesGameVersion;
     QString m_worldEditorDir;
     QByteArray m_worldSourceHash;
     /// 这一页现在能不能改（服务端在跑 = 不能）。

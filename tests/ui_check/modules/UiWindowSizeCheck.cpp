@@ -1,6 +1,8 @@
 #include "Support.hpp"
 #include "MainWindowPageLayout.hpp"
+#include "OverlayHost.hpp"
 
+#include <QDialog>
 #include <QMainWindow>
 #include <QScreen>
 
@@ -103,7 +105,39 @@ int UiWindowSizeCheck(QApplication &app) {
     if (reset == nullptr) return 0;
     check(reset->isEnabled(), "★ 155 不是默认大小时「恢复默认」可点");
 
-    // ---- 恢复默认：回默认大小、在当前屏幕可用区居中，按钮置灰 ----
+    // ---- 打开整页时反复最大化，按钮与内容仍然可达。关闭覆盖层后从最大化恢复默认。 ----
+    auto *maximize = ui.titleBar()->maximizeButton();
+    check(maximize && maximize->isVisible() && window.windowFlags().testFlag(Qt::WindowMaximizeButtonHint),
+          "155 主窗口显示最大化按钮");
+    if (maximize != nullptr) {
+        QDialog page;
+        check(ui.overlay()->showPage(&page, QStringLiteral("窗口缩放检查")), "155 打开整页覆盖层");
+        pump();
+        const auto reachable = [&] {
+            const QPoint center = maximize->mapTo(&window, maximize->rect().center());
+            return window.childAt(center) == maximize && ui.overlay()->pageOpen() && page.isVisible() &&
+                   ui.overlay()->geometry() == ui.overlay()->contentRect();
+        };
+        notified = 0;
+        for (int cycle = 0; cycle < 3; ++cycle) {
+            maximize->click();
+            pump();
+            check(window.isMaximized() && reachable() && maximize->toolTip() == QStringLiteral("还原") &&
+                      maximize->accessibleName() == maximize->toolTip(), "155 最大化时整页跟随，按钮切到还原");
+            check(notified > 0 && MainWindowUI::rememberedWindowSize(&window, def) == custom,
+                  "155 最大化时保存还原后的窗口大小");
+            maximize->click();
+            pump();
+            check(!window.isMaximized() && reachable() && window.size() == custom &&
+                      maximize->toolTip() == QStringLiteral("最大化") && maximize->accessibleName() == maximize->toolTip(),
+                  "155 还原后整页跟随，尺寸没有漂移，按钮恢复为最大化");
+        }
+        page.reject();
+        pump();
+    }
+    window.showMaximized();
+    pump();
+    check(reset->isEnabled() && !MainWindowUI::isDefaultWindowSize(&window), "155 最大化时可恢复默认窗口大小");
     MainWindowUI::resetWindowSize(&window);
     pump();
     const QRect area = window.screen()->availableGeometry();

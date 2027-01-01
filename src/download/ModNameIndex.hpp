@@ -8,13 +8,16 @@
 #include "../util/AppPaths.hpp"
 
 #include <QFile>
+#include <QFutureWatcher>
 #include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QPointer>
 #include <QRegularExpression>
 #include <QSettings>
 #include <QUrl>
+#include <QtConcurrent/QtConcurrentRun>
 #include <algorithm>
 #include <tuple>
 #include <utility>
@@ -45,24 +48,36 @@ public:
         bool projectIdentity = false;
     };
 
+    // 热门模组首次加载时并行读名称表。后台只读独立的索引，完成后在界面线程交接。
+    static void preloadLocal(QObject *owner) {
+        const QString root = AppPaths::localDataRoot();
+        if (root == localLoadedRoot() || pendingLoad()) return;
+        auto *job = new QFutureWatcher<ModNameIndex>(owner);
+        pendingLoad() = job;
+        QObject::connect(job, &QFutureWatcher<ModNameIndex>::finished, owner, [root, job] {
+            job->deleteLater();
+            if (pendingLoad() != job) return;
+            pendingLoad().clear();
+            if (root != AppPaths::localDataRoot() || root == localLoadedRoot()) return;
+            localIndex() = job->result();
+            localLoadedRoot() = root;
+        });
+        job->setFuture(QtConcurrent::run([root] { return readIndex(root); }));
+    }
+
     static const ModNameIndex &local() {
         const QString root = AppPaths::localDataRoot();
         QString &loadedRoot = localLoadedRoot();
         ModNameIndex &index = localIndex();
         if (root != loadedRoot) {
-            ModNameIndex next;
-            next.load(QStringLiteral(":/assets/mcmod/mod-map.json"));
-            next.load(QStringLiteral(":/assets/mcmod/verified-projects.json"));
-            next.load(root + QStringLiteral("/mod-map.json"));
-            next.load(root + QStringLiteral("/mod-map-project-urls.json"));
-            next.reindex();
-            index = std::move(next);
+            index = readIndex(root);
             loadedRoot = root;
         }
         return index;
     }
 
     static void releaseLocal() {
+        pendingLoad().clear();
         localIndex() = {};
         localLoadedRoot().clear();
     }
@@ -91,8 +106,9 @@ public:
         m_projects.clear();
         for (const auto &entry : std::as_const(m_entries)) {
             indexKey(m_names, nameKey(entry.original), entry.id);
-            indexKey(m_names, nameKey(entry.chinese), entry.id);
-            indexKey(m_chinese, nameKey(entry.chinese), entry.id);
+            const auto chinese = nameKey(entry.chinese);
+            indexKey(m_names, chinese, entry.id);
+            indexKey(m_chinese, chinese, entry.id);
             for (const auto source : {Source::Modrinth, Source::CurseForge}) {
                 const auto &project = entry.project(source);
                 if (!project.id.isEmpty()) indexKey(m_projects, projectKey(source, project.id), entry.id);
@@ -114,16 +130,13 @@ public:
         // "Just Enough Items (JEI)". Match a unique full name contained in
         // that title so the direct MC百科 link does not fall back to search.
         qint64 partial = 0;
-        for (const auto &entry : std::as_const(m_entries)) {
-            const QString original = nameKey(entry.original);
-            const QString chinese = nameKey(entry.chinese);
-            if (original.size() >= 3 && titleKey.contains(original)) {
-                if (partial != 0 && partial != entry.id) return {};
-                partial = entry.id;
-            } else if (chinese.size() >= 3 && titleKey.contains(chinese)) {
-                if (partial != 0 && partial != entry.id) return {};
-                partial = entry.id;
-            }
+        // 复用建索引时规范化过的中英文名。重名键记为 -1，同一项目的两个别名可同时命中。
+        if (titleKey.size() < 3 || exact < 0) return {};
+        for (auto it = m_names.cbegin(); it != m_names.cend(); ++it) {
+            const auto &name = it.key();
+            if (name.size() < 3 || name.size() > titleKey.size() || !titleKey.contains(name)) continue;
+            if (it.value() < 0 || (partial != 0 && partial != it.value())) return {};
+            partial = it.value();
         }
         return {entryFor(partial), false};
     }
@@ -225,6 +238,21 @@ public:
     }
 
 private:
+    static QPointer<QFutureWatcher<ModNameIndex>> &pendingLoad() {
+        static QPointer<QFutureWatcher<ModNameIndex>> job;
+        return job;
+    }
+
+    static ModNameIndex readIndex(const QString &root) {
+        ModNameIndex next;
+        next.load(QStringLiteral(":/assets/mcmod/mod-map.json"));
+        next.load(QStringLiteral(":/assets/mcmod/verified-projects.json"));
+        next.load(root + QStringLiteral("/mod-map.json"));
+        next.load(root + QStringLiteral("/mod-map-project-urls.json"));
+        next.reindex();
+        return next;
+    }
+
     static QString &localLoadedRoot() {
         static QString root;
         return root;

@@ -19,6 +19,12 @@ ThemeBackground::ThemeBackground(Theme::Part part, QWidget *parent)
     Theme::follow(this, [this] { update(); });
 }
 
+void ThemeBackground::hideEvent(QHideEvent *event) {
+    QWidget::hideEvent(event);
+    m_source = {};
+    m_scaled = {};
+}
+
 QPixmap ThemeBackground::sourceImage() {
     const Theme::PartImage image = Theme::partImage(m_part);
     if (!image.isSet()) {
@@ -34,6 +40,7 @@ QPixmap ThemeBackground::sourceImage() {
         return m_source;
     }
     m_sourceKey = key;
+    m_scaled = {};
     // 先清空再读：读失败时**不能**留着上一张图（用户换了一张坏图，屏幕上还挂着他换掉的那
     // 一张，那是"换了没生效"）。
     //
@@ -48,6 +55,10 @@ void ThemeBackground::paintEvent(QPaintEvent *) {
     Theme::PartImage image = Theme::partImage(m_part);
     // 磨砂效果开着时页面背景那张图由场景底（Glass::Backdrop）铺在整窗最底下，这里不再叠一遍。
     if (m_part == Theme::Part::PageBackground && Glass::enabled()) image = Theme::PartImage();
+    if (!image.isSet() && (!m_source.isNull() || !m_scaled.isNull())) {
+        m_source = {};
+        m_scaled = {};
+    }
     const bool hasBase = Theme::partHasBackground(m_part);
 
     // 0) **一笔都不画**那一条路。
@@ -84,10 +95,12 @@ void ThemeBackground::paintEvent(QPaintEvent *) {
 
     switch (image.fit) {
     case Theme::ImageFit::Tile:
+        m_scaled = {};
         // 平铺是**原尺寸**一张张重复（缩过再平铺的话就成了马赛克，那是另一种摆法）。
         painter.drawTiledPixmap(area, source);
         return;
     case Theme::ImageFit::Stretch:
+        m_scaled = {};
         // 拉伸不保比例，所以不用进那一份"按尺寸缩好"的缓存：一句 drawPixmap 让绘制引擎
         // 自己去缩（它内部就是一次双线性采样，和先缩再贴是一样的结果）。
         painter.drawPixmap(area, source);

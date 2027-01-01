@@ -28,17 +28,15 @@ inline QLabel *caption(QWidget *parent, const QString &name) {
 
 enum class Tone { Plain, Ok, Error };
 
-/// 提示行的字色：平常是次级墨色（走样式表），成功、出错另写调色板。换主题时照当前这一档重算。
+/// 提示行的字色随主题重算。保留普通提示的次级角色，并显式写入本次主题的字色。
 inline void applyTone(QLabel *label, Tone tone) {
-    if (tone == Tone::Plain) {
-        // 上一句写死的颜色先清掉，再挂回角色；本来就是次级墨色时不能清，那是样式表算好的。
-        if (label->property(Theme::textRolePropertyName().toUtf8().constData()).isNull()) label->setPalette(QPalette());
-        Theme::setTextRole(label, Theme::secondaryTextRoleValue());
-        return;
-    }
-    Theme::setTextRole(label, QString());
+    Theme::setTextRole(label, tone == Tone::Plain ? Theme::secondaryTextRoleValue() : QString());
+    // Qt 6.8 下重新应用样式后，palette(placeholder-text) 可能仍显示上次的错误色。
+    const QPalette appPalette = qApp->palette();
+    const QColor ink = tone == Tone::Plain ? appPalette.color(QPalette::PlaceholderText)
+                     : tone == Tone::Ok ? Theme::okColor(appPalette) : Theme::dangerColor(appPalette);
     QPalette pal = label->palette();
-    pal.setColor(QPalette::WindowText, tone == Tone::Ok ? Theme::okColor(qApp->palette()) : Theme::dangerColor(qApp->palette()));
+    pal.setColor(QPalette::WindowText, ink);
     label->setPalette(pal);
 }
 

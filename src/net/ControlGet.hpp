@@ -14,6 +14,8 @@ namespace RequestBudget {
 /// 截止到点、请求被这条路径自己掐掉时打在回复上的标记（`finished` 里要分得清
 /// "到点收手"和"别的原因 abort"）。字符串是诊断属性，测试与业务两侧都认这一个名字。
 inline constexpr char kDeadlineExpiredProperty[] = "wtfmlControlDeadlineExpired";
+/// 超限后 abort 可能丢弃缓冲区，收尾时不能仅靠 bytesAvailable() 判断原因。
+inline constexpr char kBodyTooLargeProperty[] = "wtfmlControlBodyTooLarge";
 /// 正文上限的出厂值：元数据（版本清单、加载器列表……）没有一份该超过这个数。
 inline constexpr int kDefaultBodyLimit = 2 * 1024 * 1024;
 
@@ -104,7 +106,11 @@ private:
         const int remaining = m_timeout - int(m_elapsed.elapsed());
         if (remaining <= 0) { finish(nullptr, tr("等待网络请求超时。")); return; }
         auto lease = tryAcquire(Lane::Control);
-        if (!lease) { m_poll.start(); return; }
+        if (!lease) {
+            // 已在轮询时沿用同一个周期定时器，避免排队的图标请求每 25 ms 集体重注册。
+            if (!m_poll.isActive()) m_poll.start();
+            return;
+        }
         m_poll.stop();
         m_lease = std::move(lease);
         ++m_attempts;
@@ -116,7 +122,10 @@ private:
         reply->setProperty("wtfmlControlQueuedMs", m_elapsed.elapsed());
         attach(reply, m_lease);
         connect(reply, &QNetworkReply::readyRead, this, [this, reply] {
-            if (reply->bytesAvailable() > m_maxBodyBytes) reply->abort();
+            if (reply->bytesAvailable() > m_maxBodyBytes) {
+                reply->setProperty(kBodyTooLargeProperty, true);
+                reply->abort();
+            }
         });
         connect(reply, &QNetworkReply::finished, this, [this, reply] { finish(reply, {}); });
         connect(reply, &QObject::destroyed, this, [this] {

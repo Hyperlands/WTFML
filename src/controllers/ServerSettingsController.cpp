@@ -19,6 +19,12 @@
 namespace {
 const QString pendingWorldMarker = QStringLiteral("wtfml.pending-world");
 
+bool worldInUse(const QString &serverId, QString *problem) {
+    if (!ServerRegistry::worldLockedExternally(serverId)) return false;
+    if (problem) *problem = QCoreApplication::translate("MainWindow", "此服务端由外部程序运行，请先在原控制台停服。");
+    return true;
+}
+
 bool hasSplitWorldLayout(ServerInstall::Flavor flavor) {
     using Flavor = ServerInstall::Flavor;
     return flavor == Flavor::Paper || flavor == Flavor::Purpur || flavor == Flavor::Spigot;
@@ -39,20 +45,21 @@ QString ServerSettingsController::readRaw(const QString &serverId) const {
 
 ServerSettingsController::Values ServerSettingsController::valuesFromRaw(
     const QString &raw) const {
-    return ServerPropertiesForm::valuesOf(ServerModel::parseProperties(raw),
-                                          ServerPropertiesForm::commonFields());
+    const auto properties = ServerModel::parseProperties(raw);
+    return ServerPropertiesForm::valuesOf(properties, ServerPropertiesForm::fieldsFor(properties));
 }
 
 QString ServerSettingsController::mergeIntoRaw(const QString &raw,
-                                                const Values &edits) const {
+                                                const Values &edits, const QString &gameVersion) const {
     ServerModel::Properties properties = ServerModel::parseProperties(raw);
-    ServerPropertiesForm::applyEdits(properties, edits);
+    ServerPropertiesForm::applyEdits(properties, edits, gameVersion);
     return properties.toString();
 }
 
 ServerSettingsController::SaveResult ServerSettingsController::save(
     const QString &serverId, const QString &raw, const Values &edits) const {
     SaveResult result;
+    if (worldInUse(serverId, &result.problem)) return result;
     QFile current(ServerRegistry::propertiesPath(serverId));
     const bool absent = m_propertySnapshots.value(serverId) == QByteArray("absent") && !QFileInfo::exists(current.fileName());
     if (!m_propertySnapshots.contains(serverId) || (!absent && (!current.open(QIODevice::ReadOnly) || current.size() > 4 * 1024 * 1024))) {
@@ -82,11 +89,11 @@ ServerSettingsController::SaveResult ServerSettingsController::save(
     if (!result.rejected.isEmpty()) {
         return result;
     }
-    result.changed = ServerPropertiesForm::applyEdits(properties, accepted);
+    const auto entry = ServerRegistry::describe(serverId);
+    result.changed = ServerPropertiesForm::applyEdits(properties, accepted, entry.gameVersion);
     if (!ServerRegistry::writeProperties(serverId, properties, &result.problem)) {
         return result;
     }
-    const ServerRegistry::Entry entry = ServerRegistry::describe(serverId);
     result.serverName = entry.name.isEmpty() ? serverId : entry.name;
     result.ok = true;
     m_propertySnapshots[serverId] = QCryptographicHash::hash(properties.toString().toUtf8(), QCryptographicHash::Sha256);
@@ -94,14 +101,11 @@ ServerSettingsController::SaveResult ServerSettingsController::save(
 }
 
 ServerSettingsController::Values ServerSettingsController::fallbackEdits(
-    const ServerModel::Properties &properties) const {
+    const ServerModel::Properties &properties, const QString &gameVersion) const {
     Values edits;
     for (const ServerPropertiesForm::ValueProblem &problem
-         : ServerPropertiesForm::problemsIn(properties)) {
-        if (const ServerPropertiesForm::Field *field =
-                ServerPropertiesForm::fieldFor(problem.key)) {
-            edits.append(qMakePair(problem.key, field->fallback));
-        }
+         : ServerPropertiesForm::problemsIn(properties, gameVersion)) {
+        edits.append(qMakePair(problem.key, problem.fallback));
     }
     return edits;
 }
@@ -155,7 +159,8 @@ QStringList ServerSettingsController::worlds(const QString &serverId) const {
 QString ServerSettingsController::worldDestinationProblem(const QString &serverId,
                                                              const QString &name) const {
     QString problem = WorldFiles::nameProblem(name);
-    if (!problem.isEmpty() || !ServerWriteGuard::acquire(serverId, &problem)) return problem;
+    if (!problem.isEmpty() || !ServerWriteGuard::acquire(serverId, &problem) ||
+        worldInUse(serverId, &problem)) return problem;
     const auto entry = ServerRegistry::describe(serverId);
     const QDir root(entry.dirPath);
     if (entry.dirPath.isEmpty() || !root.exists()) {
@@ -264,7 +269,8 @@ ServerCheck::Facts ServerSettingsController::checkFacts(
     facts.eulaAccepted = ServerRegistry::readEula(serverId);
     const ServerRun::ServerProcess *process =
         m_workspace == nullptr ? nullptr : m_workspace->process(serverId);
-    facts.running = process != nullptr && process->isRunning();
+    facts.running = (process && process->isRunning()) ||
+                    (m_workspace && m_workspace->isExternalRunning(serverId));
     const ServerModel::Properties properties = ServerRegistry::readProperties(serverId);
     facts.port = ServerModel::serverPortOf(properties);
     facts.portState = facts.port > 0 && !facts.running ? portState
@@ -278,7 +284,7 @@ ServerCheck::Facts ServerSettingsController::checkFacts(
     }
     facts.modCount = ServerWorkspaceController::countEnabledMods(entry.dirPath);
     facts.worldBackupCount = worldBackupCount(serverId);
-    facts.valueProblems = ServerPropertiesForm::problemsIn(properties);
+    facts.valueProblems = ServerPropertiesForm::problemsIn(properties, entry.gameVersion);
     facts.duplicateKeys = ServerPropertiesForm::duplicateKeys(properties);
     facts.unknownKeys = ServerPropertiesForm::unknownKeys(properties);
     return facts;
@@ -318,7 +324,8 @@ ServerPlayers::Content ServerSettingsController::readPlayers(const QString &serv
 bool ServerSettingsController::writePlayers(const QString &serverId, ServerPlayers::List list,
                                             const QList<ServerPlayers::Entry> &entries,
                                             QString *problemOut) const {
-    if (!ServerWriteGuard::acquireFile(serverId, ServerPlayers::fileName(list), problemOut)) return false;
+    if (!ServerWriteGuard::acquireFile(serverId, ServerPlayers::fileName(list), problemOut) ||
+        worldInUse(serverId, problemOut)) return false;
     const QString path = playersPath(serverId, list);
     if (path.isEmpty()) {
         if (problemOut != nullptr) *problemOut = QCoreApplication::translate("ServerSettingsController", "未找到此服务端的目录。");

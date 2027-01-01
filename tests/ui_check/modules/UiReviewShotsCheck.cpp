@@ -916,26 +916,31 @@ int shootI85(QApplication &app, QMainWindow &window, MainWindowUI &ui, const Sho
     // 演示进程：同一实例多开两份 + 一个服务端（和运行面板同一份行结构）。
     const QColor ink = Theme::tokens().text;
     const int iconSize = MainWindowUI::bottomBarPanelActionIconSize();
-    const auto row = [&](const QString &key, const QString &title, const QString &subtitle, const QString &block) {
+    const auto row = [&](const QString &key, const QString &title, const QString &detail,
+                         const QString &subtitle, const QString &block) {
         MainWindowUI::PanelRow r;
         r.key = key;
-        r.icon = VersionIcons::isoBlock(VersionIcons::isoBlockKindFor(block), MainWindowUI::instanceTreeIconSize() * 2);
+        r.icon = VersionIcons::isoBlock(VersionIcons::isoBlockKindFor(block), MainWindowUI::bottomBarPanelIconSize());
         r.title = title;
+        r.processDetail = detail;
         r.subtitle = subtitle;
         MainWindowUI::PanelAction stop, settings, log;
-        stop.icon = VersionIcons::power(iconSize, ink);
+        stop.icon = VersionIcons::line(QStringLiteral("process-power"), iconSize, ink, 2.0);
         stop.tooltip = QStringLiteral("结束");
-        settings.icon = VersionIcons::gear(iconSize, Theme::tokens().primary);
+        settings.icon = VersionIcons::line(QStringLiteral("gear"), iconSize, ink, 2.0);
         settings.tooltip = QStringLiteral("设置");
-        log.icon = VersionIcons::line(QStringLiteral("log"), iconSize, ink);
+        log.icon = VersionIcons::line(QStringLiteral("process-log"), iconSize, ink, 2.0);
         log.tooltip = QStringLiteral("日志");
         r.actions = {stop, settings, log};
         return r;
     };
     const QList<MainWindowUI::PanelRow> allRows{
-        row(QStringLiteral("3"), QStringLiteral("1.20.1-Forge 47.2.0"), QStringLiteral("本次 4 分钟 · 累计 3 小时 12 分钟"), QStringLiteral("1.20.1-Forge")),
-        row(QStringLiteral("2"), QStringLiteral("1.20.1-Forge 47.2.0"), QStringLiteral("本次 21 分钟 · 累计 3 小时 12 分钟"), QStringLiteral("1.20.1-Forge")),
-        row(QStringLiteral("server:1"), QStringLiteral("生存服务端"), QStringLiteral("服务端 · 1 小时 5 分钟"), QStringLiteral("1.20.4"))};
+        row(QStringLiteral("3"), QStringLiteral("1.20.1-Forge 47.2.0 #2"), QStringLiteral("客户端 · 运行中 · Alex"),
+            QStringLiteral("本次 4 分钟 · 累计 3 小时 12 分钟"), QStringLiteral("1.20.1-Forge")),
+        row(QStringLiteral("2"), QStringLiteral("1.20.1-Forge 47.2.0 #1"), QStringLiteral("客户端 · 已接回 · Steve"),
+            QStringLiteral("已运行 21 分钟"), QStringLiteral("1.20.1-Forge")),
+        row(QStringLiteral("server:1"), QStringLiteral("生存服务端"), QStringLiteral("服务端 · 已接回"),
+            QStringLiteral("已运行 1 小时 5 分钟"), QStringLiteral("1.20.4"))};
     int shown = 1;
     ui.setBottomBarPanelContent([&](bool account) { return account ? QList<MainWindowUI::PanelRow>() : allRows.mid(0, shown); },
                                 [](bool, const QString &, int) {});
@@ -968,7 +973,8 @@ int shootI85(QApplication &app, QMainWindow &window, MainWindowUI &ui, const Sho
     setRunning(3);
     ui.getRunStateButton()->click();
     pump();
-    savePopupShot(app, window, options.out, name(QStringLiteral("rail-three-panel")), &saved);
+    // savePopupShot 按场景计数，这里和 shotRail 一样把放大图也计为一个文件。
+    if (savePopupShot(app, window, options.out, name(QStringLiteral("rail-three-panel")), &saved)) ++saved;
     for (QWidget *top : QApplication::topLevelWidgets()) {
         if (top->windowType() == Qt::Popup && top->isVisible()) top->close();
     }

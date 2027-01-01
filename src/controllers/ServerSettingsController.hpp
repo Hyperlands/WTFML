@@ -27,9 +27,9 @@ public:
 
     QString readRaw(const QString &serverId) const;
     Values valuesFromRaw(const QString &raw) const;
-    QString mergeIntoRaw(const QString &raw, const Values &edits) const;
+    QString mergeIntoRaw(const QString &raw, const Values &edits, const QString &gameVersion = {}) const;
     SaveResult save(const QString &serverId, const QString &raw, const Values &edits) const;
-    Values fallbackEdits(const ServerModel::Properties &properties) const;
+    Values fallbackEdits(const ServerModel::Properties &properties, const QString &gameVersion = {}) const;
 
     QString worldName(const QString &serverId) const;
     QStringList worlds(const QString &serverId) const;

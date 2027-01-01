@@ -1072,6 +1072,9 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
     // 不在这儿另读一次系统内存，是为了两页**逐字同一个数**：用户刚在设置页看见"最多 16256"，
     // 切到实例页又是另一个上限的话，两页各说各的。
     global.memoryCapMb = m_owner->m_ui->getMemoryMaxSpin()->maximum();
+    // 和全局设置页一样只取系统读数，启动时才扫描模组并计算实例的真实需求。
+    const auto usage = SystemMemory::read();
+    global.suggestedMemoryMb = GlobalJavaSettings::suggestXmxMb(usage.totalMb, usage.availableMb);
     // 主页正选中这个实例时，它的内存跟设置页走 —— 那一页上要说清这一点（见
     // `GlobalValues::memoryFollowsGlobal`）。
     global.memoryFollowsGlobal = m_owner->memoryFollowsSettings(versionId);
@@ -1090,7 +1093,7 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
         launchOverrides,
         global, m_owner->m_versionManager->versionJvmArgs(versionId),
         !m_owner->m_versionManager->skipJavaVersionWarning(versionId),
-        windowModeChoices(), m_owner);
+        windowModeChoices(), m_owner->m_ui->overlay()->pageContainer(), /*embedded=*/true);
     qInfo() << "[UI timing] settings dialog ctor" << settingsClock.elapsed() << "ms";
     session->setParent(dialogPtr);
     InstanceSettingsDialog &dialog = *dialogPtr;
@@ -1211,7 +1214,13 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
     // 必须看新值。下面那些 lambda 也是同一个理由全都按引用捕获它。
     // 这一位在会话里（不是栈上）：收页之后那些接线还得读它，见 InstanceSettingsSession。
     QString &targetId = session->targetId;
-    session->refreshInstanceDirs = [this, &dialog, &targetId](const QString &id) {
+    const auto updateWorldJoin = [this](InstanceFilesPage *saves, const QString &id) {
+        saves->setJoinText(m_owner->instanceSupportsQuickPlay(id, QuickPlay::Kind::Singleplayer)
+                               ? InstanceFilesPage::joinText()
+                               : QString(),
+                           InstanceFilesPage::joinTip());
+    };
+    session->refreshInstanceDirs = [this, &dialog, &targetId, updateWorldJoin](const QString &id) {
         // 实例可能在设置页开着的时候被删掉（管理页的行尾删除、另一个入口的删除）。
         // 这时别再拿旧 id 去算目录并 set 回对话框 —— 更不能让后面的「打开目录」用
         // `mkpath()` 把它重新建出来。直接把这一页收掉。
@@ -1273,12 +1282,8 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
                 ? InstanceSettingsDialog::serverJoinText()
                 : QString(),
             InstanceSettingsDialog::serverJoinTip());
-        if (InstanceFilesPage *saves = dialog.filesPage(QStringLiteral("save"))) {
-            saves->setJoinText(m_owner->instanceSupportsQuickPlay(id, QuickPlay::Kind::Singleplayer)
-                                   ? InstanceFilesPage::joinText()
-                                   : QString(),
-                               InstanceFilesPage::joinTip());
-        }
+        // 改名后只更新已建好的存档页。第一次进入时再按最新实例名判断能否快速进入。
+        if (auto *saves = dialog.existingFilesPage(QStringLiteral("save"))) updateWorldJoin(saves, id);
         m_owner->loadServerList(&dialog, id);
         // 那几页里那些资源文件（模组 / 资源包 / 数据包 / 光影包）的图标：
         // 按文件内容反查，**在后台线程上跑**，回来了一个一个换上去（见那一支）。
@@ -2163,10 +2168,12 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
                 // 因此普通刷新不会重复请求平台接口。
                 m_owner->requestInstanceFileIcons(&dialog, targetId);
             });
-    connect(dialog.resourcePackPage(), &ResourcePackPage::selectionRequested, m_owner,
+    const auto wireResourcePacks = [this, &dialog, &targetId] {
+        connect(dialog.resourcePackPage(), &ResourcePackPage::selectionRequested, m_owner,
             [this, &dialog, &targetId](const QStringList &ids, const QByteArray &expected, bool exists) {
                 m_owner->m_instanceEditorController->saveResourcePacks(&dialog, targetId, ids, expected, exists);
             });
+    };
 
     // 用户自己勾掉的那几页——**必须排在 refreshInstanceDirs() 之后**：
     // 灌进来的那份表是"藏起来的页"，而"这一条到底露不露"要拿"可不可用"一起算（见
@@ -2764,13 +2771,8 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
     // （**占位**）。三发信号都是**页面自己**发的 —— 没有走 InstanceSettingsDialog 再转发
     // 一遍：那一层转发只是把同样的三行重写一次，而这几位只有这一页会发。
     //
-    // NOTE: `filesPage()` 在那一页**没被列出来**时（用户在左栏把它勾掉了）返回 nullptr，
-    // 所以这里必须判空 —— 不判就是空指针解引用，症状是"一开实例设置就崩"，而
-    // 取消勾选这一页是用户随时会做的事。
-    //
-    // NOTE: 三条都接在 `showPage()` **之前**，理由和上面那一整批逐字相同（页一摆上去
-    // 用户就能点，接晚了那一发就漏了）。
-    if (InstanceFilesPage *saves = dialog.filesPage(QStringLiteral("save"))) {
+    const auto wireSaves = [this, &dialog, &targetId, updateWorldJoin](InstanceFilesPage *saves) {
+        updateWorldJoin(saves, targetId);
         // 那支笔 = **直接进「世界设置」那一页**：三件事（重命名 / 打开文件夹 /
         // 删除世界）都搬进页里当按钮了，所以这一支笔点下去只剩一件事可做。
         //
@@ -2827,15 +2829,10 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
                     InlineMessage::information(m_owner->m_ui->overlay(), tr("批量编辑"),
                                                tr("暂不支持批量编辑。"));
                 });
-    }
+    };
 
     // ---------- 「世界设置」那一页----------
-    //
-    // 和「配置文件」那一页一样：这一页是**构造时就建好、一直留着**的，所以这四条
-    // connect 只连这一次（不是"每开一个世界连一遍"）。
-    // NOTE: 依然接在 `showPage()` **之前** —— 页一摆上去用户就能按，接晚了那一发就漏了
-    // （和上面那一整批逐字相同）。
-    if (WorldSettingsPage *world = dialog.worldSettingsPage()) {
+    const auto wireWorld = [this, &dialog](WorldSettingsPage *world) {
         connect(world, &WorldSettingsPage::saveRequested, m_owner,
                 [this, &dialog]() { m_owner->saveWorldSettings(&dialog); });
         // 页眉面包屑「返回 / 世界设置：<世界名>」：世界设置那一格露出来时改页眉的字、
@@ -3044,7 +3041,7 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
                     // 好了那一句），把这件事实打实地钉一遍比"相信中间没人动过它"稳。
                     world->setFileEditingOpen(true);
                 });
-    }
+    };
 
     // ---------- 「配置文件」那一页----------
     //
@@ -3053,11 +3050,10 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
     // InstanceSettingsDialog::configFilePage() 上面那一段），所以这一趟没有"开页 / 关页"，
     // 只有"读进来灌进去"和"切回第一格"。
     //
-    // NOTE: `configFilePage()` 是**构造时就建好、一直留着**的那一个（那把 NOTE 说了不要
-    // 把它当一次性的）—— 所以这三条 connect 只连这一次，之后每开一个文件都复用。
+    // 文件编辑器在第一次进入时接线，之后每开一个文件都复用。
     connect(&dialog, &InstanceSettingsDialog::openConfigFileRequested, m_owner,
             [this, &dialog](const QString &path) { m_owner->openConfigFile(&dialog, path); });
-    if (ConfigFileEditorPage *editor = dialog.configFilePage()) {
+    const auto wireConfig = [this, &dialog](ConfigFileEditorPage *editor) {
         connect(editor, &ConfigFileEditorPage::saveRequested, m_owner,
                 [this, &dialog](const QString &path, const QByteArray &bytes) {
                     m_owner->saveConfigFile(&dialog, path, bytes);
@@ -3083,7 +3079,23 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
                 });
         connect(editor, &ConfigFileEditorPage::backRequested, m_owner,
                 [this, &dialog]() { m_owner->leaveConfigEditor(&dialog); });
+    };
+    // 访问编辑器会创建整页并列目录。等列表就绪再接线，概览不需要提前打开这三页。
+    const auto wireFilePage = [&dialog, wireResourcePacks, wireSaves, wireWorld, wireConfig]
+                              (const QString &key, InstanceFilesPage *files) {
+        if (key == QStringLiteral("save")) {
+            wireSaves(files);
+            wireWorld(dialog.worldSettingsPage());
+        } else if (key == QStringLiteral("config")) {
+            wireConfig(dialog.configFilePage());
+        } else if (key == QStringLiteral("resourcepack")) {
+            wireResourcePacks();
+        }
+    };
+    for (const auto &key : {QStringLiteral("save"), QStringLiteral("config"), QStringLiteral("resourcepack")}) {
+        if (auto *files = dialog.existingFilesPage(key)) wireFilePage(key, files);
     }
+    connect(&dialog, &InstanceSettingsDialog::filePageBuilt, &dialog, wireFilePage);
     // 顶上那颗返回箭头（覆盖层页眉上那一颗）走的是 `dialog->reject()`，点一下关掉的是
     // **整个「实例设置」** —— 而编辑器那一格里可能正压着改了一半的东西。对话框把那一关
     // 挡下来了（见它那条 reject()）：这一发就是"挡下来了、你说怎么办"。

@@ -146,16 +146,12 @@ public:
     /// 应用退出时收掉仍由控制器跟踪的独立日志窗。这些窗口没有父窗口。
     void closeAllGameLogWindows();
 
-    /// 只读地问一句：现在有没有「还在跑的会话 + 看得见的实时日志窗」。
-    /// 关窗确认之前就要知道（决定要不要把游戏进程交出去），但**不立旗子** ——
-    /// 旗子等真的要关那一刻才立（见 `keepLiveLogsOnClose()`）。
-    bool liveLogWindowsOpen() const;
-    /// 只保留已打开且进程仍在运行的实时日志；应用实际退出时才交出游戏进程。
-    /// **按此刻的现场重算**（先清旗子再立），调用点只在「真要关主窗」那一刻来一次。
-    bool keepLiveLogsOnClose();
+    /// 只查指定会话的实时窗口，不包括另行打开的日志文件。
+    bool isLogWindowVisible(int sessionId) const;
+    /// 主窗口确认关闭后，任一实时日志或内置控制台可见时继续管理全部游戏会话。
+    bool keepLiveLogsOnClose(bool consoleOpen);
     bool isKeepingLiveLogs() const { return m_keepLiveLogs; }
-    /// 界面被另一份启动器进程叫回来（转交）时复位：之后新开的游戏照常自动弹日志窗。
-    void resumeLiveLogs() { m_keepLiveLogs = false; }
+    void resumeLiveLogs();
     /// 关主窗那一刻收掉**不再实时**的日志窗：会话已经结束的那几扇，以及文件查看器。
     /// 留着它们只会让进程在主窗关掉之后继续跑（它们同样带 WA_QuitOnClose），而用户要的是
     /// 「关掉启动器」。实时的那几扇由 `keepLiveLogsOnClose()` 留着。

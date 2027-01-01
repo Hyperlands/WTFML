@@ -444,6 +444,19 @@ int MwDownloadNavigationChecks(MainWindow &window) {
                               visibleChipIndices() == onlyTwo,
                           "★ Y2e.4 在安装页点「游戏」维持现状");
 
+                    // 请求在下一轮事件循环才出队。先回主页，旧请求不能在稍后把人拉回下载页。
+                    if (tabs != nullptr) {
+                        chip1->click();
+                        tabs->setCurrentIndex(MainWindowUI::homeTabIndex());
+                        QApplication::processEvents();
+                        check(tabs->currentIndex() == MainWindowUI::homeTabIndex() &&
+                                  serverStack->currentIndex() == MainWindowUI::downloadServerListIndex(),
+                              "Y2e.5 检查服务端时回主页，立即撤掉待处理的服务端表单");
+                        tabs->setCurrentIndex(MainWindowUI::downloadTabIndex());
+                        chip0->click();
+                        QApplication::processEvents();
+                    }
+
                     // 点「服务端」chip：直接打开 26.3 的服务端下载页，不回服务端版本列表
                     chip1->click();
                     const bool reachedServerForm = pumpUntil(

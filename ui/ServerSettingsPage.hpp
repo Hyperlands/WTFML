@@ -66,6 +66,7 @@ class QLineEdit;
 class MemorySlider;
 class QListWidget;
 class QPlainTextEdit;
+class ServerLogPreview;
 class QPushButton;
 class QScrollArea;
 class QSpinBox;
@@ -115,11 +116,12 @@ public:
     void updateIdentity(const QString &name, const QPixmap &icon);
     void setOverview(const QList<QPair<QString, QString>> &facts);
     void setRunButtons(bool running, bool stopping, const QString &idleAction = {},
-                       const QString &idleToolTip = {});
+                       const QString &idleToolTip = {}, bool external = false);
     void setJavaRuntimeChoices(const QMap<int, QStringList> &choices);
     void setGlobalJava(const QString &path, bool automatic);
     void setLaunchSettings(const LaunchSettings &settings);
-    void setLaunchDefaults(int scriptMb, int globalMb, bool globalAuto, bool globalNative);
+    void setLaunchDefaults(int scriptMb, int globalMb, bool globalAuto, bool globalNative,
+                           int automaticMb = 0);
     void setLaunchMemoryCapMb(int capMb);
     LaunchSettings launchSettings() const;
     bool launchSettingsChanged() const { return launchSettings() != m_savedLaunch; }
@@ -286,7 +288,7 @@ public:
     /// 摆这一份名单的行（会清掉上一次的；`identity` 记在 `Qt::UserRole`）。
     void setPlayerRows(const QList<PlayerRow> &rows);
     /// 这一页顶上那句说明（由翻译点拼好：哪个文件、在跑时为什么改不了）。
-    void setPlayerNote(const QString &text);
+    void setPlayerNote(const QString &text, bool readable = true);
     /// 现在选中的那一行的身份键（没选回空串）。
     QString selectedPlayerIdentity() const;
 
@@ -424,7 +426,10 @@ private:
     MemorySlider *m_launchMemorySlider = nullptr;
     int m_launchMemoryCapMb = 0;
     QComboBox *m_memoryMode = nullptr;
-    QWidget *m_manualMemory = nullptr;
+    int m_manualMemoryMb = 2048;
+    int m_defaultMemoryMb = 2048;
+    int m_suggestedMemoryMb = 2048;
+    bool m_defaultMemoryAuto = false;
     QPlainTextEdit *m_launchJvm = nullptr;
     QComboBox *m_consoleMode = nullptr;
     QLabel *m_launchHint = nullptr;
@@ -437,7 +442,7 @@ private:
     QPushButton *m_addWorld = nullptr;
     QString m_startupWorld;
     QComboBox *m_playerSelector = nullptr;
-    QPlainTextEdit *m_log = nullptr;
+    ServerLogPreview *m_log = nullptr;
     QComboBox *m_logChoices = nullptr;
     QPushButton *m_exportLog = nullptr;
     QPushButton *m_migration = nullptr;
@@ -470,6 +475,7 @@ private:
     QPushButton *m_zipPickButton = nullptr;
 
     QPlainTextEdit *m_rawEdit = nullptr;
+    QString m_rawSource;  ///< 只改表单时保留原文，避免文本框统一换行和空白字符。
     QLabel *m_rawNote = nullptr;
 
     // ---------- ③ 内容 ----------
@@ -491,6 +497,7 @@ private:
     QPushButton *m_recheckButton = nullptr;
 
     QLabel *m_playerNote = nullptr;
+    bool m_playerListReadable = true;
     int m_playerListIndex = 0;
     QTreeWidget *m_playerTree = nullptr;
     QPushButton *m_playerAddButton = nullptr;

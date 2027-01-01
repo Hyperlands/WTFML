@@ -371,6 +371,13 @@ int main(int argc, char *argv[]) {
         return live;
     }
 
+    if (app.arguments().contains(QStringLiteral("bottom-bar-check"))) {
+        FakeNetwork network;
+        if (!network.start()) return 2;
+        installFakeNetworkSettings(network);
+        runBottomBarPanelTests();
+        return g_fail == 0 ? 0 : 1;
+    }
     if (app.arguments().contains(QStringLiteral("shutdown-check"))) {
         FakeNetwork network;
         if (!network.start()) {
@@ -397,11 +404,21 @@ int main(int argc, char *argv[]) {
     if (app.arguments().contains(QStringLiteral("resource-detail-check"))) {
         runResourceDetailPageTests();
         runInstanceFileResourceTests();
+        runDownloadFromInstanceTests();
         runDependencyAndBatchTests();
         return g_fail == 0 ? 0 : 1;
     }
     if (app.arguments().contains(QStringLiteral("companion-mod-check"))) {
         runInstanceIconLookupTests();
+        return g_fail == 0 ? 0 : 1;
+    }
+    if (app.arguments().contains(QStringLiteral("upgrade-wizard-check"))) {
+        Theme::setSpec(Theme::defaultSpec());
+        Theme::apply(app);
+        FakeNetwork network;
+        if (!network.start()) return 2;
+        installFakeNetworkSettings(network);
+        runInstanceFilesPagesTests();
         return g_fail == 0 ? 0 : 1;
     }
     if (app.arguments().contains(QStringLiteral("server-process-check"))) {

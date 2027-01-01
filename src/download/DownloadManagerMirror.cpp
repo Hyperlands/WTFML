@@ -140,6 +140,21 @@ QString DownloadManager::versionManifestUrl() const {
     return mirrorUrl(officialVersionManifestUrl());
 }
 
+QStringList DownloadManager::serverVersionJsonUrls(const MinecraftVersion &version) const {
+    if (version.url.isEmpty() || version.id.isEmpty()) return {};
+    const QUrl url(version.url);
+    const bool official = url.isValid() && url.scheme() == QLatin1String("https") &&
+                          url.port(443) == 443 && url.userInfo().isEmpty() &&
+                          (url.host() == QLatin1String("piston-meta.mojang.com") ||
+                           url.host() == QLatin1String("launchermeta.mojang.com"));
+    if (!official || !m_versionManifestUrlOverride.isEmpty() || RegionPolicy::restricted() ||
+        isMirrorDemoted()) {
+        return {version.url};
+    }
+    const QString mirror = mirrorVersionJsonUrl(version.id);
+    return mirrorPreferred() ? QStringList{mirror, version.url} : QStringList{version.url, mirror};
+}
+
 void DownloadManager::setUseMirror(bool useMirror) {
     m_useMirror = useMirror && !RegionPolicy::restricted();
 }

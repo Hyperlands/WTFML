@@ -40,10 +40,12 @@
 #include <QResizeEvent>
 #include <QRegularExpression>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QSet>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <algorithm>
+#include <utility>
 
 #include "MainWindowPageLayout.hpp"
 #include "Popups.hpp"
@@ -105,7 +107,7 @@ void applyPanelActionStyle(QPushButton *button, const QPalette &panelPalette, bo
 }
 
 /**
- * @brief 面板里那一行：行首图标 + 一列字（主行/次行）+ 行尾几个动作按钮。
+ * @brief 运行面板的一行：图标、实例名、进程信息、时长和操作按钮。
  *
  * NOTE: 行尾那几颗用的是**真按钮**（QPushButton），不是自绘 + 事件过滤器 —— 和实例树里
  * 那个"取消小叉"正好相反（那里只能自绘，因为那是 item view 的一行，`editorEvent`
@@ -120,71 +122,45 @@ public:
     BottomBarPanelRowWidget(const MainWindowUI::PanelRow &row, int index,
                             const std::function<void(const QString &, int)> &onAction,
                             bool roundIcon, QWidget *parent)
-        : QWidget(parent) {
-        setObjectName(MainWindowUI::bottomBarPanelRowName(index));
+        : QWidget(parent), m_key(row.key) {
 
         QHBoxLayout *line = new QHBoxLayout(this);
         line->setContentsMargins(0, 0, 0, 0);
         line->setSpacing(kPanelRowIconSpacing);
 
-        const int textWidth = MainWindowUI::bottomBarPanelTextWidth();
         QVBoxLayout *texts = new QVBoxLayout;
         texts->setContentsMargins(0, 0, 0, 0);
         texts->setSpacing(0);
 
         if (!row.icon.isNull()) {
             // 账号面板那几行是头像：跟主页那颗一样画成圆（pixmap 照旧是方图）。
-            QLabel *icon = roundIcon ? new RoundAvatar::Label(this) : new QLabel(this);
-            icon->setObjectName(MainWindowUI::bottomBarPanelRowIconName(index));
-            icon->setPixmap(row.icon);
-            icon->setFixedSize(MainWindowUI::bottomBarPanelIconSize(),
-                               MainWindowUI::bottomBarPanelIconSize());
-            // 图标**对着两行字那一整块居中**（对第一行会显得偏高）。
-            line->addWidget(icon, 0, Qt::AlignVCenter);
+            m_icon = roundIcon ? new RoundAvatar::Label(this) : new QLabel(this);
+            m_icon->setFixedSize(MainWindowUI::bottomBarPanelIconSize(), MainWindowUI::bottomBarPanelIconSize());
+            line->addWidget(m_icon, 0, Qt::AlignVCenter);
         } else if (roundIcon && !row.placeholder) {
             // 账号面板里没头像的那一行（「管理账号与皮肤」）：空出头像那一格，字和上面几行的名字对齐。
             // 占位格两边 Qt 不补布局间距，那 8 得自己加上。
             line->addSpacing(MainWindowUI::bottomBarPanelIconSize() + kPanelRowIconSpacing);
         }
 
-        QLabel *title = new ElidedLabel(this);
-        title->setObjectName(MainWindowUI::bottomBarPanelRowTitleName(index));
-        title->setText(row.title);
-        // 宽度**钉死**（不是只封顶）：面板的宽度是"内容多宽就多宽"，钉死之后同一个面板
-        // 在任何数据下都是同一个宽度，几行的按钮也竖着对齐。超出去的截成省略号。
-        title->setFixedWidth(textWidth);
-        if (row.placeholder) {
-            // "什么都没有"那句话用**次要颜色**：它是一句说明，不是一行内容。
-            QPalette titlePalette = title->palette();
-            titlePalette.setColor(QPalette::WindowText,
-                                  titlePalette.color(QPalette::PlaceholderText));
-            title->setPalette(titlePalette);
-        }
-        texts->addWidget(title);
-
-        if (!row.subtitle.isEmpty()) {
-            QLabel *subtitle = new ElidedLabel(this);
-            subtitle->setObjectName(MainWindowUI::bottomBarPanelRowSubtitleName(index));
-            subtitle->setText(row.subtitle);
-            subtitle->setFixedWidth(textWidth);
-            // 次行一律次要颜色（已运行时长 / 账号类型都是"说明"那一档）。
-            QPalette subtitlePalette = subtitle->palette();
-            subtitlePalette.setColor(QPalette::WindowText,
-                                     subtitlePalette.color(QPalette::PlaceholderText));
-            subtitle->setPalette(subtitlePalette);
-            if (row.liveSubtitle) {
-                subtitle->setToolTip(row.subtitle);
-                auto *timer = new QTimer(subtitle);
-                connect(timer, &QTimer::timeout, subtitle, [subtitle, provider = row.liveSubtitle] {
-                    if (!subtitle->isVisible()) return;
-                    const QString text = provider();
-                    subtitle->setText(text);
-                    subtitle->setToolTip(text);
-                });
-                timer->start(1000);
+        const auto addLabel = [this, texts](bool caption, bool muted) {
+            auto *label = new ElidedLabel(this);
+            label->setTextFormat(Qt::PlainText);
+            label->setFixedWidth(MainWindowUI::bottomBarPanelTextWidth());
+            if (caption) label->setFont(Theme::textFont(label->font(), Theme::TextRole::Caption));
+            if (muted) {
+                auto colors = label->palette();
+                colors.setColor(QPalette::WindowText, Theme::tokens().secondary);
+                label->setPalette(colors);
             }
-            texts->addWidget(subtitle);
-        }
+            texts->addWidget(label);
+            return label;
+        };
+        m_title = addLabel(false, row.placeholder);
+        // 多开序号总在末尾，长名称也要保留这一段。
+        m_title->setElideMode(Qt::ElideMiddle);
+        m_detail = addLabel(true, false);
+        m_subtitle = addLabel(true, true);
 
         // 份数 0：这一列字是钉死的，富余宽度都给后面那个空档 —— 行尾那几颗按钮因此
         // 贴在**最右边**（不这么做的话它们会紧跟着短名字，几行的按钮就对不齐了）。
@@ -194,7 +170,7 @@ public:
         for (int a = 0; a < row.actions.size(); ++a) {
             const MainWindowUI::PanelAction &action = row.actions.at(a);
             QPushButton *button = new QPushButton(this);
-            button->setObjectName(MainWindowUI::bottomBarPanelRowActionName(index, a));
+            m_buttons.append(button);
             const bool hasText = action.icon.isNull();
             if (hasText) {
                 button->setText(action.text);
@@ -209,8 +185,6 @@ public:
                 // NOTE: 上面那个 `hasText` 那一支**不报**：那几颗本来就是一行里的动作按钮。
                 Theme::markIconButton(button);
             }
-            button->setEnabled(action.enabled);
-            button->setToolTip(action.tooltip);
             applyPanelActionStyle(button, palette(), hasText);
             // 点的是**哪一颗**靠下标认（不认按钮上的字：那两个字会随语言/状态变，
             // 拿显示内容当身份标识的接线在产品改文案时会以看不懂的方式挂掉）。
@@ -224,7 +198,59 @@ public:
             }
             line->addWidget(button, 0, Qt::AlignVCenter);
         }
+        refresh(row, index);
     }
+
+    void refresh(const MainWindowUI::PanelRow &row, int index) {
+        if (index != m_index) {
+            m_index = index;
+            setObjectName(MainWindowUI::bottomBarPanelRowName(index));
+            if (m_icon) m_icon->setObjectName(MainWindowUI::bottomBarPanelRowIconName(index));
+            m_title->setObjectName(MainWindowUI::bottomBarPanelRowTitleName(index));
+            m_detail->setObjectName(MainWindowUI::bottomBarPanelRowDetailName(index));
+            m_subtitle->setObjectName(MainWindowUI::bottomBarPanelRowSubtitleName(index));
+            for (int i = 0; i < m_buttons.size(); ++i)
+                m_buttons.at(i)->setObjectName(MainWindowUI::bottomBarPanelRowActionName(index, i));
+        }
+        if (m_icon && m_icon->pixmap().cacheKey() != row.icon.cacheKey()) m_icon->setPixmap(row.icon);
+        updateLabel(m_title, row.title);
+        updateLabel(m_detail, row.processDetail);
+        updateLabel(m_subtitle, row.subtitle);
+        m_liveSubtitle = row.liveSubtitle;
+        for (int i = 0; i < m_buttons.size(); ++i) {
+            auto *button = m_buttons.at(i);
+            const auto &action = row.actions.at(i);
+            button->setEnabled(action.enabled);
+            if (button->toolTip() != action.tooltip) button->setToolTip(action.tooltip);
+            const auto name = row.title + QStringLiteral(" · ") + (action.tooltip.isEmpty() ? action.text : action.tooltip);
+            if (button->accessibleName() != name) button->setAccessibleName(name);
+        }
+    }
+
+    void refreshTime() {
+        if (m_liveSubtitle && isVisible()) updateLabel(m_subtitle, m_liveSubtitle());
+    }
+
+    bool matches(const MainWindowUI::PanelRow &row) const {
+        return m_key == row.key && m_buttons.size() == row.actions.size() && (m_icon != nullptr) == !row.icon.isNull();
+    }
+
+private:
+    static void updateLabel(QLabel *label, const QString &value) {
+        label->setVisible(!value.isEmpty());
+        if (label->text() == value) return;
+        label->setText(value);
+        label->setToolTip(label->fontMetrics().horizontalAdvance(value) > label->width() ? value : QString());
+    }
+
+    const QString m_key;
+    int m_index = -1;
+    QLabel *m_icon = nullptr;
+    ElidedLabel *m_title = nullptr;
+    QLabel *m_detail = nullptr;
+    QLabel *m_subtitle = nullptr;
+    QList<QPushButton *> m_buttons;
+    std::function<QString()> m_liveSubtitle;
 };
 
 /**
@@ -287,7 +313,7 @@ public:
         // context 用 parent（底栏）而**不是** this：这个面板是 WA_DeleteOnClose，
         // close() 之后它随时会被删掉，捕它等于捕一个随时没了的对象；底栏和主窗口同寿。
         QWidget *const deferContext = parent;
-        const auto dispatch = [this, deferContext, onAction](const QString &key, int action) {
+        m_dispatch = [this, deferContext, onAction](const QString &key, int action) {
             // **先把面板收回去**：这些动作里有两个要弹模态窗（进实例设置、关实例那个
             // "游戏不会存档"的确认框），而这块面板是个 Qt::Popup —— 它按着鼠标键盘的
             // grab。模态窗开在一块抓着手柄的东西底下，Windows 上就是"窗出来了但点不动"。
@@ -301,20 +327,52 @@ public:
                                [onAction, key, action]() { onAction(key, action); });
         };
 
-        QVBoxLayout *box = new QVBoxLayout(this);
-        box->setContentsMargins(kPanelPadding, kPanelPadding, kPanelPadding, kPanelPadding);
-        box->setSpacing(kPanelRowSpacing);
+        auto *outer = new QVBoxLayout(this);
+        outer->setContentsMargins(kPanelPadding, kPanelPadding, kPanelPadding, kPanelPadding);
+        m_scroll = new Theme::GutterScrollArea(this);
+        m_scroll->setFrameShape(QFrame::NoFrame);
+        m_scroll->setWidgetResizable(true);
+        m_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        m_scroll->viewport()->setAutoFillBackground(false);
+        auto *body = new QWidget(m_scroll);
+        m_box = new QVBoxLayout(body);
+        m_box->setContentsMargins(0, 0, 4, 0);
+        m_box->setSpacing(kPanelRowSpacing);
+        m_scroll->setWidget(body);
+        body->setAutoFillBackground(false);
+        outer->addWidget(m_scroll);
         if (rows.isEmpty()) {
             // 兜底：没装回调（或回调给了空列表）时面板里不留一块空白。
             MainWindowUI::PanelRow empty;
             empty.title = QCoreApplication::translate("MainWindowPanels", "（无可显示的内容）");
             empty.placeholder = true;
-            box->addWidget(new BottomBarPanelRowWidget(empty, 0, dispatch, alignRight, this));
-            return;
+            setRows({empty});
+        } else {
+            setRows(rows);
         }
-        for (int i = 0; i < rows.size(); ++i) {
-            box->addWidget(new BottomBarPanelRowWidget(rows.at(i), i, dispatch, alignRight, this));
-        }
+        // 每秒只更新时长，不重新读取实例图标和服务端信息。
+        auto *timer = new QTimer(this);
+        connect(timer, &QTimer::timeout, this, [this] {
+            if (!isVisible()) return;
+            for (auto *row : std::as_const(m_rows)) row->refreshTime();
+        });
+        timer->start(1000);
+    }
+
+    void requestRefresh(const MainWindowUI::PanelRowsProvider &provider) {
+        if (m_refreshQueued || !provider || !isVisible()) return;
+        m_refreshQueued = true;
+        QTimer::singleShot(0, this, [this, provider] {
+            m_refreshQueued = false;
+            if (!isVisible()) return;
+            const auto rows = provider(false);
+            if (rows.isEmpty() || (rows.size() == 1 && rows.first().placeholder)) {
+                close();
+                return;
+            }
+            setRows(rows);
+            place(false);
+        });
     }
 
     /// 贴的是哪颗按钮（"再点一次收回"要按它认人：点的是同一颗才算收回）。
@@ -322,13 +380,57 @@ public:
 
     /// 摆到 anchor 的正上方（`dropDown` 时是正下方）并显示出来。
     void popUp() {
-        adjustSize();
-        // 至少和那颗按钮一样宽：以后装实例列表/账号列表，比按钮还窄就没法看了。
-        if (m_anchor != nullptr && width() < m_anchor->width()) {
-            resize(m_anchor->width(), height());
+        place(true);
+        show();
+        raise();
+        setFocus(Qt::PopupFocusReason);
+    }
+
+private:
+    void setRows(const QList<MainWindowUI::PanelRow> &rows) {
+        // 按会话键保留原控件。行序变化时仅更新位置，按下中的按钮仍指向同一进程。
+        auto previous = std::move(m_rows);
+        m_rows.clear();
+        for (int i = 0; i < rows.size(); ++i) {
+            const auto &entry = rows.at(i);
+            const auto existing = std::find_if(previous.begin(), previous.end(),
+                [&entry](const auto *widget) { return widget->matches(entry); });
+            BottomBarPanelRowWidget *row;
+            if (existing == previous.end()) {
+                row = new BottomBarPanelRowWidget(entry, i, m_dispatch, m_alignRight, m_scroll->widget());
+            } else {
+                row = *existing;
+                previous.erase(existing);
+                row->refresh(entry, i);
+            }
+            if (m_box->indexOf(row) != i) m_box->insertWidget(i, row);
+            row->show();
+            m_rows.append(row);
         }
+        qDeleteAll(previous);
+    }
+
+    void place(bool opening) {
         if (m_anchor != nullptr) {
             const QPoint anchorTopLeft = m_anchor->mapToGlobal(QPoint(0, 0));
+            const QScreen *screen = m_anchor->screen() != nullptr ? m_anchor->screen()
+                                                                 : QGuiApplication::primaryScreen();
+            ensurePolished();
+            m_box->activate();
+            const auto content = m_box->sizeHint();
+            m_scroll->widget()->setMinimumHeight(content.height());
+            int heightLimit = 420;
+            if (screen) {
+                const auto available = screen->availableGeometry();
+                const int room = m_dropDown ? available.bottom() + 1 - anchorTopLeft.y() - m_anchor->height()
+                                            : anchorTopLeft.y() - available.top();
+                heightLimit = qMin(heightLimit, qMax(100, room - kPanelGap));
+            }
+            const QSize target(qMax(m_anchor->width(), content.width() + 2 * kPanelPadding +
+                                                          m_scroll->verticalScrollBar()->sizeHint().width()),
+                               qMin(heightLimit, content.height() + 2 * kPanelPadding));
+            if (!opening && target == size()) return;
+            setFixedSize(target);
             int x = m_alignRight ? anchorTopLeft.x() + m_anchor->width() - width()
                                  : anchorTopLeft.x();
             // 两个方向各有一处讲究：
@@ -347,8 +449,6 @@ public:
             // 情形下也把那两条判据顶红。零边距的夹法在正常情形下**一个像素都不动**。
             // NOTE: 面板比可用区域还宽/还高时（极端窄的屏）夹不动，那就不夹（`qBound`
             // 要求下界 ≤ 上界，反过来的话它在 debug 里会直接断言）。
-            const QScreen *screen = m_anchor->screen() != nullptr ? m_anchor->screen()
-                                                                 : QGuiApplication::primaryScreen();
             if (screen != nullptr) {
                 const QRect avail = screen->availableGeometry();
                 const int xMax = avail.right() - width() + 1;
@@ -360,16 +460,14 @@ public:
                     y = qBound(avail.top(), y, yMax);
                 }
             }
-            if (m_dropDown) {
+            if (!opening) {
+                move(x, y);
+            } else if (m_dropDown) {
                 Anim::slideDown(this, QPoint(x, y));
             } else {
                 Anim::slideUp(this, QPoint(x, y));
             }
         }
-        show();
-        raise();
-        // 拿焦点只为一件事：Esc 能关（外面点一下 Qt 自己会关，那条不用管）。
-        setFocus(Qt::PopupFocusReason);
     }
 
 protected:
@@ -388,6 +486,11 @@ protected:
     }
 
 private:
+    QScrollArea *m_scroll = nullptr;
+    QVBoxLayout *m_box = nullptr;
+    QList<BottomBarPanelRowWidget *> m_rows;
+    ActionCallback m_dispatch;
+    bool m_refreshQueued = false;
     QWidget *m_anchor = nullptr;
     bool m_alignRight = false;
     /// 挂在锚点下面（往下弹）还是上面（往上弹），见构造函数那段。
@@ -2267,6 +2370,14 @@ void MainWindowUI::toggleActivityPopover() {
 void MainWindowUI::setRunStateCount(int count) {
     if (auto *button = dynamic_cast<RunStateButton *>(runStateButton)) {
         button->setCount(count);
+    }
+    // 进程总数不变时也可能刚刚重连或进入停止状态。
+    if (bottomBar == nullptr) return;
+    auto *panel = dynamic_cast<BottomBarPanel *>(
+        bottomBar->findChild<QWidget *>(bottomBarPanelName(), Qt::FindDirectChildrenOnly));
+    if (panel && panel->isVisible()) {
+        if (count <= 0) panel->close();
+        else panel->requestRefresh(m_panelRowsProvider);
     }
 }
 

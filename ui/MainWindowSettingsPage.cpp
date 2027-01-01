@@ -12,6 +12,7 @@
 #include "AutoHeight.hpp"
 #include "ElidedLabel.hpp"
 #include "Glass.hpp"
+#include "MemoryControls.hpp"
 #include "MemorySlider.hpp"
 #include "SettingsPageParts.hpp"
 #include "Theme.hpp"
@@ -313,22 +314,12 @@ void MainWindowUI::setupSettingsLaunchPanel(QStackedWidget *stack) {
         auto *line = new QWidget(box);
         auto *lineLayout = new QHBoxLayout(line);
         lineLayout->setContentsMargins(0, 0, 0, 0);
-        lineLayout->setSpacing(12);
         memoryMaxSlider = new MemorySlider(line);
         memoryMaxSlider->setObjectName(memoryMaxSliderName());
-        // 上限先用内置常数；真跑时 MainWindow 按本机物理内存再收口（界面层不读系统内存）。
-        memoryMaxSlider->setRangeMb(memoryMaxMinMb(), memoryLimitMaxMb());
-        memoryMaxSlider->setMinimumWidth(0);
-        WheelGuard::install(memoryMaxSlider);
-        lineLayout->addWidget(memoryMaxSlider, 1);
         memoryMaxSpin = new QSpinBox(line);
         memoryMaxSpin->setObjectName(memoryMaxSpinName());
-        memoryMaxSpin->setRange(memoryMaxMinMb(), memoryLimitMaxMb());
-        memoryMaxSpin->setSingleStep(memoryStepMb());
-        memoryMaxSpin->setSuffix(QStringLiteral(" MB"));
-        memoryMaxSpin->setFixedWidth(kMemorySpinWidth);
-        WheelGuard::install(memoryMaxSpin);
-        lineLayout->addWidget(memoryMaxSpin, 0);
+        MemoryControls::addTo(lineLayout, memoryMaxSlider, memoryMaxSpin, memoryLimitMaxMb(),
+                              QCoreApplication::translate("MainWindowSettingsPage", "最大内存"));
         boxLayout->addWidget(line);
         // 文字由 MainWindow 填（系统总内存 / 可用 / 当前用量）；先给占位，免得空标签把行高压成 0。
         // 说明可能长到一行放不下：换行显示整句，不用省略号截掉。

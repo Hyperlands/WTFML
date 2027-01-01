@@ -19,7 +19,6 @@
 
 #include "MainWindow.hpp"
 #include "controllers/ServerConsoleController.hpp"
-#include "server/ServerProcess.hpp"
 
 #include "..\ui\HudWindow.hpp"
 #include "..\ui\InlineMessage.hpp"
@@ -50,14 +49,17 @@
 #include "controllers/ToolboxController.hpp"
 #include "launcher/LauncherManager.hpp"
 #include "update/UpdateInstall.hpp"
+#include "util/LauncherInstance.hpp"
 
 #include <QCloseEvent>
 #include <QSystemTrayIcon>
 
 MainWindow::~MainWindow() {
     m_launchHistory->finishAllPlayTimes();
-    if (m_gameSessionController->isKeepingLiveLogs())
+    if (m_gameSessionController->isKeepingLiveLogs()) {
         m_launcherManager->detachRunningGame();
+        for (const auto &id : m_serverWorkspace->runningServerIds()) m_serverWorkspace->detach(id);
+    }
     if (m_agentController) m_agentController->shutdown();
     if (m_downloadBatches) m_downloadBatches->shutdown();
     // 日志窗没有父窗口。等事件循环退出后，在这里收掉仍由控制器跟踪的窗口。
@@ -138,24 +140,6 @@ void MainWindow::closeEvent(QCloseEvent *event) {
         QMainWindow::closeEvent(event);
         return;
     }
-    // 有没有「还在跑的会话 + 看得见的实时日志窗」：只读地问一句，旗子等真要关那一刻才立
-    // （见下面那段）。它决定这一趟要不要把游戏进程交出去 —— 留着日志窗的那几份要接着收输出。
-    // 「立即重启更新」不留日志窗：留着进程就不退出，换不了也起不来；游戏照常交出去，由新的那一份接回。
-    const bool keepLiveLogs = !Update::exitPlan().restart && m_gameSessionController->liveLogWindowsOpen();
-    const QList<LauncherManager::GameSession> games = m_launcherManager->runningGames();
-    // 还在跑的那些服务端（键 = serverId，**按名字排序** —— 提示里报出来的名字每次都得是
-    // 同一个顺序，不然同一件事两句话看着像两件事）。
-    QStringList serverIds;
-    QStringList nativeServerIds;
-    for (const auto &id : m_serverWorkspace->runningServerIds()) {
-        auto *process = m_serverWorkspace->process(id);
-        (process->usesNativeConsole() ? nativeServerIds : serverIds).append(id);
-    }
-    const auto leaveNativeConsoles = [&] {
-        for (const auto &id : nativeServerIds) m_serverWorkspace->detach(id);
-        m_serverConsole->closeAll();
-    };
-
     // 排在下面「取消本次启动」之前：在这里选了取消，正在进行的启动不受影响。
     if (m_multiplayer->roomOpen()) {
         const int choice = m_multiplayer->askQuit();
@@ -169,7 +153,7 @@ void MainWindow::closeEvent(QCloseEvent *event) {
     if (m_launchController->isStarting()) {
         const int choice = InlineMessage::ask(
             m_ui->overlay(), MessageKind::Question, tr("正在启动"),
-            tr("正在校验登录并准备 Java。退出启动器将取消本次启动。\n\n确认退出？"),
+            tr("正在校验登录并准备 Java。关闭主窗口将取消本次启动。\n\n确认关闭？"),
             QStringList{tr("取消启动并关闭"), tr("继续启动")}, 1, 0);
         if (choice < 0) {
             // `ask()` 回 -1 不是"用户选了继续启动"，而是**这一问根本没被摆出来**
@@ -198,8 +182,8 @@ void MainWindow::closeEvent(QCloseEvent *event) {
     if (m_versionManager != nullptr && m_versionManager->isModpackImporting()) {
         const QString text =
             queuedLine.isEmpty()
-                ? tr("整合包仍在安装。此时关闭启动器将取消安装，已下载的文件会保留。\n\n确认关闭？")
-                : tr("整合包仍在安装。此时关闭启动器将取消安装，已下载的文件会保留。%1\n\n确认关闭？")
+                ? tr("整合包仍在安装。关闭主窗口将取消安装，已下载的文件会保留。\n\n确认关闭？")
+                : tr("整合包仍在安装。关闭主窗口将取消安装，已下载的文件会保留。%1\n\n确认关闭？")
                       .arg(queuedLine);
         const int choice = InlineMessage::ask(
             m_ui->overlay(), MessageKind::Question, tr("正在安装整合包"), text,
@@ -232,21 +216,49 @@ void MainWindow::closeEvent(QCloseEvent *event) {
         }
     }
 
+    // 前面的确认框会处理进程退出和窗口关闭事件。现在再取快照，取消时不改变窗口状态。
+    // 立即重启更新要让出可执行文件，游戏和服务端继续独立运行。
+    const bool restarting = Update::exitPlan().restart;
+    const auto games = m_launcherManager->runningGames();
+    const auto serverIds = m_serverWorkspace->runningServerIds();
+    const auto externalIds = m_serverWorkspace->externalServerIds();
+    bool hasLog = false;
+    bool hasConsole = false;
     QStringList runningNames;
-    runningNames.reserve(games.size() + serverIds.size() + nativeServerIds.size());
+    runningNames.reserve(games.size() + serverIds.size() + externalIds.size());
     for (const LauncherManager::GameSession &game : games) {
         runningNames.append(tr("游戏：%1").arg(instanceDisplayName(game.versionId)));
+        hasLog = hasLog || m_gameSessionController->isLogWindowVisible(game.sessionId);
     }
-    for (const QString &id : serverIds + nativeServerIds) {
+    for (const QString &id : serverIds) {
         const ServerRegistry::Entry entry = ServerRegistry::describe(id);
         runningNames.append(tr("服务端：%1").arg(entry.name.isEmpty() ? id : entry.name));
+        hasConsole = hasConsole || m_serverConsole->hasLiveConsole(id);
+    }
+    for (const auto &id : externalIds) {
+        const auto name = ServerRegistry::readMeta(id).name;
+        runningNames.append(tr("服务端：%1（外部运行）").arg(name.isEmpty() ? id : name));
     }
     if (!runningNames.isEmpty()) {
+        const bool background = !restarting && (hasLog || hasConsole);
+        QString text;
+        if (background) {
+            if (hasLog && hasConsole) {
+                text = tr("游戏日志窗口和服务端控制台将保持打开，启动器将在后台运行。");
+            } else if (hasLog) {
+                text = tr("游戏日志窗口将保持打开，启动器将在后台运行。");
+            } else {
+                text = tr("服务端控制台将保持打开，启动器将在后台运行。");
+            }
+            text += QLatin1Char('\n') + tr("双击启动器或选择「打开完整界面」即可返回。");
+            text += QStringLiteral("\n\n") + tr("关闭主窗口后，以下程序会继续运行。");
+        } else {
+            text = tr("退出启动器后，以下程序会继续运行。");
+        }
+        text += QLatin1Char('\n') + runningNames.join(QLatin1Char('\n'));
         const int choice = InlineMessage::ask(
-            m_ui->overlay(), MessageKind::Question, tr("仍有程序正在运行"),
-            tr("%1\n\n关闭启动器后，游戏和服务端会继续运行。")
-                .arg(runningNames.join(QStringLiteral("、"))),
-            QStringList{tr("继续关闭"), tr("取消")}, 1, -1);
+            m_ui->overlay(), MessageKind::Question, tr("仍有程序正在运行"), text,
+            QStringList{background ? tr("关闭主窗口") : tr("退出启动器"), tr("取消")}, 1, -1);
         if (choice < 0) {
             appendLog(tr("已暂缓关闭：仍有提示未处理，请处理后重新关闭。"));
             event->ignore();
@@ -256,36 +268,31 @@ void MainWindow::closeEvent(QCloseEvent *event) {
             event->ignore();
             return;
         }
-        // 先脱离所有子进程，再销毁主窗口，避免 QProcess 析构将它们结束。
-        // **留着实时日志窗的那几份不交出去**：主窗关了、进程还在，会话表留着，日志窗接着收
-        // 输出；进程真正退出时由 `~MainWindow()` 交出去（它认的是「保留实时日志」那面旗子）。
-        if (!games.isEmpty() && !keepLiveLogs) {
-            m_launchHistory->finishAllPlayTimes();
-            m_launcherManager->detachRunningGame();
-        }
-        for (const QString &id : serverIds) m_serverWorkspace->detach(id);
-        leaveNativeConsoles();
-        appendLog(tr("已关闭启动器，运行中的游戏和服务端继续运行。"));
     }
     if (m_downloadQueue != nullptr) m_downloadQueue->cancelQueuedOnClose();
     m_multiplayer->shutdown();
-    // 走到这里就是真要关了（前面每一条「取消」都 return 了）：先收掉不再实时的日志窗（会话已
-    // 结束的那几扇、文件查看器），再按**此刻**还剩什么决定留不留实时日志。
-    m_gameSessionController->closeIdleLogWindows();
-    const bool keepingLogs = keepLiveLogs && m_gameSessionController->keepLiveLogsOnClose();
-    if (keepLiveLogs && !keepingLogs && !games.isEmpty()) {
-        // 确认期间那几扇实时日志窗自己关掉了（游戏退出、日志窗自动关闭）：这一趟不再保留日志，
-        // 照旧把进程交出去 —— 不交的话窗口析构链会把还在跑的游戏结束掉。
-        m_launchHistory->finishAllPlayTimes();
-        m_launcherManager->detachRunningGame();
+    // 确认期间会话可能结束。保留任一实时输出窗口时，继续维护全部会话、日志和命令通道。
+    if (restarting) {
+        m_gameSessionController->closeAllGameLogWindows();
+        m_serverConsole->closeAll();
+    } else {
+        m_gameSessionController->closeIdleLogWindows();
+    }
+    const bool keepingLogs = !restarting && m_gameSessionController->keepLiveLogsOnClose(
+        m_serverConsole->keepLiveConsolesOnClose());
+    if (!runningNames.isEmpty()) {
+        appendLog(keepingLogs ? tr("主窗口已关闭，启动器在后台运行。") : tr("正在退出启动器。"));
     }
     if (keepingLogs) {
         m_expandedForPrompt = false;
         if (m_tray != nullptr) m_tray->hide();
         if (m_versionManager->isModpackImporting()) m_versionManager->cancelActiveDownload();
+    } else {
+        LauncherInstance::stopListening();
+        m_launchHistory->finishAllPlayTimes();
+        m_launcherManager->detachRunningGame();
+        for (const auto &id : m_serverWorkspace->runningServerIds()) m_serverWorkspace->detach(id);
     }
-    leaveNativeConsoles();
-    // 留着实时日志时只收起主窗，用户随时可以从日志窗口把它叫回来。
     if (!keepingLogs && WindowMotion::interceptClose(this, event, m_closeFog)) return;
     QMainWindow::closeEvent(event);
 }

@@ -576,6 +576,12 @@ void runServerRunTests() {
         RunningProcesses::sortNewestFirst(sameMs);
         check(sameMs.at(0).sessionId == 8 && sameMs.at(1).sessionId == 5,
               "ZZ6 同毫秒启动的两个客户端按后发起的 sessionId 排在上面");
+        s1.startedAtMs = s2.startedAtMs = cSameA.startedAtMs;
+        QList<RunningProcesses::Entry> tied{s2, cSameA, s1, cSameB};
+        RunningProcesses::sortNewestFirst(tied);
+        check(tied.at(0).key == cSameB.key && tied.at(1).key == cSameA.key &&
+                  tied.at(2).key == s2.key && tied.at(3).key == s1.key,
+              "ZZ6 同毫秒混排先按客户端会话号倒序，服务端保持原顺序");
     }
 
     // ---------- ZZ7. 同实例多开序号分配与单开/退场保持规则 ----------

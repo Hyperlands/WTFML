@@ -1063,9 +1063,10 @@ void MainWindowUI::setupUi(QMainWindow *parent) {
     parent->resize(fittedWindowSize(parent, QSize(kMainWindowDefaultWidth, kMainWindowDefaultHeight)));
     parent->setMinimumSize(kMainWindowMinWidth, kMainWindowMinHeight);
 
-    // 不给最大化：去掉这个标志，系统就没有 WS_MAXIMIZEBOX，Win+↑、拖到屏顶、双击标题栏都不会最大化
-    // （左右半屏贴靠不受影响）。窗口大小只靠拖边缩放，最小尺寸见 kMainWindowMinWidth。
-    parent->setWindowFlags(parent->windowFlags() & ~Qt::WindowMaximizeButtonHint);
+#ifdef Q_OS_LINUX
+    parent->setWindowFlag(Qt::FramelessWindowHint);
+#endif
+    parent->setWindowFlag(Qt::WindowMaximizeButtonHint);
 
     // 中央控件就是整窗那一层底（系统背板 / 风景预模糊底 / 纯色，见 ui/Glass.hpp）。
     // 去套娃：底只有这一层，导航轨和页面都直接铺在它上面，不再各自垫面板。
@@ -1083,22 +1084,17 @@ void MainWindowUI::setupUi(QMainWindow *parent) {
 
     // ================= 顶上那条自己画的标题栏 =================
     // 系统那条白色标题栏由 WindowChrome 去掉（客户区铺满整窗，见它的文件头），
-    // 顶上这一行就是替它的：左边草方块 + 启动器名字（默认是 `TitleBar::defaultBrandText()`
-    // 那五个字母，设置页「个性化」栏的「外观」里可以改），
-    // 然后是**五个功能的导航按钮**（下面 addTab 完之后 setNavItems() 灌进去），
-    // 右边最小化与关闭。第一行就是它、第二行才是标签页 —— 顺序由 addWidget 的先后决定。
-    //
-    // NOTE: 覆盖层（OverlayHost）挂在 tabWidget 上、条在 tabWidget 上面那一行，所以开设置页
-    // 时这条**不会被盖住** —— 和"底下那一条不用覆盖"是同一条规矩；
-    // "顶上四个选项卡也不覆盖"由"四个功能在条上、条不被覆盖"接手。
-    bar = new TitleBar(centralWidget);
+    // 窗口按钮条在 tabWidget 上方，打开实例设置等整页覆盖层时仍能缩放和还原。
+    bar = new TitleBar(centralWidget, true);
     shellLayout->addWidget(bar);
     shellLayout->addLayout(mainLayout, 1);
     bar->captionStrip()->setParent(centralWidget);
     mainLayout->addWidget(bar->captionStrip());
-    // 条只发信号、不自己动手（见 TitleBar.hpp）：谁接这两下是这一层的事。
-    // NOTE: 这个类**不是 QObject**（没有 tr()、没有自己的信号槽），所以得写全 `QObject::connect`。
     QObject::connect(bar, &TitleBar::minimizeRequested, parent, &QMainWindow::showMinimized);
+    QObject::connect(bar, &TitleBar::maximizeRequested, parent, [parent] {
+        if (parent->isMaximized()) parent->showNormal();
+        else parent->showMaximized();
+    });
     QObject::connect(bar, &TitleBar::closeRequested, parent, &QMainWindow::close);
 
     // ================= 选项卡：主页 / 管理 / 下载 / 联机 / 设置 / 智能体 =================
@@ -1308,7 +1304,9 @@ void MainWindowUI::setupUi(QMainWindow *parent) {
     windowChrome = new WindowChrome(parent, bar->captionStrip(), parent);
     windowChrome->addDragStrip(bar);
     // 主窗口不要 Windows 的贴靠：拖窗自己搬、不进系统移动循环（见 WindowChrome.hpp【自己拖窗】）。
+#ifdef Q_OS_WIN
     windowChrome->setOwnMove(true);
+#endif
 
     // 窗口大小一变：刷新「恢复默认」的置灰，并把该记的大小交给 MainWindow 落盘。
     new WindowSizeWatcher(parent, [this, parent] {
@@ -1369,7 +1367,7 @@ void MainWindowUI::restoreWindowSize(QWidget *window, QSize saved) {
 }
 
 void MainWindowUI::resetWindowSize(QWidget *window) {
-    if (window->isFullScreen()) window->showNormal();
+    if (window->isMaximized() || window->isFullScreen()) window->showNormal();
     const QSize size = fittedWindowSize(window, QSize(kMainWindowDefaultWidth, kMainWindowDefaultHeight));
     QRect rect(window->geometry().topLeft(), size);
     if (const QScreen *screen = window->screen()) rect.moveCenter(screen->availableGeometry().center());
@@ -1377,7 +1375,7 @@ void MainWindowUI::resetWindowSize(QWidget *window) {
 }
 
 bool MainWindowUI::isDefaultWindowSize(const QWidget *window) {
-    return !window->isFullScreen()
+    return !window->isMaximized() && !window->isFullScreen()
            && window->size() == fittedWindowSize(window, QSize(kMainWindowDefaultWidth, kMainWindowDefaultHeight));
 }
 

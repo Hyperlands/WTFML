@@ -71,6 +71,8 @@ public:
     bool usesNativeConsole() const { return m_nativeConsole; }
     QString workingDirectory() const { return m_dir; }
     bool isManaged() const { return m_hostSocket != nullptr; }
+    bool wasReattached() const { return m_reattached; }
+    bool isConnecting() const { return isManaged() && !m_hostConfirmed; }
     /// 「强制结束」现在能不能点（见文件头那段）。
     bool forceKillAllowed() const { return m_forceKillAllowed; }
     /// 这一趟等的是多少毫秒（发过 `stop` 之后到允许强杀那一段）。界面要把这句话说出来
@@ -144,6 +146,8 @@ public:
 
 signals:
     void statusChanged(const QString &serverId, ServerModel::Status status);
+    /// 控制台握手与服务端状态分开。重连后首帧的状态可能仍是「启动中」。
+    void connectionChanged(const QString &serverId);
     /// 吐了一行（已经按行切开、去掉了行尾）。
     void lineAppended(const QString &serverId, const QString &line);
     void logReset(const QString &serverId);
@@ -158,12 +162,14 @@ private:
     void setStatus(ServerModel::Status status);
     void appendLine(const QString &line);
     void drainOutput();
-    void connectHost(bool starting);
+    void connectHost(bool starting, bool nativeConsole = false);
     /// 新建一条连后台会话的本地 socket（重试时**换新的**，不重用可能卡住的旧实例）。
     void createHostSocket();
     void readHost();
     void finishHosted(ServerModel::Status status, int exitCode);
     void disconnectHost();
+    bool sameHostLease() const;
+    bool killVerifiedHost();
     bool writeHost(const QString &action, const QString &command = {});
     bool sendHostedCommand(const QString &command);
     bool stopHostedAndWait();
@@ -184,13 +190,15 @@ private:
     qint64 m_startedAtMs = 0;
     QLocalSocket *m_hostSocket = nullptr;
     QTimer *m_hostRetry = nullptr;
-    /// 后台会话进程的 PID（`startDetached` 拿到的，或从 lease 文件第一行读回来的）。
-    /// 连接建立不起来时，强杀就靠它收掉整棵进程树。
+    /// 进程号用于核对本地管道。仅凭锁文件里的进程号不能结束进程。
     qint64 m_hostPid = 0;
+    quint64 m_hostCreation = 0;
+    bool m_reattached = false;
     QString m_lastHostError;
     QElapsedTimer m_hostWait;
     bool m_hostStarting = false;
     bool m_hostConfirmed = false;
+    bool m_hostTimeoutReported = false;
     bool m_pendingHostStop = false;
     QStringList m_pendingHostCommands;
 };

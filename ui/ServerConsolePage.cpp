@@ -60,13 +60,7 @@ ServerConsolePage::ServerConsolePage(QWidget *parent) : ChromeDialog(parent, tru
     setObjectName(MainWindowUI::serverConsolePageName());
     setWindowTitle(consoleTitle());
     resize(880, 620);
-    const auto logTokens = Theme::tokens();
-    QPalette logPalette = palette();
-    logPalette.setColor(QPalette::Window, logTokens.logWindow);
-    logPalette.setColor(QPalette::Button, logTokens.logToolbar);
-    logPalette.setColor(QPalette::Base, logTokens.logBase);
-    logPalette.setColor(QPalette::Text, Theme::isDark() ? QColor("#D5DEE3") : QColor("#202020"));
-    logPalette.setColor(QPalette::PlaceholderText, logTokens.logHint);
+    const QPalette logPalette = RuntimeLogView::logPalette(palette());
     setPalette(logPalette);
 
     auto *box = new QVBoxLayout(body());
@@ -90,6 +84,12 @@ ServerConsolePage::ServerConsolePage(QWidget *parent) : ChromeDialog(parent, tru
         layout->addWidget(m_titleLabel, 1);
         m_statusLabel = makeMutedLabel(row, MainWindowUI::serverConsoleStatusName());
         layout->addWidget(m_statusLabel, 0);
+        m_openLauncher = new QPushButton(QCoreApplication::translate("HudWindow", "打开完整界面"), row);
+        m_openLauncher->setObjectName(QStringLiteral("serverConsoleOpenLauncher"));
+        Theme::markButton(m_openLauncher, Theme::ButtonKind::Ghost);
+        connect(m_openLauncher, &QPushButton::clicked, this, &ServerConsolePage::openLauncherRequested);
+        m_openLauncher->hide();
+        layout->addWidget(m_openLauncher);
         box->addWidget(row);
     }
 
@@ -188,18 +188,6 @@ ServerConsolePage::ServerConsolePage(QWidget *parent) : ChromeDialog(parent, tru
     {
         m_logView = new RuntimeLogView(this);
         m_logView->setObjectName(MainWindowUI::serverConsoleLogName());
-        m_logView->setPalette(logPalette);
-        m_logView->viewport()->setPalette(logPalette);
-        const QColor base = logTokens.logBase;
-        m_logView->setStyleSheet(
-            QStringLiteral("QPlainTextEdit { background-color: rgba(%1, %2, %3, %4); color: %5;"
-                           " border: none; border-radius: 10px; }")
-                .arg(base.red()).arg(base.green()).arg(base.blue())
-                .arg(Theme::isDark() ? 115 : 140)
-                .arg(logPalette.color(QPalette::Text).name()));
-        m_logView->setReadOnly(true);
-        m_logView->setFont(GameLogWindow::logFont());
-        m_logView->setLineWrapMode(QPlainTextEdit::NoWrap);
         m_logView->setPlaceholderText(GameLogWindow::emptyPlaceholderText());
         box->addWidget(m_logView, 1);
     }
@@ -293,6 +281,11 @@ void ServerConsolePage::setServerName(const QString &name) {
         m_titleLabel->setText(name);
     }
     setWindowTitle(name.isEmpty() ? consoleTitle() : tr("%1 · 服务端控制台").arg(name));
+}
+
+void ServerConsolePage::setLauncherClosed(bool closed) {
+    setAttribute(Qt::WA_QuitOnClose, closed);
+    m_openLauncher->setVisible(closed);
 }
 
 void ServerConsolePage::setStatusText(const QString &text) {
