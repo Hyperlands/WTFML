@@ -275,14 +275,11 @@ ProfileLoader profileLoaderOf(const QJsonObject &json) {
 /// 资源对象那一档的判据（见头文件）：只看在不在、字节数对不对，**不哈希**。
 /// @param objects 索引 json 里那份 objects 表（`{"<逻辑名>": {"hash": …, "size": …}}`）。
 void appendAssetObjects(QList<ExpectedFile> &files, const QJsonObject &objects) {
-    files.reserve(files.size() + objects.size());
-    for (auto it = objects.constBegin(); it != objects.constEnd(); ++it) {
+    const auto unique = AssetNames::uniqueObjects(objects);
+    files.reserve(files.size() + unique.size());
+    for (auto it = unique.constBegin(); it != unique.constEnd(); ++it) {
         const QJsonObject object = it.value().toObject();
         const QString hash = object.value(QStringLiteral("hash")).toString();
-        // 与下载器使用同一套哈希校验，体检只列出可以补全的资源对象。
-        if (!AssetNames::isSha1Hex(hash)) {
-            continue;
-        }
         // 落点和装配侧同一条规矩：objects/<hash 前两位>/<hash>。文件名就是 sha1，所以
         // 没有"名字对不上"这一档 —— label 用逻辑名，人认得出是哪个资源。
         files.append({QCoreApplication::translate("VersionIntegrity", "资源对象 %1").arg(it.key()),

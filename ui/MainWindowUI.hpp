@@ -1070,19 +1070,20 @@ public:
 
     // ---------- 实例列表那张树的搜索与筛选 ----------
     //
-    // 一页两件东西：一个搜索框 + 三颗筛选 chip，摆在正文面里、树的上方。**判据不在这儿**
+    // 一页两件东西：一个搜索框 + 四颗筛选 chip，摆在正文面里、树的上方。**判据不在这儿**
     // —— "哪几个串参与搜索、三档筛子怎么算"全在 `src/manage/InstanceFilter.hpp` 那一层
     // （纯函数，verify 里逐格念），这一层只摆控件、只读自己的 `isChecked()`。
     //
-    // 三颗的关系**不是**下载页那种"一排单选"：原版 / 模组 是一对互斥的档，最近运行
-    // 独立，三颗全不勾 = "不管"。互斥由 `MainWindow` 那一层认（点「模组」
+    // 原版、模组、整合包互斥，最近运行独立，全部取消就不筛。互斥由主窗口处理（点「模组」
     // 把「原版」摘掉）—— 控件这一层**没有** `setAutoExclusive`（那样会把"再点一下取消"
     // 也一起禁掉，而"点一颗自己就能取消"正是这里要的手感）。
     enum class InstanceFilterButton {
         Vanilla,    ///< 「原版」：没检测到模组加载器
         Modded,     ///< 「模组」：检测到模组加载器
+        Modpack,    ///< 「整合包」：有已安装的整合包来源
         Recent,     ///< 「最近运行」
     };
+    static constexpr int instanceFilterButtonCount = static_cast<int>(InstanceFilterButton::Recent) + 1;
     /// 那一排筛选 chip 的外框（验证工程按它量"整排有没有超出去"）。
     static QString instanceFilterRowName() { return QStringLiteral("instanceFilterRow"); }
     static QString instanceSearchName() { return QStringLiteral("instanceSearch"); }
@@ -1116,6 +1117,8 @@ public:
             return QStringLiteral("instanceFilterVanilla");
         case InstanceFilterButton::Modded:
             return QStringLiteral("instanceFilterModded");
+        case InstanceFilterButton::Modpack:
+            return QStringLiteral("instanceFilterModpack");
         case InstanceFilterButton::Recent:
             return QStringLiteral("instanceFilterRecent");
         }
@@ -1128,6 +1131,8 @@ public:
             return QCoreApplication::translate("MainWindowUI", "原版");
         case InstanceFilterButton::Modded:
             return QCoreApplication::translate("MainWindowUI", "模组", "instance filter");
+        case InstanceFilterButton::Modpack:
+            return QCoreApplication::translate("MainWindowUI", "整合包");
         case InstanceFilterButton::Recent:
             return QCoreApplication::translate("MainWindowUI", "最近运行");
         }
@@ -1140,7 +1145,9 @@ public:
         case InstanceFilterButton::Vanilla:
             return QCoreApplication::translate("MainWindowUI", "仅显示原版实例。");
         case InstanceFilterButton::Modded:
-            return QCoreApplication::translate("MainWindowUI", "仅显示包含模组加载器的实例。");
+            return QCoreApplication::translate("MainWindowUI", "显示已安装模组加载器的普通实例，不含整合包。");
+        case InstanceFilterButton::Modpack:
+            return QCoreApplication::translate("MainWindowUI", "仅显示有整合包导入记录的实例。");
         case InstanceFilterButton::Recent:
             return QCoreApplication::translate("MainWindowUI", "仅显示最近启动过的实例（最多 20 个）。");
         }
@@ -2455,120 +2462,6 @@ public:
     static QString integrityReportRepairText() { return QCoreApplication::translate("MainWindowUI", "补齐缺失或损坏文件"); }
     static QString integrityReportCloseText() { return QCoreApplication::translate("MainWindowUI", "仅查看"); }
 
-    static QString updateCenterPageName() { return QStringLiteral("updateCenterPage"); }
-    static QString updateCenterSummaryName() { return QStringLiteral("updateCenterSummary"); }
-    static QString updateCenterErrorName() { return QStringLiteral("updateCenterError"); }
-    static QString updateCenterNoteName() { return QStringLiteral("updateCenterNote"); }
-    /// 第几组的标题那一行（`有新版本（3 条）`）。
-    static QString updateCenterGroupName(int index) {
-        return QStringLiteral("updateCenterGroup%1").arg(index);
-    }
-    /// 第几组里装行的那一块。
-    static QString updateCenterGroupBodyName(int index) {
-        return QStringLiteral("updateCenterGroupBody%1").arg(index);
-    }
-    /// 第几行那条资源（一个 QWidget：勾选框 + 名字 + 版本变化 + 那三颗 chip）。
-    static QString updateCenterRowName(int index) {
-        return QStringLiteral("updateCenterRow%1").arg(index);
-    }
-    static QString updateCenterRowCheckName(int index) {
-        return QStringLiteral("updateCenterRowCheck%1").arg(index);
-    }
-    static QString updateCenterRowNameLabelName(int index) {
-        return QStringLiteral("updateCenterRowLabel%1").arg(index);
-    }
-    static QString updateCenterRowStateName(int index) {
-        return QStringLiteral("updateCenterRowState%1").arg(index);
-    }
-    /// 名字下面那一行小字（盘上那个文件的名字）。
-    static QString updateCenterRowFileNameLabelName(int index) {
-        return QStringLiteral("updateCenterRowFile%1").arg(index);
-    }
-    /// 行尾那三颗：就更新这一条 / 忽略这一版 / 固定这一版。
-    static QString updateCenterRowUpdateName(int index) {
-        return QStringLiteral("updateCenterRowUpdate%1").arg(index);
-    }
-    static QString updateCenterRowIgnoreName(int index) {
-        return QStringLiteral("updateCenterRowIgnore%1").arg(index);
-    }
-    static QString updateCenterRowPinName(int index) {
-        return QStringLiteral("updateCenterRowPin%1").arg(index);
-    }
-    static QString updateCenterUpdateSelectedName() {
-        return QStringLiteral("updateCenterUpdateSelected");
-    }
-    static QString updateCenterUndoName() { return QStringLiteral("updateCenterUndo"); }
-    static QString updateCenterCloseName() { return QStringLiteral("updateCenterClose"); }
-    /// 装"没有结论"那句话的那一块（error 非空时露）。
-    static QString updateCenterEmptyTitleText() { return QCoreApplication::translate("MainWindowUI", "暂无检测结果"); }
-    /// 两组的名字。**顺序就是摆的顺序**：能动手的那一组在上面（点这一下就是来看它的）。
-    static QString updateCenterOutdatedGroupTitleText(int count) {
-        return QCoreApplication::translate("MainWindowUI", "有新版本（%1 条）").arg(count);
-    }
-    static QString updateCenterRestGroupTitleText(int count) {
-        return QCoreApplication::translate("MainWindowUI", "已是最新或无法确认（%1 条）").arg(count);
-    }
-    static QString updateCenterRowLabelText(const QString &name, const QString &fileName) {
-        return name.isEmpty() ? fileName : name;
-    }
-    /// 某一行的状态那一格（右边那小字）。**这一句是"它现在算不算更新"的唯一说法**。
-    /// @param suppressed 「忽略此版本」/「固定此版本」那一档（`UpdateCenterPage::Suppress`）。
-    static QString updateCenterRowStateText(int state, int suppressed, const QString &versionText) {
-        // state: 0 = 有新版本、1 = 已是最新、2 = 说不清（`UpdateCenterPage::State`）
-        // suppressed: 0 = 没有、1 = 已忽略、2 = 已固定（`UpdateCenterPage::Suppress`）
-        switch (state) {
-        case 0:
-            if (suppressed == 1) {
-                return QCoreApplication::translate("MainWindowUI", "已忽略此版本（%1）").arg(versionText);
-            }
-            if (suppressed == 2) {
-                return QCoreApplication::translate("MainWindowUI", "已固定（不再提示）");
-            }
-            return QCoreApplication::translate("MainWindowUI", "可更新到 %1").arg(versionText);
-        case 1:
-            // 「已是最新」那一档顺带把**现在这一版**写出来（用户来这一页就是想知道"它到
-            // 底是哪一版"）。拿不到版本号时不留一个空括号。
-            return versionText.isEmpty() ? QCoreApplication::translate("MainWindowUI", "已是最新")
-                                         : QCoreApplication::translate("MainWindowUI", "已是最新（%1）").arg(versionText);
-        default:
-            return QCoreApplication::translate("MainWindowUI", "无法确认");
-        }
-    }
-    /// 那一行「更新」那颗 chip 的字。
-    static QString updateCenterRowUpdateText() { return QCoreApplication::translate("MainWindowUI", "更新"); }
-    static QString updateCenterRowIgnoreText() { return QCoreApplication::translate("MainWindowUI", "忽略此版本"); }
-    static QString updateCenterRowIgnoreUndoText() { return QCoreApplication::translate("MainWindowUI", "不再忽略"); }
-    static QString updateCenterRowPinText() { return QCoreApplication::translate("MainWindowUI", "固定此版本"); }
-    static QString updateCenterRowPinUndoText() { return QCoreApplication::translate("MainWindowUI", "不再固定"); }
-    /// 行尾那三颗 chip 各自的鼠标提示（说清按下去会发生什么）。
-    static QString updateCenterRowUpdateTipText() {
-        return QCoreApplication::translate("MainWindowUI", "更新此项，替换前创建回滚点");
-    }
-    static QString updateCenterRowIgnoreTipText() {
-        return QCoreApplication::translate("MainWindowUI", "忽略此版本；有新版本时恢复提示");
-    }
-    static QString updateCenterRowPinTipText() {
-        return QCoreApplication::translate("MainWindowUI", "固定当前版本；本地文件更改后取消固定");
-    }
-    /// 底下那颗主按钮：选了几条就写几条。**0 条时不写"更新选中的 0 项"**（那句话没有意义）。
-    static QString updateCenterUpdateSelectedText(int count) {
-        return count > 0 ? QCoreApplication::translate("MainWindowUI", "更新选中的 %1 项").arg(count)
-                         : QCoreApplication::translate("MainWindowUI", "更新选中的…");
-    }
-    /// 底下那颗「撤销上一次更新」。N = 回滚点里存了几个文件。
-    static QString updateCenterUndoText(int fileCount) {
-        return QCoreApplication::translate("MainWindowUI", "撤销上一次更新（%1 个文件）").arg(fileCount);
-    }
-    /// 那颗按钮的鼠标提示：说清它会把实例改回什么样子。
-    static QString updateCenterUndoTipText() {
-        return QCoreApplication::translate("MainWindowUI", "还原上一次更新修改的文件（新增文件将被删除）。");
-    }
-    static QString updateCenterCloseText() { return QCoreApplication::translate("MainWindowUI", "关闭"); }
-    /// 没查过（或者这个实例一条能查的都没有）时那一整块：一句大话 + 一句下一步。
-    static QString updateCenterEmptyHintText() {
-        return QCoreApplication::translate("MainWindowUI", "进入实例模组页后自动检查更新。");
-    }
-
     // ------------------------------------------------------------------
     // 实例页左栏那张「游戏文件夹」列表（两行式 + 行尾齿轮菜单）
     // ------------------------------------------------------------------
@@ -3799,15 +3692,15 @@ public:
     QComboBox *getGameLogWindowModeCombo() const { return gameLogWindowModeCombo; }
     QComboBox *getServerConsoleStyleCombo() const { return serverConsoleStyleCombo; }
     QComboBox *getServerConsoleBehaviorCombo() const { return serverConsoleBehaviorCombo; }
-    QPushButton *getClearLauncherCacheButton() const { return clearLauncherCacheButton; }
+    QPushButton *getManageStorageButton() const { return manageStorageButton; }
     QPushButton *getExportLauncherLogButton() const { return exportLauncherLogButton; }
-    QPushButton *getClearGameDirCacheButton() const { return clearGameDirCacheButton; }
     QCheckBox *getAutoCleanProgramBackupsCheck() const { return autoCleanProgramBackupsCheck; }
     QPushButton *getFirstRunTestButton() const { return firstRunTestButton; }
     QComboBox *getDownloadConcurrencyCombo() const { return downloadConcurrencyCombo; }
     QComboBox *getDownloadSpeedLimitCombo() const { return downloadSpeedLimitCombo; }
     QComboBox *getDownloadProxyCombo() const { return downloadProxyCombo; }
     QLineEdit *getDownloadProxyManualEdit() const { return downloadProxyManualEdit; }
+    QCheckBox *getDirectTexturesCheck() const { return directTexturesCheck; }
     QLineEdit *getCurseForgeApiKeyEdit() const { return curseForgeApiKeyEdit; }
 
     QCheckBox *getDownloadAutoIntoInstanceCheck() const { return downloadAutoIntoInstanceCheck; }
@@ -4064,12 +3957,12 @@ private:
     QString serverFolderText;
     /// 现在停在哪一档（`setInstanceMode()` 写；上面那两份底稿按它挑一份写进页头）。
     InstanceMode instanceMode = InstanceMode::Client;
-    /// 实例页那一行搜索与筛选：一个搜索框 + 三颗 chip，摆进正文面里
+    /// 实例页那一行搜索与筛选：一个搜索框 + 四颗 chip，摆进正文面里
     /// 树的上方。**外框是自己一个控件**（不是裸布局）：验证工程要按 objectName 找回来量
     /// "整排有没有超出正文面"（和下载页页头那条同一套做法）。
     QWidget *instanceFilterRow = nullptr;
     QLineEdit *instanceSearchEdit = nullptr;
-    /// 三颗 chip，下标 = `InstanceFilterButton` 的序号（见 `getInstanceFilterButton()`）。
+    /// 四颗 chip，下标 = `InstanceFilterButton` 的序号（见 `getInstanceFilterButton()`）。
     QList<QPushButton *> instanceFilterButtons;
     /// "没有符合筛选条件的实例"那一行（默认收着）。
     QLabel *instanceNoMatchLabel = nullptr;
@@ -4202,12 +4095,12 @@ private:
     /// 「代理」那颗下拉框与手动地址那一格。项由 MainWindow 灌。
     QComboBox *downloadProxyCombo = nullptr;
     QLineEdit *downloadProxyManualEdit = nullptr;
+    QCheckBox *directTexturesCheck = nullptr;
     QLineEdit *curseForgeApiKeyEdit = nullptr;
     /// 「下载」栏里那个勾选框。
     QCheckBox *downloadAutoIntoInstanceCheck = nullptr;
-    QPushButton *clearLauncherCacheButton = nullptr;
+    QPushButton *manageStorageButton = nullptr;
     QPushButton *exportLauncherLogButton = nullptr;
-    QPushButton *clearGameDirCacheButton = nullptr;
     /// 「启动器数据」里「自动清理旧备份」那个勾选框（#519）。
     QCheckBox *autoCleanProgramBackupsCheck = nullptr;
     QPushButton *firstRunTestButton = nullptr;

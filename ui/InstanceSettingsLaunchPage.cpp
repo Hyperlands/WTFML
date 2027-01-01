@@ -12,6 +12,7 @@
 #include "InputSizing.hpp"
 #include "ResourcePackPage.hpp"
 #include "JavaRuntimeCombo.hpp"
+#include "JvmMemoryHint.hpp"
 
 #include "Animations.hpp"
 #include "AutoHeight.hpp"
@@ -105,7 +106,7 @@ void InstanceSettingsDialog::setupLaunchPage(const GlobalValues &global, const Q
     // ---------- Java 路径 ----------
     {
         QWidget *cell = addOverrideRow(grid, row, javaPathField(), tr("Java 路径"),
-                                       tr("留空时使用全局 Java。"));
+                                       tr("输入路径或浏览本机的 Java 可执行文件，清空路径可恢复跟随全局。"));
         row += 2;
         auto *choiceRow = choiceRowOf(javaPathField());
         m_javaRuntimeCombo = m_choiceCombos.value(javaPathField());
@@ -119,10 +120,21 @@ void InstanceSettingsDialog::setupLaunchPage(const GlobalValues &global, const Q
         connect(m_javaRuntimeCombo, &QComboBox::currentIndexChanged, this, [this] {
             JavaRuntimeCombo::applyChoice(m_javaRuntimeCombo, m_javaPathEdit,
                                           m_global.autoJava ? tr("自动选择") : m_global.javaPath);
+            JavaRuntimeCombo::showChoice(m_javaRuntimeCombo, m_javaPathEdit, m_javaSummary,
+                                         m_global.autoJava ? tr("自动选择") : m_global.javaPath);
+            if (m_javaRuntimeCombo->currentIndex() == m_javaRuntimeCombo->count() - 1) {
+                m_javaPathEdit->setPlaceholderText(tr("输入或浏览 Java 路径"));
+                m_javaPathEdit->setFocus();
+                m_javaPathEdit->selectAll();
+            }
             notifyEdited();
         });
         connect(m_javaPathEdit, &QLineEdit::textEdited, this, [this](const QString &text) {
+            // 输入过程中允许暂时清空或与已知路径相同，不能因此收起编辑框。
+            if (m_javaRuntimeCombo->currentIndex() == m_javaRuntimeCombo->count() - 1) return;
             JavaRuntimeCombo::select(m_javaRuntimeCombo, text.trimmed(), false);
+            if (m_javaRuntimeCombo->currentIndex() == JavaRuntimeCombo::Follow)
+                m_javaPathEdit->setPlaceholderText(m_global.autoJava ? tr("自动选择") : m_global.javaPath);
             refreshHints();
         });
         auto *browse = new QPushButton(tr("浏览…"), cell);
@@ -130,23 +142,18 @@ void InstanceSettingsDialog::setupLaunchPage(const GlobalValues &global, const Q
         browse->setObjectName(browseJavaButtonName());
         connect(browse, &QPushButton::clicked, this, [this]() {
             const QString path = QFileDialog::getOpenFileName(
-                this, tr("选择 java.exe"), m_javaPathEdit->text(),
-                tr("Java 可执行文件 (java.exe);;所有文件 (*)"));
+                this, tr("选择 Java 可执行文件"), m_javaPathEdit->text());
             if (path.isEmpty()) return;
             m_javaPathEdit->setText(path);
             m_javaPathEdit->setCursorPosition(0);
             JavaRuntimeCombo::select(m_javaRuntimeCombo, path, false);
+            JavaRuntimeCombo::showChoice(m_javaRuntimeCombo, m_javaPathEdit, m_javaSummary,
+                                         m_global.autoJava ? tr("自动选择") : m_global.javaPath);
             refreshHints();
             notifyEdited();
         });
-        auto *pathGrid = newActionGrid();
-        pathGrid->addWidget(m_javaPathEdit, 0, 0, 1, 2);
-        prepareActionButton(browse);
-        pathGrid->addWidget(browse, 0, 2);
-        for (int column = 0; column < kActionButtonsPerRow; ++column) {
-            pathGrid->setColumnStretch(column, 1);
-        }
-        choiceRow->addLayout(pathGrid, 1);
+        m_javaSummary = JavaRuntimeCombo::addPathControls(qobject_cast<QVBoxLayout *>(cell->layout()),
+                                                         choiceRow, m_javaRuntimeCombo, m_javaPathEdit, browse);
         QTimer::singleShot(0, this, &InstanceSettingsDialog::javaRuntimeChoicesRequested);
     }
 
@@ -159,6 +166,7 @@ void InstanceSettingsDialog::setupLaunchPage(const GlobalValues &global, const Q
         m_memoryModeCombo = new QComboBox(cell);
         m_memoryModeCombo->setObjectName(memoryModeComboName());
         m_memoryModeCombo->setAccessibleName(tr("内存分配"));
+        m_memoryModeCombo->setFixedWidth(SettingsParts::kControlColumn);
         // 三项的**顺序就是下标**：`memoryModeFollowIndex()` / `memoryModeAutoIndex()` /
         // `memoryModeManualIndex()`。那三个函数是档位的唯一出处，这里只是把它们摆成
         // `addItem()` 的先后。
@@ -169,11 +177,7 @@ void InstanceSettingsDialog::setupLaunchPage(const GlobalValues &global, const Q
         WheelGuard::install(m_memoryModeCombo);
         cellLayout->addWidget(m_memoryModeCombo);
         cell->setToolTip(tr("「跟随全局」用设置页那一份；「自动分配」按系统内存现算；「手动分配」用「最大内存」那一行。"));
-        m_memoryModeHint = new QLabel(cell);
-        m_memoryModeHint->setObjectName(memoryModeHintName());
-        m_memoryModeHint->setWordWrap(true);
-        m_memoryModeHint->setText(memoryBoundHint());
-        m_memoryModeHint->setVisible(global.memoryFollowsGlobal);
+        m_memoryModeHint = JvmMemoryHint::create(cell, memoryModeHintName());
         cellLayout->addWidget(m_memoryModeHint);
         connect(m_memoryModeCombo, &QComboBox::currentIndexChanged, this, [this](int mode) {
             m_memoryModeChanged = true;
@@ -590,6 +594,8 @@ void InstanceSettingsDialog::updateGameArgs(bool save) {
 void InstanceSettingsDialog::setJavaRuntimeChoices(const QMap<int, QStringList> &choices) {
     if (!m_javaRuntimeCombo) return;
     JavaRuntimeCombo::fill(m_javaRuntimeCombo, m_javaPathEdit, choices, followText(), tr("自动选择"), customText());
+    JavaRuntimeCombo::showChoice(m_javaRuntimeCombo, m_javaPathEdit, m_javaSummary,
+                                 m_global.autoJava ? tr("自动选择") : m_global.javaPath);
     m_javaRuntimeCombo->setToolTip(!choices.isEmpty() ? tr("选择本机 Java") : tr("未检测到本机 Java"));
 }
 
@@ -601,6 +607,8 @@ void InstanceSettingsDialog::applyLaunchValues(const Override &current, const Gl
     // 跟随时只提示全局选择，不能把全局 Java 的当前路径写成实例覆盖。
     m_javaPathEdit->setText(current.javaPath.value_or(QString()));
     JavaRuntimeCombo::select(m_javaRuntimeCombo, m_javaPathEdit->text(), current.autoJava);
+    JavaRuntimeCombo::showChoice(m_javaRuntimeCombo, m_javaPathEdit, m_javaSummary,
+                                 global.autoJava ? tr("自动选择") : global.javaPath);
     m_javaPathEdit->setPlaceholderText(current.autoJava || global.autoJava ? tr("自动选择") : global.javaPath);
     m_javaPathEdit->setCursorPosition(0);
 
@@ -617,13 +625,36 @@ void InstanceSettingsDialog::applyLaunchValues(const Override &current, const Gl
     setChoiceCustom(xmsField(), current.xms.has_value());
     m_memoryMinSpin->setValue(current.xms.value_or(global.xms));
 
-    setChoiceCustom(extraJvmArgsField(), current.extraJvmArgs.has_value());
-    m_extraJvmArgsEdit->setText(current.extraJvmArgs.value_or(global.extraJvmArgs));
-    m_extraJvmArgsEdit->setCursorPosition(0);
+    // 跟随时只读并显示实际采用的全局值。切回「自定义」时恢复本次编辑的草稿，包括空串。
+    const auto bindOverride = [this](const QString &field, QLineEdit *edit,
+                                     const std::optional<QString> &value, const QString &inherited) {
+        setChoiceCustom(field, value.has_value());
+        edit->setText(value.value_or(inherited));
+        edit->setCursorPosition(0);
+        edit->setReadOnly(!value.has_value());
+        connect(m_choiceCombos.value(field), &QComboBox::currentIndexChanged, edit,
+                [edit, inherited, draft = edit->text()](int index) mutable {
+            const bool custom = index == choiceCustomIndex();
+            if (!custom) draft = edit->text();
+            edit->setReadOnly(!custom);
+            const QSignalBlocker block(edit);
+            edit->setText(custom ? draft : inherited);
+            edit->setCursorPosition(0);
+        });
+    };
+    bindOverride(extraJvmArgsField(), m_extraJvmArgsEdit, current.extraJvmArgs, global.extraJvmArgs);
+    bindOverride(launchWrapperField(), m_launchWrapperEdit, current.launchWrapper, global.launchWrapper);
 
-    setChoiceCustom(launchWrapperField(), current.launchWrapper.has_value());
-    m_launchWrapperEdit->setText(current.launchWrapper.value_or(global.launchWrapper));
-    m_launchWrapperEdit->setCursorPosition(0);
+    // 额外参数可能替换整组全局参数。即使文字没变，切换档位时也要更新来源说明。
+    const auto updateJvmHint = [this] {
+        const bool custom = isCustomChoice(extraJvmArgsField());
+        JvmMemoryHint::update(m_memoryModeHint, custom ? m_extraJvmArgsEdit->text() : m_global.extraJvmArgs,
+                              custom, appendJvmArgs());
+    };
+    connect(m_choiceCombos.value(extraJvmArgsField()), &QComboBox::currentIndexChanged, this, updateJvmHint);
+    connect(m_extraJvmArgsEdit, &QLineEdit::textChanged, this, updateJvmHint);
+    connect(m_appendJvmArgsEdit, &QPlainTextEdit::textChanged, this, updateJvmHint);
+    updateJvmHint();
 
     // ---------- 窗口模式 / 窗口大小 ----------
     if (m_windowModeCombo != nullptr) {
@@ -641,6 +672,13 @@ void InstanceSettingsDialog::applyLaunchValues(const Override &current, const Gl
             m_windowModeCombo->setCurrentIndex(index >= 0 ? index : 0);
         }
         setChoiceCustom(windowModeField(), current.windowMode.has_value());
+        const int inherited = qMax(0, m_windowModeCombo->findData(global.windowMode));
+        connect(m_choiceCombos.value(windowModeField()), &QComboBox::currentIndexChanged, this,
+                [this, inherited, draft = m_windowModeCombo->currentIndex()](int choice) mutable {
+            const QSignalBlocker block(m_windowModeCombo);
+            if (choice == choiceFollowIndex()) draft = m_windowModeCombo->currentIndex();
+            m_windowModeCombo->setCurrentIndex(choice == choiceCustomIndex() ? draft : inherited);
+        });
     }
     if (m_windowWidthSpin != nullptr) {
         // 分辨率那两格：**以窗口宽那一格有没有值为准**（它们是同一个决定的两半，见 .hpp
@@ -648,6 +686,17 @@ void InstanceSettingsDialog::applyLaunchValues(const Override &current, const Gl
         setChoiceCustom(windowWidthField(), current.windowWidth.has_value());
         m_windowWidthSpin->setValue(current.windowWidth.value_or(global.windowWidth));
         m_windowHeightSpin->setValue(current.windowHeight.value_or(global.windowHeight));
+        const QSize inherited(global.windowWidth, global.windowHeight);
+        const QSize initial(m_windowWidthSpin->value(), m_windowHeightSpin->value());
+        connect(m_choiceCombos.value(windowWidthField()), &QComboBox::currentIndexChanged, this,
+                [this, inherited, draft = initial](int choice) mutable {
+            if (choice == choiceFollowIndex()) draft = QSize(m_windowWidthSpin->value(), m_windowHeightSpin->value());
+            const QSize shown = choice == choiceCustomIndex() ? draft : inherited;
+            const QSignalBlocker blockWidth(m_windowWidthSpin);
+            const QSignalBlocker blockHeight(m_windowHeightSpin);
+            m_windowWidthSpin->setValue(shown.width());
+            m_windowHeightSpin->setValue(shown.height());
+        });
     }
 
     // 每一行下面那句话要等值灌完才刷（它写的是"当前是什么"）。

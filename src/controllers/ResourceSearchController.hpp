@@ -4,6 +4,7 @@
 #include <QObject>
 #include <QPixmap>
 #include <QSet>
+#include <functional>
 #include "download/ResourceCatalog.hpp"
 
 class MainWindow;
@@ -35,20 +36,23 @@ public:
                                       const ResourceCatalog::SearchResult &result,
                                       bool combined = false, int pageStart = 0);
     void onResourceSearchFinished(const QString &requestKey,
-                                         const ResourceCatalog::SearchResult &result);
+                                  const ResourceCatalog::SearchResult &result, bool preview = false);
     void onResourceIconReady(const QString &iconId, const QPixmap &icon);
     void onResourceItemActivated(QTreeWidgetItem *item);
     /// 展开游戏版本时按当前下载来路刷新列表，返回是否已发起请求。
     bool requestResourceVersions(QTreeWidgetItem *gameItem);
     void fillResourceVersionRows(QTreeWidgetItem *gameItem,
                                         const QList<ResourceCatalog::VersionEntry> &versions,
-                                        const QString &problem);
+                                        const QString &problem, bool preview = false);
     void onResourceVersionsFinished(const QString &requestKey,
                                            const QList<ResourceCatalog::VersionEntry> &versions,
-                                           const QString &problem);
+                                           const QString &problem, bool preview = false);
+    static void appendVersionProgress(QTreeWidgetItem *parent, const QString &problem,
+                                      std::function<void()> retry);
     void downloadResourceVersion(QTreeWidgetItem *item);
 private:
     MainWindow &m_owner;
+    void clearResults(ResourceCatalog::Kind kind, QTreeWidget *tree);
     struct SearchBatch {
         QString query;
         QString gameVersion;

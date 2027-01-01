@@ -314,14 +314,17 @@ AgentToolResult AgentLauncherTools::handleMemorySuggest(const Agent::ToolCall &c
     // 系统内存经宿主取：生产宿主读真机，评测夹具给固定值，建议值才不会随宿主机波动。
     const SystemMemory::Usage usage = m_host->systemMemory();
     int modCount = 0;
+    int suggested = 0;
     if (!context.instanceId.isEmpty()) {
         AgentDiagnosticProjection::InstanceFacts facts;
         QString problem;
         if (m_host->instanceFacts(context.instanceId, &facts, &problem)) {
             modCount = facts.modCount;
+            suggested = facts.suggestedXmxMb;
         }
     }
-    const int xmx = GlobalJavaSettings::suggestXmxMb(usage.totalMb, usage.availableMb, modCount);
+    const int xmx = suggested > 0 ? suggested
+                                  : GlobalJavaSettings::suggestXmxMb(usage.totalMb, usage.availableMb, modCount);
     const int xms = GlobalJavaSettings::suggestXmsMb(xmx);
     QList<AgentDiagnosticProjection::Evidence> evidence;
     addEvidence(&evidence, QStringLiteral("tool"), QStringLiteral("memory.suggest"),

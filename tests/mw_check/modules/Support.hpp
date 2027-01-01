@@ -239,23 +239,10 @@ public:
     }
     void stop() { m_timer.stop(); }
 
-    /// 只认**这个标题**的那一页（留空 = 每一页都算，默认如此）。
-    void setOnlyTitle(const QString &title) { m_onlyTitle = title; }
-
     /// 开过又收掉的每一页说了什么（按先后顺序）。
     struct Seen {
         QString title;    ///< 覆盖层页眉上那句话
         QString summary;  ///< 体检报告页顶部那句总述（别的页上没有这一格，留空）
-        /// 更新中心那一页上的东西：总述那一句、两组的标题、
-        /// 每一行的名字（左栏）和状态（右边那一格）。**收页之前**读下来。
-        ///
-        /// 为什么读的是**控件上的字**而不是哪一份数据：这一页是 MainWindow 那一层
-        /// 翻好的（`updateCenterReportForPage()`），"翻得对不对"只有看屏幕上的字才算数
-        /// （读数据等于把翻译那一层绕过去自证）。
-        QString updateCenterSummary;
-        QStringList updateCenterGroupTitles;
-        QStringList updateCenterRowNames;
-        QStringList updateCenterRowStates;
     };
     QList<Seen> seen;
 
@@ -279,37 +266,9 @@ private:
         }
         Seen one;
         one.title = overlayHeading(host);
-        // 指定了标题就只认那一页（见 setOnlyTitle 那段）：**不记也不收**，让它继续开着。
-        if (!m_onlyTitle.isEmpty() && one.title != m_onlyTitle) {
-            return;
-        }
         if (auto *summary =
                 host->findChild<QLabel *>(MainWindowUI::integrityReportSummaryName())) {
             one.summary = summary->text();
-        }
-        // 更新中心：总述 + 两组的标题 + 每一行那两格。组的数量是**固定的两个**
-        // （见 UpdateCenterPage::rebuild() —— 一组空了也摆），行数按 `updateCenterRowN`
-        // 往后数到找不到为止。
-        if (auto *summary =
-                host->findChild<QLabel *>(MainWindowUI::updateCenterSummaryName())) {
-            one.updateCenterSummary = summary->text();
-        }
-        for (int group = 0; group < 8; ++group) {
-            auto *title = host->findChild<QLabel *>(MainWindowUI::updateCenterGroupName(group));
-            if (title == nullptr) {
-                break;
-            }
-            one.updateCenterGroupTitles.append(title->text());
-        }
-        for (int index = 0; index < 512; ++index) {
-            auto *row = host->findChild<QWidget *>(MainWindowUI::updateCenterRowName(index));
-            if (row == nullptr) {
-                break;
-            }
-            auto *name = row->findChild<QLabel *>(MainWindowUI::updateCenterRowNameLabelName(index));
-            auto *state = row->findChild<QLabel *>(MainWindowUI::updateCenterRowStateName(index));
-            one.updateCenterRowNames.append(name == nullptr ? QString() : name->text());
-            one.updateCenterRowStates.append(state == nullptr ? QString() : state->text());
         }
         seen.append(one);
         m_closing = true;
@@ -322,7 +281,6 @@ private:
     QTimer m_timer;
     QElapsedTimer m_clock;
     bool m_closing = false;
-    QString m_onlyTitle;
 };
 
 /// 让底栏**重画一次**（走 updateBottomBar() 那条真路）。
@@ -866,40 +824,61 @@ inline bool waitForIconLookup(QWidget &window) {
     }, 20000);
 }
 
-/// 按 objectName 找**最新那一代**控件（同一个名字下面同时躺着好几代的时候取最后一个）。
-///
-/// 为什么需要它：更新中心那一页重喂走的是 `deleteLater()`，而**从嵌套事件循环里发出的
-/// 延迟删除要等那一层退出去才真的派发**（Qt 的规矩：延迟删除事件带着发出时的循环层号，
-/// 只有回到那一层才放它走）。所以这一页开着的整段时间里，同一个 objectName 底下会同时
-/// 躺着好几代控件 —— 取第一个读到的是上一代（还写着「可更新到 2.0」），断言会红在一个
-/// 假象上。新控件是后 append 进父对象那张孩子表的，所以**最后一个**就是最新那一代。
-template <typename T> T *newestByObjectName(QObject *parent, const QString &name) {
-    const QList<T *> all = parent->findChildren<T *>(name);
-    return all.isEmpty() ? nullptr : all.constLast();
+// 使用列表当前选中项和真实批量更新按钮，覆盖从文件页到实例页的转发。
+inline QPushButton *selectModsForUpdate(InstanceFilesPage *files, const QSet<QString> &paths) {
+    if (!files || !files->list()) return nullptr;
+    auto *list = files->list();
+    list->clearSelection();
+    for (int row = 0; row < list->count(); ++row) {
+        auto *item = list->item(row);
+        if (paths.contains(item->data(InstanceFilesPage::pathRole()).toString()))
+            item->setSelected(true);
+    }
+    if (list->selectedItems().size() != paths.size()) return nullptr;
+    return files->selectionButtonAt(static_cast<int>(InstanceFilesPage::SelectionAction::Update));
 }
 
-// =========================================================================
-// T38. 「更新中心」上那几颗动作
-//
-// · 「忽略这一版」→ 账本（`<数据目录>/wtfml.updates`）里记下"要换上的**那一版**的 id"，
-// 那一行当场写成「已忽略这一版（2.0）」、那一颗翻成「不再忽略」；
-// · 「不再忽略」/「不再固定」→ 那一笔记录清掉、那一行回到「可更新到 2.0」；
-// · 「固定这一版」→ 记的是**盘上那一份的内容 sha1**（不是版本号），那一行写「已固定」；
-// · 那一行自己的「更新」→ **先摆回滚点**再动手。这一批我们**故意让它失败**（那一版给的
-// 地址指向假服务器上一个不存在的路径）⇒ 正好量到"失败了能退回去"这条承诺：失败框里
-// **逐条**说着每个资源的结果、更新中心自己又开回来了、底下那颗「撤销上一次更新」露着；
-// · 「撤销上一次更新」→ 问一句 → 把文件退回更新前那一份 → **用掉**那份回滚点。
-//
-// 这几段任何一处断了，屏幕上的样子都是"按了没反应"或者"那句话没变" —— 既不像崩溃也不像
-// 报错。只有把真的 MainWindow 立起来、真按那几颗 chip、真读盘才量得到。
-//
-// 走法上有一处**不是随手写的**：这一页开出来之后调用方早就返回了（`showPage()`），而上面
-// 那些动作全在页面上发生（"收页"是 reject、下一件事由 MainWindow 排到下一轮）。所以这里用
-// 一台 10 毫秒的自走定时器按阶段往下推，每一阶段**先等到该看到的样子再动手** —— 谁先谁后
-// 由产品那边决定，不由测试决定（"点完就往下走"的量法会读到上一代控件，见
-// `newestByObjectName()` 那段）。外面那一层只 `pumpUntil` 到最后一阶段为止（和 T28/T32
-// 是同一个形状）。
-// =========================================================================
+// T32 / T32b 同时核对本次检查的逐项日志和模组页上能看到的更新标记。
+inline QStringList checkModUpdateRows(MainWindow &window, const QString &id,
+                                      const QSet<QString> &expectedPaths,
+                                      const QSet<QString> &expectedUpdates) {
+    const auto before = messagesSnapshot().size();
+    QMetaObject::invokeMethod(&window, "openInstanceSettings", Qt::DirectConnection,
+                              Q_ARG(QString, id), Q_ARG(QString, QStringLiteral("mod")));
+    auto *host = window.ui()->overlay();
+    auto *page = host->findChild<InstanceSettingsDialog *>();
+    QPointer<InstanceFilesPage> mods = page ? page->filesPage(QStringLiteral("mod")) : nullptr;
+    const bool ready = mods && pumpUntil([&] {
+        return mods && mods->updateChecked() &&
+               countOccurrences(messagesSnapshot().mid(before), QStringLiteral("更新检测（")) > 0;
+    }, 20000);
+    const auto log = messagesSnapshot().mid(before);
+    check(ready && currentPageOverlay() == host && mods && mods->isVisible(),
+          "T32 模组检测完成后仍停留在原模组页", log.join(QLatin1Char('\n')));
+    if (mods) {
+        QSet<QString> paths;
+        QSet<QString> updated;
+        auto *list = mods->list();
+        for (int row = 0; row < list->count(); ++row) {
+            const auto *item = list->item(row);
+            const auto path = item->data(InstanceFilesPage::pathRole()).toString();
+            paths.insert(path);
+            if (item->data(Qt::AccessibleTextRole).toString().endsWith(InstanceFilesPage::updateArrowText()))
+                updated.insert(path);
+        }
+        auto *state = mods->stateButtonAt(InstanceFilesPage::StateFilter::Update);
+        check(paths == expectedPaths && list->count() == expectedPaths.size(),
+              "T32 每个本地文件只列一行", paths.values().join(QStringLiteral(" / ")));
+        check(updated == expectedUpdates && state && state->isHidden() == expectedUpdates.isEmpty() &&
+                  state->text() == InstanceFilesPage::stateFilterButtonText(
+                      InstanceFilesPage::StateFilter::Update, expectedUpdates.size()),
+              "T32 更新箭头和可更新数量与本次检查一致", updated.values().join(QStringLiteral(" / ")));
+    }
+    host->closeOverlay();
+    return log;
+}
+
+// T38 保留原有命令行入口，覆盖模组页操作与历史记录撤销。
 void runUpdateCenterActionTests();
 
 void runThemeImageRowTests();

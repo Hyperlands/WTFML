@@ -168,7 +168,8 @@ bool TaskManager::saveHistory() const {
 }
 
 TaskId TaskManager::begin(TaskKind kind, const QString &title, const QString &targetId,
-                          const QList<TaskStep> &steps, const TaskCapabilities &capabilities, bool queued) {
+                          const QList<TaskStep> &steps, const TaskCapabilities &capabilities, bool queued,
+                          const QString &gameScope) {
     const TaskId id = allocateId();
     if (id == invalidTaskId()) {
         return id;
@@ -177,6 +178,8 @@ TaskId TaskManager::begin(TaskKind kind, const QString &title, const QString &ta
     task.id = id;
     task.kind = kind;
     task.state = queued ? TaskState::Queued : TaskState::Running;
+    // 进程退出时玩家可能已切走，崩溃项沿用启动时的游戏目录。
+    task.gameScope = gameScope.isEmpty() ? currentGameScope() : gameScope;
     task.title = title;
     task.targetId = targetId;
     task.steps = steps;
@@ -228,6 +231,7 @@ TaskId TaskManager::beginChild(TaskId parent, TaskKind kind, const QString &titl
     TaskSnapshot task;
     task.id = id;
     task.parentId = parent;
+    task.gameScope = owner->gameScope;
     task.parentStep = parentStep >= 0 && parentStep < owner->steps.size() ? parentStep : -1;
     task.kind = kind;
     task.state = TaskState::Running;
@@ -379,10 +383,12 @@ void TaskManager::dropOtherFinishedUpdateChecks(TaskId keepId, const QString &ta
     if (targetId.isEmpty()) {
         return;
     }
-    m_tasks.removeIf([&keepId, &targetId](const TaskSnapshot &other) {
+    const QString scope = snapshot(keepId).gameScope;
+    m_tasks.removeIf([keepId, targetId, scope](const TaskSnapshot &other) {
         return other.id != keepId &&
                other.parentId == invalidTaskId() &&
                other.kind == TaskKind::UpdateCheck &&
+               other.gameScope == scope &&
                other.targetId == targetId &&
                isTerminalState(other.state);
     });

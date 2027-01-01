@@ -1072,6 +1072,7 @@ public:
         bool probed = false;               ///< `--help` 真的跑完并拿到了输出
         bool supportsInstallClient = true; ///< 认 `--installClient <目录>`
         bool supportsMirror = true;        ///< 认 `--mirror <根地址>`
+        bool supportsOffline = false;      ///< 只在帮助明确给出 --offline 时使用
     };
 
     /// 从 `java -jar <安装器> --help` 的输出里认出它认哪些开关（**纯函数**）。
@@ -1131,7 +1132,8 @@ public:
     // 读到一份没有 "id" 字段的对象**仍然返回它**，调用方只判 isEmpty() 就会一路绿灯
     // 走到兜底的 assetIndex/javaMajorVersion，也就是"静默选错 Java"那个老 bug。
     // 换个扩展名，这个撞名在结构上就不可能发生。
-    VersionDisplayParts displayParts(const QString &versionId) const;
+    /// 实例列表与分组设置需要来源。只取标题时跳过导入报告的磁盘检查。
+    VersionDisplayParts displayParts(const QString &versionId, bool includeOrigin = false) const;
 
     /**
      * @brief displayParts() 的**补齐版**：把只有版本 json 才说得出口的那两格也补上。
@@ -1583,7 +1585,10 @@ private:
 
         Phase phase = Phase::Idle;
         bool preparingInstallerParent = false;
-        bool triedInstallerLibraryPrefetch = false;
+        bool neoOffline = false;       ///< 镜像优先的 NeoForge 客户端由启动器取齐所有输入。
+        QString installerSha1;         ///< 下载选用的摘要，预取结束后再次核对再执行。
+        QString mappingSha1;           ///< 仅 DOWNLOAD_MOJMAPS 需要，暂存到独立的资源目录。
+        QString patchedClient;         ///< 按安装清单 data.PATCHED.client 定位，版本间坐标会变。
         LoaderKind kind = LoaderKind::Fabric;
         QString gameVersion;
         QString loaderName;     ///< wtfml.meta 的 loaderName
@@ -1844,6 +1849,7 @@ private:
     void onInstallerListReply(QNetworkReply *reply, const QString &jobError, bool fromMirror);
     // 把安装器 jar 下到 versions/.wtfml/cache/installers/（一批下载，完成信号回到 onAllDownloadsFinished）。
     void startInstallerDownload();
+    void requestInstallerChecksum(const QUrl &checksumUrl, bool fromCdn);
     void downloadInstallerJar(const QString &expectedSha1);
     // 前置检查 + 起那个 Java 子进程。**异步**：它不阻塞界面，结果由 onInstallerFinished 收。
     // Forge/NeoForge 会**先**探一次 `--help`（见 probeInstallerOptions），探完才跑真正的安装。
@@ -2140,8 +2146,6 @@ private:
     bool m_installerUseMirrorSource = false;
     bool m_installerSourceSwitched = false;
     bool m_installerCurrentSourceIsMirror = false;
-    /// NeoForge 安装器要直连 Mojang 的映射表；非空时把它接到安装器 classpath。
-    QString m_installerClasspathAddon;
     bool switchInstallerSource();
     // versionId -> versionJson。mutable 是因为 getVersionJson() 是 const 的，
     // 但它在回读磁盘后要顺手填充这个缓存。

@@ -163,7 +163,7 @@ int MwActivitySelectionCheck() {
                "game download speed remains visible when total byte size is unknown");
         activity.finish(speedTask, true, QString(), false);
         expect(activity.transferSpeed(speedTask) < 0, "finished tasks do not retain a stale live speed");
-        const auto failed = activity.begin(Tasks::TaskKind::Crash, QStringLiteral("Game error"), {},
+        const auto failed = activity.begin(Tasks::TaskKind::Crash, QStringLiteral("Game error"), QStringLiteral("crash-instance"),
             {{QStringLiteral("登录"), Tasks::TaskStepState::Done, {}},
              {QStringLiteral("检查"), Tasks::TaskStepState::Running, {}},
              {QStringLiteral("启动"), Tasks::TaskStepState::Pending, {}}});
@@ -191,8 +191,20 @@ int MwActivitySelectionCheck() {
                    "restart restores the session-independent actions of a failed task (open log / target / crash folder)");
             expect(!restarted.capabilities.retry && !restarted.capabilities.recover &&
                        !restarted.capabilities.cancel && !restarted.capabilities.openAgentSession &&
-                       !restarted.capabilities.exportReport && !restarted.capabilities.askAgent,
-                   "restart does not restore retry / recover / cancel / agent session");
+                       !restarted.capabilities.exportReport,
+                   "restart does not restore retry / recover / cancel / agent session / crash report export");
+            // 崩溃那一项读回来之后照样能交给智能体：内存里那笔记录没了，账本上那几行（实例 id、
+            // 退出码、原因）还在，`CrashReportController::agentHandoff()` 退到那一行拼摘要。
+            expect(restarted.capabilities.askAgent,
+                   "restart keeps the ask-agent action on a crash task (ledger row is enough to forward)");
+            auto stale = seenOnly.tasks()->snapshot(failed);
+            stale.gameScope.clear();
+            expect(!seenOnly.item(stale, false, false, false).capabilities.askAgent,
+                   "legacy crash without root identity cannot select the home instance");
+            stale.gameScope = Tasks::currentGameScope();
+            stale.targetId.clear();
+            expect(!seenOnly.item(stale, false, false, false).capabilities.askAgent,
+                   "crash without target cannot select the home instance");
         }
         activity.markAllViewed();
         expect(!activity.item(activity.tasks()->snapshot(failed), false, false, false).attentionAcknowledged,

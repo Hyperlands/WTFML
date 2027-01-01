@@ -387,6 +387,7 @@ SlidingTabs::SlidingTabs(QWidget *parent) : QTabBar(parent) {
     setElideMode(Qt::ElideNone);
     setUsesScrollButtons(false);
     m_anim = new QVariantAnimation(this);
+    Anim::finishOnDisable(m_anim);
     m_anim->setDuration(Theme::segmentSlideMs());
     m_anim->setEasingCurve(QEasingCurve::OutCubic);
     connect(m_anim, &QVariantAnimation::valueChanged, this, [this](const QVariant &v) {
@@ -555,6 +556,7 @@ int revealScrollTarget(QScrollArea *scroll, QWidget *header, QWidget *body, int 
 FoldMotion::FoldMotion(QWidget *body, bool fillsSpace, QWidget *header)
     : QObject(body), m_body(body), m_header(header), m_open(!body->isHidden()), m_fillsSpace(fillsSpace) {
     m_anim = new QPropertyAnimation(m_body, "maximumHeight", this);
+    Anim::finishOnDisable(m_anim);
     m_anim->setDuration(200);
     m_anim->setEasingCurve(QEasingCurve::OutCubic);
 }
@@ -676,6 +678,7 @@ SavedToast::SavedToast(QWidget *parent, QWidget *bottomOf) : QWidget(parent), m_
     m_hold->setSingleShot(true);
     connect(m_hold, &QTimer::timeout, this, [this] { animateTo(0, 300); });
     m_anim = new QVariantAnimation(this);
+    Anim::finishOnDisable(m_anim);
     connect(m_anim, &QVariantAnimation::valueChanged, this, [this](const QVariant &v) {
         m_opacity = v.toReal();
         update();

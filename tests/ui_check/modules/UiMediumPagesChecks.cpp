@@ -141,6 +141,12 @@ int UiMediumPagesChecks(InstanceSettingsDialog &dialog, const QString &root,
             const QString elsewhere = root + QStringLiteral("/别处的世界");
             mkfile(elsewhere + QStringLiteral("/level.dat"));
             const QString linkPath = worldDir + QStringLiteral("/那边");
+#ifdef Q_OS_LINUX
+            const bool madeJunction = QFile::link(elsewhere, linkPath);
+            check(madeJunction && QFileInfo(linkPath).isSymLink() &&
+                      QFileInfo(linkPath).canonicalFilePath() == QFileInfo(elsewhere).canonicalFilePath(),
+                  "★ U10O 在世界内创建指向另一世界的真实目录符号链接", linkPath);
+#else
             const bool madeJunction =
                 QProcess::execute(QStringLiteral("cmd"),
                                   {QStringLiteral("/c"), QStringLiteral("mklink"),
@@ -151,6 +157,7 @@ int UiMediumPagesChecks(InstanceSettingsDialog &dialog, const QString &root,
                   QStringLiteral("isSymLink=%1 isJunction=%2")
                       .arg(QFileInfo(linkPath).isSymLink() ? 1 : 0)
                       .arg(QFileInfo(linkPath).isJunction() ? 1 : 0));
+#endif
             // 逃生口 `WTFML_SKIP_JUNCTION=1`：跳过下面这一段（refresh + 泵 + 取小字）。
             //
             // 当天稍后又量了一轮：崩点在 `InstanceSettingsDialog` 的析构里，栈全是
@@ -159,6 +166,7 @@ int UiMediumPagesChecks(InstanceSettingsDialog &dialog, const QString &root,
             // 所以这个逃生口治不了它（崩点在它前面），留着是为了别的事 —— 同样
             // **别拿它当常态**，默认必须是**跑**。
             if (madeJunction && !qEnvironmentVariableIsSet("WTFML_SKIP_JUNCTION")) {
+#ifdef Q_OS_WIN
                 // 顺带把"junction 不是符号链接"这条前提**现量一遍**：这条断言红了，
                 // 说明 Qt 那边的分类变了，上面那两处判据得跟着改。
                 check(!QFileInfo(linkPath).isSymLink(),
@@ -166,6 +174,7 @@ int UiMediumPagesChecks(InstanceSettingsDialog &dialog, const QString &root,
                       "isSymLink() 的那条老判据在 Windows 上就是这么漏的",
                       QStringLiteral("isSymLink=%1")
                           .arg(QFileInfo(linkPath).isSymLink() ? 1 : 0));
+#endif
                 saves->refresh();
                 for (int i = 0; i < 8; ++i) {
                     QCoreApplication::processEvents();
@@ -173,7 +182,7 @@ int UiMediumPagesChecks(InstanceSettingsDialog &dialog, const QString &root,
                 const QString withLink = metaTextOf(saves, 0);
                 check(withLink.contains(InstanceFilesPage::formatSize(4096)) &&
                           !withLink.contains(InstanceFilesPage::formatSize(8192)),
-                      "★ U10O junction 那一头**不算进来**（世界里那一份 4 KB 照旧，"
+                      "★ U10O 目录链接那一头**不算进来**（世界里那一份 4 KB 照旧，"
                       "不是 8 KB）",
                       withLink);
             }

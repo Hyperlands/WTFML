@@ -1,4 +1,5 @@
 #include "Support.hpp"
+#include "JvmMemoryArgs.hpp"
 
 void runEffectiveJavaSettingsTests(const QString &sandbox) {
     section("R. 每实例设置的合成（resolveJavaSettings / 覆盖的读写）");
@@ -128,30 +129,32 @@ void runEffectiveJavaSettingsTests(const QString &sandbox) {
               "R2 自己选了自动：钉的最大内存不生效（值由启动时现算）");
     }
     {
-        // 主页选中的实例：内存那三项整块去掉，其余几项原样。
         JavaSettingsOverride ov;
-        ov.javaPath = QStringLiteral("D:/jdk8/bin/java.exe");
         ov.xmx = 8192;
         ov.xms = 2048;
         ov.autoMemory = false;
-        ov.extraJvmArgs = QStringLiteral("-Xss2M");
-        const JavaSettingsOverride stripped = withoutMemoryOverride(ov);
-        check(!stripped.xmx.has_value() && !stripped.xms.has_value() &&
-                  !stripped.autoMemory.has_value() && stripped.javaPath == ov.javaPath &&
-                  stripped.extraJvmArgs == ov.extraJvmArgs && !stripped.isEmpty(),
-              "R2b withoutMemoryOverride()：内存三项没有值，Java 路径与额外参数原样");
-        const EffectiveJavaSettings withOwn = resolveJavaSettings(global, ov);
-        const EffectiveJavaSettings withoutOwn = resolveJavaSettings(global, stripped);
-        check(withOwn.xmx == 8192 && withOwn.xms == 2048 && !withOwn.autoMemory &&
-                  withoutOwn.xmx == global.xmx && withoutOwn.xms == global.xms &&
-                  withoutOwn.autoMemory == global.autoMemory &&
-                  withoutOwn.javaPath == withOwn.javaPath &&
-                  withoutOwn.extraJvmArgs == withOwn.extraJvmArgs,
-              "R2b 去掉内存三项之后：内存三项回到全局那一份，Java 路径与额外参数照旧",
-              QStringLiteral("%1 / %2 / %3").arg(withoutOwn.xmx).arg(withoutOwn.xms)
-                  .arg(withoutOwn.autoMemory ? QStringLiteral("自动") : QStringLiteral("手动")));
-        check(withoutMemoryOverride(JavaSettingsOverride()).isEmpty(),
-              "R2b 一项都没有时还是一项都没有");
+        const auto inherited = resolveJavaSettings(global, ov);
+        check(inherited.javaPath == global.javaPath && !inherited.autoJava &&
+                  inherited.xmx == 8192 && inherited.xms == 2048 && !inherited.autoMemory,
+              "R2b 继承全局 Java 时独立内存仍然生效");
+        ov.autoJava = true;
+        const auto automatic = resolveJavaSettings(global, ov);
+        check(automatic.autoJava && automatic.javaPath.isEmpty() && automatic.xmx == 8192,
+              "R2b 实例自动选择 Java 时清除全局手动路径，保留独立内存");
+        ov.javaPath = QStringLiteral("D:/jdk8/bin/java.exe");
+        const auto pinned = resolveJavaSettings(global, ov);
+        check(!pinned.autoJava && pinned.javaPath == *ov.javaPath,
+              "R2b 旧值同时包含自动和指定时以路径为准");
+    }
+    {
+        const auto flags = JvmMemoryArgs::parse(JvmMemoryArgs::split(
+            QStringLiteral("-Xmx3G\n-XX:MaxHeapSize=2048m\t-XX:InitialHeapSize=524288K -Dopt=-Xmx9G")));
+        check(flags.hasXmx && flags.hasXms && flags.xmxMb == 2048 && flags.xmsMb == 512,
+              "R2c 堆参数按整项识别，别名和短选项按后项优先");
+        check(JvmMemoryArgs::sizeMb(u"1073741824") == 1024 && JvmMemoryArgs::sizeMb(u"2g") == 2048 &&
+                  JvmMemoryArgs::sizeMb(u"18446744073709551615T") == 0 &&
+                  !JvmMemoryArgs::parse({QStringLiteral("-Darg=-Xmx2G")}).hasXmx,
+              "R2c 支持裸字节和大小写单位，忽略属性中的文字并防溢出");
     }
     {
         JavaSettingsOverride ov;
@@ -326,9 +329,10 @@ void runEffectiveJavaSettingsTests(const QString &sandbox) {
               "R6 读回来是写进去的那一份");
         {
             const EffectiveJavaSettings got = resolveJavaSettings(global, back);
-            check(got.xmx == 8192 && got.xms == 1024 && got.javaPath == global.javaPath &&
+            check(got.xmx == 8192 && got.xms == 1024 && !got.autoMemory &&
+                      got.autoJava && got.javaPath.isEmpty() &&
                       got.extraJvmArgs == QStringLiteral("-XX:+PerfDisableSharedMem"),
-                  "R6 合成之后：覆盖的两项听实例的，其余三项还是全局的",
+                  "R6 读回后保留实例内存和额外参数，独立自动 Java 不沿用全局手动路径",
                   QStringLiteral("%1 / %2 / %3").arg(got.xmx).arg(got.xms).arg(got.extraJvmArgs));
         }
 

@@ -1,6 +1,7 @@
 #include "LaunchController.hpp"
 #include <QCoreApplication>
 #include "InlineMessage.hpp"
+#include "JvmMemoryArgs.hpp"
 #include "InstanceSettingsDialog.hpp"
 #include "MainWindowUI.hpp"
 #include "OverlayHost.hpp"
@@ -24,6 +25,7 @@
 #include "manage/MissingFilesContext.hpp"
 #include "settings/GlobalJavaSettings.hpp"
 #include "settings/LauncherSettings.hpp"
+#include "tasks/TaskHistory.hpp"
 #include "tasks/TaskManager.hpp"
 #include "util/AppPaths.hpp"
 #include "util/StorageAvailability.hpp"
@@ -224,11 +226,10 @@ bool LaunchController::confirmLaunchWhileRunning(const QString &versionId) {
 QStringList LaunchController::launchArguments(const QString &versionId, const QJsonObject &versionJson,
                                         const EffectiveJavaSettings &javaSettings,
                                         const QString &token, bool offlineMode,
-                                        const QuickPlay::Target &quickPlay) const {
-    // 兜底值只在这一份 json 没写那两个字段时才用得上（唯一出处在 versionRuntimeIds）。
+                                        const QuickPlay::Target &quickPlay, int javaMajorVersion) const {
     QString assetIndexId;
-    int javaMajorVersion = 0;
-    versionRuntimeIds(versionJson, &assetIndexId, &javaMajorVersion);
+    versionRuntimeIds(versionJson, &assetIndexId, nullptr);
+    if (javaMajorVersion <= 0) javaMajorVersion = MainWindow::requiredJavaMajor(versionId, versionJson);
 
     // 按版本的自定义参数来自 <id>/wtfml.meta 的 "jvmArgs"（PCL 那半边"自定义启动参数"的
     // 对应物）；全局那半边是 EffectiveJavaSettings::extraJvmArgs，在
@@ -830,34 +831,11 @@ void LaunchController::start(const QString &requestedId) {
 
     m_owner->m_activityCenter->tasks()->setStepState(launchTask, 1, Tasks::TaskStepState::Done);
     m_owner->m_activityCenter->tasks()->setStepState(launchTask, 2, Tasks::TaskStepState::Running);
-    // 兜底值只在 version.json 没写这个字段时才用得上（两处兜底的唯一出处是
-    // versionRuntimeIds()）—— 这里要**提前**拿到 javaMajorVersion，下面挑 Java 就得用它。
-    // assetIndex 那一半这里不取：它只进命令行，而那串参数是 launchArguments() 拼的。
-    int javaMajorVersion = 0;
-    versionRuntimeIds(versionJson, nullptr, &javaMajorVersion);
-    // 主类自己说了算的那一条：json 里那个 javaVersion 是**包作者写的**，而"换过主类"的
-    // 整合包经常写错 —— 真机上 `GTNH 2.8.4` 写的是 8，它的主类
-    // `me.eigenraven.lwjgl3ify.relauncherstub.RelauncherStubMain` 却是 Java 17 编的，
-    // 拿 Java 8 起来就是一句 UnsupportedClassVersionError（class file version 61）。
-    // 主类 class 文件头上那个版本是唯一说得准这件事的东西，所以以它为准，**只抬高、
-    // 不降低**（读不到就是 0 = 没意见，json 那个值照旧）。
-    //
-    // NOTE: 只对"json 声明 ≤ 8"的版本做这一步：那一步要读一次 zip（一次 PowerShell），
-    // 而"声明新 Java 却要更新的"那种错配至今没在真机上见过 —— 68 个实例一个都不走
-    // 这条路，行为逐字节不变。
-    // NOTE: 抬高之后下面那一串（挑 Java / 下载运行时 / 按版本要求过滤 JVM 参数 / 不匹配
-    // 时问用户）拿到的都是**这个**值 —— 那正是我们要的：给 GTNH 挑的就该是 17。
-    // NOTE: 上面 ASCII 别名那一步用的是 json 里那个值（那时还没挑 Java）。诊断那一侧
-    // （"声明是 8"）本来就更保守，多建一套用不上的别名没有任何害处。
-    if (javaMajorVersion > 0 && javaMajorVersion <= 8) {
-        const int fromMainClass = InstanceFiles::mainClassJavaMajor(
-            versionId, versionJson.value(QStringLiteral("mainClass")).toString());
-        if (fromMainClass > javaMajorVersion) {
-            m_owner->appendLog(LaunchController::tr("这个实例的主类要 Java %1（version.json 里写的是 %2），按主类算。")
-                          .arg(fromMainClass)
-                          .arg(javaMajorVersion));
-            javaMajorVersion = fromMainClass;
-        }
+    const int declaredMajor = versionJson["javaVersion"].toObject()["majorVersion"].toInt();
+    const int javaMajorVersion = MainWindow::requiredJavaMajor(versionId, versionJson);
+    if (declaredMajor > 0 && javaMajorVersion > declaredMajor) {
+        m_owner->appendLog(LaunchController::tr("这个实例的主类要 Java %1（version.json 里写的是 %2），按主类算。")
+                              .arg(javaMajorVersion).arg(declaredMajor));
     }
     // version.json 里的 javaVersion.component 指明了 Mojang 为该版本准备的运行时，
     // 例如 26.1 是 java-runtime-epsilon（Java 25）。
@@ -868,9 +846,6 @@ void LaunchController::start(const QString &requestedId) {
     // 这个实例的覆盖来自它自己的 wtfml.meta（「实例设置…」写的那些键）。一个实例
     // 一个键都不用覆盖时 override.isEmpty()，下面这条路走出来的值和加覆盖层之前
     // 逐字节一致 —— 那是绝大多数实例的处境，也是这条改动必须保住的性质。
-    //
-    // NOTE: 内存那三项在主页选中的实例上**不生效**（`javaOverrideForLaunch()` 已经把它们
-    // 去了）：这一趟启动的就是主页选中的那一个，它的内存跟设置页走。
     const JavaSettingsOverride override = m_owner->javaOverrideForLaunch(versionId);
     // 全局包装器存在 LauncherSettings 里（它和进程优先级同一层，不在 GlobalJavaSettings
     // 那份运行时设置里）。`resolveLaunchSettings()` 先把它放进全局那一份，实例覆盖与
@@ -882,7 +857,7 @@ void LaunchController::start(const QString &requestedId) {
     // 不这么判的话，用户给某个实例钉死的 Java 会在下一次启动时被"按版本要求自动挑"
     // 悄悄换掉，而那一项覆盖也就白设了。
     const bool instanceOwnsJavaPath = override.javaPath.has_value();
-    bool allowAutoSelect = override.usesAutomaticJava(m_owner->m_javaSettings->autoSelectJava());
+    bool allowAutoSelect = javaSettings.autoJava;
 
     // 「问」和「做」分开：这一段只负责拿到用户的答案，值、meta、全局设置一概不动 ——
     // 那些由下面按答案各走各的。问在合成值之后、挑 Java 之前。
@@ -998,15 +973,7 @@ void LaunchController::start(const QString &requestedId) {
                       .arg(m_owner->instanceDisplayName(versionId), javaSettings.javaPath));
     }
 
-    // 挑中的 Java 路径落在**哪一层** —— 这就是"跨作用域污染"那道坎。
-    //
-    // 实例覆盖了 javaPath 的实例**不需要写回任何地方**（所以没有"实例档写回 meta"
-    // 那一步）：那种情况上面刚判成手动档，而手动档下 ensureJavaForVersion() 只有两种
-    // 结局 —— 原样认可那个路径，或者直接失败返回。**它没有能力换一个路径出来**，
-    // 也就是说只要实例钉了路径，这次启动就不可能改到全局配置，污染在结构上不存在。
-    //
-    // 剩下的就只有全局档：自动挑中的路径写回全局配置
-    // （adoptJavaPath() 里那句"值没变就不写盘"也守着同一条）。
+    // 只有跟随全局时才更新全局路径。独立自动不写回，独立指定的变更已写入实例。
     if (!instanceOwnsJavaPath && !override.autoJava) {
         m_owner->m_javaSettings->adoptJavaPath(javaSettings.javaPath);
         if (answer == MainWindow::JavaMismatchAnswer::UseMatchingJava) {
@@ -1015,20 +982,24 @@ void LaunchController::start(const QString &requestedId) {
     }
 
     // 临近启动时读取可用内存，将系统余量和已运行实例的堆增长计入预算。
-    const qint64 availableMb = MemoryBudget::availablePhysicalMb();
+    const auto memory = m_owner->resolveMemoryForLaunch(versionId, javaSettings, override);
+    const qint64 availableMb = memory.availableMb;
     qint64 remainingGameHeapMb = 0;
     for (const LauncherManager::GameSession &session : m_owner->m_launcherManager->runningGames()) {
         remainingGameHeapMb += MemoryBudget::remainingHeapMb(
             session.xmxMb, SystemMemory::processResidentMb(session.processId));
     }
-    const QStringList versionJvmArgs = m_owner->m_versionManager->versionJvmArgs(versionId);
-    const bool hasCustomHeap =
-        javaSettings.extraJvmArgs.contains(QLatin1String("-Xmx")) ||
-        std::any_of(versionJvmArgs.cbegin(), versionJvmArgs.cend(), [](const QString &arg) {
-            return arg.startsWith(QLatin1String("-Xmx"));
-        });
-    const int packRecommendedMb = hasCustomHeap && !javaSettings.autoMemory ? 0
-        : m_owner->resolveMemoryForLaunch(versionId, javaSettings, override, availableMb);
+    const bool hasCustomHeap = memory.customMax;
+    // 手动档只提示包明确写出的建议值，低于最低要求时优先提示最低值。
+    const bool offerRecommendation = javaSettings.autoMemory ||
+        (memory.declaredRecommendedMb > 0 && javaSettings.xmx >= memory.minimumMb);
+    const int packRecommendedMb = offerRecommendation ? memory.recommendedMb : 0;
+    const auto conflict = JvmMemoryArgs::conflictReason(javaSettings.xms, javaSettings.xmx);
+    if (!conflict.isEmpty()) {
+        failReason = conflict;
+        InlineMessage::warning(m_owner->m_ui->overlay(), tr("内存设置冲突"), failReason);
+        return;
+    }
     if (shouldStop()) {
         logCancelledStart();
         return;
@@ -1046,7 +1017,8 @@ void LaunchController::start(const QString &requestedId) {
         const int lowMb = configuredHeapFits || !knownAvailable
             ? qMax(javaSettings.xmx, MemoryBudget::minimumPackLaunchMb)
             : MemoryBudget::lowPackLaunchMb(javaSettings.xmx, remainingGameHeapMb, availableMb);
-        const bool hasLowOption = lowMb < packRecommendedMb;
+        const bool hasLowOption = lowMb < packRecommendedMb &&
+                                  (!memory.customMin || lowMb >= javaSettings.xms);
         QString details = knownAvailable
             ? tr("整合包推荐分配 %1 MiB 堆内存，系统当前可用约 %2 MiB。")
                   .arg(packRecommendedMb).arg(availableMb)
@@ -1081,19 +1053,19 @@ void LaunchController::start(const QString &requestedId) {
         const int selectedMb = hasLowOption && choice == 1 ? lowMb : packRecommendedMb;
         if (selectedMb != javaSettings.xmx) {
             javaSettings.xmx = selectedMb;
-            javaSettings.xms = GlobalJavaSettings::suggestXmsMb(selectedMb);
+            if (!memory.customMin) javaSettings.xms = GlobalJavaSettings::suggestXmsMb(selectedMb);
         }
     }
 
     const int packMinimumMb = hasCustomHeap || needsPackChoice
-        ? 0 : MemoryBudget::modpackMinimumMb(AppPaths::versionDir(versionId));
+        ? 0 : memory.minimumMb;
     if (packMinimumMb > javaSettings.xmx) {
         const bool canRaiseHeap = availableMb > 0 &&
             !MemoryBudget::lowMemoryFor(packMinimumMb, remainingGameHeapMb, availableMb);
         QString details = tr("本次启动最多分配 %1 MB 内存，整合包最低需要 %2 MB。")
                               .arg(javaSettings.xmx).arg(packMinimumMb);
         details += QStringLiteral("\n\n") + (canRaiseHeap
-            ? tr("选择「使用 %1 MB 启动」后，本次按 %1 MB 启动。主页选中此实例时，内存按设置页的分配。")
+            ? tr("选择「使用 %1 MB 启动」后，本次按 %1 MB 启动。已保存的内存设置保持不变。")
                   .arg(packMinimumMb)
             : tr("可关闭其他程序释放内存，或在设置页调整内存分配。"));
         const int choice = InlineMessage::ask(
@@ -1106,14 +1078,16 @@ void LaunchController::start(const QString &requestedId) {
             return;
         }
         if (choice == 2 && !canRaiseHeap) {
-            QTimer::singleShot(0, m_owner, [owner = m_owner] { owner->openMemorySettings(); });
+            const bool independent = override.autoMemory.has_value() || override.xmx || override.xms;
+            QTimer::singleShot(0, m_owner, [owner = m_owner, versionId, independent] {
+                owner->openMemorySettings(versionId, independent);
+            });
             return;
         }
         if (choice == 2) {
-            // 「使用 X MB 启动」只管这一次：这一趟启动的就是主页选中的实例，它的内存跟设置页
-            // 走 —— 往实例里记一份覆盖对这次启动不生效，还会改掉它自己那份内存设置。
+            // 只改本次启动的副本，保留全局和实例各自保存的值。
             javaSettings.xmx = packMinimumMb;
-            javaSettings.xms = GlobalJavaSettings::suggestXmsMb(packMinimumMb);
+            if (!memory.customMin) javaSettings.xms = GlobalJavaSettings::suggestXmsMb(packMinimumMb);
         } else if (choice != 1) {
             return;
         }
@@ -1148,7 +1122,7 @@ void LaunchController::start(const QString &requestedId) {
                                .arg(javaSettings.xmx).arg(packRecommendedMb));
     }
     const QStringList jvmArgs =
-        launchArguments(versionId, versionJson, javaSettings, token, offlineMode, quickPlay);
+        launchArguments(versionId, versionJson, javaSettings, token, offlineMode, quickPlay, javaMajorVersion);
     // 游戏内提问（#204，步 148）：开关打开、模型接口可用，才往下走。WTFML Bridge 模组不再编进
     // 程序，按需从 GitHub Release 下（见 BridgeMod.hpp / BridgeModFetcher.hpp）：
     // - 实例的 mods 里有启用的 `wtfml-bridge-*.jar`（玩家自己装的那一份）：不附带，
@@ -1421,6 +1395,7 @@ void LaunchController::start(const QString &requestedId) {
         const LauncherManager::GameSession session = m_owner->m_launcherManager->session(sessionId);
         {
             GameSessionController::GameSessionFacts facts;
+            facts.gameScope = Tasks::currentGameScope();
             facts.instanceId = versionId;
             facts.instanceName = m_owner->instanceDisplayName(versionId);
             facts.accountName = launchPlayerName;

@@ -132,8 +132,7 @@ public:
         QString token;  ///< 存进 wtfml.meta 的代号。
     };
 
-    /// 全局那一层的值。只用来写「跟随全局（当前 …）」那句话 —— 用户要能看见自己
-    /// 跟随的到底是什么数，否则"跟随全局"就是一格写不出内容的空白。
+    /// 全局默认值和当前实例的内存预估，用于展示实际跟随的设置。
     struct GlobalValues {
         QString javaPath;
         int xmx = 0;
@@ -153,19 +152,16 @@ public:
         /// 「跟随全局（当前 …）」那句话 —— 和 javaPath 那几项同一个道理：用户得能看见
         /// 自己跟随的到底是什么。空串 = 调用方没给（那句话说成"跟随全局"不带括号）。
         QString windowModeLabel;
-        /// 全局的窗口大小。**它是"跟随全局"那一档下面那两个数字框的禁用值来源**吗？不是 ——
-        /// 那两个框在「跟随全局」时被整格禁掉，值由全局那份决定；这两个数只用来填
-        /// 「跟随全局（当前 854×480）」那一句。
+        /// 「跟随全局」时数字框和悬停提示共同显示的窗口大小。
         int windowWidth = 0;
         int windowHeight = 0;
         /// 全局那一份启动包装器（空 = 全局也没配）。用来写「跟随全局（当前 …）」那句话。
         QString launchWrapper;
-        /// 主页正选中这个实例：它启动时内存跟设置页走，这一页上的分配方式与最大内存
-        /// 在它不被主页选中时生效。由调用方按 `MainWindow::memoryFollowsSettings()` 填。
-        bool memoryFollowsGlobal = false;
         bool autoJava = false;
-        /// 全局设置页同算法的预估值。启动时才计入模组和整合包的需求。
+        /// 当前实例的自动分配预估值，已考虑整合包建议。
         int suggestedMemoryMb = 0;
+        /// 整合包建议的最大内存，未指定时为 0。实际分配还取决于可用内存。
+        int recommendedMemoryMb = 0;
     };
 
     /**
@@ -205,8 +201,8 @@ public:
     /// 有值的情况。
     ///
     /// NOTE: 「分配方式」那一行有三档：跟随全局（不产出 `autoMemory`）、自动分配
-    /// （`autoMemory = true`）、手动分配（`autoMemory = false`）。自动档下 Xmx / Xms
-    /// 不写 —— 界面这时是禁用的，值由启动时现算。
+    /// （`autoMemory = true`）、手动分配（`autoMemory = false`）。切换到自动档时不写
+    /// Xmx / Xms。旧自动档已有的手动值在未换档时原样保留。
     Override override() const;
 
     /// 高级选项里那两行之一：**追加**在命令行最后的 JVM 参数（写进 meta 的 jvmArgs，
@@ -340,7 +336,8 @@ public:
                 QStringLiteral("logs"), QStringLiteral("crash"), QStringLiteral("diagnosis"),
                 QStringLiteral("snapshots"), QStringLiteral("export"),
                 QStringLiteral("migration"), QStringLiteral("upgrade"),
-                QStringLiteral("integritymenu"), QStringLiteral("diagnosticsmenu"), QStringLiteral("operationsmenu")};
+                QStringLiteral("integritymenu"), QStringLiteral("diagnosticsmenu"), QStringLiteral("operationsmenu"),
+                QStringLiteral("timeline")};
     }
     static QStringList lifecyclePageTexts() {
         return {QCoreApplication::translate("InstanceSettingsDialog", "世界备份"), QCoreApplication::translate("InstanceSettingsDialog", "截图"), QCoreApplication::translate("InstanceSettingsDialog", "回放"),
@@ -348,7 +345,8 @@ public:
                 QCoreApplication::translate("InstanceSettingsDialog", "日志"), QCoreApplication::translate("InstanceSettingsDialog", "崩溃报告"), QCoreApplication::translate("InstanceSettingsDialog", "检查与诊断"),
                 QCoreApplication::translate("InstanceSettingsDialog", "快照与恢复"), QCoreApplication::translate("InstanceSettingsDialog", "导出整合包"),
                 QCoreApplication::translate("InstanceSettingsDialog", "实例迁移"), QCoreApplication::translate("InstanceSettingsDialog", "版本升级"),
-                QCoreApplication::translate("InstanceSettingsDialog", "检查与修复"), QCoreApplication::translate("InstanceSettingsDialog", "诊断"), QCoreApplication::translate("InstanceSettingsDialog", "备份与操作")};
+                QCoreApplication::translate("InstanceSettingsDialog", "检查与修复"), QCoreApplication::translate("InstanceSettingsDialog", "诊断"), QCoreApplication::translate("InstanceSettingsDialog", "备份与操作"),
+                QCoreApplication::translate("InstanceSettingsDialog", "历史记录")};
     }
     static int pageCount() { return filePageFirstIndex() + filePageKeys().size() + lifecyclePageKeys().size(); }
 
@@ -729,6 +727,15 @@ public:
     static QString diagnosisPendingText() { return QCoreApplication::translate("InstanceSettingsDialog", "正在检查…"); }
     void setDiagnosisText(const QString &text);
 
+    struct HistoryEntry {
+        QString key;
+        QString title;
+        QString detail;
+        bool problem = false;
+        QDateTime time;
+    };
+    void setInstanceHistory(const QList<HistoryEntry> &entries, bool canUndoUpdate);
+
     // ---------- 「迁移」与「升级」那两页 ----------
     //
     // 两页共用一套控件：目标下拉框 + 计划正文 + 可勾选的范围表 + 动手那一颗。**算的活
@@ -873,6 +880,10 @@ public:
     /// NOTE: 三张图都由调用方解好，这一层不碰盘 —— 它只在用户**刚挑了一张新图**的时候
     /// 读那个路径（那一下它手上只有一条路径，见 pickedIconPath()）。
     void setLastLaunch(const QDateTime &at);
+    /// 仅在确认实例来自整合包时调用。项目网址由业务层验证，界面不接收任意链接。
+    void setModpackOrigin(const QString &name, const QString &version, const QString &platform,
+                          bool versionsAvailable);
+    QWidget *makeModpackNotice(QWidget *parent, const QString &pageKey);
     void setPlayTime(const QString &total, const QString &last);
     void setIcon(const QString &icon, const QPixmap &defaultMark,
                  const QPixmap &localMark = QPixmap());
@@ -1001,6 +1012,10 @@ public:
     static QString javaPathEditName() { return QStringLiteral("instanceJavaPathEdit"); }
     static QString javaRuntimeComboName() { return QStringLiteral("instanceJavaRuntimeCombo"); }
     void setJavaRuntimeChoices(const QMap<int, QStringList> &choices);
+    void setGlobalJava(const QString &path, bool automatic);
+    void setGlobalMemory(int maximumMb, int initialMb, bool automatic, int capMb);
+    /// 只在首次构建启动页前传入本实例的内存预估，避免打开概览时扫描模组目录。
+    void setMemoryPreview(int suggestedMb, int recommendedMb, bool usePackDefault);
     static QString browseJavaButtonName() {
         return QStringLiteral("instanceBrowseJavaButton");
     }
@@ -1017,11 +1032,6 @@ public:
     static QString memoryModeFollowText() { return QCoreApplication::translate("InstanceSettingsDialog", "跟随全局"); }
     static QString memoryModeAutoText() { return QCoreApplication::translate("InstanceSettingsDialog", "自动分配"); }
     static QString memoryModeManualText() { return QCoreApplication::translate("InstanceSettingsDialog", "手动分配"); }
-    /// 主页正选中这个实例时，「分配方式」那一行下面那句话。
-    static QString memoryBoundHint() {
-        return QCoreApplication::translate("InstanceSettingsDialog",
-                                           "主页正选中此实例：启动时内存按设置页的分配，这里的设置在它不被主页选中时生效。");
-    }
     /// 「最大内存」那一行左半边那根条（和设置页同一套，见 MemorySlider.hpp）。
     static QString memoryMaxSliderName() { return QStringLiteral("instanceMemoryMaxSlider"); }
     /// 对象还在、还在跟着盘上的值走，但**整行不显示**。名字留着是因为验证工程还按它找
@@ -1109,22 +1119,7 @@ public:
     static QString checkUpdatesButtonTooltip() {
         return QCoreApplication::translate("InstanceSettingsDialog", "按当前游戏版本和加载器检查模组更新；无法识别的标为「无法确认」。");
     }
-    /// 概览页那颗「更新中心」的 objectName。
-    ///
-    /// NOTE: 和「检查更新」是**两颗、不是一颗**：那一颗要联网重查一遍（几十个文件、好几发
-    /// 请求），而这一颗只是把**上一次查出来的**那份结论摆开看（一个网络都不发）——
-    /// 它也是「撤销上一次更新」唯一进得去的地方，所以那一颗按钮**不许**被"必须联网"
-    /// 卡住（更新完了发现游戏起不来，正是要退回去的那一刻）。
-    static QString updateCenterButtonName() { return QStringLiteral("instanceUpdateCenterButton"); }
-    static QString updateCenterText() { return QCoreApplication::translate("InstanceSettingsDialog", "更新中心"); }
-    /// 那一格下面那句解释。
-    static QString updateCenterHint() {
-        return QCoreApplication::translate("InstanceSettingsDialog", "查看检查结果、更新模组或撤销上次更新。");
-    }
-    /// 那颗按钮的 tooltip（**说全的那一份**）。
-    static QString updateCenterButtonTooltip() {
-        return QCoreApplication::translate("InstanceSettingsDialog", "支持更新、忽略版本、固定版本和撤销上次更新。");
-    }
+    static QString undoUpdateButtonName() { return QStringLiteral("instanceUndoUpdateButton"); }
 
     // ---- 「复制实例」----
     //
@@ -1613,7 +1608,7 @@ public:
     /// NOTE: 「之后」那两个字**不许写成 `**之后**`** —— 这一页上没有任何一处设过
     /// `setTextFormat(Qt::MarkdownText)`，星号会原样画在用户眼前（全项目同一条）。
     static QString appendJvmArgsHint() {
-        return QCoreApplication::translate("InstanceSettingsDialog", "每行一条，追加在全局参数之后；相同参数以最后一项为准。");
+        return QCoreApplication::translate("InstanceSettingsDialog", "每行一条，追加在当前生效的额外 JVM 参数之后。内存参数以最后一项为准。");
     }
 
 protected:
@@ -1646,6 +1641,7 @@ protected:
 signals:
     void gameIconChoicesRequested();
     void javaRuntimeChoicesRequested();
+    void memoryPreviewRequested();
     /// @p key 那一页**刚建出来**（第一次切过去，见 ensurePage()）。
     ///
     /// 给"要在某一页的控件上接线"的调用方用：页是懒建的，开页那一刻 `findChild()` 摸到的
@@ -1684,6 +1680,7 @@ signals:
     void settingsEdited();
     /// 用户点了概览里的「重置游玩时间」；清掉这个实例已记录的累计与上次时长。
     void resetPlayTimeRequested();
+    void modpackVersionsRequested();
 
     /**
      * @brief 「实例名」那一格改完了（用户按下回车，或者离开那一格）。
@@ -1742,18 +1739,10 @@ signals:
      */
     void checkUpdatesRequested();
 
-    /**
-     * @brief 用户点了概览那一栏的「更新中心」。
-     *
-     * 和上面那一颗同一档（一颗按钮 + 底下那句解释，点了之后**会出现一个结果**），但**不联网**：
-     * 只是把上一次「检查更新」查出来的那份结论摆成能动手的一页（`MainWindow::openUpdateCenter`）。
-     * 那一页也是「撤销上一次更新」唯一进得去的地方 —— 所以这一发必须在"没有网络"的时候
-     * 照样能用（更新完发现游戏起不来，正是要退回去的那一刻）。
-     *
-     * NOTE: **不传实例 id**，理由和 checkUpdatesRequested() 那条一样（这一页就是某个实例的
-     * 设置页）。
-     */
-    void updateCenterRequested();
+    /// 在历史页预览最近一批更新的撤销清单，关闭弹窗仍停留在当前实例。
+    void undoUpdateRequested();
+    void ignoreUpdateRequested(const QString &path, bool ignored);
+    void pinUpdateRequested(const QString &path, bool pinned);
 
     /**
      * @brief 用户点了概览那一栏的「复制实例」。
@@ -1839,6 +1828,7 @@ signals:
     void lifecycleBatchRequested(const QString &key, const QStringList &paths, LifecycleBatchAction action);
 
     void diagnosisRequested();
+    void instanceHistoryRequested();
 
     /// 用户在「迁移」/「升级」那一页换了一个目标。
     /// @param key `migration` / `upgrade`
@@ -2307,6 +2297,8 @@ private:
     bool m_autoCheckArmed = false;
     /// 只剩「世界备份」那一张还是普通列表（键 → 控件）。
     QHash<QString, QListWidget *> m_lifecycleLists;
+    QList<HistoryEntry> m_historyEntries;
+    void filterInstanceHistory();
     /// 批量那一发还在跑（确认框和落盘都在它的嵌套事件循环里）：再按一次不重发。
     bool m_lifecycleBatchPending = false;
     QHash<QString, std::function<void()>> m_filePageBuilders;
@@ -2524,6 +2516,9 @@ private:
     /// 那一张预览。边长固定（见 .cpp 里 kIconPreviewSize）—— 换图时整行不该跟着跳。
     QLabel *m_iconPreview = nullptr;
     QLabel *m_lastLaunchLabel = nullptr;
+    QWidget *m_modpackOverview = nullptr;
+    QString m_modpackTitle;
+    bool m_modpackVersionsAvailable = false;
     QLabel *m_playTimeLabel = nullptr;
     /// 八颗候选按钮，下标与 VersionIcons::iconCandidateKeys() 一一对应。
     QList<QToolButton *> m_iconButtons;
@@ -2551,11 +2546,13 @@ private:
     /// —— 见 .hpp 里 setPinned() 那段。
     QString m_pinnedGroupId;
     QLineEdit *m_javaPathEdit = nullptr;
+    QLabel *m_javaSummary = nullptr;
     QComboBox *m_javaRuntimeCombo = nullptr;
     QComboBox *m_memoryModeCombo = nullptr;
     QLabel *m_memoryModeHint = nullptr;
     QLabel *m_memoryHint = nullptr;
     std::optional<int> m_manualMemoryMb;
+    bool m_usePackDefault = false;
     bool m_memoryModeChanged = false;
     QSpinBox *m_memoryMaxSpin = nullptr;
     MemorySlider *m_memoryMaxSlider = nullptr;

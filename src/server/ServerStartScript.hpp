@@ -417,12 +417,13 @@ inline bool expandVariables(const QString &line, const QHash<QString, QString> &
 /// JVM 堆大小以最后一次指定为准。返回字节数，保留不足一 MiB 的大小。
 inline qint64 heapBytesOf(const QStringList &jvmTokens, QLatin1StringView option) {
     static const QRegularExpression pattern(QStringLiteral("\\A(\\d{1,18})([kKmMgGtT]?)\\z"));
+    const auto alias = option == QLatin1String("-Xmx") ? QLatin1String("-XX:MaxHeapSize=")
+                                                       : QLatin1String("-XX:InitialHeapSize=");
     qint64 bytes = 0;
     for (const QString &token : jvmTokens) {
-        if (!token.startsWith(option, Qt::CaseInsensitive)) {
-            continue;
-        }
-        const auto match = pattern.match(token.mid(4));
+        const auto prefix = token.startsWith(option) ? option : alias;
+        if (!token.startsWith(prefix)) continue;
+        const auto match = pattern.match(token.mid(prefix.size()));
         if (!match.hasMatch()) {
             bytes = 0;
             continue;

@@ -4,7 +4,7 @@ int MwInstanceFiltersChecks() {
     // 判据：「搜索实例名、版本号、加载器；筛选原版/模组实例、最近运行；
     // 搜索不改变分组归属；清空搜索恢复原展开状态」。
     //
-    // 这一节验的是**接线**：搜索框里敲几个字、三颗 chip 点一下，树上剩下的到底是哪几个
+    // 这一节验的是**接线**：搜索框里敲几个字、四颗 chip 点一下，树上剩下的到底是哪几个
     // 实例、组头长什么样。判据层那一半（怎么分词、哪六个串参与比对、"与/或"关系）在
     // verify 的 ZS 段逐格念过了，不在这儿重复。
     //
@@ -58,17 +58,18 @@ int MwInstanceFiltersChecks() {
         };
         QPushButton *chipVanilla = chip(MainWindowUI::InstanceFilterButton::Vanilla);
         QPushButton *chipModded = chip(MainWindowUI::InstanceFilterButton::Modded);
+        QPushButton *chipPack = chip(MainWindowUI::InstanceFilterButton::Modpack);
         QPushButton *chipRecent = chip(MainWindowUI::InstanceFilterButton::Recent);
         auto *folderLabel = byObjectName<QLabel>(&w, MainWindowUI::instanceFolderLabelName());
         check(tree != nullptr && search != nullptr && noMatch != nullptr &&
-                  chipVanilla != nullptr && chipModded != nullptr && chipRecent != nullptr,
-              "T37.0 前提：搜索框、三颗 chip、还有那句「没有符合筛选条件的实例」都摆在这一页上");
+                  chipVanilla != nullptr && chipModded != nullptr && chipPack != nullptr && chipRecent != nullptr,
+              "T37.0 前提：搜索框、四颗 chip、还有那句「没有符合筛选条件的实例」都摆在这一页上");
         // 上面任何一格是空的，下面就没什么可驱动的了：树那几样（实例条目、组头）本来
-        // 就吃得下空指针，搜索框和三颗 chip 吃不下 —— 所以整段套在这一个条件里，
+        // 就吃得下空指针，搜索框和四颗 chip 吃不下 —— 所以整段套在这一个条件里，
         // 红了就是上面那一条，不会在这里崩掉（**不是 return**：这一节后面还有别的节）。
         const bool wired = tree != nullptr && search != nullptr && noMatch != nullptr &&
                            chipVanilla != nullptr && chipModded != nullptr &&
-                           chipRecent != nullptr;
+                           chipPack != nullptr && chipRecent != nullptr;
         if (wired) {
 
         // ---------- 读树的三只眼睛 ----------

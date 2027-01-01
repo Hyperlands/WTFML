@@ -39,6 +39,7 @@ class QListWidget;
 class QLineEdit;
 class QPushButton;
 class QSpinBox;
+class MemorySlider;
 
 class NewServerPage : public QDialog {
     Q_OBJECT
@@ -65,6 +66,7 @@ public:
     void setFlavors(const QList<FlavorOption> &flavors, const QString &defaultToken);
     /// 起手填什么（名称默认 `Server<版本>`、游戏版本默认当前选中的那一个）。
     void setDefaults(const QString &name, const QString &gameVersion);
+    void setMemoryDefaults(int globalMb, bool globalAuto, int suggestedMb, int capMb);
 
     /**
      * @brief 「目录」那一行显示什么（**只读**，用户改不了）。
@@ -100,7 +102,8 @@ public:
     QString loaderVersion() const;
     QString installerVersion() const;
     QString buildId() const;
-    int memoryMb() const;
+    int memoryMb() const;  ///< 只在手动分配时返回数值，自动估算仅用于显示。
+    bool autoMemory() const;
     /// 选中的是 `setFabricApiChoices()` 那份 labels 里的第几条；-1 = 不装（行藏着 / 选了
     /// 「不安装」/ 列表还没有）。
     int fabricApiIndex() const;
@@ -115,6 +118,7 @@ signals:
 private:
     /// 按当前选中那一档，露/收那几行，并把 `setSummary()` 的旧话清掉（等翻译点重新喂）。
     void applyFlavorVisibility();
+    void refreshMemory();
 
     QLineEdit *m_nameEdit = nullptr;
     QListWidget *m_flavorList = nullptr;
@@ -125,6 +129,12 @@ private:
     QLineEdit *m_installerEdit = nullptr;
     QLineEdit *m_buildEdit = nullptr;
     QSpinBox *m_memorySpin = nullptr;
+    MemorySlider *m_memorySlider = nullptr;
+    QComboBox *m_memoryMode = nullptr;
+    int m_manualMemoryMb = 2048;
+    int m_defaultMemoryMb = 2048;
+    int m_suggestedMemoryMb = 2048;
+    bool m_defaultMemoryAuto = false;
     /// 「目录」那一行那个只读的字（`setTargetDir()` 写它）。
     QLabel *m_targetDirLabel = nullptr;
     QLabel *m_summaryLabel = nullptr;

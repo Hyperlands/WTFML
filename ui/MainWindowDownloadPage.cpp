@@ -1032,6 +1032,10 @@ void MainWindowUI::setupDownloadResourcePages() {
 
         auto *search = makeSearchEdit(filterRow, downloadSearchEditName(categoryKey), downloadSearchHint(i), false);
         InputSizing::longValue(search, "搜索框：关键词长度不定，占满筛选行");  // i18n-ignore
+#ifdef Q_OS_LINUX
+        // Linux 原生样式下输入框和下拉框的建议高度不同，两行使用同一主题高度。
+        search->setFixedHeight(Theme::inputHeight());
+#endif
         filterTop->addWidget(search, 1);
 
         // 四个下拉框共用一套竖设置：宽度按**内容**算（`AdjustToContents`）—— 框里最长那一项
@@ -1045,7 +1049,11 @@ void MainWindowUI::setupDownloadResourcePages() {
             combo->setMinimumContentsLength(downloadFilterMinimumContentsLength());
             combo->setMaximumWidth(downloadFilterComboMaxWidth());
             // 和上一行的搜索框 / 按钮同高（输入类控件统一的 inputHeight）：下拉框自己算出来会高出几像素。
+#ifdef Q_OS_LINUX
+            combo->setFixedHeight(Theme::inputHeight());
+#else
             combo->setMaximumHeight(Theme::inputHeight());
+#endif
             WheelGuard::install(combo);
             return combo;
         };

@@ -136,7 +136,7 @@ struct Stamp {
 /// 所以别改成"好看"的那种（中文年月日那种排不了序）。
 /// @param existing 那一层底下**已经有**的文件夹名。撞上了（同一秒里存了两次）就在后面
 /// 加 `-002`、`-003`…（**补零到三位**：不补的话 `-10` 会排到 `-2` 前面，"最新那一份"
-/// 就认错了 —— 见 .cpp 里那段）
+/// 就认错了 —— 见 .cpp 里那段）。同秒序号用尽时返回空串，禁止覆盖已有备份。
 QString backupFolderName(const QDateTime &when, const QStringList &existing);
 
 /// 这个名字是不是**我们自己生成的**备份文件夹名（`backupFolderName()` 那个形状）。
@@ -153,6 +153,7 @@ QStringList backupFoldersToRemove(const QStringList &names, int keep);
 /// NOTE: 保留相对路径那一截是**故意的**：`config/ftbquests/quests.toml` 备份出来还是
 /// `.wtfml…/ftbquests/quests.toml`，于是"这份备份是从哪儿来的"一眼看得出，还原回去
 /// 也不用另记一张表。@param filePath 不在 @param configDir 底下时退化成文件名。
+/// 非法实例名、备份目录名或文件名返回空串。落盘前另行校验实际路径上的链接。
 QString backupPathFor(const QString &backupRoot, const QString &instanceId,
                       const QString &configDir, const QString &filePath,
                       const QString &folderName);

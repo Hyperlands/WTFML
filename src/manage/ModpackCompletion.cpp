@@ -190,6 +190,7 @@ bool capture(const QString &instance, const QString &dataRoot, const ModpackImpo
         {"dataRoot", InstanceFiles::canonicalPath(dataRoot)}, {"manifestSha256", fingerprint},
         {"markerSha256", QString::fromLatin1(QCryptographicHash::hash(marker, QCryptographicHash::Sha256).toHex())},
         {"packName", pack.name}, {"gameVersion", pack.gameVersion}, {"loaderKey", pack.loaderKey},
+        {"modpack", pack.installationOrigin().toJson()}, {"recommendedMemoryMb", pack.recommendedMemoryMb},
         {"loaderVersion", pack.loaderVersion}, {"files", files}, {"issues", issues}};
     if (!markerMatches(instance, proof) || !save(instance + '/' + proofName, proof))
         return abort(QObject::tr("无法保存安装凭据，本次未安装"));
@@ -236,6 +237,8 @@ bool finish(const QString &instance, QString *error, const Stop &stop) {
     }
     ModpackImport::Pack pack;
     pack.name = proof.value("packName").toString();
+    pack.origin = ModpackImport::Origin::fromJson(proof.value("modpack").toObject());
+    pack.recommendedMemoryMb = proof.value("recommendedMemoryMb").toInt();
     const QString reportName = QStringLiteral("wtfml.import-report.json");
     const QString reportPath = QDir(instance).filePath(reportName);
     QByteArray partialReport;
@@ -321,6 +324,7 @@ bool finish(const QString &instance, QString *error, const Stop &stop) {
     QJsonObject metaFields;
     metaFields.insert(QStringLiteral("name"), id);
     metaFields.insert(QStringLiteral("realVersion"), proof.value("gameVersion"));
+    metaFields.insert(QStringLiteral("modpack"), pack.installationOrigin().toJson());
     const auto key = proof.value("loaderKey").toString();
     const QHash<QString, QString> names{{"fabric-loader", "Fabric"}, {"forge", "Forge"}, {"neoforge", "NeoForge"}, {"quilt-loader", "Quilt"}};
     if (!key.isEmpty()) {

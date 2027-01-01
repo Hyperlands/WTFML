@@ -49,15 +49,15 @@ void runUpdateCenterActionTests() {
     const QString idV = QStringLiteral("1.20.1");
     const QDir versionsDir(root.path() + QStringLiteral("/versions"));
     makeInstalledVersion(versionsDir, idV);
-    makeVersionMeta(versionsDir, idV,
-                    QByteArrayLiteral("{\"loaderName\":\"Fabric\",\"loaderVersion\":\"0.15.11\"}"));
+    const auto originalMeta = QByteArrayLiteral(R"({"loaderName":"Fabric","loaderVersion":"0.15.11"})");
+    makeVersionMeta(versionsDir, idV, originalMeta);
     const QString dirV = AppPaths::versionDir(idV);
     // makeInstalledVersion 只生成占位 jar。两次更新分别模拟自定义和标准入口。
     writeFileAt(AppPaths::versionJsonPath(idV),
                 QByteArrayLiteral(R"({"id":"1.20.1","mainClass":"net.minecraft.client.main.Main"})"));
 
     const QByteArray originalBytes = QByteArrayLiteral("T38-ORIGINAL-MOD");
-    const QString modJar = dirV + QStringLiteral("/mods/更新中心模组.jar");
+    const QString modJar = dirV + QStringLiteral("/mods/测试模组.jar");
     writeFileAt(modJar, originalBytes);
     // ② 一条**禁用着**的、内容和上面那一份**逐字节一样**（⇒ 同一个 sha1 ⇒ 真查的话它照样
     // 判得出"可更新"）。它的用处只有一个：量这一趟**整个跳过**了它，而且"更新"那一批
@@ -75,10 +75,10 @@ void runUpdateCenterActionTests() {
     }
 
     const QString project = QStringLiteral("UCPROJ38");
-    const QString modTitle = QStringLiteral("更新中心模组");
+    const QString modTitle = QStringLiteral("测试模组");
     const QString targetVersionId = QStringLiteral("VN38");
     const QString targetVersionNumber = QStringLiteral("2.0");
-    const QString targetFileName = QStringLiteral("更新中心模组-2.0.jar");
+    const QString targetFileName = QStringLiteral("测试模组-2.0.jar");
     // 这一版给的地址指向**假服务器上一个不存在的路径**（那台机器只认得那几条反查路由，
     // 别的一律 404）—— 于是这一批**必定失败**，而且**一个字节的外网都不碰**。选 404 而不
     // 选别的：回滚点是**动手之前**摆的，所以"失败了"和"留了回滚点"这两件事同时成立，
@@ -93,7 +93,7 @@ void runUpdateCenterActionTests() {
                         hMod.sha1.toUtf8() +
                         QByteArrayLiteral("\",\"sha512\":\"cafe\"},"
                                           "\"url\":\"https://cdn.modrinth.com/data/uc.jar\","
-                                          "\"filename\":\"更新中心模组.jar\",\"size\":10}]}}");
+                                          "\"filename\":\"测试模组.jar\",\"size\":10}]}}");
     api.modrinthProjectsReply =
         QByteArrayLiteral("[{\"id\":\"") + project.toUtf8() +
         QByteArrayLiteral("\",\"title\":\"") + modTitle.toUtf8() +
@@ -108,12 +108,12 @@ void runUpdateCenterActionTests() {
         QByteArrayLiteral("\",\"date_published\":\"2026-09-01T00:00:00Z\","
                           "\"game_versions\":[\"1.20.1\"],\"loaders\":[\"fabric\"],"
                           "\"files\":[{\"hashes\":{"
-                          "\"sha1\":\"2222222222222222222222222222222222222222\","
+                          "\"sha1\":\"a9993e364706816aba3e25717850c26c9cd0d89d\","
                           "\"sha512\":\"aa\"},"
                           "\"url\":\"") +
         deadUrl.toUtf8() +
         QByteArrayLiteral("\",\"filename\":\"") + targetFileName.toUtf8() +
-        QByteArrayLiteral("\",\"size\":10,\"primary\":true}]}}");
+        QByteArrayLiteral("\",\"size\":3,\"primary\":true}]}}");
     // CurseForge 那一支也要答得上话（那一趟反查每回都发指纹那一发）：空结果、没有未匹配的。
     api.curseForgeReply =
         QByteArrayLiteral("{\"data\":{\"exactMatches\":[],\"unmatchedFingerprints\":[]}}");
@@ -133,6 +133,12 @@ void runUpdateCenterActionTests() {
     check(!QFileInfo::exists(UpdatePolicy::storePath()) &&
               !QFileInfo::exists(UpdateRollback::snapshotDir(idV)),
           "T38.0 开局是干净的：账本和回滚点都还不存在（后面每一条「写下去了」才说得通）");
+    const auto disabledKey = UpdatePolicy::storeKey(dirV, InstanceFilesPage::identityPath(disabledJar));
+    UpdatePolicy::Store initial;
+    UpdatePolicy::setPinned(initial, idV, disabledKey, hMod.sha1);
+    UpdatePolicy::setIgnored(initial, idV, policyKey, QStringLiteral("older-target"));
+    UpdatePolicy::setPinned(initial, idV, policyKey, QString(40, QLatin1Char('0')));
+    check(UpdatePolicy::save(initial, UpdatePolicy::storePath()), "T38.0 设置禁用项和已过期的固定版本");
 
     {
         MainWindow w;
@@ -156,110 +162,22 @@ void runUpdateCenterActionTests() {
             bool has = false;
             return UpdateRollback::read(idV, &has).fileCount();
         };
-        const auto centrePageOpen = [&]() -> bool {
-            OverlayHost *host = currentPageOverlay();
-            if (host == nullptr || !host->pageOpen()) {
-                return false;
-            }
-            auto *title = host->findChild<QLabel *>(OverlayHost::overlayTitleLabelName());
-            if (title == nullptr || title->text() != UpdateCenterPage::windowTitle()) {
-                return false;
-            }
-            auto *page = host->findChild<UpdateCenterPage *>(MainWindowUI::updateCenterPageName());
-            return page != nullptr && page->isVisible();
-        };
-        const auto rowState = [&]() -> QString {
-            OverlayHost *host = currentPageOverlay();
-            if (host == nullptr) {
-                return QString();
-            }
-            auto *label = newestByObjectName<QLabel>(
-                host, MainWindowUI::updateCenterRowStateName(0));
-            return label == nullptr ? QString() : label->text();
-        };
-        const auto chipText = [&](const QString &name) -> QString {
-            OverlayHost *host = currentPageOverlay();
-            if (host == nullptr) {
-                return QString();
-            }
-            auto *button = newestByObjectName<QPushButton>(host, name);
-            return button == nullptr ? QString() : button->text();
-        };
-        const auto clickChip = [&](const QString &name) -> bool {
-            OverlayHost *host = currentPageOverlay();
-            if (host == nullptr) {
-                return false;
-            }
-            auto *button = newestByObjectName<QPushButton>(host, name);
-            if (button == nullptr) {
-                return false;
-            }
-            button->click();
-            return true;
-        };
-        const auto countRows = [&]() -> int {
-            OverlayHost *host = currentPageOverlay();
-            if (host == nullptr) {
-                return 0;
-            }
-            int n = 0;
-            while (host->findChild<QWidget *>(MainWindowUI::updateCenterRowName(n)) != nullptr) {
-                ++n;
-            }
-            return n;
-        };
-        const auto undoButton = [&]() -> QPushButton * {
-            OverlayHost *host = currentPageOverlay();
-            if (host == nullptr) {
-                return nullptr;
-            }
-            return newestByObjectName<QPushButton>(host, MainWindowUI::updateCenterUndoName());
-        };
-
-        // 那一批失败时会弹一份"逐条结果"的框、撤销时会问一句 —— 都排一个 0 号答话器答掉。
-        PromptAnswerer answerer({0});
-        answerer.start();
-
-        const QString stateOutdated =
-            MainWindowUI::updateCenterRowStateText(0, 0, targetVersionNumber);
-        const QString stateIgnoredText =
-            MainWindowUI::updateCenterRowStateText(0, 1, targetVersionNumber);
-        const QString statePinnedText = MainWindowUI::updateCenterRowStateText(0, 2, QString());
-
-        int stage = 0;
-        QElapsedTimer driving;
-        driving.start();
-        int rowsOnPage = -1;
-        QString stateInitial;
-        QString ignoreChipInitial;
-        QString stateIgnored;
-        QString ignoreChipToggled;
-        QString stateUnignored;
-        QString statePinned;
-        QString pinChipToggled;
-        QString stateUnpinned;
-        bool policyIgnored = false;
-        bool policyCleared = false;
-        bool policyPinned = false;
-        bool policyUnpinned = false;
-        bool undoShownAfterFail = false;
-        QString undoTextAfterFail;
-        int snapshotAfterFail = -1;
-        bool undoHiddenAfterUndo = false;
-        int snapshotAfterUndo = -1;
-        bool jarBackAfterUndo = false;
-        QString stateAfterUndo;
         bool updatePaused = false, updateResumed = false, originalWhilePaused = false, pausing = false;
         QStringList pauseObservations;
+        QObject pauseObserver;
         auto *activity = w.findChild<ActivityCenterController *>();
         DownloadBatchController *batches = nullptr;
-        for (auto *child : w.children()) if (auto *candidate = dynamic_cast<DownloadBatchController *>(child)) batches = candidate;
-        if (activity && batches) QObject::connect(activity->tasks(), &Tasks::TaskManager::taskChanged, &w,
+        for (auto *child : w.children()) {
+            if (auto *candidate = dynamic_cast<DownloadBatchController *>(child)) batches = candidate;
+        }
+        if (activity && batches) QObject::connect(activity->tasks(), &Tasks::TaskManager::taskChanged, &pauseObserver,
             [&](Tasks::TaskId id) {
                 if (pausing || updatePaused) return;
                 const auto task = activity->tasks()->snapshot(id);
                 if (task.title.contains(QStringLiteral("更新")) && pauseObservations.size() < 20)
-                    pauseObservations.append(QString("id=%1 target=%2 owner=%3 pause=%4 state=%5").arg(id).arg(task.targetId).arg(batches->owns(id)).arg(task.capabilities.canPause).arg(int(task.state)));
+                    pauseObservations.append(QStringLiteral("id=%1 target=%2 owner=%3 pause=%4 state=%5")
+                        .arg(id).arg(task.targetId).arg(batches->owns(id)).arg(task.capabilities.canPause)
+                        .arg(int(task.state)));
                 if (!batches->owns(id)) return;
                 if (task.targetId != idV || !task.capabilities.canPause) return;
                 pausing = true;
@@ -267,279 +185,337 @@ void runUpdateCenterActionTests() {
                 QFile original(modJar);
                 originalWhilePaused = original.open(QIODevice::ReadOnly) && original.readAll() == originalBytes;
                 original.close();
-                if (updatePaused) QTimer::singleShot(0, &w, [&, id] { updateResumed = batches->resume(id); });
+                if (updatePaused) QTimer::singleShot(0, &pauseObserver, [&, id] { updateResumed = batches->resume(id); });
                 pausing = false;
             });
 
-        QTimer driver;
-        driver.setInterval(10);
-        QObject::connect(&driver, &QTimer::timeout, [&] {
-            if (driving.elapsed() > 90000) {
-                driver.stop();  // 兜底：不让测试挂在一个永远不来的阶段上
-                return;
-            }
-            switch (stage) {
-            case 0: {
-                if (!centrePageOpen()) {
-                    return;  // 那一页还没开出来（这会儿多半还开着实例设置）
-                }
-                rowsOnPage = countRows();
-                stateInitial = rowState();
-                ignoreChipInitial = chipText(MainWindowUI::updateCenterRowIgnoreName(0));
-                if (!stateInitial.startsWith(QStringLiteral("可更新到"))) {
-                    return;  // 结论还没摆上来
-                }
-                clickChip(MainWindowUI::updateCenterRowIgnoreName(0));
-                stage = 1;
-                return;
-            }
-            case 1: {
-                // 等它**当场重喂**过一遍：那一行得写成「已忽略这一版（2.0）」。
-                if (!centrePageOpen() || rowState() != stateIgnoredText) {
-                    return;
-                }
-                stateIgnored = rowState();
-                ignoreChipToggled = chipText(MainWindowUI::updateCenterRowIgnoreName(0));
-                policyIgnored = policyEntry().ignoreVersionId == targetVersionId;
-                clickChip(MainWindowUI::updateCenterRowIgnoreName(0));  // 「不再忽略」
-                stage = 2;
-                return;
-            }
-            case 2: {
-                if (!centrePageOpen() || rowState() != stateOutdated) {
-                    return;
-                }
-                stateUnignored = rowState();
-                policyCleared = policyEntry().ignoreVersionId.isEmpty();
-                clickChip(MainWindowUI::updateCenterRowPinName(0));
-                stage = 3;
-                return;
-            }
-            case 3: {
-                if (!centrePageOpen() || rowState() != statePinnedText) {
-                    return;
-                }
-                statePinned = rowState();
-                pinChipToggled = chipText(MainWindowUI::updateCenterRowPinName(0));
-                policyPinned = policyEntry().pinnedSha1 == hMod.sha1;
-                clickChip(MainWindowUI::updateCenterRowPinName(0));  // 「不再固定」
-                stage = 4;
-                return;
-            }
-            case 4: {
-                if (!centrePageOpen() || rowState() != stateOutdated) {
-                    return;
-                }
-                stateUnpinned = rowState();
-                policyUnpinned = policyEntry().pinnedSha1.isEmpty();
-                // 自定义入口的实例先询问。取消后仍可在同一页继续浏览、更新。
-                QFile jsonFile(dirV + QLatin1Char('/') + idV + QStringLiteral(".json"));
-                if (jsonFile.open(QIODevice::ReadOnly)) {
-                    const auto original = jsonFile.readAll();
-                    jsonFile.close();
-                    auto json = QJsonDocument::fromJson(original).object();
-                    json.insert(QStringLiteral("mainClass"), QStringLiteral("fixture.CustomGame"));
-                    writeFileAt(jsonFile.fileName(), QJsonDocument(json).toJson());
-                    answerer.stop();
-                    PromptAnswerer cancel({1});
-                    cancel.start();
-                    clickChip(MainWindowUI::updateCenterRowUpdateName(0));
-                    cancel.stop();
-                    answerer.start();
-                    writeFileAt(jsonFile.fileName(), original);
-                    check(cancel.answered.size() == 1 && centrePageOpen() &&
-                              cancel.answered.first().title.contains(QStringLiteral("自定义启动配置")),
-                          "更新中心提示自定义启动配置风险，取消后不提交");
-                } else {
-                    check(false, "读取更新中心测试实例的启动配置");
-                }
-                clickChip(MainWindowUI::updateCenterRowUpdateName(0));  // 就更新这一条
-                stage = 5;
-                return;
-            }
-            case 5: {
-                // 那一批跑完了、更新中心**自己又开回来了**（失败 ⇒ 底下那颗「撤销上一次
-                // 更新」露着）。等它露出来再动手。
-                if (!centrePageOpen()) {
-                    return;
-                }
-                QPushButton *undo = undoButton();
-                if (undo == nullptr || undo->isHidden()) {
-                    return;
-                }
-                if (const auto *toast = w.findChild<QWidget *>(QStringLiteral("startNoticeToast")))
-                    check(toast->accessibleName().startsWith(QStringLiteral("已开始更新「")),
-                          "★ T38.4 更新那一批点下去时给出开始提示（#168）", toast->accessibleName());
-                else
-                    check(false, "★ T38.4 更新那一批点下去时给出开始提示（#168）");
-                undoShownAfterFail = true;
-                undoTextAfterFail = undo->text();
-                snapshotAfterFail = snapshotFiles();
-                // 把那一个文件改成别的字节（"更新之后你自己又动过它"那种样子）—— 撤销必须
-                // 真把它退回去，才说明退的是**内容**，而不是"反正一样就什么都没干"。
-                writeFileAt(modJar, QByteArrayLiteral("T38-CHANGED-BY-USER"));
-                undo->click();  // → 问一句（答话器答它）→ 真还原
-                stage = 6;
-                return;
-            }
-            case 6: {
-                if (!centrePageOpen()) {
-                    return;
-                }
-                QPushButton *undo = undoButton();
-                if (undo == nullptr || !undo->isHidden()) {
-                    return;  // 撤销那条路还没走完（那一问还开着 / 还没重喂）
-                }
-                undoHiddenAfterUndo = undo->isHidden();
-                snapshotAfterUndo = snapshotFiles();
-                jarBackAfterUndo = readBytesAt(modJar) == originalBytes;
-                stateAfterUndo = rowState();
-                OverlayHost *host = currentPageOverlay();
-                if (auto *back = host->findChild<QPushButton *>(
-                        OverlayHost::overlayBackButtonName())) {
-                    back->click();  // 收页（返回箭头 = reject）
-                } else {
-                    host->closeOverlay();
-                }
-                stage = 7;
-                return;
-            }
-            default:
-                return;
-            }
-        });
-        driver.start();
-
-        // 先开实例设置 → 点「检查更新」→ **立刻收掉这一页**（理由逐字写在 T28 那一节里：
-        // 结果回来时要开的新页只能在覆盖层空着的时候开，而"让位"要等这一页自己的嵌套循环
-        // 退出去才生效）→ 回到底下那一层，让驱动器按阶段往下走。
-        bool checkedFound = false;
-        QTimer::singleShot(0, [&] {
-            OverlayHost *host = currentPageOverlay();
-            auto *page = host != nullptr ? host->findChild<InstanceSettingsDialog *>() : nullptr;
-            if (page == nullptr) {
-                return;
-            }
-            page->showPage(QStringLiteral("mod"));
-            page->showPage(QStringLiteral("mod"));
-            checkedFound = true;
-            auto *mods = page->filesPage(QStringLiteral("mod"));
-            check(pumpUntil([mods] { return mods && mods->updateChecked(); }, 20000),
-                  "background update check finishes without navigation");
-            check(currentPageOverlay() == host && host->findChild<InstanceSettingsDialog *>(),
-                  "background result preserves the active instance page");
-            QMetaObject::invokeMethod(page, "updateCenterRequested", Qt::DirectConnection);
-
-            if (auto *back = host->findChild<QPushButton *>(OverlayHost::overlayBackButtonName())) {
-                back->click();
-            } else {
-                host->closeOverlay();
-            }
-        });
+        if (activity) {
+            auto *tasks = activity->tasks();
+            tasks->succeed(tasks->begin(Tasks::TaskKind::Backup, QStringLiteral("fixture-current"), idV));
+            tasks->succeed(tasks->begin(Tasks::TaskKind::Backup, QStringLiteral("fixture-other"),
+                                        QStringLiteral("other")));
+        }
         QMetaObject::invokeMethod(&w, "openInstanceSettings", Qt::DirectConnection,
-                                  Q_ARG(QString, idV));
-        QApplication::processEvents();
-
-        const bool reachedEnd = pumpUntil([&] { return stage >= 7; }, 90000);
-        pumpUntil([] { return currentOverlay() == nullptr; }, 8000);
-        driver.stop();
-        answerer.stop();
-
-        check(checkedFound, "T38.1 进入模组页自动检查更新");
-        check(updatePaused && updateResumed && originalWhilePaused,
-              "T38.1 更新中心实际文件批次归原任务所有，暂停保留原件，继续后沿原完成/回滚接线收尾",
-              QString("paused=%1 resumed=%2 original=%3 activity=%4 batches=%5; %6").arg(updatePaused).arg(updateResumed).arg(originalWhilePaused).arg(activity != nullptr).arg(batches != nullptr).arg(pauseObservations.join("; ")));
-        check(reachedEnd,
-              "★★ T38.2 整条路走完了：忽略这一版 → 不再忽略 → 固定这一版 → 不再固定 → "
-              "更新 → 撤销",
-              QStringLiteral("停在第 %1 阶段").arg(stage));
-        if (!reachedEnd) {
-            check(false, "T38.2 上面那一步没走完，后面那几条断言不看了");
+                                  Q_ARG(QString, idV), Q_ARG(QString, QStringLiteral("timeline")));
+        QPointer<InstanceSettingsDialog> page = overlay->findChild<InstanceSettingsDialog *>();
+        check(page && page->isVisible(), "T38.1 进入实例历史记录");
+        if (!page) {
+            restoreSettings();
+            return;
         }
-        check(rowsOnPage == 1,
-              "★★ T38.2 那一页上只有**一行** —— 那个禁用着的文件（内容和它逐字节一样、真查的"
-              "话照样判得出「可更新」）**整个跳过了**（禁用资源保持跳过）",
-              QStringLiteral("%1 行").arg(rowsOnPage));
+        QPointer<QListWidget> history = page->findChild<QListWidget *>(QStringLiteral("instanceHistoryList"));
+        QPointer<QPushButton> undo = page->findChild<QPushButton *>(InstanceSettingsDialog::undoUpdateButtonName());
+        const auto inHistory = [&] {
+            return page && page->currentPageKey() == QStringLiteral("timeline") &&
+                   currentPageOverlay() == overlay && history && history->isVisible();
+        };
+        check(inHistory() && history->findItems(QStringLiteral("fixture-current"), Qt::MatchContains).size() == 1 &&
+                  history->findItems(QStringLiteral("fixture-other"), Qt::MatchContains).isEmpty() &&
+                  history->findItems(QStringLiteral("撤销「"), Qt::MatchContains).isEmpty() &&
+                  undo && undo->isHidden(),
+              "T38.1 历史仅列本实例任务，无回滚点时隐藏撤销按钮");
 
-        // ---------- 「忽略这一版」/「不再忽略」----------
-        check(stateInitial == stateOutdated,
-              "T38.2 还没动过的时候那一行写的是「可更新到 2.0」", stateInitial);
-        check(ignoreChipInitial == MainWindowUI::updateCenterRowIgnoreText(),
-              "T38.2 那一颗写着「忽略这一版」", ignoreChipInitial);
-        check(stateIgnored == stateIgnoredText && ignoreChipToggled
-                  == MainWindowUI::updateCenterRowIgnoreUndoText(),
-              "★★ T38.3 按下「忽略这一版」**当场**就变了：那一行写成「已忽略这一版（2.0）」、"
-              "那一颗翻成「不再忽略」（不重喂的话屏幕上一点变化都没有 —— 用户只能靠「再点"
-              "一次看看会不会还写那句话」来判断自己按中了没有）",
-              stateIgnored + QStringLiteral(" / ") + ignoreChipToggled);
-        check(policyIgnored,
-              "★★ T38.3 账本（wtfml.updates）里记的是**要换上的那一版**的 id（VN38）—— "
-              "写的是版本号而不是文件名：作者再发一版时这一条要自己回来");
-        check(stateUnignored == stateOutdated && policyCleared,
-              "★★ T38.3 「不再忽略」把那一笔清掉了、那一行也回到「可更新到 2.0」",
-              stateUnignored);
+        page->showPage(QStringLiteral("mod"));
+        QPointer<InstanceFilesPage> mods = page->filesPage(QStringLiteral("mod"));
+        const auto inMods = [&] {
+            return page && currentPageOverlay() == overlay && mods && mods->isVisible();
+        };
+        const bool ready = mods && pumpUntil([&] { return mods && mods->updateChecked(); }, 20000);
+        check(ready && inMods(), "T38.1 进入模组页后自动检查完成，仍停留在模组页");
+        check(policyEntry().pinnedSha1.isEmpty() && policyEntry().ignoreVersionId == QStringLiteral("older-target") &&
+                  UpdatePolicy::entryOf(UpdatePolicy::load(UpdatePolicy::storePath()), idV, disabledKey)
+                          .pinnedSha1 == hMod.sha1,
+              "T38.1 保留禁用模组的固定版本，过期固定和忽略并存时只移除固定并写回");
+        if (!ready || !inMods()) {
+            restoreSettings();
+            return;
+        }
+        const auto available = [&](bool offered) {
+            if (!inMods()) return false;
+            auto *state = mods->stateButtonAt(InstanceFilesPage::StateFilter::Update);
+            auto *button = selectModsForUpdate(mods, {modJar});
+            return state && state->isHidden() == !offered &&
+                   state->text() == InstanceFilesPage::stateFilterButtonText(
+                       InstanceFilesPage::StateFilter::Update, offered ? 1 : 0) &&
+                   button && button->isEnabled() == offered;
+        };
+        auto *disabled = selectModsForUpdate(mods, {disabledJar});
+        check(mods->list()->count() == 2 && disabled && !disabled->isEnabled() && available(true),
+              "T38.2 相同内容的禁用文件仍可见，只有启用的模组能更新");
+        emit mods->ignoreUpdateRequested(modJar, true);
+        check(policyEntry().ignoreVersionId == targetVersionId && available(false),
+              "T38.3 忽略目标版本后保存其版本 ID，并从可更新项中移除");
+        emit mods->ignoreUpdateRequested(modJar, false);
+        check(policyEntry().ignoreVersionId.isEmpty() && available(true),
+              "T38.3 取消忽略后恢复更新");
+        emit mods->pinUpdateRequested(modJar, true);
+        check(policyEntry().pinnedSha1 == hMod.sha1 && available(false) &&
+                  readBytesAt(modJar) == originalBytes && snapshotFiles() == 0,
+              "T38.3 固定当前文件的 SHA-1 后禁用批量更新，不改文件也不建回滚点");
+        emit mods->pinUpdateRequested(modJar, false);
+        check(policyEntry().pinnedSha1.isEmpty() && available(true), "T38.3 取消固定后恢复更新");
 
-        // ---------- 「固定这一版」/「不再固定」----------
-        check(statePinned == statePinnedText && pinChipToggled
-                  == MainWindowUI::updateCenterRowPinUndoText(),
-              "★★ T38.3 按下「固定这一版」：那一行写「已固定（不再提示）」、那一颗翻成"
-              "「不再固定」",
-              statePinned + QStringLiteral(" / ") + pinChipToggled);
-        check(policyPinned,
-              "★★ T38.3 固定记的是**盘上那一份的内容 sha1**（不是版本号）：判据手上只有 "
-              "sha1，编一个不存在的判据就是这个功能塌掉的形状");
-        check(stateUnpinned == stateOutdated && policyUnpinned,
-              "T38.3 「不再固定」也把那一笔清掉了、那一行回到「可更新到 2.0」", stateUnpinned);
+        const auto update = [&] {
+            auto *button = selectModsForUpdate(mods, {modJar});
+            check(button && button->isEnabled(), "T38.4 选中目标文件后批量更新可用");
+            if (button) button->click();
+        };
+        const QString jsonPath = AppPaths::versionJsonPath(idV);
+        const auto original = readBytesAt(jsonPath);
+        auto json = QJsonDocument::fromJson(original).object();
+        json.insert(QStringLiteral("mainClass"), QStringLiteral("fixture.CustomGame"));
+        writeFileAt(jsonPath, QJsonDocument(json).toJson());
+        PromptAnswerer risk({1});
+        risk.start();
+        update();
+        risk.stop();
+        writeFileAt(jsonPath, original);
+        check(risk.answered.size() == 1 && risk.answered.first().title.contains(QStringLiteral("自定义启动配置")) &&
+                  inMods() && snapshotFiles() == 0 && readBytesAt(modJar) == originalBytes,
+              "T38.4 自定义启动配置先提示兼容风险，取消后不提交");
 
-        // ---------- 「更新」那一批：失败、回滚点、逐条结果 ----------
-        check(undoShownAfterFail && undoTextAfterFail == MainWindowUI::updateCenterUndoText(1),
-              "★★ T38.4 那一批失败之后，更新中心**自己又开回来了**、底下那颗写的是"
-              "「撤销上一次更新（1 个文件）」（用户按完那一颗之后下一步就在这里：要么看看"
-              "剩下的、要么退回去）",
-              undoTextAfterFail);
-        check(snapshotAfterFail == 1,
-              "★★ T38.4 **动手之前**真留了一份回滚点（盘上那份清单里就是那 1 个文件）—— "
-              "「更新前创建轻量回滚点」这一条在界面按下去的那条路上真的走到了",
-              QStringLiteral("清单里 %1 个").arg(snapshotAfterFail));
-        {
-            // 失败那一框里**逐条**说着每个资源的结果（「不只显示总数」）。这一条只有
-            // 用户看得见的地方说得清 —— `m_taskManager` 是私有的，而屏幕上的那一框就是
-            // 产品对用户交的账。
-            bool reported = false;
-            QString reportedText;
-            for (const PromptAnswerer::Answered &one : answerer.answered) {
-                if (one.title == QStringLiteral("部分更新文件未能替换")) {
-                    reported = true;
-                    reportedText = one.text;
-                }
+        QString differences;
+        PromptAnswerer cancelReview({1});
+        cancelReview.prepareFirstAnswer = [&] {
+            auto *text = currentPrompt()->findChild<QPlainTextEdit *>(QStringLiteral("modUpdateDifferenceText"));
+            if (text && text->isVisible()) differences = text->toPlainText();
+            return true;
+        };
+        cancelReview.start();
+        update();
+        cancelReview.stop();
+        check(cancelReview.answered.size() == 1 &&
+                  cancelReview.answered.first().title == QStringLiteral("模组更新差异") &&
+                  differences.contains(QFileInfo(modJar).fileName()) && differences.contains(targetVersionNumber) &&
+                  differences.contains(targetFileName) && !differences.contains(QFileInfo(disabledJar).fileName()) &&
+                  inMods() && readBytesAt(modJar) == originalBytes && snapshotFiles() == 0,
+              "T38.4 差异列出文件、目标版本和目标文件，取消不改原件、不建回滚点", differences);
+
+        const auto external = QByteArrayLiteral("T38-external-change");
+        PromptAnswerer stale({0, 0});
+        stale.prepareFirstAnswer = [&] {
+            if (stale.answered.first().title != QStringLiteral("模组更新差异")) return false;
+            writeFileAt(modJar, external);
+            return readBytesAt(modJar) == external;
+        };
+        stale.start();
+        update();
+        stale.stop();
+        check(stale.answered.size() == 2 && stale.answered.last().title == QStringLiteral("更新清单已变化") &&
+                  inMods() && readBytesAt(modJar) == external && snapshotFiles() == 0 &&
+                  countOccurrences(api.requests, QStringLiteral("/nope-38.jar")) == 0,
+              "T38.4 确认期间文件被修改后拒绝旧计划，保留外部修改且未下载");
+        writeFileAt(modJar, originalBytes);
+
+        // 已确认的更新在共享下载器后等待。保留项和目标也必须仍与预览一致。
+        const auto staleQueue = [&](const auto &change, const QString &what) {
+            if (!activity) {
+                check(false, what);
+                return;
             }
-            check(reported
-                      && reportedText.contains(QFileInfo(modJar).fileName()
-                                              + QStringLiteral("：替换失败")),
-                  "★★ T38.4 失败那一框里**逐条**列着每个资源的结果（「· 更新中心模组.jar —— "
-                  "没换成功：…」），不是只说一句「有 1 个没换掉」",
-                  reportedText);
-        }
-        check(QFile::exists(disabledJar)
-                  && !QFile::exists(dirV + QStringLiteral("/mods/禁用模组.jar")),
-              "★★ T38.4 那个禁用着的文件**还是禁用着**（那一批没有顺手把它启用回来 —— "
-              "禁止资源保持跳过，不擅自启用或更新）");
+            const auto requestsBefore = countOccurrences(api.requests, QStringLiteral("/nope-38.jar"));
+            w.seedDownloadInFlightForTest(true);
+            PromptAnswerer queued({0});
+            queued.start();
+            update();
+            auto *tasks = activity->tasks();
+            auto id = Tasks::invalidTaskId();
+            for (const auto &task : tasks->active())
+                if (task.targetId == idV && task.state == Tasks::TaskState::Queued &&
+                    task.kind == Tasks::TaskKind::Download) id = task.id;
+            change();
+            w.seedDownloadInFlightForTest(false);
+            activity->startReady();
+            const bool rejected = id != Tasks::invalidTaskId() &&
+                pumpUntil([&] { return tasks->snapshot(id).state == Tasks::TaskState::Failed; }, 3000);
+            queued.stop();
+            const auto reason = tasks->snapshot(id).errorSummary;
+            check(rejected && reason.contains(QStringLiteral("请重新检查更新")) && queued.answered.size() == 1 &&
+                      readBytesAt(modJar) == originalBytes && snapshotFiles() == 0 &&
+                      countOccurrences(api.requests, QStringLiteral("/nope-38.jar")) == requestsBefore, what, reason);
+        };
+        staleQueue([&] {
+            makeVersionMeta(versionsDir, idV, QByteArrayLiteral(R"({"loaderName":"NeoForge","loaderVersion":"0.15.11"})"));
+        }, QStringLiteral("T38.4 排队期间切换加载器，原更新不下载、不建回滚点"));
+        makeVersionMeta(versionsDir, idV, originalMeta);
+        staleQueue([&] {
+            makeVersionMeta(versionsDir, idV, QByteArrayLiteral(R"({"loaderName":"Fabric","loaderVersion":"0.15.11","realVersion":"1.20.4"})"));
+        }, QStringLiteral("T38.4 排队期间切换游戏版本，原更新不下载、不建回滚点"));
+        makeVersionMeta(versionsDir, idV, originalMeta);
+        staleQueue([&] {
+            makeVersionMeta(versionsDir, idV, QByteArrayLiteral(R"({"loaderName":"Fabric","loaderVersion":"0.15.11","realVersion":"1.21.4"})"));
+        }, QStringLiteral("T38.4 排队期间切换到清单已收录的游戏版本，原更新不下载、不建回滚点"));
+        makeVersionMeta(versionsDir, idV, originalMeta);
+        staleQueue([&] {
+            makeVersionMeta(versionsDir, idV, QByteArrayLiteral(R"({"loaderName":"Fabric","loaderVersion":"0.15.12"})"));
+        }, QStringLiteral("T38.4 排队期间只改变加载器版本，原更新不下载、不建回滚点"));
+        makeVersionMeta(versionsDir, idV, originalMeta);
+        const auto retained = dirV + QStringLiteral("/mods/retained.jar");
+        check(writeFileAt(retained, QByteArrayLiteral("T38-retained")), "T38.4 准备保留模组");
+        staleQueue([&] {
+            check(QFile::rename(retained, retained + QStringLiteral(".disabled")), "T38.4 禁用保留模组");
+        }, QStringLiteral("T38.4 排队期间禁用未选中的模组，原更新不下载、不建回滚点"));
 
-        // ---------- 「撤销上一次更新」----------
-        check(undoHiddenAfterUndo && jarBackAfterUndo,
-              "★★ T38.5 「撤销上一次更新」真把文件退回更新前那一份了（内容逐字节回到原来"
-              "那些字节）",
-              QStringLiteral("退回来了：%1").arg(jarBackAfterUndo ? QStringLiteral("是")
-                                                                   : QStringLiteral("不是")));
-        check(snapshotAfterUndo == 0 && !QFileInfo::exists(UpdateRollback::snapshotDir(idV)),
-              "★★ T38.5 那一份回滚点**用掉了**（撤销成功之后清单和目录都不在了）—— 留着的"
-              "话下一次开页还会露一颗「撤销上一次更新」，而它指向的那次更新已经不存在了",
-              QStringLiteral("清单里 %1 个").arg(snapshotAfterUndo));
-        check(stateAfterUndo.startsWith(QStringLiteral("可更新到")),
-              "T38.5 退回原样之后那一行照样写着「可更新到 2.0」（盘上那份确实还是老的）",
-              stateAfterUndo);
+        PromptAnswerer failure({0, 0});
+        failure.start();
+        update();
+        const auto *toast = w.findChild<QWidget *>(QStringLiteral("startNoticeToast"));
+        check(toast && toast->accessibleName().startsWith(QStringLiteral("已开始更新「")),
+              "T38.4 更新开始时给出提示（#168）");
+        pumpUntil([&] { return failure.answered.size() >= 2; }, 30000);
+        failure.stop();
+        const auto reported = failure.answered.value(1);
+        check(failure.answered.size() == 2 && failure.answered.first().title == QStringLiteral("模组更新差异") &&
+                  reported.title == QStringLiteral("部分更新文件未能替换") &&
+                  reported.text.contains(QFileInfo(modJar).fileName() + QStringLiteral("：替换失败")) &&
+                  countOccurrences(api.requests, QStringLiteral("/nope-38.jar")) > 0 && inMods(),
+              "T38.4 404 后逐文件报告替换失败，留在模组页", reported.text);
+        check(updatePaused && updateResumed && originalWhilePaused,
+              "T38.4 文件批次归原任务所有，暂停保留原件，继续后沿原任务收尾",
+              pauseObservations.join(QStringLiteral(" / ")));
+        bool retryBlocked = false;
+        if (activity) {
+            for (const auto &task : activity->tasks()->finished()) {
+                if (task.targetId == idV && task.state == Tasks::TaskState::Failed &&
+                    task.title.contains(QStringLiteral("更新")))
+                    retryBlocked = !task.capabilities.canRetry && !task.capabilities.canRecover;
+            }
+        }
+        check(retryBlocked, "T38.4 失败后不提供绕过模组预检和还原点的通用重试或恢复");
+        check(snapshotFiles() == 1 && readBytesAt(modJar) == originalBytes &&
+                  readBytesAt(disabledJar) == originalBytes &&
+                  !QFile::exists(dirV + QStringLiteral("/mods/禁用模组.jar")),
+              "T38.4 失败保留原文件和更新前的回滚点，禁用文件未被改写或启用");
+
+        // 模拟目标版本已写入，摘要与下载接口中给出的文件一致。
+        writeFileAt(modJar, QByteArrayLiteral("abc"));
+        if (page) page->showPage(QStringLiteral("timeline"));
+        check(inHistory() && undo && undo->isVisible() && undo->isEnabled() &&
+                  !history->findItems(QStringLiteral("可撤销"), Qt::MatchContains).isEmpty(),
+              "T38.5 在历史记录看到还原点，可直接撤销");
+        if (inHistory() && undo && undo->isEnabled() && undo->isVisible()) {
+            QString paths;
+            PromptAnswerer cancelUndo({1});
+            cancelUndo.prepareFirstAnswer = [&] {
+                auto *text = currentPrompt()->findChild<QPlainTextEdit *>(QStringLiteral("modUndoDifferenceText"));
+                if (text && text->isVisible()) paths = QDir::fromNativeSeparators(text->toPlainText());
+                return true;
+            };
+            cancelUndo.start();
+            undo->click();
+            cancelUndo.stop();
+            const auto prompt = cancelUndo.answered.value(0);
+            check(cancelUndo.answered.size() == 1 && prompt.title == QStringLiteral("撤销上一次更新") &&
+                      prompt.buttons == QStringList{QStringLiteral("撤销"), QStringLiteral("取消")} &&
+                      prompt.defaultButton == 1 && paths.contains(policyKey) && inHistory() &&
+                      snapshotFiles() == 1 && readBytesAt(modJar) == QByteArrayLiteral("abc"),
+                  "T38.5 撤销默认取消，展示完整文件路径，取消后保留回滚点和文件", paths);
+            PromptAnswerer confirm({0});
+            confirm.start();
+            if (undo) undo->click();
+            confirm.stop();
+            const bool refreshed = pumpUntil([&] {
+                return inHistory() && undo && undo->isHidden() &&
+                       history->findItems(QStringLiteral("可撤销"), Qt::MatchContains).isEmpty() &&
+                       !history->findItems(QStringLiteral("撤销「"), Qt::MatchContains).isEmpty();
+            }, 5000);
+            check(confirm.answered.size() == 1 && confirm.answered.first().title == QStringLiteral("撤销上一次更新") &&
+                      refreshed,
+                  "T38.5 撤销后原地刷新历史，显示独立事件并收起入口");
+        }
+        check(readBytesAt(modJar) == originalBytes && snapshotFiles() == 0 &&
+                  !QFileInfo::exists(UpdateRollback::snapshotDir(idV)),
+              "T38.5 确认后恢复原文件并用掉回滚点");
+        bool undoRecorded = false;
+        if (activity) {
+            for (const auto &task : activity->tasks()->finished()) {
+                if (task.targetId == idV && task.title.startsWith(QStringLiteral("撤销「")) &&
+                    task.state == Tasks::TaskState::Succeeded && task.detail.contains(QFileInfo(modJar).fileName()))
+                    undoRecorded = true;
+            }
+        }
+        check(undoRecorded, "T38.5 撤销成功后记录所属实例、任务状态和文件");
+        check(UpdatePolicy::entryOf(UpdatePolicy::load(UpdatePolicy::storePath()), idV, disabledKey)
+                  .pinnedSha1 == hMod.sha1, "T38.5 撤销不清除未参与检查的模组的固定版本");
+        check(waitForIconLookup(w), "T38.5 上一窗口的文件图标反查已结束");
+        overlay->closeOverlay();
     }
 
+    // 重开启动器，不进模组页也能从历史记录直接确认撤销。
+    {
+        const auto saved = UpdateRollback::create(dirV, idV, {QStringLiteral("mods/测试模组.jar")});
+        check(saved.fileCount() == 1, "T38.6 为离线撤销准备回滚点");
+        auto policy = UpdatePolicy::load(UpdatePolicy::storePath());
+        const auto untouched = QStringLiteral("mods/untouched.jar");
+        UpdatePolicy::setPinned(policy, idV, untouched, hMod.sha1);
+        check(UpdatePolicy::save(policy, UpdatePolicy::storePath()), "T38.6 保留另一模组的固定版本");
+        FakeLookupApi offline;
+        check(offline.start(), "T38.6 用独立的回环接口区分上个窗口的迟到请求");
+        sandbox.setValue(QStringLiteral("Launcher/ModrinthApiBase"), offline.modrinthBase());
+        sandbox.setValue(QStringLiteral("Launcher/CurseForgeApiBase"), offline.curseForgeBase());
+        sandbox.sync();
+        const auto logStart = messagesSnapshot().size();
+        MainWindow reopened;
+        reopened.show();
+        QApplication::processEvents();
+        bool retainedFailure = false;
+        const QString laterTitle = QStringLiteral("fixture-later-download");
+        if (auto *reloaded = reopened.findChild<ActivityCenterController *>()) {
+            for (const auto &task : reloaded->tasks()->finished()) {
+                if (task.targetId == idV && task.title.contains(QStringLiteral("更新")) &&
+                    task.state == Tasks::TaskState::Failed)
+                    retainedFailure = !task.capabilities.canRetry && !task.capabilities.canRecover;
+            }
+            // 模拟清理任务记录后重启，同实例的新下载拿到了旧还原点的编号。
+            const auto later = reloaded->tasks()->begin(Tasks::TaskKind::Download, laterTitle, idV);
+            auto older = saved;
+            older.taskId = later;
+            older.createdAt = reloaded->tasks()->snapshot(later).startedAt.addSecs(-1);
+            reloaded->tasks()->succeed(later);
+            if (older.isValid())
+                writeFileAt(QDir(older.dir).filePath(UpdateRollback::manifestName()), UpdateRollback::manifestToJson(older));
+            check(UpdateRollback::read(idV).taskId == later, "T38.6 模拟还原点与后续下载编号相同");
+        }
+        check(retainedFailure, "T38.6 重开后失败的更新仍不可作为普通下载重放");
+        auto *host = reopened.ui()->overlay();
+        QMetaObject::invokeMethod(&reopened, "openInstanceSettings", Qt::DirectConnection,
+                                  Q_ARG(QString, idV), Q_ARG(QString, QStringLiteral("timeline")));
+        QPointer<QPushButton> undo = host->findChild<QPushButton *>(InstanceSettingsDialog::undoUpdateButtonName());
+        const bool ready = pumpUntil([&] { return undo && undo->isVisible() && undo->isEnabled(); }, 5000);
+        check(ready, "T38.6 离线重开后从历史记录直接撤销");
+        QPointer<QListWidget> history = host->findChild<QListWidget *>(QStringLiteral("instanceHistoryList"));
+        check(history && !history->findItems(QStringLiteral("可撤销"), Qt::MatchContains).isEmpty() &&
+                  !history->findItems(QStringLiteral("撤销「"), Qt::MatchContains).isEmpty(),
+              "T38.6 撤销事件和新还原点在历史记录里分别保留");
+        if (history) {
+            const auto later = history->findItems(laterTitle, Qt::MatchContains);
+            const auto points = history->findItems(QStringLiteral("可撤销"), Qt::MatchContains);
+            check(later.size() == 1 && points.size() == 1 &&
+                      points.first()->data(Qt::UserRole).toString().startsWith(QStringLiteral("point-")),
+                  "T38.6 早于新任务的还原点单独显示，未挂到复用编号的下载上");
+        }
+        if (ready) {
+            PromptAnswerer confirm({0});
+            confirm.start();
+            undo->click();
+            confirm.stop();
+            pumpUntil([&] { return undo && undo->isHidden(); }, 5000);
+            check(waitForIconLookup(reopened), "T38.6 历史页没有遗留图标查询");
+            const auto requests = offline.requests;
+            const auto logs = messagesSnapshot().mid(logStart);
+            check(confirm.answered.size() == 1 && confirm.answered.first().title == QStringLiteral("撤销上一次更新") &&
+                      confirm.answered.first().defaultButton == 1 && undo && undo->isHidden() &&
+                      history && history->isVisible() && currentPageOverlay() == host &&
+                      requests.isEmpty() && countOccurrences(logs, QStringLiteral("正在读取「")) == 0 &&
+                      countOccurrences(logs, QStringLiteral("正在检查「")) == 0 &&
+                      !QFileInfo::exists(UpdateRollback::snapshotDir(idV)) && readBytesAt(modJar) == originalBytes &&
+                      UpdatePolicy::entryOf(UpdatePolicy::load(UpdatePolicy::storePath()), idV, untouched)
+                              .pinnedSha1 == hMod.sha1,
+                  "T38.6 未检查更新也可撤销，入口收起且另一模组的固定版本仍保留",
+                  (requests + logs.filter(QStringLiteral("正在"))).join(QLatin1Char('\n')));
+        }
+        host->closeOverlay();
+    }
     restoreSettings();
     check(AppPaths::minecraftDir() == originalDir, "T38.9 数据根目录换回来了");
 }

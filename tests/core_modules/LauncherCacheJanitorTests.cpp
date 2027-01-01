@@ -613,11 +613,12 @@ void runLauncherCacheJanitorTests() {
     writeFileAt(reportsRoot + QStringLiteral("/c.json.failure.txt"), QByteArray("boom"));
 
     // 原地升级的回滚数据（已提交）与一份没走到头的事务。
+    const QString rollbackInstance = QStringLiteral("rollback-instance");
     const QString committedTxn = QStringLiteral("upgrade-tx-1");
     const QString committedDir = upgradesRoot + QLatin1Char('/') + committedTxn;
     writeFileAt(committedDir + QStringLiteral("/journal.json"),
                 QJsonDocument(QJsonObject{{QStringLiteral("transactionId"), committedTxn},
-                                         {QStringLiteral("instanceId"), QStringLiteral("1.20.1-forge")},
+                                         {QStringLiteral("instanceId"), rollbackInstance},
                                          {QStringLiteral("state"), QStringLiteral("committed")}})
                     .toJson());
     writeFileAt(committedDir + QStringLiteral("/original/marker.txt"), QByteArray("original"));
@@ -642,6 +643,8 @@ void runLauncherCacheJanitorTests() {
     const QString openRoot = store.workspaceRoot(openId);
 
     const auto *oldItem = itemFor(items, oldRoot);
+    check(oldItem && oldItem->instanceId == QStringLiteral("1.20.1-forge"),
+          "缓存清理：工作区明细显示来源实例，不按测试副本目录名猜测");
     check(oldItem != nullptr && oldItem->reclaimable && oldItem->autoClean && oldItem->bytes > 0,
           "缓存清理：已结束且过保留期的工作区可回收，自动档会删");
     const auto *freshItem = itemFor(items, freshRoot);
@@ -706,6 +709,39 @@ void runLauncherCacheJanitorTests() {
     check(strayResult.removed.isEmpty() && strayResult.failed.isEmpty() &&
               QFileInfo::exists(stray.path),
           "缓存清理：清单外的路径不删");
+
+    if (committedOriginal) {
+        auto busy = options;
+        busy.busyInstanceIds.insert(rollbackInstance);
+        check(LauncherCacheJanitor::clean(gameDir, {*committedOriginal}, busy).removed.isEmpty() &&
+                  QFileInfo::exists(committedOriginal->path),
+              "盘点后实例开始运行，保留回滚数据");
+        auto wrong = *committedOriginal;
+        wrong.category = LauncherCacheJanitor::Category::StaleStaging;
+        check(LauncherCacheJanitor::clean(gameDir, {wrong}, options).removed.isEmpty() &&
+                  QFileInfo::exists(committedOriginal->path),
+              "路径相同但确认类别不同，不能通过普通清理删除回滚数据");
+    }
+    if (freshItem) {
+        const QString added = freshRoot + QStringLiteral("/new/after-scan.txt");
+        writeFileAt(added, QByteArrayLiteral("new"));
+        check(LauncherCacheJanitor::clean(gameDir, {*freshItem}, options).removed.isEmpty() &&
+                  QFileInfo::exists(added),
+              "盘点后新增的工作区文件不会随旧清单一起被清理");
+    }
+#ifdef Q_OS_LINUX
+    {
+        const QString linkedGame = temp.filePath(QStringLiteral("linked-game"));
+        const QString external = temp.filePath(QStringLiteral("external"));
+        const QString linkedCache = AppPaths::launcherCacheDirFor(linkedGame);
+        writeFileAt(external + QStringLiteral("/operation-reports/keep.json"), QByteArrayLiteral("{}"));
+        auto all = options;
+        all.reportKeepCount = 0;
+        check(QDir().mkpath(QFileInfo(linkedCache).absolutePath()) && QFile::link(external, linkedCache) &&
+                  LauncherCacheJanitor::scan(linkedGame, all).isEmpty(),
+              "缓存根为链接时不穿过父目录盘点其它目录");
+    }
+#endif
 
     // 回滚数据由用户点名才删。
     QList<LauncherCacheJanitor::Item> rollbackRequest;

@@ -1,13 +1,13 @@
 #include "Support.hpp"
 int UiInstanceFiltersChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * &tabs) {
-    // ---------- U32 实例页那一行「搜索 + 三颗筛选 chip」 ----------
+    // ---------- U32 实例页那一行「搜索 + 四颗筛选 chip」 ----------
     //
-    // 落到界面上的那一份：树**上面**一行 —— 左边三颗筛子，右边一个搜索框，再下面是
-    // 一句「没有符合筛选条件的实例」（平时收着）。这一节量的是**看得见的那一份**：五样东西
+    // 落到界面上的那一份：树**上面**一行 —— 左边四颗筛子，右边一个搜索框，再下面是
+    // 一句「没有符合筛选条件的实例」（平时收着）。这一节量的是**看得见的那一份**：六样东西
     // 在不在、摆在哪一栏、谁占宽度、chip 有多高、那句话平时收不收着。
     //
     // NOTE: 接线（打一个字剩下几行、chip 点一下剩什么、清空之后展开状态回不回得去）在
-    // mw_check 的 T37；判据层（怎么分词、哪六个串参与比对、"与/或"）在 verify 的
+    // mw_check 的 T37；判据层（怎么分词、哪些串参与比对、"与/或"）在 verify 的
     // ZS 段。这一节**不重验**那两半，只管"这一行长什么样"。
     {
         window.show();
@@ -22,15 +22,15 @@ int UiInstanceFiltersChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * 
         QLabel *noMatch = ui.getInstanceNoMatchLabel();
         QTreeWidget *tree = ui.getInstanceList();
         QList<QPushButton *> chips;
-        for (int i = 0; i < 3; ++i) {
+        for (int i = 0; i < MainWindowUI::instanceFilterButtonCount; ++i) {
             chips.append(ui.getInstanceFilterButton(
                 static_cast<MainWindowUI::InstanceFilterButton>(i)));
         }
         const bool allThere = filterRow != nullptr && search != nullptr && noMatch != nullptr &&
-                              tree != nullptr && chips.size() == 3 && chips.at(0) != nullptr &&
-                              chips.at(1) != nullptr && chips.at(2) != nullptr;
+                              tree != nullptr && chips.size() == 4 && chips.at(0) != nullptr &&
+                              chips.at(1) != nullptr && chips.at(2) != nullptr && chips.at(3) != nullptr;
         check(allThere,
-              "U32.0 前提：那一行 / 搜索框 / 三颗 chip / 那句话 / 下面那棵树都按 objectName "
+              "U32.0 前提：那一行 / 搜索框 / 四颗 chip / 那句话 / 下面那棵树都按 objectName "
               "找得到");
         if (allThere) {
             // ---------- ① 落在哪儿：和树同栏、在树上面，那句话夹在中间 ----------
@@ -63,16 +63,16 @@ int UiInstanceFiltersChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * 
             check(search->isClearButtonEnabled(),
                   "U32.2 搜索框上带着那个 ✕（清空走它，不另摆一颗「清空搜索」按钮）");
 
-            // ---------- ③ 三颗 chip：文字、次序、能亮、初始都不亮 ----------
+            // ---------- ③ 四颗 chip：文字、次序、能亮、初始都不亮 ----------
             QStringList texts;
             QStringList expected;
-            for (int i = 0; i < 3; ++i) {
+            for (int i = 0; i < MainWindowUI::instanceFilterButtonCount; ++i) {
                 const auto which = static_cast<MainWindowUI::InstanceFilterButton>(i);
                 texts << chips.at(i)->text();
                 expected << MainWindowUI::instanceFilterText(which);
             }
             check(texts == expected,
-                  "★ U32.3 三颗的字和次序就是约定的那一串「原版 / 模组 / 最近运行」",
+                  "★ U32.3 四颗的字和次序就是约定的那一串「原版 / 模组 / 整合包 / 最近运行」",
                   texts.join(QLatin1Char('|')));
             int checkable = 0;
             int checkedNow = 0;
@@ -88,14 +88,14 @@ int UiInstanceFiltersChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * 
                     ++touched;
                 }
             }
-            check(checkable == 3,
-                  "★ U32.3 三颗都是**能亮/能灭**的那一档（它们要的是「正按着」这个状态，"
-                  "不是三颗一点就走的按钮）",
+            check(checkable == 4,
+                  "★ U32.3 四颗都是**能亮/能灭**的那一档（它们要的是「正按着」这个状态，"
+                  "不是四颗一点就走的按钮）",
                   QString::number(checkable));
-            check(checkedNow == 0, "U32.3 刚打开这一页时三颗一颗都不亮（= 没在筛）",
+            check(checkedNow == 0, "U32.3 刚打开这一页时四颗一颗都不亮（= 没在筛）",
                   QString::number(checkedNow));
-            check(touched == 3,
-                  "U32.3 三颗各自挂着一句说明（「最近运行」那种口径 —— 认的是账本上最近二十来条 "
+            check(touched == 4,
+                  "U32.3 四颗各自挂着一句说明（「最近运行」那种口径 —— 认的是账本上最近二十来条 "
                   "—— 得写在那儿）",
                   QString::number(touched));
 
@@ -118,38 +118,39 @@ int UiInstanceFiltersChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * 
             // 搜索框外高 inputHeight、筛选片 actionHeight，竖直居中后看得见的底上下齐平：
             // 输入框的底比外框各收 1.5px、按钮各收 0.5px，所以筛选片的外框比搜索框低 1px。
             const int fillOffset = (Theme::inputHeight() - Theme::actionHeight()) / 2;
-            check(chipHeightOk == 3 && search->height() == Theme::inputHeight() &&
+            check(chipHeightOk == 4 && search->height() == Theme::inputHeight() &&
                       chips.at(0)->y() == search->y() + fillOffset,
-                  "★★ U32.4 三颗都是普通按钮那一档高度（`Theme::actionHeight()`）、搜索框是输入框那一档"
+                  "★★ U32.4 四颗都是普通按钮那一档高度（`Theme::actionHeight()`）、搜索框是输入框那一档"
                   "（`Theme::inputHeight()`），两者看得见的底上下齐平",
-                  QStringLiteral("对上 %1/3 颗（各高 %2/%3/%4），搜索框 %5，上沿 %6 / %7")
+                  QStringLiteral("对上 %1/4 颗（各高 %2/%3/%4/%5），搜索框 %6，上沿 %7 / %8")
                       .arg(chipHeightOk)
                       .arg(chips.at(0)->height())
                       .arg(chips.at(1)->height())
                       .arg(chips.at(2)->height())
+                      .arg(chips.at(3)->height())
                       .arg(search->height())
                       .arg(chips.at(0)->y())
                       .arg(search->y()));
-            check(chipStyleOk == 3,
-                  "★ U32.4 三颗各自挂着的就是 `Theme::chipStyleSheet()` 现算的那一份"
+            check(chipStyleOk == 4,
+                  "★ U32.4 四颗各自挂着的就是 `Theme::chipStyleSheet()` 现算的那一份"
                   "（含勾上那一档实底色）—— 不是这一页自己另写一套",
                   QString::number(chipStyleOk));
 
-            // ---------- ⑤ 谁占宽度：搜索框吃掉剩下的，三颗一颗都不跟着长 ----------
+            // ---------- ⑤ 谁占宽度：搜索框吃掉剩下的，四颗一颗都不跟着长 ----------
             auto *rowLayout = qobject_cast<QBoxLayout *>(filterRow->layout());
-            // 设计稿 manage：三颗 chip 在左、一段伸缩、定宽搜索框靠右。
-            check(rowLayout != nullptr && rowLayout->count() == 5 && rowLayout->stretch(3) == 1 &&
-                      rowLayout->itemAt(4)->widget() == search && search->minimumWidth() == search->maximumWidth(),
-                  "★ U32.5 那一行 = 三颗 chip + 一段伸缩 + 定宽搜索框（窗口拉宽时长的只有中间那段空）",
-                  rowLayout != nullptr ? QStringLiteral("%1 项 / 伸缩 %2 / 搜索宽 %3..%4").arg(rowLayout->count()).arg(rowLayout->stretch(3)).arg(search->minimumWidth()).arg(search->maximumWidth()) : QStringLiteral("<没有布局>"));
+            // 设计稿 manage：四颗 chip 在左、一段伸缩、定宽搜索框靠右。
+            check(rowLayout != nullptr && rowLayout->count() == 6 && rowLayout->stretch(4) == 1 &&
+                      rowLayout->itemAt(5)->widget() == search && search->minimumWidth() == search->maximumWidth(),
+                  "★ U32.5 那一行 = 四颗 chip + 一段伸缩 + 定宽搜索框（窗口拉宽时长的只有中间那段空）",
+                  rowLayout != nullptr ? QStringLiteral("%1 项 / 伸缩 %2 / 搜索宽 %3..%4").arg(rowLayout->count()).arg(rowLayout->stretch(4)).arg(search->minimumWidth()).arg(search->maximumWidth()) : QStringLiteral("<没有布局>"));
             int fixedChips = 0;
             for (QPushButton *button : chips) {
                 if (button->sizePolicy().horizontalPolicy() == QSizePolicy::Fixed) {
                     ++fixedChips;
                 }
             }
-            check(fixedChips == 3,
-                  "U32.5 三颗的横向策略是 Fixed（自己那点宽度说了算，不参与被拉伸）",
+            check(fixedChips == 4,
+                  "U32.5 四颗的横向策略是 Fixed（自己那点宽度说了算，不参与被拉伸）",
                   QString::number(fixedChips));
 
             // ---------- ⑥ 那句话：居中、折行、平时收着 ----------

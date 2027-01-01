@@ -7,6 +7,22 @@
 #include <QFutureWatcher>
 #include <QtConcurrent/QtConcurrentRun>
 #include <QUuid>
+#include <QRegularExpression>
+
+namespace {
+// 旧记录没有类型标志。只认更新专用的暂存目录，或同时符合历史任务标题和模组目录的文件批次。
+bool legacyModUpdate(const DownloadCheckpoint &receipt) {
+    if (!receipt.context.value("continuation").toObject().isEmpty()) return false;
+    static const QRegularExpression title(QStringLiteral(
+        R"(\A(?:更新「.+」的 [0-9]+ 个模组|Update [0-9]+ mods in ".+")\z)")); // i18n-ignore
+    const bool named = title.match(receipt.context.value("title").toString()).hasMatch();
+    for (const auto &file : receipt.files) {
+        const auto parent = QFileInfo(file.path).dir().dirName();
+        if (parent.startsWith(".wtfml-mod-update-") || (named && parent == "mods")) return true;
+    }
+    return false;
+}
+}
 
 DownloadBatchController::DownloadBatchController(ActivityCenterController *activity, DownloadManager *downloads,
     std::function<Tasks::TaskId()> activeTask, QObject *parent)
@@ -54,6 +70,12 @@ void DownloadBatchController::load() {
         if (m_records.values().contains(path)) continue;
         DownloadCheckpoint receipt;
         if (!receipt.load(path) || receipt.files.isEmpty()) continue;
+        // 旧版丢失了原件校验和回滚计划，不把它降级为普通下载。旧记录保留供核对。
+        if (receipt.context.value("continuation").toObject().value("kind") == "mod-update-live") {
+            receipt.discard();
+            continue;
+        }
+        if (legacyModUpdate(receipt)) continue;
         bool ok = false; const auto oldId = receipt.context.value("task").toString().toULongLong(&ok);
         Tasks::TaskId id = Tasks::invalidTaskId();
         if (ok && m_activity->tasks()->has(oldId)) {
@@ -161,7 +183,8 @@ bool DownloadBatchController::pause(Tasks::TaskId id) {
 }
 bool DownloadBatchController::canPark(Tasks::TaskId id) const {
     return !m_stopping && m_downloads && m_activity && owns(id) && id == m_current
-           && m_verifying == Tasks::invalidTaskId() && m_downloads->pausedBatchQuiescent();
+           && m_verifying == Tasks::invalidTaskId() && m_downloads->pausedBatchQuiescent()
+           && m_downloads->checkpointContext().value("continuation").toObject().value("kind") != "mod-update-live";
 }
 bool DownloadBatchController::park(Tasks::TaskId id) {
     if (!canPark(id)) return false;
@@ -348,7 +371,7 @@ void DownloadBatchController::complete(bool success) {
             : tr("仍有文件未完成，已保留记录，可再次继续。"));
         m_activity->finish(id, success, success ? QString() : tr("文件下载未完成。"), false);
     }
-    if (success) {
+    if (success || intent.value("kind") == "mod-update-live") {
         m_downloads->forgetCheckpoint(); m_records.remove(id);
         m_activity->tasks()->setRecovery(id, {}, false);
     } else {

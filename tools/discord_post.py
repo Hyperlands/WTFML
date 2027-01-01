@@ -95,7 +95,7 @@ def digest_messages(path, md):
         'url': f'https://github.com/{REPO}/commits/dev',
         'color': COLOR,
         'description': cut(intro, DESC_MAX),
-        'footer': {'text': 'On the dev branch · ships in the next release'},
+        'footer': {'text': 'From the dev branch'},
         'timestamp': f'{date}T12:00:00Z',
     }
     return build_messages(head, to_fields(sections))

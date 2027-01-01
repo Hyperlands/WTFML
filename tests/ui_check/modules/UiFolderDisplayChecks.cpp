@@ -441,22 +441,34 @@ int UiFolderDisplayChecks(MainWindowUI &ui, QListWidget * &folderList, QTabWidge
                     const int glyphTop = inkEdge(glyph, false);
                     const int inkLeft = inkEdge(shot, true);
                     const int inkTop = inkEdge(shot, false);
+#ifdef Q_OS_LINUX
+                    // Linux 可能给汉字用了回退字体。按按钮的实际文字计算行高，并核对总高与图标居中位置。
+                    const int textHeight = entry->fontMetrics().size(Qt::TextShowMnemonic, entry->text()).height();
+                    const int contentHeight = qMax(textHeight, MainWindowUI::folderMenuIconSize());
+                    const int verticalInset = kExpectedItemPadding +
+                        (contentHeight - MainWindowUI::folderMenuIconSize()) / 2;
+                    const bool aligned = glyphLeft >= 0 && glyphTop >= 0 &&
+                        entry->height() == contentHeight + 2 * kExpectedItemPadding &&
+                        inkLeft - glyphLeft == kExpectedItemPadding && inkTop - glyphTop == verticalInset;
+#else
                     // 按钮字换成文楷 15 px（7a）后行高比图标高，图标在竖直方向居中会再往下 1~2 px：
                     // 横向钉死 6，纵向只钉「至少 6、不超过 6 + 行高与图标高之差的一半」。
                     const int slack = qMax(0, (entry->fontMetrics().height() -
                                                MainWindowUI::folderMenuIconSize()) / 2 + 1);
-                    check(glyphLeft >= 0 && inkLeft - glyphLeft == kExpectedItemPadding &&
-                              inkTop - glyphTop >= kExpectedItemPadding &&
-                              inkTop - glyphTop <= kExpectedItemPadding + slack,
-                          "一项自己的内边距左右与上下相等（量字形落点都往里 6 px）—— 加上框那 8，"
-                          "文本到框边就是 14 x 14",
-                          QStringLiteral("字形 %1,%2 落点 %3,%4（图标内空白 %5,%6）")
+                    const bool aligned = glyphLeft >= 0 && inkLeft - glyphLeft == kExpectedItemPadding &&
+                        inkTop - glyphTop >= kExpectedItemPadding && inkTop - glyphTop <= kExpectedItemPadding + slack;
+#endif
+                    check(aligned, "菜单项四周内边距 6 px，图标按文字行高垂直居中",
+                          QStringLiteral("字形 %1,%2 落点 %3,%4（图标内空白 %5,%6）按钮高 %7 字高 %8 文本行高 %9")
                               .arg(glyphLeft)
                               .arg(glyphTop)
                               .arg(inkLeft)
                               .arg(inkTop)
                               .arg(inkLeft - glyphLeft)
-                              .arg(inkTop - glyphTop));
+                              .arg(inkTop - glyphTop)
+                              .arg(entry->height())
+                              .arg(entry->fontMetrics().height())
+                              .arg(entry->fontMetrics().size(Qt::TextShowMnemonic, entry->text()).height()));
                 }
                 if (menu != nullptr) {
                     menu->close();

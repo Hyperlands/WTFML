@@ -10,14 +10,22 @@
 
 namespace MemoryControls {
 
+inline void setLimit(MemorySlider *slider, int capMb) {
+    const int minimum = MainWindowUI::memoryMaxMinMb();
+    capMb = qMax(minimum, capMb);
+    if (slider->minimumMb() == minimum && slider->maximumMb() == capMb) return;
+    const QSignalBlocker block(slider);
+    slider->setRangeMb(minimum, capMb);
+}
+
 inline void addTo(QHBoxLayout *row, MemorySlider *slider, QSpinBox *spin, int capMb, const QString &name) {
     row->setSpacing(12);
-    slider->setRangeMb(MainWindowUI::memoryMaxMinMb(), capMb);
+    setLimit(slider, capMb);
     slider->setAccessibleName(name);
     slider->setMinimumWidth(0);
     WheelGuard::install(slider);
     row->addWidget(slider, 1);
-    spin->setRange(MainWindowUI::memoryMaxMinMb(), capMb);
+    spin->setRange(slider->minimumMb(), slider->maximumMb());
     spin->setAccessibleName(name);
     spin->setSingleStep(MainWindowUI::memoryStepMb());
     spin->setSuffix(QStringLiteral(" MB"));

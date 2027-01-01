@@ -449,10 +449,16 @@ void runServerRegistryTests() {
                   "ZX8.10 固定服务端路径优先于全局自动模式");
             cleared.javaPath.clear();
             cleared.autoJava = true;
+            cleared.followGlobalMemory = true;
             check(ServerRegistry::writeMeta(QStringLiteral("Srv1"), cleared, &writeProblem) &&
-                      ServerRegistry::readMeta(QStringLiteral("Srv1")).usesAutomaticJava(false),
-                  "ZX8.10 服务端可独立使用自动选择", writeProblem);
+                      ServerRegistry::readMeta(QStringLiteral("Srv1")).usesAutomaticJava(false) &&
+                      ServerRegistry::readMeta(QStringLiteral("Srv1")).configuredJavaPath(global).isEmpty(),
+                  "ZX8.10 服务端单独自动选择时不带入全局指定路径", writeProblem);
+            const auto follow = ServerRegistry::readMeta(QStringLiteral("Srv1"));
+            check(follow.followGlobalMemory && !follow.usesScriptMemory(4LL << 30),
+                  "ZX8.10 跟随全局的选择独立于脚本内存并能读回");
             cleared.autoJava = false;
+            cleared.followGlobalMemory = false;
             QString clearProblem;
             check(ServerRegistry::writeMeta(QStringLiteral("Srv1"), cleared, &clearProblem),
                   "ZX8.10 再清空这一格", clearProblem);
@@ -467,7 +473,8 @@ void runServerRegistryTests() {
             const QJsonObject object = QJsonDocument::fromJson(raw.readAll()).object();
             raw.close();
             check(!object.contains(QStringLiteral("javaPath")) && !object.contains(QStringLiteral("autoJava")) &&
-                      !object.contains(QStringLiteral("memoryMb")),
+                      !object.contains(QStringLiteral("memoryMb")) && !object.contains(QStringLiteral("followGlobalMemory")) &&
+                      after.usesScriptMemory(4LL << 30),
                   "★ ZX8.10 空字符串/0 不落键");
             check(object.value(QStringLiteral("futureField")).toString() == QStringLiteral("keep-me"),
                   "ZX8.10 未知字段照样保留");

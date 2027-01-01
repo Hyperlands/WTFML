@@ -123,8 +123,8 @@ ctest --preset visual                        # 只跑 visual 标签（完整历�
 受限环境下的典型用法（路径换成本机的）：
 
 ```powershell
-$env:WTFML_TEST_TEMP = 'D:\Desktop\the_project\.tmp-test'
-./tools/test.ps1 -Suite network -BuildDir D:\Desktop\the_project\build-audit -NoBuild
+$env:WTFML_TEST_TEMP = Join-Path $PWD 'build/tmp-WTFML-network'
+./tools/test.ps1 -Suite network -BuildDir build/verification-mingw13 -NoBuild
 ```
 
 本机模拟服务器需要允许 `127.0.0.1` 回环连接。沙箱里出现 `Permission denied` 时，保留失败日志并换用允许回环的环境，它不说明下载实现失效。
@@ -410,7 +410,7 @@ pwsh -NoProfile -File tools/acceptance_download_recovery.ps1 ...
 - 大实例整套脚本 `tools/acceptance_p0_*.py`、`tools/prepare-p0-vhd.ps1` 用于 P0 磁盘/权限/事务矩阵，记录见 [ACCEPTANCE_LOG.md](../archive/ACCEPTANCE_LOG.md)。
 - 失焦磨砂真机判定：`pwsh tools/defocus-glass.ps1 -Backdrop acrylic -Theme dark`（`-Rollback` 做系统默认退色的对照）。起自己的实例摆在自己的红蓝棋盘上，前台只在本脚本自己的窗口之间交接，比「聚焦 vs 失焦」「失焦时换背后颜色」两组整窗差；`-Theme` 临时写 HKCU 的 `Theme/Preset`，结束还原。退出码 0 = 失焦前后一样，1 = 退色 / 变了，2 = 没采到。需要交互式桌面，会短暂占前台。
 - UI 压力入口：`./tools/stress-ui-offscreen.ps1 -Runs 50 -StopOnFailure` 逐趟保存日志，首失败保留在 `build/ui-stress/<时间>/` 并返回非零。
-- 单独定位更新中心：构建 `mw_check` 后运行 `mw_check.exe update-center-check`（约 2 秒，须设独立进程截止）。
+- 单独验证模组更新、固定和历史撤销时，构建 `mw_check` 后运行 `mw_check.exe update-center-check`（保留原命令名，须设独立进程截止）。
 
 ### 联机双端实测（真引擎）
 

@@ -87,6 +87,7 @@ struct Facts {
     bool sawCrashReport = false;
     /// 日志里有没有玩家手动触发的调试崩溃（F3+C 的 `Manually triggered debug crash`）。
     bool sawManualDebugCrash = false;
+    QStringList missingIds;
     /// 这一趟到底有没有拿到游戏的输出（`显示游戏日志` 那个开关关着时是 false）。
     bool logCaptured = false;
 };
@@ -109,6 +110,11 @@ inline bool isAbnormal(int exitCode, bool crashed) {
 /// `Missing or unsupported mandatory dependencies`、Fabric 的 `requires ... which is missing`）。
 /// 放在这里而不是让调用方去 `contains()` 一个写死的词：那一句话的形状要能跟着一起被断言钉住。
 bool logShowsMissingDependency(const QString &logText);
+
+/// 只认加载器明确列出的模组 ID，不回显整行日志或文件路径。
+QStringList missingDependencyIds(const QString &logText);
+enum class Recovery { None, LaunchSettings, Mods, History, Diagnosis };
+Recovery recoveryFor(const Facts &facts);
 
 /// 日志里有没有 Forge / NeoForge / Fabric 模组加载失败或冲突的原文特征。
 bool logShowsModLoadingFailure(const QString &logText);

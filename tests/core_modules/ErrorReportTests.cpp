@@ -261,6 +261,22 @@ void runErrorReportTests() {
         check(ErrorReport::text(atLimit, now, QStringLiteral("一行"), QStringLiteral("一行"))
                   .contains(QStringLiteral("完整日志（共 500 行）")),
               "ZI2 没截（两个旗子都不竖）时标题照旧");
+
+        truncated.sourceTailOnly = true;
+        const QString tail = ErrorReport::text(truncated, now, QStringLiteral("Steve error\n"),
+                                               QStringLiteral("Steve\nsecond\n"));
+        check(tail.contains(QStringLiteral("仅检查日志末尾 4 MiB，列出 1 行")) &&
+                  tail.contains(QStringLiteral("日志末尾（最近 2 行，原始总行数未知）")) &&
+                  !tail.contains(QStringLiteral("原始共")) && !tail.contains(full.accountName),
+              "ZI2 接回只持有尾段时按实际摘录标行数，保留脱敏，不推算整份日志的错误数");
+        truncated.errorTruncated = false;
+        truncated.logTruncated = false;
+        truncated.errorLines = 0;
+        const QString quietTail = ErrorReport::text(truncated, now, {}, QStringLiteral("quiet"));
+        check(quietTail.contains(QStringLiteral("保留的日志尾段中未发现 ERROR")) &&
+                  !quietTail.contains(QStringLiteral("本次无 ERROR")) &&
+                  !quietTail.contains(QStringLiteral("完整日志")),
+              "ZI2 尾段不足 500 行也只描述尾段，不能推断整场无错误");
     }
 
     section("ZI3. 两种文件名的推荐值（实例名里的坏字符要换掉）");

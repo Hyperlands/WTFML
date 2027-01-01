@@ -3,6 +3,23 @@
 #include <QTemporaryDir>
 
 void runTaskLedgerTests() {
+    {
+        const QString root = AppPaths::minecraftDir();
+        QTemporaryDir temp;
+        Tasks::TaskManager tasks;
+        tasks.setHistoryPath(temp.filePath(QStringLiteral("scope.tasks")));
+        for (const auto &folder : {QStringLiteral("a"), QStringLiteral("b")}) {
+            AppPaths::setMinecraftDir(temp.filePath(folder));
+            const auto id = tasks.begin(Tasks::TaskKind::UpdateCheck, folder, QStringLiteral("1.20.1"));
+            tasks.succeed(id);
+        }
+        const auto history = Tasks::load(temp.filePath(QStringLiteral("scope.tasks")));
+        AppPaths::setMinecraftDir(root);
+        check(history.size() == 2 && !history[0].gameScope.isEmpty() &&
+                  history[0].gameScope != history[1].gameScope &&
+                  !Tasks::toJson(history).contains(temp.path().toUtf8()),
+              "AM 不同游戏目录的同名实例分别保留更新检查，且历史不写入目录原文");
+    }
     section("AL1. percentOf：测不出就回 -1，绝不编一个百分比");
     {
         const auto make = [](qint64 done, qint64 total) {

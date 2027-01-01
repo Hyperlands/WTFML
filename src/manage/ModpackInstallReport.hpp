@@ -11,6 +11,9 @@ struct Report {
 };
 /// 仅接受实例目录内的有界、已知版本报告；失败不返回部分数据。
 bool read(const QString &instanceDir, Report *report, QString *problem);
+/// 新安装读实例元数据；旧版只凭有效的已导入报告提示。调用方已有元数据时避免重复读取。
+ModpackImport::Origin installedOrigin(const QString &instanceDir, const QJsonObject &instanceMeta);
+ModpackImport::Origin installedOrigin(const QString &instanceDir);
 /// 调用者持有写锁；按大小和 SHA-1 校验后原子发布。不覆盖已有不同内容。
 /// cancelled 同时可用于截止时间检查；源文件始终只读。
 bool supply(const QString &instanceDir, const ModpackImport::FileIssue &issue,

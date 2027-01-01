@@ -5,6 +5,7 @@
 
 #include <QDateTime>
 #include <QHash>
+#include <QList>
 #include <QObject>
 #include <QSet>
 
@@ -12,6 +13,7 @@
 
 class ActivityCenterController;
 class OverlayHost;
+class QTimer;
 class QWidget;
 
 class CrashReportController final : public QObject {
@@ -30,14 +32,31 @@ public:
         int xmsMb = 0;
         QString loaderName;
         QString loaderVersion;
+        QString gameScope;
+        bool adopted = false;
+        QString reportName;
+        qint64 logBytes = 0;
     };
 
     struct Host {
+        std::function<void(const QString &instanceId, const QString &page)> openSettings;
         std::function<void(const QString &)> log;
-        /// 「使用智能体询问」：把这次崩溃的摘要、实例 id 与 crashKey 交给智能体页。空 = 没接。
-        std::function<void(const QString &context, const QString &instanceId,
-                           const QString &crashKey)>
+        /// 「使用智能体询问」：把这次崩溃的摘要、实例 id、crashKey 与**用户挑的对话**交给智能体页。
+        /// 接收失败返回 false。@p sessionId 为空 = 「新建对话」（原来的默认路径）。
+        std::function<bool(const QString &context, const QString &instanceId,
+                           const QString &crashKey, const QString &sessionId)>
             askAgent;
+        /// 二级弹窗「使用已有对话或新建对话」。空 = 不摆，直接走「新建对话」。
+        /// @param sessionIdOut 选中的对话 id；空串 = 用户按了「新建对话」。
+        /// @return false = 用户按了「取消」（调用方回到上一级弹窗）。
+        std::function<bool(const QString &instanceId, QString *sessionIdOut)> pickAgentConversation;
+        /// 启动器现在有没有一扇**看得见的**界面（完整界面或 HUD）。空 = 一直按看得见算。
+        ///
+        /// 崩溃那一刻启动器常常是藏着的（「启动后」那三档、HUD 形态、用户自己收进托盘）。
+        /// 卡片挂在主窗的覆盖层上，界面看不见时先排队，等界面回来再摆（见 `flushPendingDialogs()`）。
+        std::function<bool()> launcherVisible;
+        /// 宿主可接管日志保存位置选择，返回空路径表示取消。默认使用系统保存框。
+        std::function<QString(const QString &suggested)> chooseLogExportPath{};
     };
 
     CrashReportController(ActivityCenterController *activity, OverlayHost *overlay,
@@ -70,6 +89,8 @@ public:
 
     /// 交给智能体的那一份（实例 id + 摘要）。任务中心那一颗「询问智能体」和崩溃卡片
     /// 用的是同一份 —— 两个入口进去看到的东西必须一样。
+    ///
+    /// 重启后的摘要取自任务历史。没有实例标识或无法核实游戏目录时禁止交接。
     struct AgentHandoff {
         bool available = false;
         QString instanceId;
@@ -77,6 +98,16 @@ public:
         QString crashKey;
     };
     AgentHandoff agentHandoff(const QString &key) const;
+
+    /// 用户确定对话后才让出覆盖层。返回 true 表示已安排交接，实际接收成功后才移除卡片。
+    bool requestAgentHandoff(const QString &key, const std::function<void()> &closeDetails = {});
+
+    /// 排着队、还没摆出来的那几张崩溃卡片（界面看不见或覆盖层被占着时先记着）。
+    QList<Tasks::TaskId> pendingDialogIds() const { return m_pendingDialogs; }
+    /// 现在能不能摆一张卡片：启动器有看得见的界面，且覆盖层空着。
+    bool canShowCrashDialog() const;
+    /// 把排着的那几张里现在能摆的摆出来；摆不了的继续排着（`schedulePendingRetry()`）。
+    void flushPendingDialogs();
     void exportReport(const QString &key);
     void exportFullLog(const QString &key);
     void openReportsDirectory();
@@ -85,6 +116,9 @@ private:
     struct Record {
         GameExitDiagnosis::Facts facts;
         int sessionId = 0;
+        bool adopted = false;
+        QString reportName;
+        qint64 logBytes = 0;
         QString accountName;
         qint64 processId = 0;
         QDateTime startedAt;
@@ -104,11 +138,21 @@ private:
     static QString exportDirectory();
     static QString writeExportFile(const QString &path, const QString &text);
     void log(const QString &message) const;
-    void showCrashDialog(Tasks::TaskId id, int overlayRetry = 0);
+    /// 把这一笔排进「等着摆卡片」的队尾（已经在队里就不重复排），然后试着摆。
+    void showCrashDialog(Tasks::TaskId id);
+    /// 真的把这一张卡片摆出来（`execPrompt()` 是一层嵌套事件循环）。
+    void presentCrashDialog(Tasks::TaskId id);
+    void schedulePendingRetry();
 
     ActivityCenterController *m_activity = nullptr;
     OverlayHost *m_overlay = nullptr;
     QWidget *m_dialogParent = nullptr;
     Host m_host;
     QHash<Tasks::TaskId, Record> m_records;
+    /// 还没摆出来的卡片（按报出来的先后）。记录被清掉 / 用户已经把它交给智能体就出队。
+    QList<Tasks::TaskId> m_pendingDialogs;
+    QTimer *m_pendingTimer = nullptr;
+    /// `presentCrashDialog()` 正在跑（它自己那一层事件循环里定时器照常响）。
+    bool m_presenting = false;
+    bool m_dispatching = false;
 };

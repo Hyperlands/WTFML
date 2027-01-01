@@ -140,6 +140,7 @@ struct TaskSnapshot {
     bool attentionAcknowledged = false; // 失败/中断详情已查看，与业务终态分开保存。
     bool failureSeen = false;             // 失败已在列表里出现，用于跨会话隐藏红点。
     bool fromHistory = false;             // 仅由读盘端置位。历史里的下载路径未经本次用户选择。
+    QString gameScope;  // 创建时的游戏目录标识。旧任务没有这一项，不能仅凭目录名认作当前实例。
 };
 
 // —— 下面几条都是**纯函数**（不看时钟、不看盘、不看 QObject）——

@@ -221,6 +221,8 @@ void runVersionIntegrityTests() {
         const QString goodHash = sha1Of(QByteArrayLiteral("object-body"));
         const QString shortHash = QStringLiteral("abc");  // 长度不是 40 ⇒ 装配侧也跳过
         QJsonObject objects;
+        objects[QStringLiteral("minecraft/sounds/alias.ogg")] =
+            QJsonObject{{QStringLiteral("hash"), goodHash}};
         objects[QStringLiteral("minecraft/sounds/bark.ogg")] =
             QJsonObject{{QStringLiteral("hash"), goodHash}, {QStringLiteral("size"), 11}};
         objects[QStringLiteral("minecraft/sounds/moo.ogg")] =
@@ -241,7 +243,7 @@ void runVersionIntegrityTests() {
         check(withObjects.size() >= 3 && withObjects.at(2).path == legacyPath,
               "ZN4 校验匹配的原编号索引可以复用");
         check(withObjects.size() == 4,
-              "★ ZN4 资源对象照 objects 表列出来了，长度不是 40 的那条跳过（装配侧也是）",
+              "★ ZN4 同一对象的两个名字只体检一次，跳过非法哈希",
               QString::number(withObjects.size()));
         if (withObjects.size() >= 4) {
         const VersionIntegrity::ExpectedFile &object = withObjects.at(3);

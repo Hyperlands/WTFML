@@ -1462,23 +1462,23 @@ int UiConfigEditorChecks() {
                   "★ U11f 没超过上限（或者那一层还没有东西）时一份都不删");
 
             // ---- 落点：保住"这个文件原来在 config/ 底下的哪儿" ----
-            const QString root = QStringLiteral("D:/数据/cache/config-backups");
-            const QString configDir = QStringLiteral("D:/数据/versions/我的实例/config");
+            // 使用本平台的绝对路径，避免 Unix 把 Windows 盘符当成相对路径的一段。
+            const QDir volume = QDir::root();
+            const QString root = volume.filePath(QStringLiteral("数据/cache/config-backups"));
+            const QString configDir = volume.filePath(QStringLiteral("数据/versions/我的实例/config"));
             check(backupPathFor(root, QStringLiteral("我的实例"), configDir,
                                 configDir + QStringLiteral("/ftbquests/quests.toml"),
                                 QStringLiteral("20260927-143012")) ==
-                      QStringLiteral("D:/数据/cache/config-backups/我的实例/20260927-143012/"
-                                     "ftbquests/quests.toml"),
+                      root + QStringLiteral("/我的实例/20260927-143012/ftbquests/quests.toml"),
                   "★★ U11f 备份里那一条**留着它相对 config/ 的路径**（`ftbquests/quests.toml`）"
                   "—— 只留文件名的话，两个子目录里同名的 `config.toml` 在备份里就撞成一个了",
                   backupPathFor(root, QStringLiteral("我的实例"), configDir,
                                 configDir + QStringLiteral("/ftbquests/quests.toml"),
                                 QStringLiteral("20260927-143012")));
             const QString escaped = backupPathFor(root, QStringLiteral("我的实例"), configDir,
-                                                  QStringLiteral("D:/别处/evil.toml"),
+                                                  volume.filePath(QStringLiteral("别处/evil.toml")),
                                                   QStringLiteral("20260927-143012"));
-            check(escaped == QStringLiteral("D:/数据/cache/config-backups/我的实例/"
-                                            "20260927-143012/evil.toml") &&
+            check(escaped == root + QStringLiteral("/我的实例/20260927-143012/evil.toml") &&
                       !escaped.contains(QStringLiteral("..")),
                   "★★ U11f 传进来的路径要是不在 config/ 底下（理论上到不了），退化成文件名 ——"
                   "**绝不许把 `../..` 拼进去**：那会把备份写到备份根外面，而清理只认根底下的"

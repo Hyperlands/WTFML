@@ -123,6 +123,20 @@ int MwJavaSelectionChecks(const QDir &root) {
                 // 盘上写着「手动 + 127.0.0.1:7890」⇒ 框选中「手动」、地址那一格露着并回填，
                 // 而且**进程上的网页代理真的换成了那个 HTTP 代理**
                 // （少了最后那半句 = 界面显示手动、请求还是走系统那条路）。
+                auto *fallback = w5.findChild<QCheckBox *>(QStringLiteral("directTexturesCheck"));
+                auto *skinStore = w5.findChild<PlayerSkinStore *>();
+                check(fallback && skinStore && !fallback->isChecked() && !skinStore->allowDirectTextures(),
+                      "代理设置默认不允许贴图直连回退");
+                if (fallback && skinStore) {
+                    fallback->setChecked(true);
+                    check(skinStore->allowDirectTextures() &&
+                              QSettings().value(QStringLiteral("Download/AllowDirectTextures")).toBool(),
+                          "开启贴图直连同时更新网络策略与持久设置");
+                    fallback->setChecked(false);
+                    check(!skinStore->allowDirectTextures() &&
+                              !QSettings().value(QStringLiteral("Download/AllowDirectTextures")).toBool(),
+                          "关闭后立即停止后续直连回退");
+                }
                 QComboBox *proxy5 =
                     comboByObjectName(&w5, MainWindowUI::downloadProxyComboName());
                 QLineEdit *proxyEdit5 =

@@ -1,6 +1,8 @@
 #include "Support.hpp"
 
 #include "InstanceUpgradePage.hpp"
+#include "controllers/InstanceSettingsController.hpp"
+#include "manage/InstanceMetaFile.hpp"
 #include "manage/VersionManager.hpp"
 #include <QTemporaryFile>
 int MwInstanceOverviewChecks(const QDir &root, const QDir &versionsDir) {
@@ -47,7 +49,7 @@ int MwInstanceOverviewChecks(const QDir &root, const QDir &versionsDir) {
         check(!metaBefore.isEmpty() && !QFile::exists(iconPath),
               "T18 前提：1.20.1 有一份 meta（里面写着 loaderName=Forge）、而且还没挑过图标");
 
-        // 一份**六个默认组、一条归属都没有**的分组文件：不在这里自己拼 JSON，让产品种一遍
+        // 一份**七个默认组、一条归属都没有**的分组文件：不在这里自己拼 JSON，让产品种一遍
         // （文件不存在 ⇒ seedDefaultGroups()，T1 走的就是这条）。于是下面验的是**真的那一份**
         // 默认表，而不是这个文件里抄一遍的常量。
         const QString groupFile = AppPaths::instanceGroupFilePath();
@@ -58,7 +60,7 @@ int MwInstanceOverviewChecks(const QDir &root, const QDir &versionsDir) {
             QApplication::processEvents();
         }
         check(QFile::exists(groupFile),
-              "T18 前提：六个默认组种下去了（下面那个实例是**自动归类**进去的）");
+              "T18 前提：七个默认组种下去了（下面那个实例是**自动归类**进去的）");
 
         // 读盘那两把小尺子和 T17 里那两把逐字同款：**按值数、不按键找** —— 键是
         // instanceKey() 给的（有稳定 id 的按 id 存、没有的按目录名存），而"哪个实例已经有
@@ -343,6 +345,9 @@ int MwInstanceOverviewChecks(const QDir &root, const QDir &versionsDir) {
                 }
             });
             const QJsonObject meta = QJsonDocument::fromJson(readBytesAt(metaPath)).object();
+            const auto history = InstanceMetaFile::recentSettingsChanges(meta);
+            check(!history.isEmpty() && history.first().categories.contains(QStringLiteral("appearance")),
+                  "T18 图标变更由真实保存路径记入设置历史");
             check(meta.value(QStringLiteral("icon")).toString() ==
                       VersionIcons::iconValueForKey(QStringLiteral("grass")),
                   "★ T18 ⑥ 点一颗内置候选：meta 里当场写上了 builtin:grass 那一句",
@@ -401,6 +406,40 @@ int MwInstanceOverviewChecks(const QDir &root, const QDir &versionsDir) {
             check(afterBroken == forgeMark,
                   "★ T18 ⑨ 那张图坏了：树上**退回默认那张**（照着版本分类算的铁砧）—— "
                   "表现是「它没生效」，不是一块空白、也不是一张黑图");
+        }
+
+        {
+            writeFileAt(metaPath, QByteArrayLiteral(R"({"instanceId":"history-test"})"));
+            VersionManager manager;
+            InstanceSettingsController writer(&manager, nullptr, nullptr, {});
+            InstanceSettingsController::Edit edit;
+            check(writer.apply(kId, edit) && !manager.versionMeta(kId).contains("settingsHistory"),
+                  "T18 未改设置不记录历史");
+            edit.java.xmx = 6144;
+            edit.java.javaPath = QStringLiteral("D:/private-java/bin/java");
+            edit.java.launchWrapper = QStringLiteral("private-wrapper");
+            edit.extraJvmArgs = {QStringLiteral("-Dprivate-jvm=value")};
+            edit.gameArgs = {QStringLiteral("--private-game value")};
+            edit.window.width = 1234;
+            check(writer.apply(kId, edit), "T18 保存多类实例设置");
+            const auto saved = manager.versionMeta(kId);
+            const auto history = InstanceMetaFile::recentSettingsChanges(saved);
+            const auto text = QJsonDocument(saved.value("settingsHistory").toArray()).toJson();
+            check(history.size() == 1 &&
+                      history.first().categories == QStringList{"memory", "java", "arguments", "window"} &&
+                      !text.contains("private") && !text.contains("value"),
+                  "T18 同次提交只记录类别和时间，不留路径、命令或参数");
+            check(writer.apply(kId, edit) && manager.versionMeta(kId) == saved,
+                  "T18 原值再保存，历史时间保持不变");
+            edit.java.xmx.reset();
+            check(writer.apply(kId, edit) &&
+                      InstanceMetaFile::recentSettingsChanges(manager.versionMeta(kId)).value(0).categories ==
+                          QStringList{QStringLiteral("memory")},
+                  "T18 内存恢复跟随全局只记内存变动");
+            const auto newer = QByteArrayLiteral(R"({"instanceId":"history-test","schemaVersion":99})");
+            writeFileAt(metaPath, newer);
+            check(!writer.apply(kId, edit) && readBytesAt(metaPath) == newer,
+                  "T18 元数据拒写时没有单独提交的设置历史");
         }
 
         // 收拾：这个实例的 meta 逐字节还原、多出来的那份 icon.png 和这一节自己那份分组文件

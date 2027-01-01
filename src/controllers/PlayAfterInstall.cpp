@@ -54,11 +54,7 @@ QString reasonOrFallback(const QString &reason) {
 /// 判据：要求值只认一个数 —— 包里 Memory Settings 的客户端最低值，没有才用清单的建议值。
 /// 自动档（值由我们现算）、没有要求值、生效值已经够了，都不说话。
 ///
-/// 这一发启动走 `launchInstance()`：它先把实例选进主页下拉框再启动，内存跟设置页走
-/// （见 `MainWindow::memoryFollowsSettings()`），写实例覆盖对这次启动不生效。所以这里
-/// 只提醒，不改任何设置：要求值放得进当前可用内存（不超过它的 80%，和启动检查
-/// `MemoryBudget::lowMemory()` 同一个口径）时说设置页当前分配多少，放不进时只说本机可用
-/// 内存不足。
+/// 生效值已经合并实例覆盖和手写堆参数。这里只提醒，保留原配置。
 QString memoryNote(const PlayAfterInstall::MemoryFacts &facts) {
     const int requiredMb = facts.minimumMb > 0 ? facts.minimumMb : facts.recommendedMb;
     if (facts.autoMemory || requiredMb <= 0 || facts.effectiveMb <= 0) return {};
@@ -73,7 +69,7 @@ QString memoryNote(const PlayAfterInstall::MemoryFacts &facts) {
     }
     return QCoreApplication::translate(
                "PlayAfterInstall",
-               "整合包需要 %1 GB 内存，设置页当前最多分配 %2 GB，启动时可能卡顿。")
+               "整合包需要 %1 GB 内存，此实例当前最多分配 %2 GB，启动时可能卡顿。")
         .arg(gbText(requiredMb))
         .arg(gbText(facts.effectiveMb));
 }

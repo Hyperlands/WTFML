@@ -164,7 +164,7 @@ public:
     bool modSettingsSlotShown() const { return m_modSettingsShown; }
 
     /// 版本列表那一块。**空表 = 摆一句「这个资源一个版本都没发过」**。
-    void setGroups(const QList<ResourceDetail::Group> &groups, int initialGroup = -1);
+    void setGroups(const QList<ResourceDetail::Group> &groups, int initialGroup = -1, bool preserveView = false);
 
     /// 夹在**游戏版本 chip 那一排**和**版本列表**中间的那一行小字。
     ///

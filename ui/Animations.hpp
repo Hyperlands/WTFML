@@ -46,10 +46,12 @@
 
 #pragma once
 
+#include <QObject>
 #include <QPoint>
 #include <QRect>
 #include <functional>
 
+class QAbstractAnimation;
 class QAbstractButton;
 class QAbstractScrollArea;
 class QApplication;
@@ -128,14 +130,21 @@ constexpr qreal pageStartOpacity() { return 0.12; }
 // NOTE: 起手那一位钉在 `pageStartOpacity()`（不是 0）。
 constexpr int pressDepthPercent() { return 12; }
 
-/// 动效是否开启。产品里始终开（11-20 定：启动器强制动效，不提供关闭）；
-/// `setEnabled(false)` 只给测试和验收截图跳到终态用。
-///
-/// 不读 Windows 的「动画效果」（`SPI_GETCLIENTAREAANIMATION`）：那一档关掉时整套动效会被
-/// 静默关掉，用户看到的是"动效一个都没有"。
+/// 默认保留动效。测试可临时切换而不写入玩家偏好。
 bool enabled();
-/// 仅用于测试与验收截图跳到终态；产品流程始终保持开启。
 void setEnabled(bool on);
+bool reduceMotionSetting();
+void setReduceMotionSetting(bool reduced);
+
+/// 只通知界面过渡，任务计时器保持原样。
+class MotionEvents final : public QObject {
+    Q_OBJECT
+signals:
+    void reduced();
+};
+
+/// 在创建动画时调用一次。中途停用动效也要走完正常的 finished 收尾。
+void finishOnDisable(QAbstractAnimation *animation);
 /// 只给测试：开启后按 `stepMs()` 采样的动画不再按真实时间走，改由 `advanceForTest(ms)` 推进
 /// （每推一次按新时间 `setCurrentTime` 采一帧，并让段尾接力落地）。关掉时清空登记。
 void setManualClockForTest(bool on);

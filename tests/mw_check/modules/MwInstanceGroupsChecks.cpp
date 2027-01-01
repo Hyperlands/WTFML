@@ -1,6 +1,7 @@
 #include "Support.hpp"
 #include <QHoverEvent>
 #include <QMenu>
+#include <QTemporaryDir>
 int MwInstanceGroupsChecks(const QDir &root, const QDir &versionsDir) {
     // 直接往沙盒里写 wtfml.folders。产品里写它的是对话框的「确定」；那一步 2026-11-02
     // 起可以驱动了（开页改成非阻塞，见 TGD 那一段），前面这些节仍然直接写文件 ——
@@ -16,7 +17,7 @@ int MwInstanceGroupsChecks(const QDir &root, const QDir &versionsDir) {
         const QString packId = QStringLiteral("11111111-1111-1111-1111-111111111111");
         const QString modId = QStringLiteral("22222222-2222-2222-2222-222222222222");
 
-        // ---- T1 第一次用这一份 .minecraft：六个默认组种下来，实例各归各位 ----
+        // ---- T1 第一次用这一份 .minecraft：七个默认组种下来，实例各归各位 ----
         // 要求：「把实例分组做个默认（可装模组，原版，快照版，远古版，愚人节版，
         // 置顶），默认可以删除，组被删掉后版本放到「未分组」这个组里」。
         // 沙盒里三个实例：1.20.1（meta 里写着 loaderName=Forge）、1.18.2、26.3（两个裸的）。
@@ -25,14 +26,14 @@ int MwInstanceGroupsChecks(const QDir &root, const QDir &versionsDir) {
             w0.show();
             QApplication::processEvents();
             QTreeWidget *tree = byObjectName<QTreeWidget>(&w0, MainWindowUI::instanceListName());
-            // 六个默认组都种下去了（下一段断言查文件），但**画出来的只有有人那两个**：
+            // 七个默认组都种下去了（下一段断言查文件），但**画出来的只有有人那两个**：
             // 「置顶 / 快照版 / 远古版 / 愚人节版 / 未分组」里的实例数都是 0 —— 用户 要的
             // 「空白的分组隐藏」。顺序仍然是默认那份的顺序。
             check(tree != nullptr &&
                       groupHeadersOf(tree) ==
                           QStringList({QStringLiteral("可装模组 (1)"),
                                        QStringLiteral("原版 (2)")}),
-                  "T1 六个默认组种下去了，但**只有有实例的那两个画出来**（空组隐藏）",
+                  "T1 七个默认组种下去了，但**只有有实例的那两个画出来**（空组隐藏）",
                   groupHeadersOf(tree).join(QLatin1Char('|')));
             check(tree != nullptr && instanceItemsOf(tree).size() == 3,
                   "T1 三个实例一条不少（只是换了摆法）",
@@ -58,10 +59,54 @@ int MwInstanceGroupsChecks(const QDir &root, const QDir &versionsDir) {
                 seededNames << value.toObject().value(QStringLiteral("name")).toString();
             }
             check(seededNames == QStringList({QStringLiteral("收藏"), QStringLiteral("可装模组"),
+                                              QStringLiteral("整合包"),
                                               QStringLiteral("原版"), QStringLiteral("快照版"),
                                               QStringLiteral("远古版"), QStringLiteral("愚人节版")}),
-                  "T1 六个默认组真的写进了文件（可改名、可删）",
+                  "T1 七个默认组真的写进了文件（可改名、可删）",
                   seededNames.join(QLatin1Char('|')));
+        }
+
+        {
+            // 三份沙盒实例，覆盖改名后的新包、只留旧报告的包和同名普通实例。
+            QTemporaryDir installed(versionsDir.filePath(QStringLiteral("WTFML-new-XXXXXX")));
+            QTemporaryDir legacy(versionsDir.filePath(QStringLiteral("WTFML-old-XXXXXX")));
+            QTemporaryDir ordinary(versionsDir.filePath(QStringLiteral("WTFML-BMC-XXXXXX")));
+            const bool valid = installed.isValid() && legacy.isValid() && ordinary.isValid();
+            check(valid, "T1b 整合包来源夹具目录已创建");
+            if (valid) {
+                const QString a = QDir(installed.path()).dirName();
+                const QString b = QDir(legacy.path()).dirName();
+                const QString c = QDir(ordinary.path()).dirName();
+                for (const auto &id : {a, b, c}) makeInstalledVersion(versionsDir, id);
+                makeVersionMeta(versionsDir, a, R"({"name":"周末","loaderName":"Forge","modpack":{"schemaVersion":1,"name":"BMC4","version":"v3"}})");
+                writeFileAt(legacy.filePath(QStringLiteral("wtfml.import-report.json")),
+                            QByteArrayLiteral(R"({"schemaVersion":1,"packName":"BMC2","complete":true,"issues":[]})"));
+                makeVersionMeta(versionsDir, c, R"({"loaderName":"Forge"})");
+                MainWindow window;
+                window.show();
+                QApplication::processEvents();
+                auto *tree = byObjectName<QTreeWidget>(&window, MainWindowUI::instanceListName());
+                auto *search = byObjectName<QLineEdit>(&window, MainWindowUI::instanceSearchName());
+                using Filter = MainWindowUI::InstanceFilterButton;
+                auto *packs = byObjectName<QPushButton>(&window, MainWindowUI::instanceFilterButtonName(Filter::Modpack));
+                auto *mods = byObjectName<QPushButton>(&window, MainWindowUI::instanceFilterButtonName(Filter::Modded));
+                check(tree && search && packs && mods, "T1b 整合包与模组筛选均存在");
+                if (tree && search && packs && mods) {
+                    search->setText(QStringLiteral("bmc"));
+                    QStringList expected{a, b};
+                    expected.sort();
+                    check(groupChildrenOf(tree, QStringLiteral("整合包 (2)")) == expected &&
+                              groupChildrenOf(tree, QStringLiteral("可装模组 (1)")) == QStringList{c},
+                          "T1b 已安装来源和旧报告独立归类，名称含 BMC 的普通实例保持原分组");
+                    packs->click();
+                    check(packs->isChecked() && !mods->isChecked() && instanceItemsOf(tree).size() == 2,
+                          "T1b 整合包筛选不依赖加载器，重命名后仍匹配包名");
+                    mods->click();
+                    check(!packs->isChecked() && mods->isChecked() && instanceItemsOf(tree).size() == 1 &&
+                              groupChildrenOf(tree, QStringLiteral("可装模组 (1)")) == QStringList{c},
+                          "T1b 模组与整合包筛选互斥，不把整合包混进普通加载器实例");
+                }
+            }
         }
 
         writeFileAt(groupFile,
@@ -250,7 +295,7 @@ int MwInstanceGroupsChecks(const QDir &root, const QDir &versionsDir) {
 
         // ---- T6 归类的判据：分类跟着实例自己的 meta 走 ----
         //
-        // 六个默认组里只有「可装模组」不按版本分类判（装了加载器就是它），其余四个一一
+        // 普通实例先识别加载器，未装加载器时一一
         // 对应 VersionCategory 的四档。愚人节版按 **id** 判，type 对它不算数。
         //
         // NOTE: 三个"分类不对"的实例是**临时造的**，不是改沙盒里那三个已装版本的 meta ——

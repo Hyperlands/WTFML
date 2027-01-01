@@ -64,6 +64,7 @@
 #include "server/ServerRun.hpp"
 #include "settings/GlobalJavaSettings.hpp"
 #include "util/AppPaths.hpp"
+#include "util/SystemMemory.hpp"
 #include "util/ZipUtil.hpp"
 #include "TextMarks.hpp"
 
@@ -382,6 +383,10 @@ void MainWindow::showNewServerForm(const QString &selected, bool fromDownload) {
     m_newServerPage->setDefaults(
         ServerRegistry::defaultServerName(ServerInstall::Flavor::Vanilla, currentVersion),
         currentVersion);
+    const auto usage = SystemMemory::read();
+    m_newServerPage->setMemoryDefaults(m_javaSettings->xmx(), m_javaSettings->autoMemory(),
+        GlobalJavaSettings::suggestXmxMb(usage.totalMb, usage.totalMb > 0 ? usage.availableMb : -1),
+        MainWindowUI::memoryCapForTotalMb(usage.totalMb));
     // 返回行右边那句（和游戏安装页「将基于原版 26.3 安装」同一格）：版本已经在列表里选好了。
     m_ui->setServerFormIntro(currentVersion.isEmpty()
                                  ? tr("将安装一个新服务端")
@@ -588,6 +593,8 @@ void MainWindow::createServerFromNewServerPage() {
     info.installerVersion = m_newServerPage->installerVersion();
     info.buildId = m_newServerPage->buildId();
     info.memoryMb = m_newServerPage->memoryMb();
+    info.autoMemory = m_newServerPage->autoMemory();
+    info.followGlobalMemory = !info.autoMemory && info.memoryMb <= 0;
     // 「Fabric API」那一行（#167），判法和安装页那一行同一套：列表没回来先问一句；
     // 选了一版就随这一趟一起下进 mods/，并记进这个服务端的记录（「修复」时照它补上）。
     QList<VersionManager::ResourceFile> instanceFiles;
@@ -679,7 +686,7 @@ Tasks::TaskId MainWindow::installServer(const QString &serverId, const ServerIns
     // 问不到就什么都没排（不往任务中心里塞一项注定会失败的活）。
     const QString initialRoot = AppPaths::minecraftDir();
     QString java = approvedJava ? *approvedJava : QString();
-    if ((!approvedJava && !pickServerInstallerJava(request, &java)) ||
+    if ((!approvedJava && !pickServerInstallerJava(request, &java, serverId)) ||
         QDir(initialRoot) != QDir(AppPaths::minecraftDir())) {
         return Tasks::invalidTaskId();
     }
@@ -772,7 +779,8 @@ int MainWindow::serverJavaMajor(const QString &gameVersion) {
     return major >= 8 && major <= 100 ? major : 0;
 }
 
-bool MainWindow::pickServerInstallerJava(const ServerInstall::Request &request, QString *out) {
+bool MainWindow::pickServerInstallerJava(const ServerInstall::Request &request, QString *out,
+                                         const QString &serverId) {
     if (out == nullptr) {
         return false;
     }
@@ -783,11 +791,13 @@ bool MainWindow::pickServerInstallerJava(const ServerInstall::Request &request, 
     if (!plan.ok || ServerInstallRun::installerJarName(plan).isEmpty()) {
         return true;  // 不跑安装器 ⇒ 用不上 java（下下来就是服务端）
     }
+    // 在版本查询的事件循环前固定目标，修复或创建升级副本时尊重原服务端的 Java 选择。
+    const auto info = serverId.isEmpty() ? ServerModel::Info{} : ServerRegistry::readMeta(serverId);
     const int requiredJavaMajor = serverJavaMajor(request.gameVersion);
-    const QString configuredJava = m_javaSettings->javaPath();
+    const QString configuredJava = info.configuredJavaPath(m_javaSettings->javaPath());
     QString java;
     QString reason;
-    const bool automatic = m_javaSettings->autoSelectJava();
+    const bool automatic = info.usesAutomaticJava(m_javaSettings->autoSelectJava());
     if (automatic && requiredJavaMajor == 0) {
         reason = tr("无法读取 Minecraft %1 的 Java 要求。请检查网络，或在「Java 管理」中手动指定 Java。")
             .arg(request.gameVersion);
