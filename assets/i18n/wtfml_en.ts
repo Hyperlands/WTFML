@@ -3003,10 +3003,6 @@ This server runs with your Windows user privileges and can access local files an
             <translation>Upgrade target "%1" isn't among the candidates; drop targetId to see all candidates.</translation>
         </message>
         <message>
-            <source>需要 targetId（已有本地目标），或 gameVersion（原地升级目标版本）。</source>
-            <translation>targetId (an existing local target) or gameVersion (the in-place upgrade target version) is required.</translation>
-        </message>
-        <message>
             <source>向 Modrinth / CurseForge 发送模组文件的 SHA-1 与目标版本，不发送文件名；不下载、不写入文件。</source>
             <translation>Sends mod file SHA-1 hashes and the target version to Modrinth / CurseForge without file names; no downloads, nothing written to disk.</translation>
         </message>
@@ -3695,6 +3691,18 @@ Location: %4
         <message>
             <source>加载器版本号 %1 不可用：%2</source>
             <translation>Loader version %1 cannot be used: %2</translation>
+        </message>
+        <message>
+            <source>本地没有目标实例「%1」。请用升级报告中的 gameVersion、loader 和 loaderVersion 调用 upgrade.preflight，省略 targetId。</source>
+            <translation>Local instance “%1” was not found. Call upgrade.preflight with gameVersion, loader and loaderVersion from the upgrade report. Omit targetId.</translation>
+        </message>
+        <message>
+            <source>升级检查：列出 %1 个本地实例，共 %2 个</source>
+            <translation>Upgrade check: showing %1 of %2 local instances</translation>
+        </message>
+        <message>
+            <source>请提供本地实例的 targetId，或提供 gameVersion 和可选的 loader、loaderVersion。两种方式请分开使用。</source>
+            <translation>Provide either a local targetId or gameVersion with optional loader and loaderVersion. Use one method at a time.</translation>
         </message>
     </context>
     <context>
@@ -18304,6 +18312,14 @@ Use a different instance name to keep the existing progress. To resume that impo
             <translation>Maintenance</translation>
         </message>
         <message>
+            <source>已保存的值超过本机上限 %1 MB，请调整后再启动。</source>
+            <translation>The saved value exceeds the limit of %1 MB on this computer. Lower it before launching.</translation>
+        </message>
+        <message>
+            <source>可拖动滑条或输入数值，本机上限为 %1 MB。</source>
+            <translation>Drag the slider or enter a value up to %1 MB.</translation>
+        </message>
+        <message>
             <source>未指定</source>
             <translation>Not specified</translation>
         </message>
@@ -18541,6 +18557,10 @@ Use a different instance name to keep the existing progress. To resume that impo
             <translation>Choose image…</translation>
         </message>
         <message>
+            <source>显示的是预估值。启动时根据可用内存、模组数量和整合包要求重新计算。</source>
+            <translation>Estimated allocation. The value is recalculated at launch based on available memory, mod count, and modpack requirements.</translation>
+        </message>
+        <message>
             <source>校验并补齐客户端、库和资源；下载或安装期间不可执行。</source>
             <translation>Verify and download missing client, library, and asset files; unavailable during downloads or installs.</translation>
         </message>
@@ -18721,10 +18741,6 @@ Use a different instance name to keep the existing progress. To resume that impo
             <translation>Global (current: %1)</translation>
         </message>
         <message>
-            <source>自动分配内存时，手动设置不生效。</source>
-            <translation>Manual settings are ignored when memory is allocated automatically.</translation>
-        </message>
-        <message>
             <source>高级选项</source>
             <translation>Advanced options</translation>
         </message>
@@ -18761,20 +18777,12 @@ Use a different instance name to keep the existing progress. To resume that impo
             <translation>Java executable (java.exe);;All files (*)</translation>
         </message>
         <message>
-            <source>分配方式</source>
-            <translation>Allocation</translation>
-        </message>
-        <message>
             <source>「跟随全局」用设置页那一份；「自动分配」按系统内存现算；「手动分配」用「最大内存」那一行。</source>
             <translation>Global uses the value in Settings; Automatic calculates from system memory; Manual uses the Max memory row.</translation>
         </message>
         <message>
             <source>最大内存</source>
             <translation>Max memory</translation>
-        </message>
-        <message>
-            <source>当前实例的最大内存。</source>
-            <translation>Maximum memory for this instance.</translation>
         </message>
         <message>
             <source>最小内存</source>
@@ -18831,6 +18839,10 @@ Use a different instance name to keep the existing progress. To resume that impo
         <message>
             <source>版本提醒</source>
             <translation>Java check</translation>
+        </message>
+        <message>
+            <source>内存分配</source>
+            <translation>Memory allocation</translation>
         </message>
         <message>
             <source>Java 版本与版本要求不符时提醒</source>
@@ -19486,8 +19498,8 @@ Disabling existing mods is recommended (files will be kept with a .disabled suff
             <translation>Instance name already exists; no files overwritten. Choose another name.</translation>
         </message>
         <message>
-            <source>当前目录名是共享的原版版本号。请先复制为自定义名称的独立实例，再创建更新副本。</source>
-            <translation>This folder uses a shared vanilla version name. Copy it to a standalone instance with a custom name before creating an updated copy.</translation>
+            <source>请给副本起一个自定义名称，避免占用原版核心的版本号。</source>
+            <translation>Give the copy a custom name so the vanilla version number stays available for the base game.</translation>
         </message>
         <message>
             <source>回滚原地升级</source>
@@ -20207,6 +20219,10 @@ Full snapshot: %1</translation>
         <message>
             <source>升级恢复需要处理：%1；%2</source>
             <translation>Upgrade recovery needs attention: %1; %2</translation>
+        </message>
+        <message>
+            <source>无法读取或更新副本的 options.txt，请检查资源包列表和文件权限。原实例未改变。</source>
+            <translation>Could not read or update options.txt in the copy. Check the resource pack lists and file permissions. The original instance is unchanged.</translation>
         </message>
     </context>
     <context>
@@ -23170,10 +23186,6 @@ Delete it?</translation>
             <translation>Can't start server right now</translation>
         </message>
         <message>
-            <source>%1：无法发送停止命令，将强制结束服务端。</source>
-            <translation>%1: couldn't send stop command; forcing stop.</translation>
-        </message>
-        <message>
             <source>未完成启动（进程退出码 0）</source>
             <translation>Startup incomplete (exit code 0)</translation>
         </message>
@@ -24060,10 +24072,10 @@ This game directory and other instances won't be affected.</translation>
             <translation>Java mismatch warnings turned off for "%1".</translation>
         </message>
         <message>
-            <source>正在校验登录并准备 Java。退出启动器将取消本次启动。
+            <source>正在校验登录并准备 Java。关闭主窗口将取消本次启动。
 
-确认退出？</source>
-            <translation>Verifying sign-in and preparing Java. Closing the launcher cancels this launch.
+确认关闭？</source>
+            <translation>Verifying sign-in and preparing Java. Closing the main window cancels this launch.
 
 Close anyway?</translation>
         </message>
@@ -24084,10 +24096,10 @@ Close anyway?</translation>
             <translation>Close deferred: respond to the open prompt first, then close again.</translation>
         </message>
         <message>
-            <source>整合包仍在安装。此时关闭启动器将取消安装，已下载的文件会保留。
+            <source>整合包仍在安装。关闭主窗口将取消安装，已下载的文件会保留。
 
 确认关闭？</source>
-            <translation>A modpack is still installing. Closing the launcher now cancels the installation, though downloaded files are kept.
+            <translation>A modpack is still installing. Closing the main window now cancels the installation, though downloaded files are kept.
 
 Close anyway?</translation>
         </message>
@@ -24104,10 +24116,10 @@ Close anyway?</translation>
             <translation>%1 queued tasks will be canceled.</translation>
         </message>
         <message>
-            <source>整合包仍在安装。此时关闭启动器将取消安装，已下载的文件会保留。%1
+            <source>整合包仍在安装。关闭主窗口将取消安装，已下载的文件会保留。%1
 
 确认关闭？</source>
-            <translation>A modpack is still installing. Closing the launcher now cancels the installation, though downloaded files are kept. %1
+            <translation>A modpack is still installing. Closing the main window now cancels the installation, though downloaded files are kept. %1
 
 Close anyway?</translation>
         </message>
@@ -24140,20 +24152,68 @@ Close anyway?</translation>
             <translation>Programs are still running</translation>
         </message>
         <message>
-            <source>%1
-
-关闭启动器后，游戏和服务端会继续运行。</source>
-            <translation>%1
-
-After the launcher closes, the game and servers keep running.</translation>
+            <source>游戏日志窗口和服务端控制台将保持打开，启动器将在后台运行。</source>
+            <translation>The game log and server console will stay open. The launcher will run in the background.</translation>
         </message>
         <message>
-            <source>继续关闭</source>
-            <translation>Close anyway</translation>
+            <source>游戏日志窗口将保持打开，启动器将在后台运行。</source>
+            <translation>The game log will stay open. The launcher will run in the background.</translation>
         </message>
         <message>
-            <source>已关闭启动器，运行中的游戏和服务端继续运行。</source>
-            <translation>The launcher closed; the running game and servers keep running.</translation>
+            <source>服务端控制台将保持打开，启动器将在后台运行。</source>
+            <translation>The server console will stay open. The launcher will run in the background.</translation>
+        </message>
+        <message>
+            <source>双击启动器或选择「打开完整界面」即可返回。</source>
+            <translation>To return, double-click the launcher or select “Open full window”.</translation>
+        </message>
+        <message>
+            <source>关闭主窗口后，以下程序会继续运行。</source>
+            <translation>These programs will keep running after you close the main window.</translation>
+        </message>
+        <message>
+            <source>退出启动器后，以下程序会继续运行。</source>
+            <translation>These programs will keep running after you exit the launcher.</translation>
+        </message>
+        <message>
+            <source>关闭主窗口</source>
+            <translation>Close main window</translation>
+        </message>
+        <message>
+            <source>退出启动器</source>
+            <translation>Exit launcher</translation>
+        </message>
+        <message>
+            <source>主窗口已关闭，启动器在后台运行。</source>
+            <translation>Main window closed. The launcher is running in the background.</translation>
+        </message>
+        <message>
+            <source>正在退出启动器。</source>
+            <translation>Exiting the launcher.</translation>
+        </message>
+        <message>
+            <source>外部运行</source>
+            <translation>Running externally</translation>
+        </message>
+        <message>
+            <source>此服务端由外部程序运行，请先在原控制台停服。</source>
+            <translation>This server was started outside the launcher. Stop it in its own console first.</translation>
+        </message>
+        <message>
+            <source>请在原控制台查看输出和输入命令。</source>
+            <translation>Use the original console to view output and enter commands.</translation>
+        </message>
+        <message>
+            <source>服务端：%1（外部运行）</source>
+            <translation>Server: %1 (running externally)</translation>
+        </message>
+        <message>
+            <source>请先停止服务端，再修复启动文件。</source>
+            <translation>Stop the server before repairing its launch files.</translation>
+        </message>
+        <message>
+            <source>服务端正在使用中，请稍后再试。</source>
+            <translation>The server is in use. Try again later.</translation>
         </message>
         <message>
             <source>服务端正在运行</source>
@@ -24286,6 +24346,10 @@ The game can still launch and will download missing assets on first run.</transl
         <message>
             <source>正在检查 %1 服务端…</source>
             <translation>Checking %1 server…</translation>
+        </message>
+        <message>
+            <source>正在通过备用源检查 %1 服务端…</source>
+            <translation>Checking the %1 server using the backup source…</translation>
         </message>
         <message>
             <source>无法确认服务端</source>
@@ -25454,6 +25518,18 @@ Exit details: %4
         <message>
             <source>无法暂存「%1」，请检查文件是否被占用。</source>
             <translation>Could not back up “%1”. Check if the file is in use.</translation>
+        </message>
+        <message>
+            <source>%1 的停止命令未发送。</source>
+            <translation>The stop command for %1 wasn't sent.</translation>
+        </message>
+        <message>
+            <source>%1 的控制台正在重连，连接后再停止服务端。</source>
+            <translation>The console for %1 is reconnecting. Wait for it to reconnect before stopping the server.</translation>
+        </message>
+        <message>
+            <source>强制结束服务端「%1」可能丢失未保存的存档数据。确认强制结束？</source>
+            <translation>Forcing server “%1” to stop may cause the loss of unsaved world data. Force stop?</translation>
         </message>
     </context>
     <context>
@@ -36383,18 +36459,18 @@ Game directory changed; close the wizard and reopen it.</translation>
         <message>
             <source>
 
-磁盘需求：完整快照加校验副本约需 %1（实例 %2 的两倍），当前可用 %3。</source>
+磁盘需求：候选目录、完整快照和解压校验约需 %1（实例大小 %2，另留 32 MiB），当前可用 %3。</source>
             <translation>
 
-Disk space needed: the full snapshot plus a verification copy require about %1 (twice the instance's %2), and %3 is available.</translation>
+Allow about %1 for the staged instance, full snapshot and extracted verification copy. This includes a 32 MiB buffer for an instance of %2. Available space is %3.</translation>
         </message>
         <message>
             <source>
 
-磁盘需求：完整快照加校验副本约需 %1（实例 %2 的两倍）。</source>
+磁盘需求：候选目录、完整快照和解压校验约需 %1（实例大小 %2，另留 32 MiB）。</source>
             <translation>
 
-Disk space needed: the full snapshot plus a verification copy require about %1 (twice the instance's %2).</translation>
+Allow about %1 for the staged instance, full snapshot and extracted verification copy. This includes a 32 MiB buffer for an instance of %2.</translation>
         </message>
         <message>
             <source>准备就绪</source>
@@ -36687,8 +36763,8 @@ Mods to download and replace: %1. The replacement rolls back automatically on fa
             <translation>Not enough disk space</translation>
         </message>
         <message>
-            <source>原地升级需要约 %1（完整快照加校验副本，实例 %2 的两倍），当前可用 %3。请先释放空间再试。</source>
-            <translation>An in-place upgrade needs about %1 (the full snapshot plus a verification copy, twice the instance's %2), and %3 is available. Free up space first and try again.</translation>
+            <source>原地升级需要约 %1（候选目录、完整快照和解压校验，实例大小 %2，另留 32 MiB），当前可用 %3。请先释放空间再试。</source>
+            <translation>The in-place upgrade needs about %1 for the staged instance, full snapshot and extracted verification copy. This includes a 32 MiB buffer for an instance of %2. Only %3 is available. Free up space and try again.</translation>
         </message>
         <message>
             <source>实例更新声明检查：%1 项未知/需确认（必须逐项选择）
@@ -36761,10 +36837,6 @@ Mods to download and replace: %1. The replacement rolls back automatically on fa
             <translation>Stop this server (saves and exits normally)</translation>
         </message>
         <message>
-            <source>等待存档保存已超时，点击强制结束此服务端</source>
-            <translation>Save wait timed out; click to force stop this server</translation>
-        </message>
-        <message>
             <source>正在发送停服指令，等待存档保存并退出…</source>
             <translation>Sending stop command and waiting for save and exit…</translation>
         </message>
@@ -36775,26 +36847,6 @@ Mods to download and replace: %1. The replacement rolls back automatically on fa
         <message>
             <source>打开服务端控制台</source>
             <translation>Open server console</translation>
-        </message>
-        <message>
-            <source>服务端</source>
-            <translation>Server</translation>
-        </message>
-        <message>
-            <source>正在停止（保存存档中）</source>
-            <translation>Stopping (saving)</translation>
-        </message>
-        <message>
-            <source>正在停止 · %1</source>
-            <translation>Stopping · %1</translation>
-        </message>
-        <message>
-            <source>服务端 · %1</source>
-            <translation>Server · %1</translation>
-        </message>
-        <message>
-            <source>%1 · 启动器重启后接回</source>
-            <translation>%1 · Reattached after launcher restart</translation>
         </message>
         <message>
             <source>不是有效的 class 文件</source>
@@ -38390,6 +38442,142 @@ Wait a minute or two and retry.</translation>
             <source>核对启动入口</source>
             <translation>Check launch entry</translation>
         </message>
+        <message>
+            <source>本次未选择模组，副本不会复制或下载模组。</source>
+            <translation>No mods selected. No mods will be copied or downloaded to the new instance.</translation>
+        </message>
+        <message>
+            <source>%1 → %2</source>
+            <translation>%1 → %2</translation>
+        </message>
+        <message>
+            <source>保留启用：%1</source>
+            <translation>Keep %1 enabled</translation>
+        </message>
+        <message>
+            <source>禁用并保留文件：%1</source>
+            <translation>Disable %1 and keep the file</translation>
+        </message>
+        <message>
+            <source>
+正在计算原地升级所需空间…</source>
+            <translation>
+Calculating disk space for the in-place upgrade…</translation>
+        </message>
+        <message>
+            <source>核心已准备。请重新确认当前迁移方案。</source>
+            <translation>The game files are ready. Confirm the current transfer plan again.</translation>
+        </message>
+        <message>
+            <source>本地文件不支持目标版本时，可改用平台适配版。请确认待处理项，下一步将核对所选模组的必要前置。</source>
+            <translation>If a local file does not support the target, you can switch to a compatible release. Review pending items before checking required dependencies.</translation>
+        </message>
+        <message>
+            <source>采用建议版本</source>
+            <translation>Use suggested version</translation>
+        </message>
+        <message>
+            <source>重新检查</source>
+            <translation>Check again</translation>
+        </message>
+        <message>
+            <source>方案摘要</source>
+            <translation>Plan summary</translation>
+        </message>
+        <message>
+            <source>文件变更</source>
+            <translation>File changes</translation>
+        </message>
+        <message>
+            <source>前置检查已取消或超时。请重试。</source>
+            <translation>The dependency check was canceled or timed out. Try again.</translation>
+        </message>
+        <message>
+            <source>正在检查模组兼容性…</source>
+            <translation>Checking mod compatibility…</translation>
+        </message>
+        <message>
+            <source>正在核对所选模组及前置（%1/%2），完成后即可确认。</source>
+            <translation>Checking mods and dependencies (%1/%2). You can confirm when the check finishes.</translation>
+        </message>
+        <message>
+            <source>有 %1 个模组需要处理，请在下表改选或重新检查。</source>
+            <translation>Review %1 mods below or check again.</translation>
+        </message>
+        <message>
+            <source>前置检查未通过，请查看方案摘要。</source>
+            <translation>Dependency check failed. See the plan summary.</translation>
+        </message>
+        <message>
+            <source>前置版本冲突，正在查询可用版本…</source>
+            <translation>Dependency conflict. Looking for a compatible release…</translation>
+        </message>
+        <message>
+            <source>发现版本冲突。请核对下方建议，采用后会重新检查。</source>
+            <translation>Version conflict. Review the suggestion below. Applying it will run the check again.</translation>
+        </message>
+        <message>
+            <source>%1 需要更换 %2 的版本。
+原计划：%3
+建议改用：%4</source>
+            <translation>%1 requires a different version of %2.
+Planned version: %3
+Suggested version: %4</translation>
+        </message>
+        <message>
+            <source>无法确认所需版本，请重新检查或在下表改选。</source>
+            <translation>Could not verify the required release. Check again or change the selection below.</translation>
+        </message>
+        <message>
+            <source>平台：%1
+当前文件：%2</source>
+            <translation>Platform: %1
+Current file: %2</translation>
+        </message>
+        <message>
+            <source>与当前文件相同，无需重复下载</source>
+            <translation>The current file matches this release. No download needed.</translation>
+        </message>
+        <message>
+            <source>按前置要求选择 %1</source>
+            <translation>Selected %1 to meet dependency requirements</translation>
+        </message>
+        <message>
+            <source>系统控制台</source>
+            <translation>System console</translation>
+        </message>
+        <message>
+            <source>强制结束此服务端，未保存的进度可能丢失</source>
+            <translation>Force stop this server. Unsaved progress may be lost.</translation>
+        </message>
+        <message>
+            <source>在系统控制台查看输出和输入命令</source>
+            <translation>View output and enter commands in the system console</translation>
+        </message>
+        <message>
+            <source>打开实例日志文件（logs/latest.log）</source>
+            <translation>Open the instance log file (logs/latest.log)</translation>
+        </message>
+        <message>
+            <source>在系统控制台输入 stop 以保存并停止服务端</source>
+            <translation>Enter stop in the system console to save and stop the server</translation>
+        </message>
+        <message>
+            <source>已接回</source>
+            <translation>Reattached</translation>
+        </message>
+        <message>
+            <source>可强制结束</source>
+            <translation>Force stop available</translation>
+        </message>
+        <message>
+            <source>正在确认后台会话，连接后可停止服务端</source>
+            <translation>Checking the background session. You can stop the server once it connects.</translation>
+        </message>
+        <message>
+            <source>正在重连</source>
+            <translation>Reconnecting</translation>
+        </message>
     </context>
     <context>
         <name>QtAgentWebTransport</name>
@@ -39240,6 +39428,10 @@ Wait a minute or two and retry.</translation>
             <translation>Can't parse version list (response isn't a version manifest)</translation>
         </message>
         <message>
+            <source>未能获取完整的版本列表，请重试或切换来源。</source>
+            <translation>Couldn't load the full version list. Try again or switch sources.</translation>
+        </message>
+        <message>
             <source>%1失败（HTTP %2）：%3%4</source>
             <translation>%1 failed (HTTP %2): %3%4</translation>
         </message>
@@ -39627,6 +39819,14 @@ Wait a minute or two and retry.</translation>
 Restore defaults or edit it in General.</translation>
         </message>
         <message>
+            <source>配置包含 %1 项自定义属性</source>
+            <translation>Configuration includes %1 custom properties</translation>
+        </message>
+        <message>
+            <source>可在「常用设置 → 其他属性」中编辑这些键，如 %1。未编辑的值会保留。</source>
+            <translation>Edit these keys, such as %1, under Common settings → Other properties. Unchanged values are preserved.</translation>
+        </message>
+        <message>
             <source>入口文件不在当前目录中。</source>
             <translation>Entry file isn't in this folder.</translation>
         </message>
@@ -39707,14 +39907,6 @@ Close the app using the port, or change the port in General.</translation>
         <message>
             <source>新增或更改模组后需重启服务端。</source>
             <translation>Restart the server after adding or changing mods.</translation>
-        </message>
-        <message>
-            <source>配置包含 %1 项无法通过表单编辑的设置</source>
-            <translation>Config contains %1 settings not editable in the form</translation>
-        </message>
-        <message>
-            <source>以下设置（%1）可在「原始文本」中编辑。保存表单时将保留其原值。</source>
-            <translation>These settings (%1) can be edited in "Raw text". Their values are preserved when saving the form.</translation>
         </message>
         <message>
             <source>无法确定服务端启动 JAR</source>
@@ -40006,6 +40198,18 @@ Close the app using the port, or change the port in General.</translation>
         <message>
             <source>获取 %1 的版本信息失败：%2</source>
             <translation>Couldn't fetch version info for %1: %2</translation>
+        </message>
+        <message>
+            <source>版本信息不完整或校验失败，请刷新版本列表后重试。</source>
+            <translation>Version data is incomplete or failed verification. Refresh the version list and try again.</translation>
+        </message>
+        <message>
+            <source>首选源和备用源均失败。
+首选源：%1
+备用源：%2</source>
+            <translation>Both sources failed.
+Preferred source: %1
+Backup source: %2</translation>
         </message>
         <message>
             <source>下载 %1</source>
@@ -40401,8 +40605,20 @@ Close the app using the port, or change the port in General.</translation>
             <translation>Banned IPs</translation>
         </message>
         <message>
-            <source>%1 无法解析（%2）；未修改该文件。</source>
-            <translation>Can't parse %1 (%2); file wasn't modified.</translation>
+            <source>检查相邻记录之间是否缺少英文逗号。</source>
+            <translation>Check for a missing comma between entries.</translation>
+        </message>
+        <message>
+            <source>检查字段名后是否缺少英文冒号。</source>
+            <translation>Check for a missing colon after a field name.</translation>
+        </message>
+        <message>
+            <source>检查括号、引号和逗号是否正确。</source>
+            <translation>Check the brackets, quotes, and commas.</translation>
+        </message>
+        <message>
+            <source>%1 第 %2 行附近的 JSON 格式有误。%3修正后刷新名单。启动器未修改该文件。</source>
+            <translation>Invalid JSON near line %2 of %1. %3 Refresh the list after correcting the file. The launcher left it unchanged.</translation>
         </message>
         <message>
             <source>已过期（%1）</source>
@@ -40637,6 +40853,510 @@ Close the app using the port, or change the port in General.</translation>
         <message>
             <source>玩家无操作超过该时长后踢出；0 = 不踢出</source>
             <translation>Minutes before an idle player is kicked (0 = off)</translation>
+        </message>
+        <message>
+            <source>世界生成设置</source>
+            <translation>Generator settings</translation>
+        </message>
+        <message>
+            <source>自定义世界生成参数，具体格式取决于版本与世界类型</source>
+            <translation>Custom generation options depend on the game version and world type.</translation>
+        </message>
+        <message>
+            <source>管理员权限等级</source>
+            <translation>Operator permission level</translation>
+        </message>
+        <message>
+            <source>新管理员的默认权限，从 1 到 4 逐级增加</source>
+            <translation>Default permissions for new operators increase from 1 to 4.</translation>
+        </message>
+        <message>
+            <source>启用 Query 查询</source>
+            <translation>Enable Query</translation>
+        </message>
+        <message>
+            <source>允许外部工具通过 UDP 查询服务器信息</source>
+            <translation>Let external tools query server information over UDP.</translation>
+        </message>
+        <message>
+            <source>防止代理连接</source>
+            <translation>Prevent proxy connections</translation>
+        </message>
+        <message>
+            <source>验证登录时检查玩家连接来源，使用代理时可能无法加入</source>
+            <translation>Check where players connect from at sign-in. This may block players using proxies.</translation>
+        </message>
+        <message>
+            <source>最大世界半径</source>
+            <translation>Maximum world radius</translation>
+        </message>
+        <message>
+            <source>世界边界距坐标原点的最大距离，单位为方块</source>
+            <translation>Maximum distance from the origin to the world border, in blocks.</translation>
+        </message>
+        <message>
+            <source>世界类型</source>
+            <translation>World type</translation>
+        </message>
+        <message>
+            <source>生成新世界时使用的地形类型，名称随版本而异</source>
+            <translation>Terrain type for a new world. Names vary by version.</translation>
+        </message>
+        <message>
+            <source>启用 RCON</source>
+            <translation>Enable RCON</translation>
+        </message>
+        <message>
+            <source>允许远程执行控制台命令，请仅在可信网络中使用</source>
+            <translation>Allow remote console commands. Use only on trusted networks.</translation>
+        </message>
+        <message>
+            <source>强制默认游戏模式</source>
+            <translation>Force game mode</translation>
+        </message>
+        <message>
+            <source>玩家每次加入时都切换为默认游戏模式</source>
+            <translation>Set the default game mode each time a player joins.</translation>
+        </message>
+        <message>
+            <source>监听地址</source>
+            <translation>Server IP</translation>
+        </message>
+        <message>
+            <source>留空时监听所有本机网络接口</source>
+            <translation>Leave blank to listen on all local network interfaces.</translation>
+        </message>
+        <message>
+            <source>网络压缩阈值</source>
+            <translation>Network compression threshold</translation>
+        </message>
+        <message>
+            <source>达到该字节数的数据包会压缩，负值关闭压缩</source>
+            <translation>Compress packets at or above this many bytes. Negative values disable compression.</translation>
+        </message>
+        <message>
+            <source>最大建造高度</source>
+            <translation>Maximum build height</translation>
+        </message>
+        <message>
+            <source>旧版世界允许放置方块的高度上限</source>
+            <translation>Upper limit for block placement in older worlds.</translation>
+        </message>
+        <message>
+            <source>生成村民</source>
+            <translation>Spawn villagers</translation>
+        </message>
+        <message>
+            <source>允许在世界中生成村民</source>
+            <translation>Allow villagers to spawn in the world.</translation>
+        </message>
+        <message>
+            <source>生成动物</source>
+            <translation>Spawn animals</translation>
+        </message>
+        <message>
+            <source>允许在世界中生成动物</source>
+            <translation>Allow animals to spawn in the world.</translation>
+        </message>
+        <message>
+            <source>发送统计信息</source>
+            <translation>Send statistics</translation>
+        </message>
+        <message>
+            <source>旧版服务端向 Mojang 发送运行统计的开关</source>
+            <translation>Allow older servers to send usage statistics to Mojang.</translation>
+        </message>
+        <message>
+            <source>单刻耗时上限</source>
+            <translation>Maximum tick time</translation>
+        </message>
+        <message>
+            <source>单个游戏刻超出指定毫秒数时终止服务端，-1 表示关闭监视</source>
+            <translation>Stop the server if one tick exceeds this many milliseconds. Set to -1 to disable the watchdog.</translation>
+        </message>
+        <message>
+            <source>生成结构</source>
+            <translation>Generate structures</translation>
+        </message>
+        <message>
+            <source>在新生成的区块中生成村庄等结构</source>
+            <translation>Generate villages and other structures in new chunks.</translation>
+        </message>
+        <message>
+            <source>接受转服</source>
+            <translation>Accept transfers</translation>
+        </message>
+        <message>
+            <source>允许玩家从其他服务器转入</source>
+            <translation>Accept players transferred from other servers.</translation>
+        </message>
+        <message>
+            <source>允许的连接标识</source>
+            <translation>Allowed connection IDs</translation>
+        </message>
+        <message>
+            <source>允许连接的标识列表，按当前服务端的格式填写</source>
+            <translation>List of allowed connection IDs in the format this server accepts.</translation>
+        </message>
+        <message>
+            <source>向管理员广播控制台消息</source>
+            <translation>Broadcast console feedback</translation>
+        </message>
+        <message>
+            <source>将控制台命令的反馈发送给在线管理员</source>
+            <translation>Send console command feedback to online operators.</translation>
+        </message>
+        <message>
+            <source>向管理员广播 RCON 消息</source>
+            <translation>Broadcast RCON feedback</translation>
+        </message>
+        <message>
+            <source>将远程命令的反馈发送给在线管理员</source>
+            <translation>Send remote command feedback to online operators.</translation>
+        </message>
+        <message>
+            <source>问题反馈链接</source>
+            <translation>Bug report link</translation>
+        </message>
+        <message>
+            <source>提供给玩家的服务器问题反馈页面地址</source>
+            <translation>Address of the server issue reporting page for players.</translation>
+        </message>
+        <message>
+            <source>聊天刷屏阈值</source>
+            <translation>Chat spam threshold</translation>
+        </message>
+        <message>
+            <source>判定聊天消息过于频繁的时间阈值，单位为秒</source>
+            <translation>Time threshold for detecting chat spam, in seconds.</translation>
+        </message>
+        <message>
+            <source>命令刷屏阈值</source>
+            <translation>Command spam threshold</translation>
+        </message>
+        <message>
+            <source>判定命令过于频繁的时间阈值，单位为秒</source>
+            <translation>Time threshold for detecting command spam, in seconds.</translation>
+        </message>
+        <message>
+            <source>调试模式</source>
+            <translation>Debug mode</translation>
+        </message>
+        <message>
+            <source>输出更多调试信息，可能增加日志体积</source>
+            <translation>Write extra debug information, which can increase log size.</translation>
+        </message>
+        <message>
+            <source>启用行为准则</source>
+            <translation>Enable code of conduct</translation>
+        </message>
+        <message>
+            <source>让玩家加入时确认服务器行为准则</source>
+            <translation>Ask players to accept the server code of conduct when joining.</translation>
+        </message>
+        <message>
+            <source>启用 JMX 监控</source>
+            <translation>Enable JMX monitoring</translation>
+        </message>
+        <message>
+            <source>通过 Java 管理接口提供服务端运行指标</source>
+            <translation>Expose server metrics through the Java management interface.</translation>
+        </message>
+        <message>
+            <source>允许旧版状态查询</source>
+            <translation>Enable legacy status</translation>
+        </message>
+        <message>
+            <source>响应旧版客户端的服务器状态查询</source>
+            <translation>Respond to server status requests from older clients.</translation>
+        </message>
+        <message>
+            <source>允许状态查询</source>
+            <translation>Enable status</translation>
+        </message>
+        <message>
+            <source>在多人游戏列表中显示服务器状态</source>
+            <translation>Show server status in the multiplayer list.</translation>
+        </message>
+        <message>
+            <source>强制安全档案</source>
+            <translation>Enforce secure profiles</translation>
+        </message>
+        <message>
+            <source>仅允许使用有效签名档案密钥的玩家加入</source>
+            <translation>Require players to have a valid signed profile key.</translation>
+        </message>
+        <message>
+            <source>强制执行白名单</source>
+            <translation>Enforce whitelist</translation>
+        </message>
+        <message>
+            <source>重载白名单时踢出不再符合条件的玩家</source>
+            <translation>Disconnect ineligible players when the whitelist reloads.</translation>
+        </message>
+        <message>
+            <source>实体追踪距离比例</source>
+            <translation>Entity broadcast range</translation>
+        </message>
+        <message>
+            <source>按百分比调整向玩家发送实体更新的距离</source>
+            <translation>Scale the distance for sending entity updates to players, in percent.</translation>
+        </message>
+        <message>
+            <source>函数权限等级</source>
+            <translation>Function permission level</translation>
+        </message>
+        <message>
+            <source>数据包函数执行命令时使用的权限等级</source>
+            <translation>Permission level used when data pack functions run commands.</translation>
+        </message>
+        <message>
+            <source>隐藏在线玩家列表</source>
+            <translation>Hide online players</translation>
+        </message>
+        <message>
+            <source>状态查询仅显示人数，不返回玩家名称</source>
+            <translation>Show the player count without player names in status responses.</translation>
+        </message>
+        <message>
+            <source>初始禁用的数据包</source>
+            <translation>Initially disabled packs</translation>
+        </message>
+        <message>
+            <source>新建世界时禁用的数据包列表</source>
+            <translation>Data packs to disable when creating a world.</translation>
+        </message>
+        <message>
+            <source>初始启用的数据包</source>
+            <translation>Initially enabled packs</translation>
+        </message>
+        <message>
+            <source>新建世界时启用的数据包列表</source>
+            <translation>Data packs to enable when creating a world.</translation>
+        </message>
+        <message>
+            <source>密钥轮换周期</source>
+            <translation>Key rotation period</translation>
+        </message>
+        <message>
+            <source>自动更换密钥的时间间隔，单位为秒</source>
+            <translation>Interval between key rotations, in seconds.</translation>
+        </message>
+        <message>
+            <source>记录 IP 地址</source>
+            <translation>Log IP addresses</translation>
+        </message>
+        <message>
+            <source>允许将玩家的 IP 地址写入服务端日志</source>
+            <translation>Record player IP addresses in server logs.</translation>
+        </message>
+        <message>
+            <source>管理接口允许的来源</source>
+            <translation>Allowed management origins</translation>
+        </message>
+        <message>
+            <source>允许访问管理接口的来源列表</source>
+            <translation>Origins allowed to access the management interface.</translation>
+        </message>
+        <message>
+            <source>启用管理接口</source>
+            <translation>Enable management interface</translation>
+        </message>
+        <message>
+            <source>允许外部工具管理服务端，请限制访问范围</source>
+            <translation>Allow external tools to manage the server. Restrict access to trusted clients.</translation>
+        </message>
+        <message>
+            <source>管理接口监听地址</source>
+            <translation>Management host</translation>
+        </message>
+        <message>
+            <source>管理接口绑定的本地网络地址</source>
+            <translation>Local network address used by the management interface.</translation>
+        </message>
+        <message>
+            <source>管理接口端口</source>
+            <translation>Management port</translation>
+        </message>
+        <message>
+            <source>外部工具连接管理接口时使用的端口</source>
+            <translation>Port used by external management tools.</translation>
+        </message>
+        <message>
+            <source>管理接口密钥</source>
+            <translation>Management secret</translation>
+        </message>
+        <message>
+            <source>管理接口的身份验证凭据，请勿分享</source>
+            <translation>Credential for the management interface. Keep it private.</translation>
+        </message>
+        <message>
+            <source>管理接口 TLS 加密</source>
+            <translation>Enable management TLS</translation>
+        </message>
+        <message>
+            <source>加密管理工具与服务端之间的连接</source>
+            <translation>Encrypt connections between management tools and the server.</translation>
+        </message>
+        <message>
+            <source>管理接口密钥库</source>
+            <translation>Management keystore</translation>
+        </message>
+        <message>
+            <source>保存 TLS 证书和私钥的密钥库路径</source>
+            <translation>Keystore path for the TLS certificate and private key.</translation>
+        </message>
+        <message>
+            <source>管理接口密钥库密码</source>
+            <translation>Management keystore password</translation>
+        </message>
+        <message>
+            <source>用于读取 TLS 密钥库的密码，请勿分享</source>
+            <translation>Password for the TLS keystore. Keep it private.</translation>
+        </message>
+        <message>
+            <source>连锁更新上限</source>
+            <translation>Chained update limit</translation>
+        </message>
+        <message>
+            <source>限制一系列相邻方块更新的次数</source>
+            <translation>Maximum number of chained neighbor block updates.</translation>
+        </message>
+        <message>
+            <source>无人时暂停</source>
+            <translation>Pause when empty</translation>
+        </message>
+        <message>
+            <source>最后一名玩家离开后，等待多少秒暂停游戏</source>
+            <translation>Seconds to wait before pausing after the last player leaves.</translation>
+        </message>
+        <message>
+            <source>Query 查询端口</source>
+            <translation>Query port</translation>
+        </message>
+        <message>
+            <source>接收服务器信息查询的 UDP 端口</source>
+            <translation>UDP port for server information queries.</translation>
+        </message>
+        <message>
+            <source>数据包速率限制</source>
+            <translation>Packet rate limit</translation>
+        </message>
+        <message>
+            <source>限制玩家每秒发送的数据包数量，0 表示不限制</source>
+            <translation>Limit packets sent per player per second. Set to 0 for no limit.</translation>
+        </message>
+        <message>
+            <source>RCON 密码</source>
+            <translation>RCON password</translation>
+        </message>
+        <message>
+            <source>远程控制台的登录密码，请勿分享</source>
+            <translation>Password for the remote console. Keep it private.</translation>
+        </message>
+        <message>
+            <source>RCON 端口</source>
+            <translation>RCON port</translation>
+        </message>
+        <message>
+            <source>远程控制台连接使用的端口</source>
+            <translation>Port for remote console connections.</translation>
+        </message>
+        <message>
+            <source>区域文件压缩方式</source>
+            <translation>Region file compression</translation>
+        </message>
+        <message>
+            <source>保存世界区块数据时使用的压缩算法</source>
+            <translation>Compression algorithm for saving world chunks.</translation>
+        </message>
+        <message>
+            <source>强制使用服务器资源包</source>
+            <translation>Require resource pack</translation>
+        </message>
+        <message>
+            <source>拒绝资源包的玩家无法加入</source>
+            <translation>Players who decline the resource pack cannot join.</translation>
+        </message>
+        <message>
+            <source>资源包标识</source>
+            <translation>Resource pack ID</translation>
+        </message>
+        <message>
+            <source>用于区分服务器资源包的 UUID</source>
+            <translation>UUID identifying the server resource pack.</translation>
+        </message>
+        <message>
+            <source>资源包提示</source>
+            <translation>Resource pack prompt</translation>
+        </message>
+        <message>
+            <source>玩家收到资源包请求时显示的自定义消息</source>
+            <translation>Custom message shown with the resource pack request.</translation>
+        </message>
+        <message>
+            <source>服务器联系信息</source>
+            <translation>Server contact details</translation>
+        </message>
+        <message>
+            <source>在服务器状态中提供的联系方式</source>
+            <translation>Contact information supplied with the server status.</translation>
+        </message>
+        <message>
+            <source>状态心跳间隔</source>
+            <translation>Status heartbeat interval</translation>
+        </message>
+        <message>
+            <source>发送服务器状态心跳的时间间隔</source>
+            <translation>Interval between server status heartbeats.</translation>
+        </message>
+        <message>
+            <source>同步写入区块</source>
+            <translation>Synchronous chunk writes</translation>
+        </message>
+        <message>
+            <source>区块保存时等待写入完成，可能影响磁盘性能</source>
+            <translation>Wait for writes to complete when saving chunks. This can affect disk performance.</translation>
+        </message>
+        <message>
+            <source>文本过滤配置</source>
+            <translation>Text filtering configuration</translation>
+        </message>
+        <message>
+            <source>文本过滤服务的连接设置，可能包含凭据</source>
+            <translation>Text filter connection settings may contain credentials.</translation>
+        </message>
+        <message>
+            <source>文本过滤版本</source>
+            <translation>Text filtering version</translation>
+        </message>
+        <message>
+            <source>文本过滤服务使用的协议版本</source>
+            <translation>Protocol version for the text filtering service.</translation>
+        </message>
+        <message>
+            <source>使用原生网络传输</source>
+            <translation>Use native transport</translation>
+        </message>
+        <message>
+            <source>在支持的平台上使用系统原生网络接口</source>
+            <translation>Use native network transport on supported platforms.</translation>
+        </message>
+        <message>
+            <source>旧版资源包校验值</source>
+            <translation>Legacy resource pack hash</translation>
+        </message>
+        <message>
+            <source>旧版服务端校验资源包所用的 SHA-1</source>
+            <translation>SHA-1 used by older servers to verify the resource pack.</translation>
+        </message>
+        <message>
+            <source>广播玩家成就</source>
+            <translation>Announce achievements</translation>
+        </message>
+        <message>
+            <source>旧版服务端向其他玩家公布获得的成就</source>
+            <translation>Announce player achievements on older servers.</translation>
         </message>
     </context>
     <context>
@@ -40927,6 +41647,14 @@ Close the app using the port, or change the port in General.</translation>
             <source>服务端使用的 Java 版本过旧，已停止失败的启动；请选择匹配的 Java 后重试。</source>
             <translation>Server Java version is too old; stopped failed launch. Select a compatible Java and retry.</translation>
         </message>
+        <message>
+            <source>无法连接服务端后台控制台（%1），正在重试。</source>
+            <translation>Can't connect to the background server console (%1). Retrying.</translation>
+        </message>
+        <message>
+            <source>未能安全结束服务端后台进程，正在重新确认会话。</source>
+            <translation>Couldn't safely stop the background server process. Rechecking the session.</translation>
+        </message>
     </context>
     <context>
         <name>ServerSettingsController</name>
@@ -41086,6 +41814,10 @@ Close the app using the port, or change the port in General.</translation>
             <translation>Player lists</translation>
         </message>
         <message>
+            <source>刷新名单</source>
+            <translation>Refresh list</translation>
+        </message>
+        <message>
             <source>名称</source>
             <translation>Name</translation>
         </message>
@@ -41102,8 +41834,24 @@ Close the app using the port, or change the port in General.</translation>
             <translation>Java path</translation>
         </message>
         <message>
+            <source>内存分配</source>
+            <translation>Memory allocation</translation>
+        </message>
+        <message>
             <source>跟随全局 Java 设置</source>
             <translation>Use global Java settings</translation>
+        </message>
+        <message>
+            <source>显示的是预估值。启动时根据可用内存和启用的模组数量自动分配。</source>
+            <translation>Estimated allocation. The value is recalculated at launch based on available memory and the number of enabled mods.</translation>
+        </message>
+        <message>
+            <source>已保存的值超过本机上限 %1 MB，请调整后再启动。</source>
+            <translation>The saved value exceeds the limit of %1 MB on this computer. Lower it before launching.</translation>
+        </message>
+        <message>
+            <source>可拖动滑条或输入数值，本机上限为 %1 MB。</source>
+            <translation>Drag the slider or enter a value up to %1 MB.</translation>
         </message>
         <message>
             <source>浏览…</source>
@@ -41170,6 +41918,10 @@ Close the app using the port, or change the port in General.</translation>
             <translation>Create upgraded copy</translation>
         </message>
         <message>
+            <source>跟随全局，当前为自动分配。显示的是预估值，启动时会重新计算。</source>
+            <translation>Global settings use automatic allocation. This estimate is recalculated at launch.</translation>
+        </message>
+        <message>
             <source>%1（启动世界）</source>
             <translation>%1 (startup world)</translation>
         </message>
@@ -41226,10 +41978,6 @@ Close the app using the port, or change the port in General.</translation>
             <translation>Manual</translation>
         </message>
         <message>
-            <source>分配方式</source>
-            <translation>Allocation</translation>
-        </message>
-        <message>
             <source>可分行填写，含空格的参数请用双引号包裹。此处的 -Xmx 会覆盖上方的最大内存。</source>
             <translation>You can enter arguments on separate lines. Put arguments containing spaces in double quotes. An -Xmx value here overrides the memory limit above.</translation>
         </message>
@@ -41242,16 +41990,12 @@ Close the app using the port, or change the port in General.</translation>
             <translation>Export redacted text…</translation>
         </message>
         <message>
-            <source>预览和导出均已脱敏，最多保留末尾 512 KiB。分享前请检查聊天等内容。</source>
-            <translation>Previews and exports are redacted and limited to the last 512 KiB. Check chat messages and other content before sharing.</translation>
+            <source>预览和导出均已脱敏，最多保留末尾 512 KiB。预览显示最后 2 万行，超长行折叠中段。分享前请检查聊天内容。</source>
+            <translation>Preview and export redact sensitive data and keep the last 512 KiB. The preview shows the last 20,000 lines and shortens very long lines. Review chat messages before sharing.</translation>
         </message>
         <message>
             <source>沿用启动脚本</source>
             <translation>Use startup script</translation>
-        </message>
-        <message>
-            <source>跟随全局，启动时自动分配内存。</source>
-            <translation>Global settings allocate memory automatically at startup.</translation>
         </message>
         <message>
             <source>跟随全局，最大内存为 %1 MB。</source>
@@ -41264,14 +42008,6 @@ Close the app using the port, or change the port in General.</translation>
         <message>
             <source>启动设置尚未保存</source>
             <translation>Unsaved changes to launch settings</translation>
-        </message>
-        <message>
-            <source>启动时根据可用内存和启用的模组数量自动分配。</source>
-            <translation>Memory is allocated at startup based on available memory and the number of enabled mods.</translation>
-        </message>
-        <message>
-            <source>此服务端的最大内存为 %1 MB。</source>
-            <translation>This server can use up to %1 MB of memory.</translation>
         </message>
         <message>
             <source>选择本地文件，也可以将文件拖到这里。</source>
@@ -44000,6 +44736,10 @@ Only adds files; doesn't delete or overwrite existing files on target.</translat
             <source>无法识别目标版本。确认兼容性后再选择是否迁移。</source>
             <translation>Can't detect target version. Verify compatibility before migrating.</translation>
         </message>
+        <message>
+            <source>原理图</source>
+            <translation>Schematics</translation>
+        </message>
     </context>
     <context>
         <name>UiLanguage</name>
@@ -44268,6 +45008,34 @@ Back up the instance first. Continue anyway?</translation>
             <source>、</source>
             <translation>, </translation>
         </message>
+        <message>
+            <source>「%1」缺少必要前置「%2」。</source>
+            <translation>"%1" is missing the required dependency "%2".</translation>
+        </message>
+        <message>
+            <source>「%1」要求前置「%2」满足 %3，已安装版本不符。</source>
+            <translation>"%1" requires "%2" %3. The installed version falls outside this range.</translation>
+        </message>
+        <message>
+            <source>「%1」与已安装的「%2」冲突（%3）。</source>
+            <translation>"%1" conflicts with the installed mod "%2" (%3).</translation>
+        </message>
+        <message>
+            <source>「%1」和「%2」重复提供模组「%3」。</source>
+            <translation>Both "%1" and "%2" provide the mod "%3".</translation>
+        </message>
+        <message>
+            <source>「%1」和「%2」属于同一项目，请只替换其中一个文件。</source>
+            <translation>"%1" and "%2" belong to the same project. Choose only one file to replace.</translation>
+        </message>
+        <message>
+            <source>计划中的发行版或文件与预览不一致，请重新检查。</source>
+            <translation>The planned release or file differs from the preview. Check again.</translation>
+        </message>
+        <message>
+            <source>计划中缺少已选文件「%1」，请重新检查。</source>
+            <translation>The selected file "%1" is missing from the plan. Check again.</translation>
+        </message>
     </context>
     <context>
         <name>UpgradePageState</name>
@@ -44374,6 +45142,46 @@ Back up the instance first. Continue anyway?</translation>
             <source>一致</source>
             <translation>Match</translation>
         </message>
+        <message>
+            <source>当前文件可直接使用</source>
+            <translation>Current file supported</translation>
+        </message>
+        <message>
+            <source>有适配版，建议替换</source>
+            <translation>Compatible release available</translation>
+        </message>
+        <message>
+            <source>未找到适配版</source>
+            <translation>No compatible release found</translation>
+        </message>
+        <message>
+            <source>建议替换为 %1</source>
+            <translation>Replace with %1</translation>
+        </message>
+        <message>
+            <source>可选安装 %1</source>
+            <translation>Optional install: %1</translation>
+        </message>
+        <message>
+            <source>建议保留当前文件</source>
+            <translation>Keep the current file</translation>
+        </message>
+        <message>
+            <source>建议禁用并保留文件</source>
+            <translation>Disable and keep the file</translation>
+        </message>
+        <message>
+            <source>请核对后选择处理方式</source>
+            <translation>Review and choose an action</translation>
+        </message>
+        <message>
+            <source>可跳过安装</source>
+            <translation>You can skip installation</translation>
+        </message>
+        <message>
+            <source>平台版本 %1</source>
+            <translation>Release %1</translation>
+        </message>
     </context>
     <context>
         <name>UpgradeReportDialog</name>
@@ -44412,6 +45220,26 @@ Back up the instance first. Continue anyway?</translation>
         <message>
             <source>必要内容均已明确处理。</source>
             <translation>All required items resolved.</translation>
+        </message>
+        <message>
+            <source>搜索模组、版本或依据</source>
+            <translation>Search mods, versions, or details</translation>
+        </message>
+        <message>
+            <source>显示可直接使用的项目</source>
+            <translation>Show supported files</translation>
+        </message>
+        <message>
+            <source>建议与依据</source>
+            <translation>Recommendations and details</translation>
+        </message>
+        <message>
+            <source>可直接使用 %1 项，建议替换 %2 项。</source>
+            <translation>%1 supported, %2 suggested replacements.</translation>
+        </message>
+        <message>
+            <source>没有符合筛选条件的项目。</source>
+            <translation>No items match the filter.</translation>
         </message>
     </context>
     <context>
