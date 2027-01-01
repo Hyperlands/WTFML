@@ -96,12 +96,17 @@ void armOpening(QWidget *window) {
     if (glow != nullptr) glow->setEnabled(false);
     const auto lightGlow = [glow]() {
         if (glow == nullptr || glow->isEnabled()) return;
+        if (!Anim::enabled()) {
+            glow->setEnabled(true);
+            return;
+        }
         const QColor full = glow->color();
         QColor clear = full;
         clear.setAlpha(0);
         glow->setColor(clear);  // 动画第一跳要等下一个计时器 tick，开着这一下先从透明起
         glow->setEnabled(true);
         auto *ramp = new QVariantAnimation(glow);
+        Anim::finishOnDisable(ramp);
         ramp->setDuration(kGlowMs);
         ramp->setStartValue(0.0);
         // 起止值必须同一类型：Qt 6 的 alphaF() 是 float，和 double 的 0.0 配不上插值器，
@@ -134,7 +139,12 @@ void armOpening(QWidget *window) {
         if (logo != nullptr) {
             QTimer::singleShot(kWriteDelay, logo, [logo]() {
                 if (logo == nullptr) return;
+                if (!Anim::enabled()) {
+                    logo->setWriteProgress(1.0);
+                    return;
+                }
                 auto *write = new QVariantAnimation(logo);
+                Anim::finishOnDisable(write);
                 write->setDuration(kWriteMs);
                 write->setStartValue(0.0);
                 write->setEndValue(1.0);  // 线性：节奏在书写时刻表里

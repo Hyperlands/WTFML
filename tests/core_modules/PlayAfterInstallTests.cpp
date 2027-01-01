@@ -314,11 +314,11 @@ void runPlayAfterInstallTests() {
         const auto lastNote = [&spy] {
             return spy.notes.isEmpty() ? QString() : spy.notes.constLast().at(1).toString();
         };
-        // 这一发启动走主页选中的实例，内存跟设置页走：写实例覆盖对这次启动不生效，所以只提醒。
+        // 用本次启动真正生效的堆上限提醒。
         const auto settingsNote = [](int requiredGb, int effectiveGb) {
             return QCoreApplication::translate(
                        "PlayAfterInstall",
-                       "整合包需要 %1 GB 内存，设置页当前最多分配 %2 GB，启动时可能卡顿。")
+                       "整合包需要 %1 GB 内存，此实例当前最多分配 %2 GB，启动时可能卡顿。")
                 .arg(requiredGb)
                 .arg(effectiveGb);
         };
@@ -333,7 +333,7 @@ void runPlayAfterInstallTests() {
         rig.afterInstall.setMemoryProbe([&facts](const QString &) { return facts; });
         installAndSucceed(QStringLiteral("内存紧的"));
         check(spy.notes.size() == 1 && lastNote() == settingsNote(6, 4),
-              "★ PA11 放得下：只提醒设置页当前分配 4 GB，说的是 6 GB（不是建议值的 8 GB）",
+              "★ PA11 放得下：只提醒实例当前分配 4 GB，说的是 6 GB（不是建议值的 8 GB）",
               lastNote());
         check(spy.memory.size() == 1 && spy.memory.constFirst().at(1).toString() == lastNote(),
               "PA11 memoryNotice 照发同一句（HUD 那头已不接，测试和别的宿主还用）");

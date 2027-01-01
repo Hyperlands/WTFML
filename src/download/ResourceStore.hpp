@@ -73,6 +73,15 @@ public:
     /// 主窗口收进 HUD / 托盘时释放运行期图标副本。盘上缓存不动，重新打开时可直接恢复。
     void releaseMemoryCache();
 
+    /// 会话内只复用已核对的名字和加载器声明。项目支持范围和某一发行版的范围分开存。
+    QString dependencyLabel(ResourceCatalog::Source source, const QString &project, const QString &version) const;
+    void rememberDependencyLabel(ResourceCatalog::Source source, const QString &project,
+                                 const QString &version, const QString &label);
+    QStringList dependencyLoaders(ResourceCatalog::Source source, const QString &project,
+                                  const QString &version = {}) const;
+    void rememberDependencyLoaders(ResourceCatalog::Source source, const QString &project,
+                                   const QString &version, const QStringList &loaders);
+
     /// CurseForge 那两发请求要用的设置（**和 VersionManager 那一对是同一件事、同一个来源**：
     /// 都是 MainWindow 从 LauncherSettings 推过来，判断和取舍都在
     /// `ModpackImport::curseForgeApiBase()` 上面，这里只负责存）。
@@ -405,6 +414,8 @@ public:
     static constexpr int kVersionListBodyLimit = 16 * 1024 * 1024;
 
 signals:
+    /// 整合包全名首屏先到先显示，缩写仍在查。最终状态和分页仍只由 searchFinished 提交一次。
+    void searchPreview(const QString &requestKey, const ResourceCatalog::SearchResult &result);
     /// 搜索回来了（成功和失败都发）。
     void searchFinished(const QString &requestKey, const ResourceCatalog::SearchResult &result);
 
@@ -458,7 +469,7 @@ private:
         QNetworkRequest request;
         ResourceCatalog::SearchCursor cursor;
     };
-    void searchNext(const QString &requestKey, ResourceCatalog::Source source,
+    void searchNext(const QString &requestKey, ResourceCatalog::Kind kind, ResourceCatalog::Source source,
                     QList<SearchRequest> requests, ResourceCatalog::SearchResult result);
     /// CurseForge 版本列表的下一页（见 `fetchVersions(..., allPages=true)`）。状态在
     /// `m_versionsPages` 里，取消时整格摘掉即可，不靠 lambda 自持。
@@ -578,6 +589,8 @@ private:
     /// 这一趟运行的副本，命中它连盘都不用读。按估算的像素字节数限制，避免翻页或反复搜索
     /// 后把所有图标一直留在私有内存里。盘上缓存仍然保留，淘汰后再次显示只需读盘。
     QCache<QString, QPixmap> m_icons{16 * 1024 * 1024};
+    struct DependencyMetadata { QString label; QStringList loaders; };
+    QCache<QString, DependencyMetadata> m_dependencyLabels{1024};
     /// 正在问的图标（同一格别问两遍）。
     QSet<QString> m_iconPending;
     /// 明确没有图标的（HTTP 404）。注意这和"这次没取到"**不是一回事**：网络失败不进这里，

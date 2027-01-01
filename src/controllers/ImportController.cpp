@@ -911,7 +911,7 @@ bool ImportController::resolveInstallerJavaForPack(const ModpackImport::Pack &pa
 void ImportController::importModpackOneClick(const QString &zipPath,
                                              const QString &confirmedInstanceName,
                                              Tasks::TaskId taskId, bool allowRename, const QString &coverCacheId,
-                                             const QString &packTitle) {
+                                             const QString &packTitle, const ModpackImport::Origin &origin) {
     if (!importTaskPending(taskId)) return;
     // 同 importModpackFromFile() 那两道闸（m_downloadInFlight / m_importFlow），见那里。
     if (m_owner->m_downloadInFlight) {
@@ -930,8 +930,8 @@ void ImportController::importModpackOneClick(const QString &zipPath,
         InlineMessage::information(m_owner->m_ui->overlay(), tr("当前正忙"), reason);
         return;
     }
-    if (queueImportPrompt(taskId, [this, zipPath, confirmedInstanceName, taskId, allowRename, coverCacheId, packTitle] {
-            importModpackOneClick(zipPath, confirmedInstanceName, taskId, allowRename, coverCacheId, packTitle);
+    if (queueImportPrompt(taskId, [this, zipPath, confirmedInstanceName, taskId, allowRename, coverCacheId, packTitle, origin] {
+            importModpackOneClick(zipPath, confirmedInstanceName, taskId, allowRename, coverCacheId, packTitle, origin);
         })) {
         return;
     }
@@ -955,6 +955,7 @@ void ImportController::importModpackOneClick(const QString &zipPath,
     }
     const QString projectName = packTitle.trimmed();
     if (!projectName.isEmpty()) prepared->pack.name = projectName;
+    prepared->pack.origin = origin;
     if (queueImportPrompt(taskId, [this, prepared, confirmedInstanceName, taskId, allowRename, coverCacheId] {
             const FlowGuard flowGuard(m_importFlow);
             continueOneClickImport(*prepared, confirmedInstanceName, taskId, allowRename, coverCacheId);

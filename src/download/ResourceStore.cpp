@@ -198,15 +198,53 @@ ResourceStore::~ResourceStore() { abortAll(); }
 
 void ResourceStore::releaseMemoryCache() {
     m_icons.clear();
+    m_dependencyLabels.clear();
+}
+
+static QString dependencyLabelKey(ResourceCatalog::Source source, const QString &project, const QString &version) {
+    return ResourceCatalog::sourceKey(source) + QLatin1Char('|') + project + QLatin1Char('|') + version;
+}
+
+QString ResourceStore::dependencyLabel(ResourceCatalog::Source source, const QString &project,
+                                       const QString &version) const {
+    const auto *label = m_dependencyLabels.object(dependencyLabelKey(source, project, version));
+    return label ? label->label : QString();
+}
+
+void ResourceStore::rememberDependencyLabel(ResourceCatalog::Source source, const QString &project,
+                                           const QString &version, const QString &label) {
+    if (label.isEmpty() || label.size() > 512 || project.isEmpty() || project.contains(QLatin1Char('|')) ||
+        version.contains(QLatin1Char('|'))) return;
+    const auto key = dependencyLabelKey(source, project, version);
+    if (auto *entry = m_dependencyLabels.object(key)) entry->label = label;
+    else m_dependencyLabels.insert(key, new DependencyMetadata{label, {}});
+}
+
+QStringList ResourceStore::dependencyLoaders(ResourceCatalog::Source source, const QString &project,
+                                              const QString &version) const {
+    if (project.contains(QLatin1Char('|')) || version.contains(QLatin1Char('|'))) return {};
+    const auto *entry = m_dependencyLabels.object(dependencyLabelKey(source, project, version));
+    return entry ? entry->loaders : QStringList();
+}
+
+void ResourceStore::rememberDependencyLoaders(ResourceCatalog::Source source, const QString &project,
+                                               const QString &version, const QStringList &loaders) {
+    if (loaders.isEmpty() || loaders.size() > 64 || project.isEmpty() || project.contains(QLatin1Char('|')) ||
+        version.contains(QLatin1Char('|'))) return;
+    const auto key = dependencyLabelKey(source, project, version);
+    if (auto *entry = m_dependencyLabels.object(key)) entry->loaders = loaders;
+    else m_dependencyLabels.insert(key, new DependencyMetadata{{}, loaders});
 }
 
 void ResourceStore::setCurseForgeApiKey(const QString &apiKey) { m_curseForgeApiKey = apiKey.trimmed(); }
 
 void ResourceStore::setCurseForgeApiBaseOverride(const QString &base) {
+    if (m_curseForgeApiBaseOverride != base.trimmed()) m_dependencyLabels.clear();
     m_curseForgeApiBaseOverride = base.trimmed();
 }
 
 void ResourceStore::setModrinthApiBaseOverride(const QString &base) {
+    if (m_modrinthApiBaseOverride != base.trimmed()) m_dependencyLabels.clear();
     m_modrinthApiBaseOverride = base.trimmed();
 }
 
@@ -457,15 +495,23 @@ void ResourceStore::search(const QString &requestKey, ResourceCatalog::Kind kind
             kind, cursor.term, cursor.offset, limit, searchVersion, loader, source, category, base);
         requests.append({resourceRequest(url, headers), cursor});
     }
-    searchNext(requestKey, source, std::move(requests), std::move(result));
+    searchNext(requestKey, kind, source, std::move(requests), std::move(result));
 }
 
-void ResourceStore::searchNext(const QString &requestKey, ResourceCatalog::Source source,
+static void sortSearchHits(ResourceCatalog::SearchResult &result, ResourceCatalog::Kind kind) {
+    if (result.searchTerms.isEmpty() || result.searchTerms.first().isEmpty()) return;
+    std::stable_sort(result.hits.begin(), result.hits.end(), [&result, kind](const auto &left, const auto &right) {
+        return ResourceCatalog::searchRankForTerms(left, result.searchTerms, kind) <
+               ResourceCatalog::searchRankForTerms(right, result.searchTerms, kind);
+    });
+}
+
+void ResourceStore::searchNext(const QString &requestKey, ResourceCatalog::Kind kind, ResourceCatalog::Source source,
                                QList<SearchRequest> requests, ResourceCatalog::SearchResult result) {
     // Keep one active request per site under the original key, including cancellation and mirror fallback.
     const SearchRequest current = requests.takeFirst();
     startResourceGet(requestKey, current.request,
-        [this, requestKey, source, cursor = current.cursor,
+        [this, requestKey, kind, source, cursor = current.cursor,
          requests = std::move(requests), result = std::move(result)]
         (QNetworkReply *reply, const QString &jobError) mutable {
             const QString action = QCoreApplication::translate("ResourceStore", "搜索");
@@ -497,7 +543,14 @@ void ResourceStore::searchNext(const QString &requestKey, ResourceCatalog::Sourc
             }
 
             if (result.problem.isEmpty() && !requests.isEmpty()) {
-                searchNext(requestKey, source, std::move(requests), std::move(result));
+                if (kind == ResourceCatalog::Kind::Modpack && cursor.offset == 0 && !result.hits.isEmpty()) {
+                    sortSearchHits(result, kind);
+                    // 先接续请求再通知界面。预览出现后切换查询，取消键已能取消后一个词。
+                    searchNext(requestKey, kind, source, std::move(requests), result);
+                    emit searchPreview(requestKey, result);
+                } else {
+                    searchNext(requestKey, kind, source, std::move(requests), std::move(result));
+                }
                 return;
             }
             if (!result.problem.isEmpty()) {
@@ -513,12 +566,7 @@ void ResourceStore::searchNext(const QString &requestKey, ResourceCatalog::Sourc
                 });
                 result.totalHits = static_cast<int>(result.hits.size());
             }
-            if (!result.searchTerms.first().isEmpty()) {
-                std::stable_sort(result.hits.begin(), result.hits.end(), [&result](const auto &left, const auto &right) {
-                    return ResourceCatalog::searchRankForTerms(left, result.searchTerms) <
-                           ResourceCatalog::searchRankForTerms(right, result.searchTerms);
-                });
-            }
+            sortSearchHits(result, kind);
             emit searchFinished(requestKey, result);
         });
 }

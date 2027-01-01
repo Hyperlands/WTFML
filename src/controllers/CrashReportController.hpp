@@ -33,6 +33,7 @@ public:
     };
 
     struct Host {
+        std::function<void(const QString &instanceId, const QString &page)> openSettings;
         std::function<void(const QString &)> log;
         /// 「使用智能体询问」：把这次崩溃的摘要、实例 id 与 crashKey 交给智能体页。空 = 没接。
         std::function<void(const QString &context, const QString &instanceId,

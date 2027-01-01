@@ -16,7 +16,11 @@
 #include "TitleBar.hpp"
 #include "WindowMotion.hpp"
 
+#include <QCheckBox>
 #include <QCloseEvent>
+#include <QProgressBar>
+#include <QScrollBar>
+#include <QSettings>
 #include <QGraphicsDropShadowEffect>
 #include <QMainWindow>
 #include <QVariantAnimation>
@@ -274,6 +278,58 @@ int UiWindowMotionCheck(QApplication &) {
         wait(300);
         check(doneCalled && !curtainShown(&host), "浮入 幕布收掉之后才回调 done");
         Anim::setEnabled(false);
+    }
+    // 中途开「减少动态效果」时，Qt 动画和手动采样的进度条都要收尾。
+    {
+        const bool wasEnabled = Anim::enabled();
+        QSettings settings;
+        const QString key = QStringLiteral("Look/ReduceMotion");
+        const QVariant saved = settings.value(key);
+        settings.remove(key);
+        check(!Anim::reduceMotionSetting(), "未配置时保留原有动效");
+        QMainWindow window;
+        MainWindowUI ui(&window);
+        auto *reduce = window.findChild<QCheckBox *>(QStringLiteral("reduceMotionCheck"));
+        check(reduce && !reduce->isChecked(), "外观设置提供默认关闭的「减少动态效果」");
+        if (reduce) {
+            QWidget host;
+            auto *target = new QPushButton(&host);
+            host.show();
+            wait(10);
+            int finished = 0;
+            int clicked = 0;
+            QObject::connect(target, &QPushButton::clicked, &host, [&] { ++clicked; });
+            Anim::setEnabled(true);
+            Anim::setManualClockForTest(true);
+            QProgressBar progress;
+            progress.setRange(0, 100);
+            Anim::smoothProgress(&progress, 10);
+            Anim::smoothProgress(&progress, 80);
+            QScrollBar scroll;
+            scroll.setRange(0, 100);
+            Anim::smoothScrollTo(&scroll, 80, 5000);
+            Anim::riseIn(target, 0, 5000, 12.0, [&] { ++finished; });
+            reduce->click();
+            check(!Anim::enabled() && Anim::reduceMotionSetting() && progress.value() == 80 && scroll.value() == 80,
+                  "切换后记住偏好，滚动与进度立刻到达目标");
+            Anim::smoothProgress(&progress, 90);
+            QApplication::processEvents();
+            check(progress.value() == 90, "过渡收尾不覆盖新到的进度");
+            check(finished == 1 && !curtainShown(&host) && target->isVisible(),
+                  "切换后收掉尚在浮入的幕布，完成回调仅一次");
+            Anim::setManualClockForTest(false);
+            Anim::pageAppear(target);
+            Anim::riseIn(target, 500, 5000, 12.0, [&] { ++finished; });
+            Anim::fogClose(&host, 5000, 10, [&] { ++finished; });
+            target->click();
+            check(finished == 3 && !curtainShown(&host) && clicked == 1,
+                  "跳过过渡时直接完成，按钮可操作");
+            reduce->click();
+            check(Anim::enabled() && !Anim::reduceMotionSetting(), "关闭「减少动态效果」立即恢复动效");
+        }
+        if (saved.isValid()) settings.setValue(key, saved);
+        else settings.remove(key);
+        Anim::setEnabled(wasEnabled);
     }
     return g_fail == 0 ? 0 : 1;
 }

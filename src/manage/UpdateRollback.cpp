@@ -16,9 +16,15 @@
 #include <QJsonValue>
 #include <QObject>
 #include <QSaveFile>
+#include <QSet>
 #include <QThread>
+#include <QUuid>
+#include <algorithm>
+#include <limits>
+#include <utility>
 
 #include "manage/FolderManager.hpp"
+#include "manage/RestoreJournal.hpp"
 #include "util/AppPaths.hpp"
 #include "util/WriteDirectoryGuard.hpp"
 
@@ -136,13 +142,16 @@ QByteArray manifestToJson(const Snapshot &snapshot) {
     root.insert(QStringLiteral("format"), formatTag());
     root.insert(kVersionField, kVersion);
     root.insert(kInstanceField, snapshot.instanceId);
-    root.insert(kCreatedField, snapshot.createdAt.toString(Qt::ISODate));
+    root.insert(kCreatedField, snapshot.createdAt.toString(Qt::ISODateWithMs));
+    if (snapshot.taskId) root.insert(QStringLiteral("task"), QString::number(snapshot.taskId));
+    if (!snapshot.previousKey.isEmpty()) root.insert(QStringLiteral("previous"), snapshot.previousKey);
     QJsonArray entries;
     for (const Entry &entry : snapshot.entries) {
         QJsonObject one;
         one.insert(kPathField, entry.relativePath);
         one.insert(kExistedField, entry.existed);
-        if (entry.existed) {
+        if (!entry.afterSha1.isEmpty()) one.insert(QStringLiteral("afterSha1"), entry.afterSha1);
+        if (entry.existed || !entry.sha1.isEmpty()) {
             one.insert(kSizeField, double(entry.size));
             one.insert(kSha1Field, entry.sha1);
         }
@@ -168,15 +177,24 @@ Snapshot manifestFromJson(const QByteArray &bytes, bool *ok) {
         return snapshot;  // 不是我们写的那种（不认识就一句话都不信）
     }
     snapshot.instanceId = root.value(kInstanceField).toString();
+    snapshot.taskId = root.value(QStringLiteral("task")).toString().toULongLong();
+    const auto key = root.value(QStringLiteral("previous")).toString();
+    if (!QUuid(key).isNull() && QUuid(key).toString(QUuid::WithoutBraces) == key) snapshot.previousKey = key;
     snapshot.createdAt = QDateTime::fromString(root.value(kCreatedField).toString(), Qt::ISODate);
     const QJsonArray entries = root.value(kEntriesField).toArray();
+    qint64 total = 0;
     for (const QJsonValue &value : entries) {
         const QJsonObject one = value.toObject();
         Entry entry;
         entry.relativePath = one.value(kPathField).toString();
+        // 缺少这一位不能推断为「原来不存在」，误判会让撤销把现有文件删除。
+        if (!one.value(kExistedField).isBool()) return Snapshot{};
         entry.existed = one.value(kExistedField).toBool();
-        entry.size = qint64(one.value(kSizeField).toDouble(0));
+        entry.size = one.value(kSizeField).toInteger(0);
+        if (entry.size < 0 || entry.size > std::numeric_limits<qint64>::max() - total) return {};
+        total += entry.size;
         entry.sha1 = one.value(kSha1Field).toString();
+        entry.afterSha1 = one.value(QStringLiteral("afterSha1")).toString();
         if (!isSafeRelativePath(entry.relativePath)) {
             return Snapshot{};  // 有一条不能用 = 整份不能用（见 .hpp 那段）
         }
@@ -192,7 +210,9 @@ Snapshot manifestFromJson(const QByteArray &bytes, bool *ok) {
 }
 
 Snapshot create(const QString &instanceDir, const QString &instanceId,
-                const QStringList &relativePaths, QString *problemOut, bool keepPrevious) {
+                const QStringList &relativePaths, QString *problemOut, bool keepPrevious,
+                const QHash<QString, QString> &addedHashes,
+                const QHash<QString, QString> &afterHashes, quint64 taskId) {
     if (problemOut != nullptr) {
         problemOut->clear();
     }
@@ -218,7 +238,7 @@ Snapshot create(const QString &instanceDir, const QString &instanceId,
     // 去重（同一条路径来两次 = 抄两遍、清单里两条），并挡掉不合法的。
     QStringList wanted;
     for (const QString &path : relativePaths) {
-        if (!isSafeRelativePath(path)) {
+        if (!isSafeRelativePath(path) || !RestoreJournal::ordinaryPath(instanceDir, QDir(instanceDir).filePath(path))) {
             if (problemOut != nullptr) {
                 *problemOut = QObject::tr("文件「%1」不在实例目录内，操作已取消。").arg(path);
             }
@@ -242,15 +262,27 @@ Snapshot create(const QString &instanceDir, const QString &instanceId,
     // （下载器正忙 / 另一套安装状态机占着 / 接口给的文件名不能用），调用方 discard() 一撤，
     // 旧的同样没了 —— 两次都是"一个字节都没动，用户却失去了『撤销上一次更新』"。
     // 摆新的失败 → 改名回来；这一批被拒（discard）→ 改名回来；只有这一批真开起来了，
-    // 调用方才 commit() 把它删掉。
+    // 调用方才 commit() 把它归档。
     const QString previous = dir + QStringLiteral(".previous");
-    // An interrupted preparation has not accepted a new batch. Restore the retained
-    // snapshot first, including when a partial new directory was already created.
+    if (!RestoreJournal::ordinaryPath(AppPaths::minecraftDir(), instanceDir) ||
+        !RestoreJournal::ordinaryPath(AppPaths::minecraftDir(), dir) ||
+        !RestoreJournal::ordinaryPath(AppPaths::minecraftDir(), previous)) {
+        if (problemOut) *problemOut = QObject::tr("此回滚点不可用（清单不完整或实例目录不存在）。");
+        return Snapshot{};
+    }
+    // 两份都完整说明中断时可能已经替换过文件，不能用旧点覆盖最新点。
+    if (keepPrevious && QFileInfo::exists(previous) &&
+        QFileInfo::exists(dir + QLatin1Char('/') + manifestName()) && !commit(instanceId)) {
+        if (problemOut) *problemOut = QObject::tr("无法恢复中断前的回滚点，未创建新快照。");
+        return {};
+    }
+    // 新清单尚未写完，恢复旧点。
     if (keepPrevious && QFileInfo::exists(previous)) {
         QFile retained(previous + QLatin1Char('/') + manifestName());
         bool valid = false;
         Snapshot retainedSnapshot;
-        if (retained.open(QIODevice::ReadOnly) && retained.size() <= 16 * 1024 * 1024)
+        if (RestoreJournal::ordinaryPath(previous, retained.fileName()) &&
+            retained.open(QIODevice::ReadOnly) && retained.size() <= 16 * 1024 * 1024)
             retainedSnapshot = manifestFromJson(retained.readAll(), &valid);
         retained.close();
         if (!valid || retainedSnapshot.instanceId != instanceId) {
@@ -309,13 +341,25 @@ Snapshot create(const QString &instanceDir, const QString &instanceId,
 
     snapshot.instanceId = instanceId;
     snapshot.createdAt = QDateTime::currentDateTime();
+    snapshot.taskId = taskId;
+    if (keepPrevious && QFileInfo::exists(previous))
+        snapshot.previousKey = QUuid::createUuid().toString(QUuid::WithoutBraces);
     snapshot.dir = dir;
 
     for (const QString &relative : wanted) {
         const QString source = instanceDir + QLatin1Char('/') + relative;
         Entry entry;
         entry.relativePath = relative;
+        entry.afterSha1 = afterHashes.value(relative).toLower();
         const QFileInfo info(source);
+        if (addedHashes.contains(relative)) {
+            if (info.exists() || info.isSymLink() || info.isJunction()) {
+                if (problemOut) *problemOut = QObject::tr("文件「%1」已变化，请刷新后重试。").arg(relative);
+                restorePrevious();
+                return Snapshot{};
+            }
+            entry.sha1 = addedHashes.value(relative);
+        }
         if (info.isFile()) {
             const QString target = filesDirOf(dir) + QLatin1Char('/') + relative;
             if (!QDir().mkpath(QFileInfo(target).absolutePath())) {
@@ -378,24 +422,20 @@ Snapshot create(const QString &instanceDir, const QString &instanceId,
     return snapshot;
 }
 
-Snapshot read(const QString &instanceId, bool *ok, QString *problemOut) {
+static Snapshot readAt(const QString &instanceId, const QString &dir, bool *ok = nullptr,
+                       QString *problemOut = nullptr) {
     if (ok != nullptr) {
         *ok = false;
     }
     if (problemOut != nullptr) {
         problemOut->clear();
     }
-    QString dir = snapshotDir(instanceId);
-    // Crash between retaining the previous snapshot and publishing the new manifest:
-    // keep rollback available immediately, not only after the next update attempt.
-    if (!QFileInfo::exists(dir + QLatin1Char('/') + manifestName())
-        && QFileInfo::exists(dir + QStringLiteral(".previous/") + manifestName()))
-        dir += QStringLiteral(".previous");
     QFile manifest(dir + QLatin1Char('/') + manifestName());
     if (!manifest.exists()) {
         return Snapshot{};  // 没有那一份 —— **不是错误**，从来没更新过就是这样
     }
-    if (!manifest.open(QIODevice::ReadOnly)) {
+    if (!RestoreJournal::ordinaryPath(AppPaths::minecraftDir(), manifest.fileName()) ||
+        manifest.size() > 16 * 1024 * 1024 || !manifest.open(QIODevice::ReadOnly)) {
         if (problemOut != nullptr) {
             *problemOut = QObject::tr("无法读取回滚清单：%1").arg(manifest.errorString());
         }
@@ -405,7 +445,7 @@ Snapshot read(const QString &instanceId, bool *ok, QString *problemOut) {
     manifest.close();
     bool parsed = false;
     Snapshot snapshot = manifestFromJson(bytes, &parsed);
-    if (!parsed) {
+    if (!parsed || snapshot.instanceId != instanceId) {
         if (problemOut != nullptr) {
             *problemOut = QObject::tr("回滚点的清单无法解析（%1），不能用于还原。")
                               .arg(QDir::toNativeSeparators(manifest.fileName()));
@@ -419,10 +459,53 @@ Snapshot read(const QString &instanceId, bool *ok, QString *problemOut) {
     return snapshot;
 }
 
+Snapshot read(const QString &instanceId, bool *ok, QString *problemOut) {
+    QString dir = snapshotDir(instanceId);
+    // 中断时仍能读到上一份完整的清单。
+    if (!QFileInfo::exists(dir + QLatin1Char('/') + manifestName())
+        && QFileInfo::exists(dir + QStringLiteral(".previous/") + manifestName()))
+        dir += QStringLiteral(".previous");
+    return readAt(instanceId, dir, ok, problemOut);
+}
+
+static QString archiveDir(const QString &id) {
+    return snapshotDir(id) + QStringLiteral(".history");
+}
+
+// 清单只引用直接前驱。断档时绝不跨过缺失的一代，也不枚举或删除不属于这条链的目录。
+static Snapshot predecessor(const Snapshot &point) {
+    if (point.previousKey.isEmpty()) return {};
+    return readAt(point.instanceId, QDir(archiveDir(point.instanceId)).filePath(point.previousKey));
+}
+
+static QList<Snapshot> chain(const QString &id, int limit) {
+    const auto latest = read(id);
+    if (!latest.isValid()) return {};
+    QList<Snapshot> result{latest};
+    const auto previous = snapshotDir(id) + QStringLiteral(".previous");
+    if (latest.dir != previous && QFileInfo::exists(previous)) {
+        const auto point = readAt(id, previous);
+        if (!point.isValid()) return result;
+        result.append(point);
+    }
+    QSet<QString> visited;
+    while (result.size() < limit && !visited.contains(result.back().dir)) {
+        visited.insert(result.back().dir);
+        const auto point = predecessor(result.back());
+        if (!point.isValid() || visited.contains(point.dir)) break;
+        result.append(point);
+    }
+    return result;
+}
+
+QList<Snapshot> history(const QString &id) { return chain(id, kMaxPoints); }
+
 bool discard(const QString &instanceId) {
     if (!WriteDirectoryGuard::acquire(AppPaths::minecraftDir())) return false;
     const QString dir = snapshotDir(instanceId);
     const QString previous = dir + QStringLiteral(".previous");
+    if (!RestoreJournal::ordinaryPath(AppPaths::minecraftDir(), dir) ||
+        !RestoreJournal::ordinaryPath(AppPaths::minecraftDir(), previous)) return false;
     if (QFileInfo::exists(previous)) {
         if (QFileInfo::exists(dir) && !removeTreeWithoutFollowingLinks(dir)) {
             return false;
@@ -437,11 +520,46 @@ bool discard(const QString &instanceId) {
 
 bool commit(const QString &instanceId) {
     if (!WriteDirectoryGuard::acquire(AppPaths::minecraftDir())) return false;
-    const QString previous = snapshotDir(instanceId) + QStringLiteral(".previous");
-    if (!QFileInfo::exists(previous)) {
-        return true;
+    const auto dir = snapshotDir(instanceId);
+    const auto latest = readAt(instanceId, dir);
+    const auto previous = dir + QStringLiteral(".previous");
+    if (!latest.isValid() || !RestoreJournal::ordinaryPath(AppPaths::minecraftDir(), previous)) return false;
+    if (QFileInfo::exists(previous)) {
+        if (latest.previousKey.isEmpty() || !readAt(instanceId, previous).isValid()) return false;
+        const QDir folder(archiveDir(instanceId));
+        const auto path = folder.filePath(latest.previousKey);
+        if (!RestoreJournal::ordinaryPath(AppPaths::minecraftDir(), path) ||
+            !folder.mkpath(QStringLiteral(".")) || !renameWithRetry(previous, path))
+            return false;
     }
-    return removeTreeWithoutFollowingLinks(previous);
+    const auto points = chain(instanceId, kMaxPoints + 1);
+    qint64 remaining = kMaxBytes - latest.totalBytes();
+    qsizetype keep = 1;
+    while (keep < points.size() && keep < kMaxPoints && points.at(keep).totalBytes() <= remaining)
+        remaining -= points.at(keep++).totalBytes();
+    // 从最早的一份开始淘汰，删除失败就停止，避免历史中间断层。
+    for (qsizetype i = points.size(); i > keep; --i) {
+        const auto &path = points.at(i - 1).dir;
+        if (!RestoreJournal::ordinaryPath(AppPaths::minecraftDir(), path) ||
+            !removeTreeWithoutFollowingLinks(path)) return false;
+    }
+    return true;
+}
+
+bool consume(const Snapshot &snapshot) {
+    const auto id = snapshot.instanceId;
+    if (!WriteDirectoryGuard::acquire(AppPaths::minecraftDir())) return false;
+    const auto current = read(id);
+    if (!current.isValid() || current.dir != snapshot.dir || manifestToJson(current) != manifestToJson(snapshot))
+        return false;
+    const auto previous = snapshotDir(id) + QStringLiteral(".previous");
+    if (!RestoreJournal::ordinaryPath(AppPaths::minecraftDir(), previous)) return false;
+    if (snapshot.dir == previous && !discard(id)) return false;
+    if (!QFileInfo::exists(previous)) {
+        const auto older = predecessor(current);
+        if (older.isValid() && !renameWithRetry(older.dir, previous)) return false;
+    } else if (!readAt(id, previous).isValid()) return false;
+    return discard(id);
 }
 
 RestoreResult restore(const Snapshot &snapshot, const QString &instanceDir) {
@@ -452,22 +570,64 @@ RestoreResult restore(const Snapshot &snapshot, const QString &instanceDir) {
         result.problems.append(lockProblem);
         return result;
     }
-    if (!snapshot.isValid() || !QFileInfo(instanceDir).isDir()) {
+    const QString expected = snapshotDir(snapshot.instanceId);
+    if (!snapshot.isValid() || !QFileInfo(instanceDir).isDir() ||
+        QDir(instanceDir) != QDir(AppPaths::versionDir(snapshot.instanceId)) ||
+        (snapshot.dir != expected && snapshot.dir != expected + QStringLiteral(".previous")) ||
+        !RestoreJournal::ordinaryPath(AppPaths::minecraftDir(), snapshot.dir) ||
+        !RestoreJournal::ordinaryPath(AppPaths::minecraftDir(), instanceDir)) {
         result.failed = 1;
         result.problems.append(QObject::tr("此回滚点不可用（清单不完整或实例目录不存在）。"));
         return result;
     }
+    // 改动任何文件前先核对整批备份和目标。允许重试上次已经成功恢复的条目。
+    for (const Entry &entry : snapshot.entries) {
+        const auto target = QDir(instanceDir).filePath(entry.relativePath);
+        const bool safe = isSafeRelativePath(entry.relativePath) && RestoreJournal::ordinaryPath(instanceDir, target);
+        if (entry.existed) {
+            const auto source = QDir(filesDirOf(snapshot.dir)).filePath(entry.relativePath);
+            if (!safe || !RestoreJournal::ordinaryPath(snapshot.dir, source) || !QFileInfo(source).isFile() ||
+                QFileInfo(source).size() != entry.size || entry.sha1.isEmpty() || sha1OfFile(source) != entry.sha1) {
+                ++result.failed;
+                result.problems.append(QObject::tr("回滚点中的「%1」无法读取或不完整，无法回滚。").arg(entry.relativePath));
+                continue;
+            }
+        }
+        const auto expectedHash = entry.existed ? entry.afterSha1 : entry.sha1;
+        if (safe && expectedHash.isEmpty()) continue;
+        if (safe && !QFileInfo::exists(target) && !entry.existed) continue;
+        const auto hash = safe ? sha1OfFile(target) : QString();
+        if (hash.isEmpty() || (hash != expectedHash && (!entry.existed || hash != entry.sha1))) {
+            ++result.failed;
+            result.problems.append(QObject::tr("文件「%1」已变化，请刷新后重试。").arg(entry.relativePath));
+        }
+    }
+    if (!result.ok()) return result;
     const auto note = [&result](const QString &text) {
         if (!result.problems.contains(text)) {
             result.problems.append(text);
         }
     };
 
-    for (const Entry &entry : snapshot.entries) {
+    auto entries = snapshot.entries;
+    std::stable_partition(entries.begin(), entries.end(), [](const Entry &e) { return e.existed; });
+    for (const Entry &entry : std::as_const(entries)) {
         const QString target = instanceDir + QLatin1Char('/') + entry.relativePath;
+        if (!isSafeRelativePath(entry.relativePath) || !RestoreJournal::ordinaryPath(instanceDir, target)) {
+            ++result.failed;
+            note(QObject::tr("文件「%1」不在实例目录内，操作已取消。").arg(entry.relativePath));
+            continue;
+        }
         if (!entry.existed) {
+            if (!result.ok()) break; // 主文件还未还原完成时，不能抢先删除它需要的前置。
             // 更新**添**上去的那一份：退回去就是让它消失。
             if (QFileInfo::exists(target)) {
+                if (!entry.sha1.isEmpty() && (QFileInfo(target).isSymLink() || QFileInfo(target).isJunction() ||
+                    sha1OfFile(target) != entry.sha1)) {
+                    ++result.failed;
+                    note(QObject::tr("文件「%1」已变化，请刷新后重试。").arg(entry.relativePath));
+                    continue;
+                }
                 if (QFile::remove(target)) {
                     ++result.removed;
                 } else {
@@ -478,7 +638,7 @@ RestoreResult restore(const Snapshot &snapshot, const QString &instanceDir) {
             continue;
         }
         const QString source = filesDirOf(snapshot.dir) + QLatin1Char('/') + entry.relativePath;
-        if (!QFileInfo(source).isFile()) {
+        if (!QFileInfo(source).isFile() || !RestoreJournal::ordinaryPath(snapshot.dir, source)) {
             ++result.failed;
             note(QObject::tr("回滚点中缺少「%1」。").arg(entry.relativePath));
             continue;
@@ -498,6 +658,7 @@ RestoreResult restore(const Snapshot &snapshot, const QString &instanceDir) {
             continue;
         }
         bool copied = true;
+        QCryptographicHash digest(QCryptographicHash::Sha1);
         QByteArray buffer(256 * 1024, Qt::Uninitialized);
         while (!in.atEnd()) {
             const qint64 got = in.read(buffer.data(), buffer.size());
@@ -505,8 +666,25 @@ RestoreResult restore(const Snapshot &snapshot, const QString &instanceDir) {
                 copied = false;
                 break;
             }
+            digest.addData(QByteArrayView(buffer.constData(), got));
         }
-        if (!copied || !out.commit()) {
+        // 先核对写入临时文件的内容，损坏的回滚副本不能覆盖目前还可用的模组。
+        if (!copied || in.error() != QFile::NoError || out.pos() != entry.size ||
+            QString::fromLatin1(digest.result().toHex()) != entry.sha1 ||
+            !RestoreJournal::ordinaryPath(instanceDir, target)) {
+            ++result.failed;
+            note(QObject::tr("无法替换「%1」。").arg(entry.relativePath));
+            continue;
+        }
+        if (!entry.afterSha1.isEmpty()) {
+            const auto live = sha1OfFile(target);
+            if (live != entry.afterSha1 && live != entry.sha1) {
+                ++result.failed;
+                note(QObject::tr("文件「%1」已变化，请刷新后重试。").arg(entry.relativePath));
+                continue;
+            }
+        }
+        if (!out.commit()) {
             ++result.failed;
             note(QObject::tr("无法替换「%1」。").arg(entry.relativePath));
             continue;

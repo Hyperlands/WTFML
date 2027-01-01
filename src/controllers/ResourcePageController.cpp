@@ -432,6 +432,7 @@ void ResourcePageController::fillGroups(bool positionInitialVersion) {
     // 没有匹配项时，不把其他加载器或其他细版本的前置显示成目标实例所需的前置。
     if (!preview && !matchTarget && !grouped.isEmpty()) preview = &grouped.first().versions.first();
     m_state.dependencies.clear();
+    m_state.dependencyParentLoaders = preview ? preview->loaders : QStringList();
     if (preview) m_state.dependencies = ModDependencies::displayedRequiredDependencies(*preview);
     updateDependencies();
 
@@ -452,7 +453,14 @@ void ResourcePageController::updateDependencies() {
     if (!m_state.open || m_page == nullptr) {
         return;
     }
-    const QList<ResourceCatalog::Dependency> &dependencies = m_state.dependencies;
+    ResourceCatalog::VersionEntry parent;
+    parent.loaders = m_state.dependencyParentLoaders;
+    parent.dependencies = m_state.dependencies;
+    const auto loaders = [this](const QString &id) {
+        return m_owner.m_resourceStore->dependencyLoaders(m_state.source, id);
+    };
+    const auto dependencies = ModDependencies::dependenciesForLoader(
+        parent, m_state.preferredLoader, m_state.source, loaders);
     if (dependencies.isEmpty()) {
         m_page->setDependencies(QString());   // 没有前置 = 这一行不画
         m_state.dependencyRequestKey.clear();
@@ -467,7 +475,9 @@ void ResourcePageController::updateDependencies() {
     for (const ResourceCatalog::Dependency &dependency : dependencies) {
         const QString name =
             m_owner.m_projectTitles.value(m_owner.projectTitleKey(m_state.source, dependency.projectId));
-        if (name.isEmpty()) {
+        const bool needsScope = !m_state.preferredLoader.isEmpty() && parent.loaders.size() >= 2 &&
+                                dependency.versionId.isEmpty() && loaders(dependency.projectId).isEmpty();
+        if (name.isEmpty() || needsScope) {
             // 这一页已经问过、而且没问着的（项目被删 / 限流 / 网络没通）**不再问**：
             // 再问一次的结果多半还是空的，而"回来一次就再发一发"正是 R3 那个死循环。
             // 这一页开着的时候只问一次，收页再清（见 `dependencyAskedIds`）。
@@ -513,6 +523,10 @@ void ResourcePageController::onProjectsFinished(const QString &requestKey,
         return;
     }
     m_owner.rememberProjectTitles(hits, m_state.source);
+    for (const auto &hit : hits) {
+        if (hit.source == m_state.source && m_state.dependencyAskedIds.contains(hit.projectId))
+            m_owner.m_resourceStore->rememberDependencyLoaders(hit.source, hit.projectId, {}, hit.explicitLoaders);
+    }
     // 没取到**不是错误**（那一页上还有"有几条"那句），所以不弹窗、只记一句日志 ——
     // 和前置那一趟同一条规矩（见 `ResourceInstallController::onProjectsFinished`）。
     if (!problem.isEmpty()) {
@@ -680,7 +694,7 @@ void ResourcePageController::onDownloadFinished(const QString &label, bool succe
         m_owner.beginFolderSwitchHold();
         QTimer::singleShot(0, this, [this, pending, activeTask] {
             m_owner.importModpackOneClick(pending.path, pending.instanceName, activeTask, pending.coverCacheId,
-                                          pending.packTitle);
+                                          pending.packTitle, pending.packOrigin);
             m_owner.endFolderSwitchHold();
         });
         return;

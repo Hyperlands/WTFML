@@ -448,21 +448,17 @@ void ConnectionsController::setup() {
     if (QLineEdit *search = m_owner->m_ui->getInstanceSearchEdit()) {
         connect(search, &QLineEdit::textChanged, m_owner, [this] { m_owner->rebuildInstanceTree(); });
     }
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < MainWindowUI::instanceFilterButtonCount; ++i) {
         const auto which = static_cast<MainWindowUI::InstanceFilterButton>(i);
         QPushButton *button = m_owner->m_ui->getInstanceFilterButton(which);
         if (button == nullptr) {
             continue;
         }
         connect(button, &QPushButton::clicked, m_owner, [this, which] {
-            // 原版 / 模组**互斥**：点一颗就把另一颗摘掉（用户点的是"我要看哪一类"，
-            // 不是"再加一条条件"）。另外一颗（最近运行）各管各的、不动别人。
-            const bool pair = which == MainWindowUI::InstanceFilterButton::Vanilla
-                              || which == MainWindowUI::InstanceFilterButton::Modded;
-            if (pair) {
-                const auto other = which == MainWindowUI::InstanceFilterButton::Vanilla
-                                       ? MainWindowUI::InstanceFilterButton::Modded
-                                       : MainWindowUI::InstanceFilterButton::Vanilla;
+            // 三种类型互斥，允许再次点击取消。最近运行是独立的附加条件。
+            using Filter = MainWindowUI::InstanceFilterButton;
+            for (const auto other : {Filter::Vanilla, Filter::Modded, Filter::Modpack}) {
+                if (which == Filter::Recent || which == other) continue;
                 if (QPushButton *sibling = m_owner->m_ui->getInstanceFilterButton(other)) {
                     // 挡信号：这一趟收尾**自己会**重灌一遍树，让 setChecked 绕一圈回去
                     // 只会多灌一次（`toggled` 没接线，`clicked` 才是。这里挡它是因为
@@ -867,6 +863,10 @@ void ConnectionsController::setup() {
     if (QPushButton *downloadImport = m_owner->m_ui->getDownloadFilterImportModpackButton()) {
         connect(downloadImport, &QPushButton::clicked, m_owner, &MainWindow::onImportModpackClicked);
     }
+    connect(m_owner->m_resourceStore, &ResourceStore::searchPreview, m_owner,
+            [this](const QString &key, const ResourceCatalog::SearchResult &result) {
+                m_owner->m_resourceSearch->onResourceSearchFinished(key, result, true);
+            });
     connect(m_owner->m_resourceStore, &ResourceStore::searchFinished, m_owner,
             &MainWindow::onResourceSearchFinished);
     connect(m_owner->m_resourceStore, &ResourceStore::versionsFinished, m_owner,
@@ -934,10 +934,8 @@ void ConnectionsController::setup() {
             &MainWindow::onLanguageChanged);
     connect(m_owner->m_ui->getExportLauncherLogButton(), &QPushButton::clicked, m_owner,
             &MainWindow::exportLauncherLog);
-    connect(m_owner->m_ui->getClearLauncherCacheButton(), &QPushButton::clicked, m_owner,
-            &MainWindow::onClearLauncherCache);
-    connect(m_owner->m_ui->getClearGameDirCacheButton(), &QPushButton::clicked, m_owner,
-            &MainWindow::onClearGameDirCache);
+    connect(m_owner->m_ui->getManageStorageButton(), &QPushButton::clicked, m_owner,
+            [owner = m_owner] { owner->runWhenOverlayFree([owner] { owner->onManageStorage(); }); });
     connect(m_owner->m_ui->getAutoCleanProgramBackupsCheck(), &QCheckBox::toggled, m_owner,
             &MainWindow::onAutoCleanProgramBackupsChanged);
     connect(m_owner->m_ui->getFirstRunTestButton(), &QPushButton::clicked, m_owner,
@@ -957,6 +955,10 @@ void ConnectionsController::setup() {
             &MainWindow::onDownloadProxyModeChanged);
     connect(m_owner->m_ui->getDownloadProxyManualEdit(), &QLineEdit::editingFinished, m_owner,
             &MainWindow::onDownloadProxyManualChanged);
+    connect(m_owner->m_ui->getDirectTexturesCheck(), &QCheckBox::toggled, this, [this](bool enabled) {
+        m_owner->m_settings->setAllowDirectTextures(enabled);
+        m_owner->m_skinStore->setAllowDirectTextures(enabled);
+    });
     // 「下载新模组时直接放进当前实例」：和上面那一项同一条路 —— 设置里改完
     // 立刻生效（下载那一刻现读），不用重启启动器。
     connect(m_owner->m_ui->getDownloadAutoIntoInstanceCheck(), &QCheckBox::toggled, m_owner,

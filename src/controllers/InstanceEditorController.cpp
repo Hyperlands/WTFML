@@ -18,6 +18,7 @@
 #include "tools/FileHash.hpp"
 #include "util/AppPaths.hpp"
 #include "util/WriteDirectoryGuard.hpp"
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -408,17 +409,14 @@ void InstanceEditorController::saveConfigFile(InstanceSettingsDialog *dialog, co
         }
         source.close();
 
-        const QString root = AppPaths::configBackupDir();
-        const QStringList existing =
-            QDir(root + QLatin1Char('/') + instanceId).entryList(QDir::Dirs | QDir::NoDotAndDotDot);
-        // 文件夹名 = 现在这一刻（见 ConfigFileText::backupFolderName()）：同一秒里存两次会挂
-        // 一个 `-2`，**不覆盖**上一次那一份（覆盖的话"上一步"就悄悄变成了"这一步"）。
-        const QString folder =
-            ConfigFileText::backupFolderName(QDateTime::currentDateTime(), existing);
-        const QString target = ConfigFileText::backupPathFor(
-            root, instanceId, m_owner->instanceFileDirs(instanceId).value(QStringLiteral("config")), path,
-            folder);
-        QDir().mkpath(QFileInfo(target).absolutePath());
+        const QString target = InstanceMaintenanceController::reserveConfigBackup(
+            instanceId, m_owner->instanceFileDirs(instanceId).value(QStringLiteral("config")), path);
+        if (target.isEmpty()) {
+            InlineMessage::warning(m_owner->m_ui->overlay(), tr("原文件备份失败"),
+                QCoreApplication::translate("InstanceMaintenanceController", "无法创建备份目录：%1")
+                    .arg(QDir::toNativeSeparators(AppPaths::configBackupDir())));
+            return;
+        }
         QSaveFile backup(target);
         bool ok = backup.open(QIODevice::WriteOnly);
         if (ok && backup.write(previous) != previous.size()) {

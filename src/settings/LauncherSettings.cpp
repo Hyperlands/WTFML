@@ -52,6 +52,7 @@ static constexpr const char kDownloadSpeedLimit[] = "Download/SpeedLimitBytes";
 // `host:port` 另存一格原串。同一个前缀：它也是"下载怎么走"。
 static constexpr const char kProxyMode[] = "Download/ProxyMode";
 static constexpr const char kProxyManual[] = "Download/ProxyManual";
+static constexpr const char kAllowDirectTextures[] = "Download/AllowDirectTextures";
 // 保留原设置键，让已关闭内置落点的用户继续使用系统文件夹选择。
 static constexpr const char kDownloadAutoIntoInstance[] = "Download/AutoIntoInstance";
 // 「下载缺前置时提醒」（设置页「下载」栏那一项）。同一个前缀：它管的也是
@@ -363,6 +364,12 @@ void LauncherSettings::setProxyMode(DownloadProxy::Mode mode) {
         return;
     }
     m_proxyMode = mode;
+    save();
+}
+
+void LauncherSettings::setAllowDirectTextures(bool enabled) {
+    if (m_allowDirectTextures == enabled) return;
+    m_allowDirectTextures = enabled;
     save();
 }
 
@@ -740,6 +747,8 @@ void LauncherSettings::load() {
     m_proxyMode = DownloadProxy::modeFromKey(
         settings.value(kProxyMode, DownloadProxy::modeKey(m_proxyMode)).toString());
     m_proxyManualText = settings.value(kProxyManual, m_proxyManualText).toString().trimmed();
+    // 仅接受主动开启时写入的 true，手改的任意非空字符串不能视为同意直连。
+    m_allowDirectTextures = settings.value(kAllowDirectTextures, false).toString() == QStringLiteral("true");
     // 默认值取当前成员（构造时是 true）：盘上那一项是个布尔，手改成一个不认识的值时
     // toBool() 给 false —— 那等于"用户关掉了"，也就是**每次都弹保存框**，这个方向是安全的
     // （多问一句 vs 悄悄把文件放进他不知道的地方）。
@@ -879,6 +888,7 @@ QVariantMap LauncherSettings::persistedValues() const {
     values.insert(QString::fromLatin1(kDownloadSpeedLimit), QVariant(m_downloadSpeedLimit));
     values.insert(QString::fromLatin1(kProxyMode), DownloadProxy::modeKey(m_proxyMode));
     values.insert(QString::fromLatin1(kProxyManual), m_proxyManualText);
+    values.insert(QString::fromLatin1(kAllowDirectTextures), m_allowDirectTextures);
     values.insert(QString::fromLatin1(kDownloadAutoIntoInstance),
                   QVariant(m_downloadAutoIntoInstance));
     values.insert(QString::fromLatin1(kWarnMissingDependencies),

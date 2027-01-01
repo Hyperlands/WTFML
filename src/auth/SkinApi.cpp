@@ -19,6 +19,7 @@
 #include <QNetworkAccessManager>
 #include <QSaveFile>
 #include <QUuid>
+#include <utility>
 
 namespace {
 
@@ -327,8 +328,9 @@ void SkinApi::requestOwnedCapes(const QString &uuid, const QString &token) {
     request.setRawHeader("Authorization", QByteArrayLiteral("Bearer ") + token.toUtf8());
     auto *job = RequestBudget::ControlGet::start(
         this, m_network, request, HttpClient::kDefaultTimeoutMs,
-        [this, uuid](QNetworkReply *response, const QString &jobError) {
+        [this, uuid, root = AppPaths::skinsDir()](QNetworkReply *response, const QString &jobError) {
             m_capeRequests.remove(uuid);
+            if (root != AppPaths::skinsDir()) return;
             HttpClient::Reply reply;
             reply.networkError = jobError;
             if (response != nullptr) {
@@ -345,15 +347,9 @@ void SkinApi::requestOwnedCapes(const QString &uuid, const QString &token) {
                 emit ownedCapesFinished(uuid, failureText(reply, tr("读取披风失败")));
                 return;
             }
-            if (QJsonDocument::fromJson(reply.raw).isNull()) {
+            if (!storeCapesFromProfile(uuid, reply.raw)) {
                 emit ownedCapesFinished(uuid, tr("披风列表响应格式无效。"));
                 return;
-            }
-            const QList<OwnedCape> capes = parseCapes(reply.raw);
-            m_capeCache.insert(uuid, {capes, QDeadlineTimer(kCapeFreshnessMs), false});
-            QString saveError;
-            if (!saveCachedCapes(uuid, capes, &saveError)) {
-                qWarning().noquote() << "披风列表缓存写盘失败：" << saveError;  // i18n-ignore
             }
             emit ownedCapesFinished(uuid, {});
         });
@@ -368,7 +364,7 @@ const QList<OwnedCape> *SkinApi::cachedCapes(const QString &uuid, bool freshOnly
             return nullptr;
         }
         // 硬盘读上来的按「已过新鲜期」算：令牌有效时仍会后台更新一次（定案 2）。
-        it = m_capeCache.insert(uuid, {fromDisk, QDeadlineTimer(0), true});
+        it = m_capeCache.insert(uuid, {fromDisk, {}, QDeadlineTimer(0), true});
     }
     if (freshOnly && (it->fromDisk || it->freshness.hasExpired())) {
         return nullptr;
@@ -376,25 +372,37 @@ const QList<OwnedCape> *SkinApi::cachedCapes(const QString &uuid, bool freshOnly
     return &it->capes;
 }
 
-void SkinApi::storeCapesFromProfile(const QString &uuid, const QByteArray &profileBody) {
+bool SkinApi::storeCapesFromProfile(const QString &uuid, const QByteArray &profileBody) {
     const QString key = PlayerSkinStore::uuidKey(uuid);
-    if (key.isEmpty()) {
-        return;
-    }
-    const QJsonDocument document = QJsonDocument::fromJson(profileBody);
-    if (!document.isObject() && !document.isArray()) {
-        return;
-    }
+    const auto profile = QJsonDocument::fromJson(profileBody).object();
+    // 登录、续期和主动刷新都先核对响应身份，错号时内存和磁盘缓存均保持原状。
+    if (key.isEmpty() || PlayerSkinStore::uuidKey(profile.value("id").toString()) != key) return false;
     const QList<OwnedCape> capes = parseCapes(profileBody);
-    m_capeCache.insert(key, {capes, QDeadlineTimer(kCapeFreshnessMs), false});
+    m_capeCache.insert(key, {capes, parseCurrentSkin(profileBody), QDeadlineTimer(kCapeFreshnessMs), false});
     QString saveError;
     if (!saveCachedCapes(key, capes, &saveError)) {
         qWarning().noquote() << "披风列表缓存写盘失败：" << saveError;  // i18n-ignore
     }
+    return true;
+}
+
+SkinSummary SkinApi::cachedSkin(const QString &uuid) const {
+    const auto it = m_capeCache.constFind(uuid);
+    return it == m_capeCache.cend() ? SkinSummary{} : it->skin;
+}
+
+void SkinApi::clearCapeCache() {
+    for (auto *job : std::as_const(m_capeRequests)) delete job;
+    m_capeRequests.clear();
+    m_capeCache.clear();
+}
+
+void SkinApi::cancelCapeRequest(const QString &uuid) {
+    delete m_capeRequests.take(uuid);
 }
 
 void SkinApi::discardCapes(const QString &uuid) {
-    delete m_capeRequests.take(uuid);
+    cancelCapeRequest(uuid);
     m_capeCache.remove(uuid);
 }
 
@@ -407,7 +415,7 @@ void SkinApi::deleteCachedCapes(const QString &uuid) {
 }
 
 void SkinApi::updateCachedCape(const QString &uuid, const QString &capeId) {
-    delete m_capeRequests.take(uuid);
+    cancelCapeRequest(uuid);
     auto entry = m_capeCache.find(uuid);
     if (entry == m_capeCache.end()) {
         if (cachedCapes(uuid) == nullptr) {

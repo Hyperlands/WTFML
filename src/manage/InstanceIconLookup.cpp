@@ -109,6 +109,7 @@ ResourceCatalog::VersionEntry versionFromCacheValue(const QJsonValue &value) {
 /// 一条 `VersionEntry` → 缓存里 `currentVersion` 那一栏。
 QJsonObject versionToCacheValue(const ResourceCatalog::VersionEntry &version) {
     QJsonObject metadata{{QStringLiteral("id"), version.id},
+                         {QStringLiteral("loaders"), QJsonArray::fromStringList(version.loaders)},
                          {QStringLiteral("environment"), version.environment},
                          {QStringLiteral("version_number"), version.versionNumber},
                          {QStringLiteral("name"), version.name}};

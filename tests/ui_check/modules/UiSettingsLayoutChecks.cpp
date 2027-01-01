@@ -458,6 +458,24 @@ int UiSettingsLayoutChecks(MainWindowUI &ui, QTabWidget * &tabs) {
                         .arg(ui.getMemoryModeCombo()->currentText())
                   : QStringLiteral("<没有下拉框>"));
 
+        {
+            auto *hint = settingsPage->findChild<QLabel *>(QStringLiteral("globalJvmMemoryHint"));
+            auto *edit = ui.getExtraJvmArgsEdit();
+            check(edit && hint && hint->isHidden(), "全局设置未指定内存参数时不额外占用空间");
+            if (edit && hint && ui.getMemoryHint()) {
+                const QString original = edit->toPlainText();
+                const QString memorySummary = ui.getMemoryHint()->text();
+                edit->setPlainText(QStringLiteral("-Xmx4G\n-XX:InitialHeapSize=768M -Dsecret=private"));
+                check(!hint->isHidden() && hint->text().contains(QStringLiteral("4096 MB")) &&
+                          hint->text().contains(QStringLiteral("768 MB")) && !hint->text().contains(QStringLiteral("private")) &&
+                          ui.getMemoryHint()->text() == memorySummary,
+                      "全局额外参数的内存覆盖单独提示，不替换系统内存摘要");
+                edit->setPlainText(QStringLiteral("-Xss1M"));
+                check(hint->isHidden() && hint->text().isEmpty(), "线程栈参数不触发堆内存提示");
+                edit->setPlainText(original);
+            }
+        }
+
         // 档位表本身（纯函数，不用真去点一根条 —— 点条只能验到"拖动是通的"，验不到
         // "每一格都是该有的那个数"）。见 MemorySlider.hpp 里那段。
         {

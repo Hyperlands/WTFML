@@ -55,9 +55,27 @@ SearchRank searchRank(const Hit &hit, QStringView query) {
     return {SearchMatch::Other, hit.downloads, hit.source};
 }
 
-SearchRank searchRankForTerms(const Hit &hit, const QStringList &terms) {
+static QString packWords(QString text) {
+    // 标题和 slug 的空格、连字符、数字边界统一，避免把 ATM1 当作 ATM10 的整词前缀。
+    static const QRegularExpression boundary(QStringLiteral(
+        R"((?<=[a-z])(?=[A-Z])|(?<=[A-Za-z])(?=[0-9])|(?<=[0-9])(?=[A-Za-z])|[\s_\-\[\]():]+)"));
+    return text.replace(boundary, QStringLiteral(" ")).simplified().toLower();
+}
+
+SearchRank searchRankForTerms(const Hit &hit, const QStringList &terms, Kind kind) {
     SearchRank best{SearchMatch::Other, hit.downloads, hit.source};
     for (const auto &term : terms) best = std::min(best, searchRank(hit, term));
+    if (kind == Kind::Modpack && !terms.isEmpty() && best.match != SearchMatch::Exact) {
+        // 系列全名是首词。缩写也参选，但不能靠「ATM : All Tech Mods」等同前缀抢走系列的名次。
+        const QString primary = packWords(terms.first());
+        if (!primary.isEmpty()) {
+            const auto title = packWords(hit.title);
+            const auto slug = packWords(hit.slug);
+            if (title == primary || slug == primary) best.match = SearchMatch::Exact;
+            else if (title.startsWith(primary + QLatin1Char(' ')) || slug.startsWith(primary + QLatin1Char(' ')))
+                best.match = SearchMatch::WordPrefix;
+        }
+    }
     return best;
 }
 
@@ -808,6 +826,23 @@ static bool containsHan(const QString &query) {
     return han.match(query).hasMatch();
 }
 
+static QStringList packSearchTerms(const QString &query) {
+    // 只在整串符合系列写法时扩词，不能把 Atmosphere、BMCraft 等误认为缩写。
+    static const QRegularExpression family(QStringLiteral(
+        R"(\A(a[\s_-]*t[\s_-]*m|all[\s_-]*the[\s_-]*mods|b[\s_-]*m[\s_-]*c|better[\s_-]*mc)(?:[\s_-]*(\d+))?\z)"),
+        QRegularExpression::CaseInsensitiveOption);
+    const auto match = family.match(query.trimmed());
+    if (match.hasMatch()) {
+        const bool atm = match.captured(1).startsWith(QLatin1Char('a'), Qt::CaseInsensitive);
+        const QString number = match.captured(2);
+        QString name = atm ? QStringLiteral("all the mods") : QStringLiteral("better mc");
+        if (!number.isEmpty()) name += QLatin1Char(' ') + number;
+        if (!atm && number == QStringLiteral("4")) name = QStringLiteral("better-mc-forge-bmc4");
+        return {name, (atm ? QStringLiteral("atm") : QStringLiteral("bmc")) + number};
+    }
+    return {};
+}
+
 QString canonicalSearchText(Kind kind, const QString &query) {
     // 只替换「整串相等」的已确认别名（issue #255），其余原样返回。中文名是搜词、
     // 不是界面文案，行尾标 i18n-ignore。
@@ -830,15 +865,22 @@ QString canonicalSearchText(Kind kind, const QString &query) {
         // better-mc-forge-bmc4。评审在两站实测过：这个短名在 Modrinth 和 CurseForge
         // 都能精确命中 Better MC [FORGE] - BMC4，比裸「BMC4」更稳（后者在 CurseForge
         // 会带进噪声）。
-        if (query.compare(QStringLiteral("BMC4"), Qt::CaseInsensitive) == 0) {
-            return QStringLiteral("better-mc-forge-bmc4");
-        }
+        const auto terms = packSearchTerms(query);
+        if (!terms.isEmpty()) return terms.first();
     }
     // 其余分类没有别名；按 kind 分表，模组/整合包别名绝不互相漏。
     return query;
 }
 
 QStringList interactiveSearchTerms(Kind kind, const QString &query) {
+    if (kind == Kind::Modpack) {
+        const auto terms = packSearchTerms(query);
+        if (!terms.isEmpty()) return terms;
+        const QString split = packWords(query);
+        if (split.contains(QLatin1Char(' ')) && split.compare(query.simplified(), Qt::CaseInsensitive) != 0)
+            return {query, split};
+        return {query};
+    }
     const QString canonical = canonicalSearchText(kind, query);
     if (kind == Kind::Mod && canonical == query && containsHan(query)) {
         const QStringList partialNames = ModNameIndex::local().partialSearchNames(query);

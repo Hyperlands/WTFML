@@ -5,14 +5,30 @@
 #include <QDebug>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonParseError>
 #include <QJsonValue>
 #include <QSaveFile>
 #include <QThread>
+#include <algorithm>
 
 namespace InstanceMetaFile {
 namespace {
+constexpr int historyLimit = 20;
+constexpr int mergeWindowMs = 10000;
+
+QStringList checkedCategories(const QJsonArray &values) {
+    static const QStringList keys{QStringLiteral("memory"), QStringLiteral("java"),
+        QStringLiteral("arguments"), QStringLiteral("window"), QStringLiteral("appearance")};
+    if (values.isEmpty() || values.size() > keys.size()) return {};
+    QStringList result;
+    for (const auto &key : keys) {
+        if (values.contains(key)) result.append(key);
+    }
+    // 重复项、未知值及混入的对象都拒绝，旧记录重新写入时也不带出原始内容。
+    return result.size() == values.size() ? result : QStringList{};
+}
 
 /// 版本号在报错里怎么给人看：数字照原样（2、1.5、0），字符串带引号，别的说"非数字"。
 QString describeVersion(const QJsonValue &value) {
@@ -21,6 +37,46 @@ QString describeVersion(const QJsonValue &value) {
     return QCoreApplication::translate("InstanceMetaFile", "非数字");
 }
 } // namespace
+
+QList<SettingsChange> recentSettingsChanges(const QJsonObject &meta) {
+    QList<SettingsChange> changes;
+    const auto entries = meta.value(QLatin1String(kSettingsHistoryKey)).toArray();
+    const auto now = QDateTime::currentDateTimeUtc();
+    for (int i = 0; i < entries.size() && i < historyLimit; ++i) {
+        const auto entry = entries.at(i).toObject();
+        if (entry.size() != 2) continue;
+        const auto stamp = entry.value("at").toString();
+        if (stamp.size() != 24 || !stamp.endsWith(QLatin1Char('Z'))) continue;
+        const auto at = QDateTime::fromString(stamp, Qt::ISODateWithMs);
+        if (!at.isValid() || at.toMSecsSinceEpoch() <= 0 || at > now ||
+            at.toString(Qt::ISODateWithMs) != stamp) continue;
+        const auto categories = checkedCategories(entry.value("categories").toArray());
+        if (!categories.isEmpty()) changes.append(SettingsChange{at, categories});
+    }
+    std::stable_sort(changes.begin(), changes.end(),
+                     [](const auto &a, const auto &b) { return a.at > b.at; });
+    return changes;
+}
+
+void addSettingsChange(const QJsonObject &current, QJsonObject &fields, const QStringList &categories,
+                       const QDateTime &at) {
+    if (categories.isEmpty() || !at.isValid() || at.toMSecsSinceEpoch() <= 0 ||
+        at > QDateTime::currentDateTimeUtc() || fieldsAlreadyEqual(current, fields)) return;
+    const auto keys = checkedCategories(QJsonArray::fromStringList(categories));
+    if (keys.isEmpty()) return;
+    QJsonArray entries;
+    const auto append = [&entries](const QDateTime &time, const QStringList &names) {
+        entries.append(QJsonObject{{"at", time.toUTC().toString(Qt::ISODateWithMs)},
+                                   {"categories", QJsonArray::fromStringList(names)}});
+    };
+    append(at, keys);
+    for (const auto &old : recentSettingsChanges(current)) {
+        if (entries.size() >= historyLimit) break;
+        if (old.categories == keys && old.at <= at && old.at.msecsTo(at) <= mergeWindowMs) continue;
+        append(old.at, old.categories);
+    }
+    fields.insert(QLatin1String(kSettingsHistoryKey), entries);
+}
 
 QJsonObject read(const QString &path, Status *statusOut) {
     if (statusOut != nullptr) *statusOut = Status::Missing;
@@ -111,7 +167,11 @@ bool mergeWrite(const QString &path, const QJsonObject &fields, QString *errorOu
     //
     // 缩进输出：这是用户会拿记事本打开看的文件，紧排一行没法读。代价是重写会把
     // 用户原来的排版统一掉，可以接受。
-    const QByteArray bytes = QJsonDocument(merged).toJson(QJsonDocument::Indented);
+    QByteArray bytes = QJsonDocument(merged).toJson(QJsonDocument::Indented);
+    if (bytes.size() > kSizeLimit && fields.value(QLatin1String(kSettingsHistoryKey)).isArray()) {
+        // 已接近上限的手写文件可压缩空白，不能为写入新记录挤掉原有设置。
+        bytes = QJsonDocument(merged).toJson(QJsonDocument::Compact);
+    }
     if (bytes.size() > kSizeLimit) {
         return refuse(QCoreApplication::translate("InstanceMetaFile", "%1 的内容超过大小上限，未作修改。")
                           .arg(path));

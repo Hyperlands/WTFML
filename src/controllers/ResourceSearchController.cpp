@@ -386,6 +386,12 @@ void ResourceSearchController::finishPageDisplay(ResourceCatalog::Kind kind, Sea
         LoadingState::failRow(row, problem, [this, kind] { reloadPage(kind); });
     } else if (!problem.isEmpty() && !hasHits) {
         LoadingState::fail(tree, problem, [this, kind] { reloadPage(kind); });
+    } else if (!hasHits && kind == ResourceCatalog::Kind::Modpack && batch.page > 1) {
+        // 整页都是之前出现过的项目。用户可以继续翻页，不能把旧行留在新页或误报首次查询无结果。
+        tree->clear();
+        LoadingState::finish(tree);
+        batch.pageCleared = true;
+        m_owner.addResourcePlaceholderRow(tree, tr("本页没有新的整合包。"));
     } else if (!hasHits) {
         const QString &query = batch.query;
         m_owner.addResourcePlaceholderRow(tree, query.isEmpty()
@@ -443,8 +449,9 @@ void ResourceSearchController::fillResourceHitRows(QTreeWidget *tree, ResourceCa
         naming == QLatin1String("chinese") || naming == QLatin1String("both")) ? &ModNameIndex::local() : nullptr;
     for (const ResourceCatalog::Hit &hit : result.hits) {
         auto *item = new QTreeWidgetItem;
-        if (combined && !result.searchTerms.isEmpty() && !result.searchTerms.first().isEmpty()) {
-            const auto order = ResourceCatalog::searchRankForTerms(hit, result.searchTerms);
+        const bool expandedPack = kind == ResourceCatalog::Kind::Modpack && result.searchTerms.size() > 1;
+        if ((combined || expandedPack) && !result.searchTerms.isEmpty() && !result.searchTerms.first().isEmpty()) {
+            const auto order = ResourceCatalog::searchRankForTerms(hit, result.searchTerms, kind);
             // 只插入新行，先显示的行保持相对位置和展开状态。
             while (position < tree->topLevelItemCount()) {
                 const QVariant existing = tree->topLevelItem(position)->data(column, kSearchRankRole);
@@ -552,7 +559,7 @@ void ResourceSearchController::fillResourceHitRows(QTreeWidget *tree, ResourceCa
 }
 
 void ResourceSearchController::onResourceSearchFinished(const QString &requestKey,
-                                         const ResourceCatalog::SearchResult &result) {
+                                         const ResourceCatalog::SearchResult &response, bool preview) {
     ResourceCatalog::Kind kind = ResourceCatalog::Kind::Mod;
     ResourceCatalog::Source fromSource = ResourceCatalog::Source::Modrinth;
     if (!m_owner.kindForSearchRequestKey(requestKey, &kind, &fromSource)) {
@@ -569,8 +576,42 @@ void ResourceSearchController::onResourceSearchFinished(const QString &requestKe
         m_searchBatches.erase(batch);
         return;
     }
+    const auto appendHits = [&](const ResourceCatalog::SearchResult &result) {
+        if (!result.ok || result.hits.isEmpty()) return;
+        if (!batch->pageCleared) {
+            tree->clear();
+            LoadingState::finish(tree);
+            batch->pageCleared = true;
+            batch->pageDisplayed.clear();
+        }
+        auto additions = result;
+        additions.hits.removeIf([&batch](const auto &hit) {
+            const QString id = hit.iconCacheId();
+            if (batch->pageDisplayed.contains(id)) return true;
+            batch->pageDisplayed.insert(id);
+            return false;
+        });
+        if (!additions.hits.isEmpty()) fillResourceHitRows(tree, kind, additions, batch->combined, 0);
+    };
+    if (preview) {
+        // 不改游标、不提前结束等待，也不替用户切回第一页。
+        if (batch->page == 1 && batch->inFlight.value(fromSource) == 1) appendHits(response);
+        return;
+    }
     const int page = batch->inFlight.take(fromSource);
     batch->waiting[page].remove(fromSource);
+    auto result = response;
+    if (kind == ResourceCatalog::Kind::Modpack && page > 1 && result.searchTerms.size() > 1) {
+        // 同一项目可能在全名的第 1 页、缩写的第 2 页。先按平台去掉前页已展示的项目，
+        // 再缓存和显示本页。游标仍按平台原始响应递进，回翻时也无需重新查网。
+        QSet<QString> earlier;
+        for (int previous = 1; previous < page; ++previous) {
+            const auto hits = batch->pageResults.value(previous).value(fromSource).hits;
+            for (const auto &hit : hits) earlier.insert(hit.projectId);
+        }
+        result.hits.removeIf([&earlier](const auto &hit) { return earlier.contains(hit.projectId); });
+        result.totalHits = static_cast<int>(result.hits.size());
+    }
     batch->pageResults[page][fromSource] = result;
     if (result.ok && !result.nextPages.isEmpty()) {
         batch->pageCursors[page + 1][fromSource] = result.nextPages;
@@ -600,24 +641,7 @@ void ResourceSearchController::onResourceSearchFinished(const QString &requestKe
         return;
     }
 
-    if (result.ok && !result.hits.isEmpty()) {
-        if (!batch->pageCleared) {
-            tree->clear();
-            LoadingState::finish(tree);
-            batch->pageCleared = true;
-            batch->pageDisplayed.clear();
-        }
-        auto additions = result;
-        additions.hits.removeIf([&batch](const auto &hit) {
-            const QString id = hit.iconCacheId();
-            if (batch->pageDisplayed.contains(id)) return true;
-            batch->pageDisplayed.insert(id);
-            return false;
-        });
-        if (!additions.hits.isEmpty()) {
-            fillResourceHitRows(tree, kind, additions, batch->combined, 0);
-        }
-    }
+    appendHits(result);
     if (!batch->waiting[batch->page].isEmpty()) {
         updatePager(kind, batch.value());
         return;

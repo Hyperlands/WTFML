@@ -1,7 +1,7 @@
 /**
  * @file JavaManageDialog.hpp
  * @brief Java 管理。按主版本提供下载，同版本的每条路径可分别选用。
- * @note 添加和移除只管理登记记录。扫描、验证和保存交给控制器。
+ * @note 「指定」同时登记并选用，「添加」只登记。扫描、验证和保存交给控制器。
  */
 #pragma once
 
@@ -11,6 +11,7 @@
 #include <QString>
 #include <QStringList>
 
+class QAction;
 class QComboBox;
 class QGridLayout;
 class QLabel;
@@ -129,6 +130,7 @@ public:
     static QString downloadAllButtonName() { return QStringLiteral("javaDownloadAllButton"); }
     static QString detectButtonName() { return QStringLiteral("javaDetectButton"); }
     static QString manualButtonName() { return QStringLiteral("javaManualButton"); }
+    static QString specifyButtonName() { return QStringLiteral("javaSpecifyButton"); }
     static QString addScanDirButtonName() { return QStringLiteral("javaAddScanDirButton"); }
     static QString clearScanDirsButtonName() { return QStringLiteral("javaClearScanDirsButton"); }
     static QString scanDirsLabelName() { return QStringLiteral("javaScanDirsLabel"); }
@@ -149,6 +151,7 @@ signals:
     void detectRequested();
 
     void manualPathRequested();
+    void specifyPathRequested();
     void usePathRequested(const QString &path);
     void removeRequested(const QString &path);
 
@@ -171,6 +174,7 @@ private:
         int major = 0;
         QWidget *description = nullptr;
         QLabel *label = nullptr;
+        QAction *copyPath = nullptr;
         QLabel *details = nullptr;
         QPushButton *remove = nullptr;
         /// 「选用」。没装的行上它是**藏起来**的（不是画灰）—— 见 setRuntime()。
@@ -201,6 +205,7 @@ private:
     QPushButton *m_downloadAll = nullptr;
     QPushButton *m_detect = nullptr;
     QPushButton *m_manual = nullptr;
+    QPushButton *m_specify = nullptr;
     QPushButton *m_addScanDir = nullptr;
     QPushButton *m_clearScanDirs = nullptr;
     QLabel *m_scanDirsLabel = nullptr;

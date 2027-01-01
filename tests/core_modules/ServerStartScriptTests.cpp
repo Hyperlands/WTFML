@@ -182,6 +182,10 @@ void runServerStartScriptTests() {
               "★★ ZS8 两项 -Xmx 时**最后一项**说了算（java 的规矩）");
         check(memoryOf(QStringLiteral("java -Xmxabc -jar s.jar nogui")) == 0,
               "★ ZS8 认不出的 -Xmx 按「没写」算，不编一个数");
+        const auto aliases = ServerStartScript::parse(
+            QStringLiteral("java -Xmx1G -XX:MaxHeapSize=3G -XX:InitialHeapSize=512m -jar s.jar nogui"), noArgFiles());
+        check(aliases.ok && aliases.memoryMb == 3072 && aliases.initialHeapBytes == (512LL << 20),
+              "ZS8 堆参数的长写法也按最后一次指定取值", aliases.problem);
     }
 
     // ---------- 安装器生成的参数文件和批处理 ----------

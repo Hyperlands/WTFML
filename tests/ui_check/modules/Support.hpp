@@ -131,7 +131,6 @@
 #include "ToolboxPage.hpp"  // U39：信标计算 / 酿造助手那两片
 #include "manage/ResourcePackOptions.hpp"
 #include "IntegrityReportPage.hpp"
-#include "UpdateCenterPage.hpp"  // U33：更新中心（「检查更新」查出来的结论摊成能动手的一页）
 #include "JavaMismatchDialog.hpp"
 #include "NewServerPage.hpp"  // U34：「新建服务端」那一页（M4）
 #include "ServerConsolePage.hpp"  // U36：服务端控制台那一页（M4-3）
@@ -585,7 +584,6 @@ int UiCrashReportChecks();
 int UiBackupActionsChecks();
 int UiInstanceSnapshotsChecks();
 int UiInstanceFiltersChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * &tabs);
-int UiUpdateCenterChecks();
 int UiServerModeChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * &tabs);
 int UiServerSettingsChecks();
 int UiAccessibilityChecks(QMainWindow &window);

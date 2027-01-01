@@ -72,7 +72,7 @@ void MainWindow::runInitialSkinLoad() {
 
 void MainWindow::loadStartupCapeList() {
     const QString uuid = AccountStore::activeUuid();
-    if (uuid.isEmpty() || offlineIdentity() || !m_authManager->loggedIn() ||
+    if (uuid.isEmpty() || offlineIdentity() || !m_authManager->loggedIn() || m_authManager->needsRelogin() ||
         m_authManager->accountKind() != AuthManager::AccountKind::Microsoft) {
         return;
     }

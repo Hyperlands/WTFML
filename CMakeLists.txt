@@ -539,6 +539,9 @@ set(HEADER_FILES
     # 「服务端设置」那一整页。
     ui/ServerSettingsPage.hpp
     ui/JavaManageDialog.hpp
+    ui/JavaPathRules.hpp
+    ui/JvmMemoryArgs.hpp
+    ui/JvmMemoryHint.hpp
     # 实例预设管理页：
     # 左侧列表 + 右侧摘要 / 提取 / 应用计划，全部在覆盖层里，不另开窗。
     ui/PresetManagePage.hpp
@@ -579,7 +582,7 @@ set(SOURCE_FILES
     src/MainWindowOverlayGate.cpp
     src/MainWindowSessionEvents.cpp
     src/MainWindowDropImport.cpp
-    src/MainWindowUpdateCenter.cpp
+    src/MainWindowModUpdates.cpp
     src/MainWindowBottomBar.cpp
     src/MainWindowHud.cpp
     src/MainWindowEventFilter.cpp
@@ -639,7 +642,7 @@ set(SOURCE_FILES
     src/controllers/MainWindowViewData.cpp
     src/controllers/ResourceSearchController.cpp
     src/controllers/InstanceUpdateCheckController.cpp
-    src/controllers/UpdateCenterController.cpp
+    src/controllers/ModUpdateController.cpp
     src/controllers/DownloadFilterController.cpp
     src/controllers/ResourcePageController.cpp
     src/controllers/InstancePagesController.cpp
@@ -1006,7 +1009,6 @@ set(SOURCE_FILES
     ui/TaskDetailPage.cpp
     ui/TaskProgressBar.cpp
     ui/IntegrityReportPage.cpp
-    ui/UpdateCenterPage.cpp
     ui/InstanceUpgradePage.cpp
     ui/UpgradeReportDialog.cpp
     ui/UpgradeHistoryDialog.cpp

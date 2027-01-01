@@ -1131,7 +1131,8 @@ public:
     // 读到一份没有 "id" 字段的对象**仍然返回它**，调用方只判 isEmpty() 就会一路绿灯
     // 走到兜底的 assetIndex/javaMajorVersion，也就是"静默选错 Java"那个老 bug。
     // 换个扩展名，这个撞名在结构上就不可能发生。
-    VersionDisplayParts displayParts(const QString &versionId) const;
+    /// 实例列表与分组设置需要来源。只取标题时跳过导入报告的磁盘检查。
+    VersionDisplayParts displayParts(const QString &versionId, bool includeOrigin = false) const;
 
     /**
      * @brief displayParts() 的**补齐版**：把只有版本 json 才说得出口的那两格也补上。

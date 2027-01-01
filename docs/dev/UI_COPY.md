@@ -233,7 +233,7 @@
 | 快速启动 | Quick launch | 主页收藏实例区 |
 | 错误报告 | Error report | 崩溃/日志导出 |
 | 游戏日志 | Game log | 独立日志窗口 |
-| 更新中心 | Update center | 实例资源更新管理页 |
+| 撤销上一次更新… | Undo last update… | 实例历史页的撤销预览入口 |
 | 原始文本 | Raw text | 服务端配置（`server.properties`） |
 | 服务器简介 | Server MOTD | `server.properties` 的 `motd` |
 | 游戏设置预设 | Game settings preset | `options.txt` 预设 |

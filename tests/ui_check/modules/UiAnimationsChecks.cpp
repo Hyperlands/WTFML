@@ -13,6 +13,7 @@
 #include "SettingsPageParts.hpp"
 #include <QComboBox>
 #include <QImage>
+#include <QPainter>
 #include <QLineEdit>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -466,6 +467,7 @@ int UiAnimationsChecks(QApplication &app, QFrame * &bar) {
                 QWidget *c = curtainOf(oddPage);
                 if (c != nullptr) {
                     for (QVariantAnimation *a : c->findChildren<QVariantAnimation *>()) {
+                        if (a->state() != QAbstractAnimation::Running) continue;
                         a->pause();
                         a->setCurrentTime(qMax(0, a->duration() - 1));
                     }
@@ -474,7 +476,21 @@ int UiAnimationsChecks(QApplication &app, QFrame * &bar) {
                 const QImage beforeFinish = oddHost.grab().toImage();
                 Anim::finishPageAppear(oddPage);
                 QApplication::processEvents();
-                const QImage afterFinish = oddHost.grab().toImage();
+                QImage afterFinish = oddHost.grab().toImage();
+#ifdef Q_OS_LINUX
+                if (!blend) {
+                    // FreeType 在透明画布和实色窗体上绘制的字缘颜色不同。纯快照用独立的
+                    // 全窗透明参考图复核相位，默认混合模式仍逐像素对照收尾后的真实页面。
+                    QImage reference(afterFinish.size(), QImage::Format_ARGB32_Premultiplied);
+                    reference.setDevicePixelRatio(afterFinish.devicePixelRatio());
+                    reference.fill(Qt::transparent);
+                    oddPage->render(&reference, oddPage->mapTo(&oddHost, QPoint()),
+                                    QRegion(), QWidget::DrawChildren);
+                    afterFinish.fill(pal.color(QPalette::Window));
+                    QPainter painter(&afterFinish);
+                    painter.drawImage(QPoint(), reference);
+                }
+#endif
                 int diffGt12 = 0, maxCh = 0;
                 for (int y = 0; y < beforeFinish.height() && y < afterFinish.height(); ++y) {
                     for (int x = 0; x < beforeFinish.width() && x < afterFinish.width(); ++x) {
@@ -541,7 +557,7 @@ int UiAnimationsChecks(QApplication &app, QFrame * &bar) {
         // —— 四类真实按钮按下像素位置不变（含 1.5x 分数缩放验证）——
         // 覆盖：分段条（客户端/服务端/预设）、左侧导航栏图标按钮、筛选胶囊、普通按钮（分组设置…）。
         // 在真实 PressFilter + AnimEffect 生效下，分别在 1.0x 与 1.5x DPR 渲染常态与按下态，
-        // 比较文字/图标核心像素包围框（不偏移 1px）并验证按下底色有反馈。
+        // 对比文字和图标的位置，验证按下底色有反馈。
         {
             QMainWindow pressWindow;
             MainWindowUI pressUi(&pressWindow);
@@ -615,6 +631,33 @@ int UiAnimationsChecks(QApplication &app, QFrame * &bar) {
                 const char *label;
                 QAbstractButton *button;
             };
+#ifdef Q_OS_LINUX
+            // 前景和底色会同时变化，半高阈值会让恰在阈值上的字缘像素进出包围框。
+            // 比较去底后的归一化笔画，零偏移必须比八个方向偏移一像素都更吻合。
+            const auto alignedInk = [](const QImage &a, QColor bgA, const QImage &b, QColor bgB) {
+                if (a.size() != b.size()) return false;
+                const int pad = qMax(3, a.height() / 8);
+                const auto score = [&](int dx, int dy) {
+                    double ab = 0, aa = 0, bb = 0;
+                    for (int y = pad; y < a.height() - pad; ++y) {
+                        for (int x = pad; x < a.width() - pad; ++x) {
+                            const double u = colorDistance(a.pixelColor(x, y), bgA);
+                            const double v = colorDistance(b.pixelColor(x + dx, y + dy), bgB);
+                            aa += u * u;
+                            bb += v * v;
+                            ab += u * v;
+                        }
+                    }
+                    return aa && bb ? ab / qSqrt(aa * bb) : 0.0;
+                };
+                const double identity = score(0, 0);
+                if (identity < 0.99) return false;
+                for (int dy = -1; dy <= 1; ++dy)
+                    for (int dx = -1; dx <= 1; ++dx)
+                        if ((dx || dy) && score(dx, dy) >= identity) return false;
+                return true;
+            };
+#endif
             const QList<PressTarget> targets{
                 {"分段条", segBtn},
                 {"左导航图标按钮", railBtn},
@@ -658,7 +701,16 @@ int UiAnimationsChecks(QApplication &app, QFrame * &bar) {
                     QColor bgBefore, bgAfter;
                     const QRect rBefore = measureFg(beforeImg, &bgBefore);
                     const QRect rAfter = measureFg(afterImg, &bgAfter);
-                    const bool aligned = rBefore.isValid() && rAfter.isValid() && rBefore == rAfter;
+                    bool aligned = rBefore.isValid() && rAfter.isValid();
+#ifdef Q_OS_LINUX
+                    aligned = aligned && alignedInk(beforeImg, bgBefore, afterImg, bgAfter);
+                    QImage shifted(afterImg.size(), afterImg.format());
+                    shifted.fill(bgAfter);
+                    QPainter(&shifted).drawImage(QPoint(1, 0), afterImg);
+                    aligned = aligned && !alignedInk(beforeImg, bgBefore, shifted, bgAfter);
+#else
+                    aligned = aligned && rBefore == rAfter;
+#endif
                     const int bgDiff = colorDistance(bgBefore, bgAfter);
                     const bool feedback = bgDiff > 3;
                     if (!aligned) allAligned = false;
@@ -675,7 +727,7 @@ int UiAnimationsChecks(QApplication &app, QFrame * &bar) {
             }
             pressWindow.hide();
             check(allAligned && allFeedback,
-                  "★★ ⑬ 四类真实按钮（分段条 / 左导航图标 / 胶囊 / 普通按钮）在 1.0x 与 1.5x 按下时文字图标包围框零偏移且保留底色反馈",
+                  "★★ ⑬ 四类真实按钮（分段条 / 左导航图标 / 胶囊 / 普通按钮）在 1.0x 与 1.5x 按下时文字图标零偏移且保留底色反馈",
                   summary.trimmed());
         }
 

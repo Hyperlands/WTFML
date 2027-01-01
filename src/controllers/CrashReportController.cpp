@@ -7,6 +7,7 @@
 #include "InlineMessage.hpp"
 #include "OverlayHost.hpp"
 #include "util/AppPaths.hpp"
+#include "tasks/TaskHistory.hpp"
 #include "util/ErrorReport.hpp"
 #include "util/DiagnosticRedaction.hpp"
 #include "util/SystemMemory.hpp"
@@ -86,6 +87,8 @@ CrashReportController::Record CrashReportController::buildRecord(
     // 报告的「可能的原因」里却一条都不提"。展示可以截，判据不能截。
     record.facts.sawOutOfMemory = GameExitDiagnosis::logShowsOutOfMemory(fullLog);
     record.facts.sawMissingDependency = GameExitDiagnosis::logShowsMissingDependency(fullLog);
+    if (record.facts.sawMissingDependency)
+        record.facts.missingIds = GameExitDiagnosis::missingDependencyIds(fullLog);
     record.facts.sawModLoadingFailure = GameExitDiagnosis::logShowsModLoadingFailure(fullLog);
     record.facts.sawCrashReport =
         GameExitDiagnosis::logShowsCrashReport(fullLog)
@@ -221,18 +224,33 @@ void CrashReportController::showCrashDialog(Tasks::TaskId id, int overlayRetry) 
             text += QStringLiteral("\n• ") + hint;
         }
     }
-    text += tr("\n\n如为偶发，可先重启游戏；反复出现时，建议先按上述提示处理，再导出报告或完整日志。");
+    if (!record.facts.sawManualDebugCrash)
+        text += tr("\n\n如为偶发，可先重启游戏；反复出现时，建议先按上述提示处理，再导出报告或完整日志。");
 
     const AgentHandoff handoff = agentHandoff(QString::number(id));
 
+    QStringList actions{tr("确定"), tr("导出错误报告"), tr("导出完整日志"), tr("使用智能体询问")};
+    QString page;
+    const auto scope = m_activity->tasks()->snapshot(id).gameScope;
+    if (m_host.openSettings && !record.facts.instanceId.isEmpty() && scope == Tasks::currentGameScope()) {
+        using GameExitDiagnosis::Recovery;
+        switch (GameExitDiagnosis::recoveryFor(record.facts)) {
+        case Recovery::Mods: page = QStringLiteral("mod"); actions << tr("核对模组前置"); break;
+        case Recovery::LaunchSettings: page = QStringLiteral("launch"); actions << tr("调整 Java 和内存"); break;
+        case Recovery::History: page = QStringLiteral("timeline"); actions << tr("查看最近改动"); break;
+        case Recovery::Diagnosis: page = QStringLiteral("diagnosis"); actions << tr("检查与诊断"); break;
+        case Recovery::None: break;
+        }
+    }
     for (;;) {
-        InlineMessageBox box(MessageKind::Warning, tr("游戏已崩溃"), text,
-                             {tr("确定"), tr("导出错误报告"), tr("导出完整日志"),
-                              tr("使用智能体询问")},
-                             0, -1);
+        InlineMessageBox box(MessageKind::Warning, tr("游戏已崩溃"), text, actions, 0, -1);
         m_overlay->execPrompt(&box);
         const int clicked = box.clickedIndex();
         if (clicked <= 0) return;
+        if (clicked == 4 && !page.isEmpty()) {
+            if (scope == Tasks::currentGameScope()) m_host.openSettings(record.facts.instanceId, page);
+            return;
+        }
         if (clicked == 1) {
             exportReport(QString::number(id));
             continue;

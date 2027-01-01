@@ -35,7 +35,7 @@ public:
                                       const ResourceCatalog::SearchResult &result,
                                       bool combined = false, int pageStart = 0);
     void onResourceSearchFinished(const QString &requestKey,
-                                         const ResourceCatalog::SearchResult &result);
+                                  const ResourceCatalog::SearchResult &result, bool preview = false);
     void onResourceIconReady(const QString &iconId, const QPixmap &icon);
     void onResourceItemActivated(QTreeWidgetItem *item);
     /// 展开游戏版本时按当前下载来路刷新列表，返回是否已发起请求。

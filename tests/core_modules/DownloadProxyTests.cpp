@@ -287,9 +287,12 @@ void runDownloadProxyTests() {
             check(fresh.proxyManualText().isEmpty(),
                   "ZPG4 全新沙盒里手动地址是空的");
 
+            check(!fresh.allowDirectTextures(), "ZPG4 贴图直连回退默认关闭");
+            fresh.setAllowDirectTextures(true);
             fresh.setProxyMode(DownloadProxy::Mode::Manual);
             fresh.setProxyManualText(QStringLiteral("  socks5://127.0.0.1:1080  "));
             LauncherSettings reopened;
+            check(reopened.allowDirectTextures(), "ZPG4 主动打开的贴图直连回退跨窗口保存");
             check(reopened.proxyMode() == DownloadProxy::Mode::Manual,
                   "★ ZPG4 档位跨实例读得回来（读的是盘上 Download/ProxyMode）");
             check(reopened.proxyManualText() == QStringLiteral("socks5://127.0.0.1:1080"),
@@ -300,9 +303,12 @@ void runDownloadProxyTests() {
             {
                 QSettings raw;
                 raw.setValue(QStringLiteral("Download/ProxyMode"), QStringLiteral("bogus"));
+                raw.setValue(QStringLiteral("Download/AllowDirectTextures"), QStringLiteral("bogus"));
                 raw.sync();
             }
             LauncherSettings bogus;
+            check(!bogus.allowDirectTextures(), "ZPG4 非法配置不能打开贴图直连");
+            fresh.setAllowDirectTextures(false);
             check(bogus.proxyMode() == DownloadProxy::Mode::System,
                   "★★ ZPG4 手改成不认识的值 ⇒ 读出来是「跟随系统」");
 

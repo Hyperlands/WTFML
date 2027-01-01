@@ -22,12 +22,17 @@ constexpr int kCapePropagationGraceMs = 2 * 60 * 1000;
 }  // namespace
 
 PlayerSkinController::PlayerSkinController(AuthManager *auth, PlayerSkinStore *store,
-                                           SkinApi *skinApi, QObject *parent)
-    : QObject(parent), m_auth(auth), m_store(store), m_skinApi(skinApi) {
+                                           QObject *parent)
+    : QObject(parent), m_auth(auth), m_store(store), m_skinApi(store ? store->skinApi() : nullptr) {
     // 数据源是主窗口那边的成员对象（它们的生命周期本来就比外观这一件事长得多），
     // 所以这里只接信号、不接管所有权 —— 认人靠的是它们自己。主窗口在构造里就把它们连上，
     // 见 MainWindow 的接线那一段。
     if (m_store != nullptr) {
+        // 先由数据层校验 PNG 头和尺寸，再解码。只有头完整的残缺图片也要重新下载。
+        m_store->setTextureValidator([](const QByteArray &png) {
+            return !QImage::fromData(png, "PNG").isNull();
+        });
+        connect(m_store, &PlayerSkinStore::profileUnavailable, this, &PlayerSkinController::hintChanged);
         connect(m_store, &PlayerSkinStore::profileReady, this, &PlayerSkinController::onProfileReady);
         connect(m_store, &PlayerSkinStore::textureReady, this, &PlayerSkinController::onTextureReady);
         connect(m_store, &PlayerSkinStore::failed, this, &PlayerSkinController::onStoreFailed);
@@ -58,7 +63,7 @@ PlayerSkinController::HintFacts PlayerSkinController::hintFacts() const {
     facts.thirdParty = m_auth != nullptr && m_auth->accountKind() == AuthManager::AccountKind::Authlib;
     facts.hasSkin = !m_skinPath.isEmpty();
     facts.hasCape = !m_capePath.isEmpty();
-    facts.fetching = m_skinFetchInFlight;
+    facts.fetching = m_store && m_store->fetching(m_skinProfile.skinUrl);
     facts.offlineDefaultSkinVersionId = m_offlineDefaultSkinVersion;
     facts.offlineCustomSkin = m_offlineCustomSkin;
     return facts;
@@ -86,18 +91,19 @@ QStringList PlayerSkinController::offlineDefaultSkinCacheVersions(
 }
 
 void PlayerSkinController::reload(const QString &versionId) {
-    // 先摆默认外观。**这一步之后，右栏那个小人任何时候都不是空白的** —— 未登录、
-    // 还没取到、取不到，看到的都是它。默认外观是内置的自绘默认皮肤（见
-    // SkinModel::defaultSteveSkin()），不是把官方那张 Steve 贴图打进仓库。
-    applyPlayerSkin(QString(), QString(), false);
-    // 上一次那个账号的档案要清掉：换账号登录时它已经没用了，留着会让"贴图回来时
-    // 认领"那一步把上一套外观当成这一套。
-    m_skinProfile = PlayerSkinProfile();
-    // 同理：下面重新算出来之前，"这张脸是按哪个版本算的"这件事不能留着上一轮的值 ——
-    // 留着会让右栏那句话拿旧版本的显示名去说新的一张图。
+    const bool offline = offlineIdentity();
+    const bool microsoft = !offline && m_auth->loggedIn() &&
+                           m_auth->accountKind() == AuthManager::AccountKind::Microsoft;
+    const QString uuid = microsoft ? PlayerSkinStore::uuidKey(m_auth->playerUuid()) : QString();
+    const bool changed = m_store->selectAccount(uuid);
     m_offlineDefaultSkinVersion.clear();
     m_offlineCustomSkin = false;
     m_capeRefetchRequested = false;
+    if (changed || uuid.isEmpty()) {
+        m_skinProfile = {};
+        m_profileOwner = uuid;
+        applyPlayerSkin({}, {}, false);
+    }
 
     // ---------- 离线账号那一档：手动挑的 → 算出来的 → 内置 Steve ----------
     //
@@ -109,7 +115,7 @@ void PlayerSkinController::reload(const QString &versionId) {
     // 判据是 offlineIdentity()（当前账号本身是不是离线账号），不是"有没有勾某个框"。
     // **未登录（压根没有当前账号）不走这一档**：没有身份就没有可记的地方（那张图要按
     // 账号记在盘上），也没人可挑。
-    if (offlineIdentity()) {
+    if (offline) {
         // ⓪ **用户自己挑的那张最优先**（「账号与皮肤」里那颗「更换皮肤…」，见 OfflineSkin）。
         // 这是一句明确的产品次序：手动挑过 = 用户说了算，游戏规矩算出来的那张只是"没有
         // 手动挑过时"的默认值。它不像官方默认皮肤那样跟着实例走 —— 换版本不该把用户
@@ -118,8 +124,6 @@ void PlayerSkinController::reload(const QString &versionId) {
         const QString manualPath = OfflineSkin::skinPathFor(accountUuid);
         if (!manualPath.isEmpty() && QFile::exists(manualPath)) {
             m_offlineCustomSkin = true;
-            // 图是从盘上直接读的，不是"在路上"。
-            m_skinFetchInFlight = false;
             applyPlayerSkin(manualPath, QString(),
                             OfflineSkin::loadModel(accountUuid) == QStringLiteral("slim"));
             emit hintChanged();
@@ -143,8 +147,6 @@ void PlayerSkinController::reload(const QString &versionId) {
             m_offlineDefaultSkinVersion = versionId;
             // 这张图**不是一份档案**（它没有地址、离线账号也没有披风），所以 m_skinProfile
             // 保持空着：上一轮若有别人的贴图回来，地址对不上就丢掉了（见 onTextureReady）。
-            // NOTE: 这条路上 m_skinFetchInFlight 一直是 false —— 图是从盘上（或 JAR 里）
-            // 直接拿的，不是"在路上"，那句话不该说"正在获取"。
             applyPlayerSkin(defaultPath, QString(), defaultSlim);
             return;
         }
@@ -157,65 +159,29 @@ void PlayerSkinController::reload(const QString &versionId) {
 
         // ② 算不出来（没选实例，或加载器实例的 JAR 里没有原版贴图）就留着开头摆好的内置 Steve：
         // 游戏里是按名字分配默认皮肤的，预览不再随机抽一张，免得和游戏里不一样。
-        m_skinFetchInFlight = false;
         emit hintChanged();
         return;
     }
 
-    if (!m_auth->loggedIn()) {
-        // 没登录就没有 uuid，连问都不用问（问也问不出东西来）。那句话现在是
-        // "未登录，显示的是默认外观"，由**开头那次 applyPlayerSkin()** 顺带写好了
-        // —— 那一步发回来的 skinChanged 会让主窗口重挑一次。这里不再发。
-        return;
-    }
-    const QString uuid = m_auth->playerUuid();
-    // 当前账号是离线账号的意思是"别联网"（启动时走的就是离线登录），这时候还发一个外观
-    // 请求是自相矛盾的 —— 所以整条联网路径都跳过，只认已经躺在缓存里的那一份。
-    //
-    // NOTE: 判据是 offlineIdentity()，不是"勾选框勾没勾"。这一档**必然**同时是
-    // "没有登录态"（setOfflinePlayer() 把 uuid 和令牌一起清了），上面那句 !loggedIn()
-    // 其实已经先返回了 —— 留着它是为了这条路自己读起来是完整的，不靠上面的早退。
-    const bool offline = offlineIdentity();
+    if (uuid.isEmpty()) return;
 
-    // 1) 盘上那份档案：开窗那一刻零网络把**上次**的样子画出来。贴图是内容寻址的，
-    // 命中缓存时 fetchTexture() 是**同步**发信号回来的，所以这一句之后就画好了。
+    // 恢复账号与贴图缓存所在的目录相互独立。即使没有本地档案，也要后台查一次。
     PlayerSkinProfile cached;
-    if (PlayerSkinStore::loadCachedProfile(uuid, &cached)) {
+    const bool hasCache = PlayerSkinStore::loadCachedProfile(uuid, &cached);
+    if (hasCache) {
+        m_capePath.clear();
         m_skinProfile = cached;
-        requestTexture(cached.skinUrl, /*allowDownload=*/!offline);
-        requestTexture(cached.capeUrl, /*allowDownload=*/!offline);
+        // 冷启动时先读披风，命中两张缓存只需要画一次完整的外观。
+        m_store->fetchTexture(cached.capeUrl);
+        m_store->fetchTexture(cached.skinUrl);
     }
 
-    // 2) 后台刷一次档案：用户在游戏里换了皮肤，重开启动器就能看到。回来那份和手上
-    // 这份一样时 onProfileReady() 什么都不做。
-    //
-    // NOTE: 第三方认证账号不走这一发：它的档案在用户的认证服务器上，不在
-    // api.minecraftservices.com；拿它的 uuid 去问官方接口只会得到 404，每次开窗白跑一趟
-    // （这枚令牌也压根不该发给微软）。那一档显示内置默认皮肤。
-    if (!offline && m_auth != nullptr &&
-        m_auth->accountKind() == AuthManager::AccountKind::Microsoft) {
-        m_store->refreshForUuid(uuid);
+    // 主页和披风列表共享两分钟内的账号档案。不能为了预览而同步刷新登录凭据。
+    if (changed || !hasCache || !m_store->skinApi()->cachedCapes(uuid, /*freshOnly=*/true)) {
+        const bool valid = !m_auth->needsRelogin() && m_auth->tokenSecondsLeft() > 0;
+        m_store->refreshForUuid(uuid, valid ? m_auth->savedAccessToken() : QString(), /*reuseFresh=*/true);
     }
     emit hintChanged();
-}
-
-bool PlayerSkinController::requestTexture(const QString &url, bool allowDownload) {
-    if (url.isEmpty()) {
-        // 这个人没有披风（多数账号都没有）。**常态**，不是错误，也不是失败。
-        return false;
-    }
-    if (QFile::exists(PlayerSkinStore::cachePathForUrl(url))) {
-        // 命中缓存：fetchTexture() 会同步发 textureReady 回来，所以这一句之后那张
-        // 贴图已经在屏幕上了。
-        m_store->fetchTexture(url);
-        return true;
-    }
-    if (allowDownload) {
-        // 这一张要真的去下载了 —— 那句话得说"正在获取"，而不是"取不到"。
-        m_skinFetchInFlight = true;
-        m_store->fetchTexture(url);
-    }
-    return false;
 }
 
 void PlayerSkinController::onProfileReady(const QString &uuid, const PlayerSkinProfile &profile) {
@@ -226,112 +192,55 @@ void PlayerSkinController::onProfileReady(const QString &uuid, const PlayerSkinP
     //
     // 判据取 uuidKey()：它和 refreshForUuid() 里用的是同一个规整函数，所以"带不带横线"
     // 不会让这一比较失败。
-    if (uuid.isEmpty() || m_auth == nullptr || uuid != PlayerSkinStore::uuidKey(m_auth->playerUuid())) {
+    if (uuid.isEmpty() || !m_auth || m_auth->accountKind() != AuthManager::AccountKind::Microsoft ||
+        uuid != PlayerSkinStore::uuidKey(m_auth->playerUuid())) {
         return;
     }
-
-    // 刚在启动器里换过披风时（setCapeUrl(..., localChoice=true)），会话档案可能还返回
-    // 换之前的旧地址（Mojang 的传播延迟）：这段时间里用本地记下的那一件，不让旧档案把
-    // 刚换的选择改回去。档案真的跟上之后本地这一笔就清掉。
-    PlayerSkinProfile effective = profile;
+    m_profileOwner = uuid;
+    PlayerSkinProfile resolved = profile;
+    // 换披风成功时，皮肤可能还没取到。传播期间保留本地选择（包括隐藏披风）。
     if (m_hasLocalCape && m_localCapeUuid == uuid && m_localCapeChangedAt.isValid()) {
-        if (m_localCapeChangedAt.elapsed() >= kCapePropagationGraceMs) {
+        if (m_localCapeChangedAt.elapsed() >= kCapePropagationGraceMs || profile.capeUrl == m_localCapeUrl)
             m_hasLocalCape = false;
-        } else if (profile.capeUrl == m_localCapeUrl) {
-            m_hasLocalCape = false;
-        } else {
-            effective.capeUrl = m_localCapeUrl;
+        else
+            resolved.capeUrl = m_localCapeUrl;
+    }
+    const bool same = resolved.sameAs(m_skinProfile);
+    const bool capeChanged = resolved.capeUrl != m_skinProfile.capeUrl;
+    m_skinProfile = resolved;
+    reconcileCapeList(uuid, resolved.capeUrl);
+    if (!same) {
+        QString error;
+        if (!PlayerSkinStore::saveProfile(uuid, resolved, &error)) {
+            emit logMessage(tr("保存玩家外观档案失败：%1").arg(error));
         }
     }
-    // 后台查到的当前披风地址和披风列表里标记的那件对一下（不在列表里且令牌有效就重取一次）。
-    reconcileCapeList(uuid, effective.capeUrl);
 
-    const bool sameAsBefore = effective.sameAs(m_skinProfile);
-    const QString previousCapeUrl = m_skinProfile.capeUrl;
-    m_skinProfile = effective;
-    const bool capeOnScreen =
-        effective.capeUrl.isEmpty() ||
-        (!m_capePath.isEmpty() &&
-         m_capePath == PlayerSkinStore::cachePathForUrl(effective.capeUrl));
-    if (sameAsBefore && !m_skinPath.isEmpty() && capeOnScreen) {
-        // 手上的就是这一份，而且皮肤和该有的披风都已经在屏幕上 → 这次刷新**完全看不见**：
-        // 不重下贴图、不重画、那句话也不动。用户在游戏里没换皮肤时，绝大多数刷新都走这一条。
-        // NOTE: 披风那一格不能漏判：披风贴图第一次没下下来时档案和皮肤都还是老样子，
-        // 只看皮肤就会提前返回，披风永远补不上。
-        m_skinFetchInFlight = false;
-        emit hintChanged();
-        return;
-    }
-
-    QString error;
-    // 落盘用**信号带回来的那个身份**，不用 m_auth 里当下那个（上面那道闸之后
-    // 它俩本来就相等了 —— 写 uuid 是让"这份是谁的"在读者眼里只有一处出处）。
-    if (!PlayerSkinStore::saveProfile(uuid, effective, &error)) {
-        // 存不下来不影响这一次显示（贴图照样下、照样画），只是下次开窗要先重取一遍。
-        emit logMessage(tr("保存玩家外观档案失败：%1").arg(error));
-    }
-    // 披风那一格只在**地址真的换了**的时候才作废。
-    //
-    // 作废是必须的：新档案里没有披风时（用户在游戏里把披风摘了），留着的那条旧路径会让
-    // 下一趟 applyPlayerSkin(skin, m_capePath) 把上一套的披风又画回去，而且再没有哪一趟
-    // 会来纠正它 —— 新的披风那一张根本不会到达。
-    //
-    // 但**不能一律清掉**：披风先到、皮肤还在路上的时候（见 onTextureReady）那一格是
-    // "记忆"，不是"现在画着的东西"，清了就等于把刚记住的那张丢了 —— 于是同一个 bug 换个
-    // 位置又出现一次。所以判据是"地址换没换"，而不是"档案换没换"。
-    //
-    // 皮肤那一格不用管：它下一趟必被新贴图覆盖，留着还能让"新披风先到"那一趟有皮肤可配。
-    if (effective.capeUrl != previousCapeUrl) {
+    // 摘下披风后立即去掉旧图。档案未变时也检查两张贴图是否都已就绪。
+    if (capeChanged) {
         m_capePath.clear();
+        if (!m_skinPath.isEmpty()) applyPlayerSkin(m_skinPath, {}, resolved.variant == QStringLiteral("slim"));
     }
-    requestTexture(effective.skinUrl, /*allowDownload=*/true);
-    requestTexture(effective.capeUrl, /*allowDownload=*/true);
+    if (!same || m_skinPath != PlayerSkinStore::cachePathForUrl(resolved.skinUrl)) {
+        m_store->fetchTexture(resolved.skinUrl);
+    }
+    if (!resolved.capeUrl.isEmpty() && m_capePath != PlayerSkinStore::cachePathForUrl(resolved.capeUrl)) {
+        m_store->fetchTexture(resolved.capeUrl);
+    }
     emit hintChanged();
 }
 
 void PlayerSkinController::onTextureReady(const QString &url, const QString &path) {
-    // 两张贴图是**分开**回来的（皮肤一张、披风一张），所以这里做的是"把这一张记到它
-    // 该去的那一格，再用手上这两格重画一遍" —— 谁先到都能画。
+    if (url.isEmpty() || m_auth->accountKind() != AuthManager::AccountKind::Microsoft ||
+        m_profileOwner != PlayerSkinStore::uuidKey(m_auth->playerUuid())) return;
     const bool slim = m_skinProfile.variant == QStringLiteral("slim");
-    if (!url.isEmpty() && url == m_skinProfile.skinUrl) {
-        // 皮肤到手了：不再是"正在获取"。就算这张图后面载不进来，也该由那句
-        // "取不到…"来说，而不是一直停在"正在获取"。
-        m_skinFetchInFlight = false;
+    if (url == m_skinProfile.skinUrl) {
         applyPlayerSkin(path, m_capePath, slim);
-        return;
+    } else if (url == m_skinProfile.capeUrl) {
+        // 披风先到时先保留路径。空皮肤会触发默认外观并清空已到的披风。
+        if (m_skinPath.isEmpty()) m_capePath = path;
+        else applyPlayerSkin(m_skinPath, path, slim);
     }
-    if (!url.isEmpty() && url == m_skinProfile.capeUrl) {
-        if (m_skinPath.isEmpty()) {
-            // **披风先到了，皮肤还在路上**（披风那张小得多，经常先下完）。
-            //
-            // 这时候千万不能顺手 applyPlayerSkin(m_skinPath, path, slim) —— 皮肤那个参数
-            // 是空的，而 applyPlayerSkin() 里"皮肤载不进来就退回默认外观"那条路会**把
-            // 披风一起清掉**（默认外观本来就没有披风）。等皮肤那一趟回来时 m_capePath
-            // 已经是空的，披风再也补不回来了：表现是**皮肤有了、披风永远没有**，而且
-            // 每一趟都停在默认外观那句话上。 真机上就是这个现象。
-            //
-            // 所以这里只**记住**，不画：皮肤那一趟（上面那个分支）会带上 m_capePath
-            // 一起画出来。这一小段时间里屏幕上是上一套外观（或者默认外观），不闪。
-            m_capePath = path;
-            // 皮肤那一趟**根本不会来**的时候（这个人的档案里没有皮肤那一格 ——
-            // Mojang 的档案里"只有披风、没有 SKIN"是可能的），这一位必须在这儿落回 false：
-            // 它的意思是"还有图在下"，而下完的就是手上这一张、皮肤那一张从没被请求过。
-            // 不落的话那句「正在获取…」会一直挂着 —— 没有任何一条路会再来纠正它（皮肤
-            // 那个分支永远不会执行、也不会失败，因为没有请求发出去）。
-            // NOTE: 皮肤在路上的时候**不能**落（那才是正常的一小段），所以判据是
-            // "档案里根本没有皮肤地址"，而不是"m_skinPath 还空着"。
-            // NOTE: 这里**故意不发 `hintChanged()`**：那句话一直是靠"画一次"顺带刷的，
-            // 而这一趟不画 —— 也就是说"档案里只有披风"那种人的「正在获取…」会一直挂着。
-            if (m_skinProfile.skinUrl.isEmpty()) {
-                m_skinFetchInFlight = false;
-            }
-            return;
-        }
-        applyPlayerSkin(m_skinPath, path, slim);
-        return;
-    }
-    // 两个都对不上：这是一次**过期**的回调（档案已经换成别人了）。丢掉 —— 照着它画
-    // 等于把上一个账号的皮肤画回来。
 }
 
 void PlayerSkinController::onStoreFailed(const QString &message) {
@@ -339,7 +248,6 @@ void PlayerSkinController::onStoreFailed(const QString &message) {
     // 理由（别的错误都让用户做不成他想做的事，而这个只是不好看）写在
     // PlayerSkinStore.hpp 文件头。但日志得留一行，否则真出问题无从查起。
     emit logMessage(tr("获取玩家皮肤失败：%1").arg(message));
-    m_skinFetchInFlight = false;
     if (m_skinPath.isEmpty()) {
         // 已经有真皮肤在屏幕上时**不改那句话**：多数失败是**披风**那一张（皮肤早就画
         // 好了），这时候说"取不到皮肤"是错的。
@@ -398,50 +306,39 @@ void PlayerSkinController::reconcileCapeList(const QString &uuid, const QString 
     }
     // 当前穿的这件不在列表里（说明有新披风）：令牌有效就重取一次列表（每轮 reload 最多一次）。
     const QString token = m_auth->savedAccessToken();
-    if (token.isEmpty() || m_auth->tokenSecondsLeft() <= 0) {
+    if (token.isEmpty() || m_auth->tokenSecondsLeft() <= 0 || m_auth->needsRelogin()) {
         return;
     }
     m_capeRefetchRequested = true;
-    m_skinApi->requestOwnedCapes(uuid, token);
+    m_store->refreshForUuid(uuid, token);
 }
 
 void PlayerSkinController::setCapeUrl(const QString &capeUrl, bool localChoice) {
     const QString uuid = PlayerSkinStore::uuidKey(m_auth->playerUuid());
-    if (uuid.isEmpty()) {
+    if (uuid.isEmpty() || m_profileOwner != uuid || m_auth->accountKind() != AuthManager::AccountKind::Microsoft)
         return;
-    }
     if (localChoice) {
-        // 这是用户在启动器里刚换的（或刚取消）：记下地址，防着后台那份传播延迟的旧档案
-        // 把选择改回去（见 onProfileReady）。
         m_localCapeUrl = capeUrl;
         m_localCapeUuid = uuid;
         m_hasLocalCape = true;
         m_localCapeChangedAt.start();
-    }
-    if (m_skinProfile.capeUrl == capeUrl) {
-        if (!m_skinPath.isEmpty()) {
-            const QString cached = PlayerSkinStore::cachePathForUrl(capeUrl);
-            if (!capeUrl.isEmpty() && QFile::exists(cached)) {
-                applyPlayerSkin(m_skinPath, cached, m_skinProfile.variant == QStringLiteral("slim"));
-            }
-        }
+        m_store->cancelProfileRefresh();
+        if (m_skinProfile.skinUrl.isEmpty()) m_store->refreshForUuid(uuid);
+    } else if (m_hasLocalCape && m_localCapeUuid == uuid && m_localCapeChangedAt.isValid() &&
+               m_localCapeChangedAt.elapsed() < kCapePropagationGraceMs && capeUrl != m_localCapeUrl) {
         return;
     }
-    const bool hasProfile = !m_skinProfile.skinUrl.isEmpty();
-    m_skinProfile.capeUrl = capeUrl;
-    if (hasProfile) {
-        QString error;
-        if (!PlayerSkinStore::saveProfile(uuid, m_skinProfile, &error)) {
-            emit logMessage(tr("保存玩家外观档案失败：%1").arg(error));
-        }
-    }
-    if (m_skinPath.isEmpty()) {
-        return;
-    }
-    if (capeUrl.isEmpty()) {
+    // 账号页重铺缓存时也会调用这里。只在用户实际写入时取消在途档案。
+    if (m_skinProfile.capeUrl != capeUrl) {
+        m_skinProfile.capeUrl = capeUrl;
         m_capePath.clear();
-        applyPlayerSkin(m_skinPath, {}, m_skinProfile.variant == QStringLiteral("slim"));
-        return;
+        QString error;
+        if (!m_skinProfile.skinUrl.isEmpty() && !PlayerSkinStore::saveProfile(uuid, m_skinProfile, &error))
+            emit logMessage(tr("保存玩家外观档案失败：%1").arg(error));
+        if (!m_skinPath.isEmpty()) applyPlayerSkin(m_skinPath, {}, m_skinProfile.variant == QStringLiteral("slim"));
     }
-    requestTexture(capeUrl, /*allowDownload=*/true);
+    // 冷启动只读到了旧列表时等档案确认，再去下载该玩家实际穿戴的披风。
+    if ((localChoice || !m_skinProfile.skinUrl.isEmpty()) && !capeUrl.isEmpty() &&
+        m_capePath != PlayerSkinStore::cachePathForUrl(capeUrl))
+        m_store->fetchTexture(capeUrl);
 }

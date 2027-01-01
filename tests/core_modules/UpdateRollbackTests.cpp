@@ -1,4 +1,5 @@
 #include "Support.hpp"
+#include <QCryptographicHash>
 
 void runUpdateRollbackTests() {
     section("ZU. 更新中心：更新前的轻量回滚点");
@@ -91,6 +92,20 @@ void runUpdateRollbackTests() {
               "★★ ZU2 更新新添的那一个**消失**了（「这个文件原来不在」也是一件事）");
     }
 
+    {
+        writeAt(jei, QByteArrayLiteral("live-contents"));
+        writeAt(snapshot.dir + QStringLiteral("/files/mods/jei.jar"), QByteArrayLiteral("JEI-1.0-BAD"));
+        const auto damaged = UpdateRollback::restore(snapshot, instanceDir);
+        check(damaged.failed == 1 && readAt(jei) == QByteArrayLiteral("live-contents"),
+              "ZU2 同尺寸的回滚副本损坏时保留现有模组");
+        const QString other = temp.filePath(QStringLiteral("versions/another"));
+        QDir().mkpath(other);
+        check(!UpdateRollback::restore(snapshot, other).ok() &&
+                  !QFileInfo::exists(other + QStringLiteral("/shaderpacks/光影.zip")),
+              "ZU2 禁止将回滚点恢复到其它实例");
+        writeAt(jei, QByteArrayLiteral("JEI-1.0-OLD"));
+    }
+
     // ---------- ZU3. 只留最新那一份 ----------
     //
     // 再摆一份（这一次少了 JEI）：上一趟那份要**整个**没掉 —— 留着的话，撤销按钮说的
@@ -131,6 +146,16 @@ void runUpdateRollbackTests() {
               "ZU4 读得动那一份，而且说得清它是哪个实例的", read.instanceId);
         check(read.createdAt.isValid(), "ZU4 时间戳也回来了（界面那句话说「什么时候留的」）");
 
+        auto incomplete = UpdateRollback::manifestToJson(read);
+        incomplete.replace("\"existed\"", "\"missing\"");
+        bool incompleteOk = false;
+        UpdateRollback::manifestFromJson(incomplete, &incompleteOk);
+        check(!incompleteOk, "ZU4 清单缺少文件原始状态时禁止误判为新增文件");
+        auto swapped = read;
+        swapped.instanceId = QStringLiteral("another");
+        writeAt(read.dir + QLatin1Char('/') + UpdateRollback::manifestName(),
+                UpdateRollback::manifestToJson(swapped));
+        check(!UpdateRollback::read(instanceId).isValid(), "ZU4 清单实例与所在目录不符时拒绝还原");
         check(UpdateRollback::discard(instanceId), "ZU4 撤掉了");
         check(!QDir(UpdateRollback::snapshotDir(instanceId)).exists(),
               "★ ZU4 整个目录都没了（不是只删清单）");
@@ -228,6 +253,91 @@ void runUpdateRollbackTests() {
         UpdateRollback::discard(slashyId);
     }
 
+    {
+        const QString added = QStringLiteral("mods/new-dependency.jar");
+        const QString path = instanceDir + QLatin1Char('/') + added;
+        const QString sha1 = QStringLiteral("a9993e364706816aba3e25717850c26c9cd0d89d");
+        const auto before = UpdateRollback::create(instanceDir, instanceId, {added}, &problem, false,
+                                                   {{added, sha1}});
+        bool valid = false;
+        const auto saved = UpdateRollback::read(instanceId, &valid);
+        writeAt(path, QByteArrayLiteral("changed"));
+        const auto protectedResult = UpdateRollback::restore(saved, instanceDir);
+        check(before.isValid() && valid && protectedResult.failed == 1 &&
+                  readAt(path) == QByteArrayLiteral("changed"), "ZU6 回滚时保留用户替换过的新增前置");
+        writeAt(path, QByteArrayLiteral("abc"));
+        const auto restored = UpdateRollback::restore(saved, instanceDir);
+        check(restored.ok() && restored.removed == 1 && !QFileInfo::exists(path),
+              "ZU6 仅移除与本次更新摘要相符的新增前置");
+    }
+    {
+        const auto id = QStringLiteral("rolling");
+        const auto root = AppPaths::versionDir(id);
+        const auto name = QStringLiteral("mods/demo.jar");
+        const auto file = QDir(root).filePath(name);
+        const auto body = [](int i) { return QByteArray("version-") + QByteArray::number(i); };
+        const auto prepare = [&](int i) {
+            const auto hash = QString::fromLatin1(QCryptographicHash::hash(body(i), QCryptographicHash::Sha1).toHex());
+            return UpdateRollback::create(root, id, {name}, &problem, true, {}, {{name, hash}}, i);
+        };
+        writeAt(file, body(0));
+        bool rotated = true;
+        for (int i = 1; i <= 22; ++i) {
+            if (!prepare(i).isValid()) { rotated = false; break; }
+            writeAt(file, body(i));
+            if (!UpdateRollback::commit(id)) { rotated = false; break; }
+        }
+        const auto points = UpdateRollback::history(id);
+        check(rotated && points.size() == 20 && points.front().taskId == 22 && points.back().taskId == 3,
+              "ZU7 连续更新只保留最近 20 次，与时钟精度无关", problem);
+        check(prepare(23).isValid() && UpdateRollback::discard(id) &&
+              UpdateRollback::history(id).size() == 20 && UpdateRollback::read(id).taskId == 22,
+              "ZU7 未发布的新批次不淘汰旧还原点");
+        writeAt(file, QByteArray("manual"));
+        check(!UpdateRollback::restore(UpdateRollback::read(id), root).ok() && readAt(file) == "manual",
+              "ZU7 手动替换的版本不能被较早还原点覆盖");
+        writeAt(file, body(22));
+        bool unwound = true;
+        for (int i = 22; i >= 3; --i) {
+            const auto point = UpdateRollback::read(id);
+            if (!UpdateRollback::restore(point, root).ok() || !UpdateRollback::consume(point) ||
+                readAt(file) != body(i - 1) || UpdateRollback::consume(point)) { unwound = false; break; }
+        }
+        check(unwound && UpdateRollback::history(id).isEmpty(), "ZU7 逐批撤销，已消费的旧清单不能再弹出下一份");
+        // 只改变夹具清单中的计费大小，不在测试机上写出几百 MB 的文件。
+        auto large = prepare(24);
+        if (large.isValid()) {
+            large.entries.first().size = UpdateRollback::kMaxBytes;
+            writeAt(large.dir + QLatin1Char('/') + UpdateRollback::manifestName(),
+                    UpdateRollback::manifestToJson(large));
+        }
+        check(large.isValid() && UpdateRollback::commit(id) && prepare(25).isValid() &&
+              UpdateRollback::commit(id) && UpdateRollback::history(id).size() == 1,
+              "ZU8 字节预算先于数量生效");
+        writeAt(file, body(25));
+        const auto last = prepare(26);
+        writeAt(file, body(26));
+        const bool moved = UpdateRollback::commit(id);
+        const auto pair = UpdateRollback::history(id);
+        if (pair.size() == 2)
+            writeAt(pair.back().dir + QLatin1Char('/') + UpdateRollback::manifestName(), "invalid");
+        check(moved && pair.size() == 2 && UpdateRollback::history(id).size() == 1 &&
+              UpdateRollback::restore(last, root).ok() && UpdateRollback::consume(last) &&
+              UpdateRollback::history(id).isEmpty() && readAt(file) == body(25),
+              "ZU8 较旧清单损坏时不跳代，不影响最新还原点的撤销和消费");
+        const auto other = QStringLiteral("mods/other.jar");
+        const auto add = QStringLiteral("mods/extra.jar");
+        writeAt(QDir(root).filePath(other), "old");
+        const auto multi = UpdateRollback::create(root, id, {name, add, other}, &problem, true);
+        if (multi.isValid()) {
+            writeAt(file, body(27));
+            writeAt(QDir(root).filePath(add), "needed");
+            writeAt(multi.dir + QStringLiteral("/files/") + other, "bad");
+        }
+        check(multi.isValid() && !UpdateRollback::restore(multi, root).ok() &&
+                  readAt(file) == body(27) && readAt(QDir(root).filePath(add)) == "needed",
+              "ZU8 最后一份副本损坏时首份不覆盖，新增前置也保留");
+    }
     AppPaths::setMinecraftDir(originalDir);
     check(AppPaths::minecraftDir() == originalDir, "ZU9 数据根目录换回来了");
 }

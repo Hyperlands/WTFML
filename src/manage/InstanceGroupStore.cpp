@@ -16,6 +16,7 @@
 #include <QJsonParseError>
 #include <QJsonValue>
 #include <QSaveFile>
+#include <QSet>
 #include <QThread>
 #include "util/WriteDirectoryGuard.hpp"
 #include <QUuid>
@@ -45,6 +46,7 @@ const QString kPinnedField = QStringLiteral("pinned");
 /// **「愚人节版」那一组补过没有**（一次性迁移的记号，见 ensureLoaded() 里那一段）。
 /// 老文件里没有这一格；补过一次之后写盘就带上它，于是用户删掉那一组它也不会再长回来。
 const QString kAprilFoolsSeededField = QStringLiteral("aprilFoolsGroupSeeded");
+const QString kModpackSeededField = QStringLiteral("modpackGroupSeeded");
 /// **置顶前的归属**：那颗上箭头点下去之前，这个实例待在哪儿。
 /// 与 members 平级的一个对象，键和 members 同一套（实例归属键），值有三种形态 ——
 /// 完整规矩与"为什么第三种必须是 null"见 .hpp 文件头那一段。
@@ -53,11 +55,12 @@ const QString kAprilFoolsSeededField = QStringLiteral("aprilFoolsGroupSeeded");
 /// 一律落未分组。
 const QString kPinOriginField = QStringLiteral("pinOrigin");
 
-/// 六个默认组的 id。**写死的**、不是 UUID —— 理由见 .hpp 里 defaultGroupId() 那段。
+/// 默认组的 id。**写死的**、不是 UUID —— 理由见 .hpp 里 defaultGroupId() 那段。
 /// 前面那个 `default-` 前缀是给用户看的（他拿记事本打开这份文件时一眼能认出哪几个是
 /// 默认组），顺带保证它和 newGroupId() 生成的 UUID 在形式上就不可能撞。
 const QString kDefaultIdPinned = QStringLiteral("default-pinned");
 const QString kDefaultIdModdable = QStringLiteral("default-moddable");
+const QString kDefaultIdModpack = QStringLiteral("default-modpack");
 const QString kDefaultIdVanilla = QStringLiteral("default-vanilla");
 const QString kDefaultIdSnapshot = QStringLiteral("default-snapshot");
 const QString kDefaultIdOld = QStringLiteral("default-old");
@@ -77,6 +80,8 @@ QString InstanceGroupStore::defaultGroupId(DefaultKind kind) {
         return kDefaultIdPinned;
     case DefaultKind::Moddable:
         return kDefaultIdModdable;
+    case DefaultKind::Modpack:
+        return kDefaultIdModpack;
     case DefaultKind::Vanilla:
         return kDefaultIdVanilla;
     case DefaultKind::Snapshot:
@@ -95,6 +100,8 @@ QString InstanceGroupStore::defaultGroupName(DefaultKind kind) {
         return QCoreApplication::translate("InstanceGroupStore", "收藏");
     case DefaultKind::Moddable:
         return QCoreApplication::translate("InstanceGroupStore", "可装模组");
+    case DefaultKind::Modpack:
+        return QCoreApplication::translate("InstanceGroupStore", "整合包");
     case DefaultKind::Vanilla:
         return QCoreApplication::translate("InstanceGroupStore", "原版");
     case DefaultKind::Snapshot:
@@ -109,7 +116,7 @@ QString InstanceGroupStore::defaultGroupName(DefaultKind kind) {
 
 QList<InstanceGroupStore::Group> InstanceGroupStore::defaultGroups() {
     // 顺序就是 DefaultKind 那个枚举的顺序（用户给的那几个词的原样，置顶在最前）。
-    const DefaultKind order[] = {DefaultKind::Pinned, DefaultKind::Moddable, DefaultKind::Vanilla,
+    const DefaultKind order[] = {DefaultKind::Pinned, DefaultKind::Moddable, DefaultKind::Modpack, DefaultKind::Vanilla,
                                 DefaultKind::Snapshot, DefaultKind::Old,
                                 DefaultKind::AprilFools};
     QList<Group> groups;
@@ -135,7 +142,7 @@ QString InstanceGroupStore::ungroupedMarker() {
 bool InstanceGroupStore::seedDefaultGroups(QString *errorOut) {
     ensureLoaded();
 
-    // 文件在 = 启动器已经分过组了（哪怕里面一个组都没有 —— 用户把默认那六个
+    // 文件在 = 启动器已经分过组了（哪怕里面一个组都没有 —— 用户把默认分组
     // 全删光了），一个字节都不写。理由见 .hpp 里那段 NOTE。
     if (QFile::exists(AppPaths::instanceGroupFilePath())) {
         return true;
@@ -231,8 +238,17 @@ void InstanceGroupStore::ensureLoaded() const {
     QJsonArray groups = root.value(kGroupsField).toArray();
     bool hasAprilFoolsGroup = false;
     bool hasAncientDefaultGroup = false;
+    bool hasModpackGroup = false;
+    int afterModdable = -1;
+    int position = 0;
+    QSet<QString> names;
     for (const QJsonValue &value : groups) {
-        const QString id = value.toObject().value(kIdField).toString();
+        const auto group = value.toObject();
+        const QString id = group.value(kIdField).toString().trimmed();
+        names.insert(group.value(kNameField).toString().trimmed().toCaseFolded());
+        ++position;
+        if (id == kDefaultIdModdable) afterModdable = position;
+        if (id == kDefaultIdModpack) hasModpackGroup = true;
         if (id == aprilFoolsId) {
             hasAprilFoolsGroup = true;
         }
@@ -246,11 +262,19 @@ void InstanceGroupStore::ensureLoaded() const {
         groups.append(QJsonObject{{kIdField, aprilFoolsId},
                                   {kNameField, defaultGroupName(DefaultKind::AprilFools)},
                                   {kExpandedField, true}});
-        m_root = root;
-        m_root.insert(kGroupsField, groups);
-    } else {
-        m_root = root;
     }
+    // 只给仍在使用默认组的旧账本补组。原有同名自建组和手动归属照旧，新组另起名。
+    if (!root.value(kModpackSeededField).toBool() && !hasModpackGroup &&
+        (hasAncientDefaultGroup || hasAprilFoolsGroup)) {
+        const QString label = defaultGroupName(DefaultKind::Modpack);
+        QString name = label;
+        for (int i = 2; names.contains(name.toCaseFolded()); ++i)
+            name = label + QStringLiteral(" (%1)").arg(i);
+        groups.insert(afterModdable < 0 ? groups.size() : afterModdable,
+                      QJsonObject{{kIdField, kDefaultIdModpack}, {kNameField, name}, {kExpandedField, true}});
+    }
+    m_root = root;
+    m_root.insert(kGroupsField, groups);
 }
 
 QList<InstanceGroupStore::Group> InstanceGroupStore::groups() const {
@@ -355,7 +379,7 @@ QString InstanceGroupStore::pinnedGroupIdOf(const QList<Group> &groups) {
     const auto found =
         std::find_if(groups.constBegin(), groups.constEnd(),
                      [&fallback](const Group &group) { return group.id == fallback; });
-    // 第三条出口：连「置顶」组都被删了（用户把六个默认组删光了，或者自己建的几个组都不
+    // 第三条出口：连「置顶」组都被删了（用户把默认组删光了，或者自己建的几个组都不
     // 打算当置顶组）⇒ 空串。调用方拿到空串就什么都不做 —— 那颗上箭头此刻没有去处。
     return found == groups.constEnd() ? QString() : fallback;
 }
@@ -845,6 +869,7 @@ bool InstanceGroupStore::writeThrough(const QList<Group> &groups, const QJsonObj
     candidate.insert(kGroupsField, array);
     // 老文件里补过「愚人节版」那一组之后留下记号：用户再删掉它，下一次读不许又补回来。
     candidate.insert(kAprilFoolsSeededField, true);
+    candidate.insert(kModpackSeededField, true);
     candidate.insert(kMembersField, members);
     // 一律写出来（哪怕是空的 {}）：读侧的缺省值只负责"老文件读成一条记录都没有"，
     // 写侧不靠缺省 —— 和 expanded / pinned 那两格同一条规矩（两处都省的话，"文件里

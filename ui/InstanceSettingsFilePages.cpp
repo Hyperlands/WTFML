@@ -266,6 +266,7 @@ void InstanceSettingsDialog::buildFilePage(const QString &key) {
             files->setActionPanelEnabled(true, leading);
             files->setSummaryText(filesCountText(key));
             if (key == QStringLiteral("mod")) {
+                if (auto *notice = makeModpackNotice(listHost, key)) target->addWidget(notice);
                 files->setModMenu(true);
                 files->setModNamingScope(m_instanceDir);
                 for (auto it = m_pendingModNames.cbegin(); it != m_pendingModNames.cend(); ++it)
@@ -349,6 +350,8 @@ void InstanceSettingsDialog::buildFilePage(const QString &key) {
                 connect(files, &InstanceFilesPage::projectWebsiteRequested, this,
                         [this, key](const QString &path) { emit fileProjectWebsiteRequested(key, path); });
                 if (key == QStringLiteral("mod")) {
+                    connect(files, &InstanceFilesPage::ignoreUpdateRequested, this, &InstanceSettingsDialog::ignoreUpdateRequested);
+                    connect(files, &InstanceFilesPage::pinUpdateRequested, this, &InstanceSettingsDialog::pinUpdateRequested);
                     connect(files, &InstanceFilesPage::batchUpdateRequested, this,
                             [this, key](const QStringList &paths) {
                                 emit fileBatchUpdateRequested(key, paths);

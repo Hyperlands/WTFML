@@ -1,6 +1,7 @@
 #include "Support.hpp"
 
 #include "MainWindowUI.hpp"
+#include "StoragePage.hpp"
 #include "operations/LauncherCacheJanitor.hpp"
 #include "settings/LauncherSettings.hpp"
 
@@ -9,8 +10,7 @@
 #include <QSet>
 
 // 设置「启动器数据」那一组（#519）：
-// 1. 「清理缓存…」按类别分堆、一堆问一次 —— 判据在 `LauncherCacheJanitor::planForPrompt()`，
-//    界面照它的次序问（工作区 / 暂存 / 报告 → 实例快照 → 智能体文件备份 → 升级回滚数据）；
+// 1. 存储空间页的普通清理和恢复数据分组，只有选中的类别需要确认。
 // 2. 新加的「自动清理旧备份」开关：摆在哪、是不是那一套开关的样子、默认开、存得下来。
 //
 // 真正弹框那一半在 MainWindow（要覆盖层与后台扫描），这一层只钉「怎么分堆」和「摆出来的是什么」。
@@ -66,7 +66,7 @@ int UiCacheCleanCheck() {
               order.at(2).size() == 2 && order.at(3).size() == 1 &&
               order.at(1).constFirst().id == QStringLiteral("snapshot-user") &&
               order.at(2).constFirst().id == QStringLiteral("files-1"),
-          "清理缓存：问的次序是 工作区 / 暂存 / 报告 → 实例快照 → 智能体文件备份 → 升级回滚数据");
+          "清理缓存：行的次序是 工作区 / 暂存 / 报告 → 实例快照 → 智能体文件备份 → 升级回滚数据");
 
     check(plan.skipped.size() == 2 && plan.skipped.at(0).id == QStringLiteral("snapshot-blocked") &&
               plan.skipped.at(1).id == QStringLiteral("files-blocked") &&
@@ -75,7 +75,7 @@ int UiCacheCleanCheck() {
 
     const PromptPlan empty = LauncherCacheJanitor::planForPrompt({});
     check(empty.order().size() == 4 && empty.skipped.isEmpty(),
-          "清理缓存：一样都没有时四堆都是空的（界面据此说「没有可清理的缓存」）");
+          "清理缓存：一样都没有时四堆都是空的");
 
     // ---------- 两个新类别有名字，且和旧的不重样 ----------
     {
@@ -87,6 +87,22 @@ int UiCacheCleanCheck() {
                                  LauncherCacheJanitor::categoryLabel(Category::AgentFilesBackup)};
         check(!labels.contains(QString()) && QSet<QString>(labels.begin(), labels.end()).size() == 6,
               "清理缓存：六个类别各有各的名字", labels.join(QLatin1Char('|')));
+    }
+
+    {
+        StoragePage page(QStringLiteral("game"));
+        page.setUsage(StoragePage::Temporary, 1, QStringLiteral("128 MB"));
+        page.setUsage(StoragePage::Snapshots, 0, QStringLiteral("0 B"));
+        check(page.rows[StoragePage::Temporary].action->isEnabled() &&
+                  !page.rows[StoragePage::Snapshots].action->isEnabled() &&
+                  !page.rows[StoragePage::Files].action->isEnabled() &&
+                  !page.rows[StoragePage::Rollback].action->isEnabled(),
+              "临时文件的清理入口与三类恢复数据互相独立");
+        page.setUsage(StoragePage::Rollback, 1, QStringLiteral("1 GB"));
+        page.setBusy(QStringLiteral("…"));
+        check(!page.refresh->isEnabled() && !page.rows[StoragePage::Temporary].action->isEnabled() &&
+                  !page.rows[StoragePage::Rollback].action->isEnabled(),
+              "重新统计或清理中不允许使用上一份清单");
     }
 
     // ---------- 「自动清理旧备份」那一行 ----------

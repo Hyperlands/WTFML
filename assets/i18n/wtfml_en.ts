@@ -12199,6 +12199,22 @@ Pre-restore snapshot saved at:
     <context>
         <name>CrashReportController</name>
         <message>
+            <source>核对模组前置</source>
+            <translation>Check mod dependencies</translation>
+        </message>
+        <message>
+            <source>调整 Java 和内存</source>
+            <translation>Adjust Java and memory</translation>
+        </message>
+        <message>
+            <source>查看最近改动</source>
+            <translation>View recent changes</translation>
+        </message>
+        <message>
+            <source>检查与诊断</source>
+            <translation>Run diagnostics</translation>
+        </message>
+        <message>
             <source>请另选文件，保留原始日志。</source>
             <translation>Choose another file to keep the original log.</translation>
         </message>
@@ -13825,6 +13841,14 @@ Files already moved can be restored from the Recycle Bin.</translation>
     </context>
     <context>
         <name>GameExitDiagnosis</name>
+        <message>
+            <source>加载器提示可能缺少前置模组或版本不符。请在模组页核对前置和版本。</source>
+            <translation>The loader reported missing or incompatible dependencies. Check dependencies and versions on the Mods page.</translation>
+        </message>
+        <message>
+            <source>加载器报告缺少前置模组：%1。请在模组页选择相关模组并补全前置。</source>
+            <translation>The loader reported missing dependencies (%1). Select the affected mods on the Mods page and install missing dependencies.</translation>
+        </message>
         <message>
             <source>内存访问冲突</source>
             <translation>Memory access violation</translation>
@@ -15976,6 +16000,34 @@ Instance folder: %1</translation>
     <context>
         <name>InstanceDialogController</name>
         <message>
+            <source>内存分配</source>
+            <translation>Memory allocation</translation>
+        </message>
+        <message>
+            <source>Java 选择</source>
+            <translation>Java selection</translation>
+        </message>
+        <message>
+            <source>启动参数</source>
+            <translation>Launch arguments</translation>
+        </message>
+        <message>
+            <source>窗口模式</source>
+            <translation>Window mode</translation>
+        </message>
+        <message>
+            <source>图标和页面</source>
+            <translation>Icon and pages</translation>
+        </message>
+        <message>
+            <source>已更改设置 · %1</source>
+            <translation>Settings changed · %1</translation>
+        </message>
+        <message>
+            <source>无法在浏览器中打开整合包版本列表。</source>
+            <translation>Could not open the modpack version list in your browser.</translation>
+        </message>
+        <message>
             <source>请关闭游戏，并等待当前操作完成后再试。</source>
             <translation>Close the game and wait for the current operation to finish, then try again.</translation>
         </message>
@@ -16563,12 +16615,8 @@ Mods copied as-is may not load.</translation>
             <translation>Dependencies and conflicts</translation>
         </message>
         <message>
-            <source>只读检查当前启用文件及有效缓存；缺失的前置可在这里直接补装。</source>
-            <translation>Read-only check of enabled files and the valid cache; missing dependencies can be installed from here.</translation>
-        </message>
-        <message>
-            <source>只读检查当前启用文件及有效缓存。</source>
-            <translation>Read-only check of the enabled files and the valid cache.</translation>
+            <source>只补装已启用模组缺少的必需前置。可选前置仅供参考。</source>
+            <translation>Only missing requirements of enabled mods can be installed here. Optional dependencies are listed for reference.</translation>
         </message>
         <message>
             <source>选择目标实例。同名文件不会被覆盖。</source>
@@ -16816,6 +16864,18 @@ The corresponding entry in the game's servers.dat will also be removed.</transla
         <message>
             <source> / %1 个文件 / %2</source>
             <translation> / %1 files / %2</translation>
+        </message>
+        <message>
+            <source>可撤销</source>
+            <translation>Can undo</translation>
+        </message>
+        <message>
+            <source>先撤销之后的 %1 次更新</source>
+            <translation>Undo the %1 later updates first</translation>
+        </message>
+        <message>
+            <source>还原点 · %1 · %2</source>
+            <translation>Restore point · %1 · %2</translation>
         </message>
     </context>
     <context>
@@ -17509,6 +17569,22 @@ Use a different instance name to keep the existing progress. To resume that impo
     <context>
         <name>InstanceFilesPage</name>
         <message>
+            <source>忽略此版本</source>
+            <translation>Ignore this update</translation>
+        </message>
+        <message>
+            <source>不再忽略</source>
+            <translation>Stop ignoring this update</translation>
+        </message>
+        <message>
+            <source>固定此版本</source>
+            <translation>Pin installed version</translation>
+        </message>
+        <message>
+            <source>不再固定</source>
+            <translation>Unpin version</translation>
+        </message>
+        <message>
             <source>查看文件信息。</source>
             <translation>View file info.</translation>
         </message>
@@ -17928,6 +18004,10 @@ Use a different instance name to keep the existing progress. To resume that impo
             <source>写入 %1 失败。</source>
             <translation>Couldn't write %1.</translation>
         </message>
+        <message>
+            <source>整合包</source>
+            <translation>Modpacks</translation>
+        </message>
     </context>
     <context>
         <name>InstanceIconController</name>
@@ -18031,6 +18111,50 @@ Use a different instance name to keep the existing progress. To resume that impo
     </context>
     <context>
         <name>InstanceSettingsDialog</name>
+        <message>
+            <source>历史记录</source>
+            <translation>History</translation>
+        </message>
+        <message>
+            <source>搜索本实例的任务和错误</source>
+            <translation>Search tasks and errors for this instance</translation>
+        </message>
+        <message>
+            <source>仅异常</source>
+            <translation>Problems only</translation>
+        </message>
+        <message>
+            <source>暂无匹配记录。这里只显示任务中心仍保留、可确认属于本实例的任务。</source>
+            <translation>No matching records. Only retained tasks known to belong to this instance are shown.</translation>
+        </message>
+        <message>
+            <source>撤销上一次更新…</source>
+            <translation>Undo last update…</translation>
+        </message>
+        <message>
+            <source>查看日志</source>
+            <translation>View logs</translation>
+        </message>
+        <message>
+            <source>整合包</source>
+            <translation>Modpack</translation>
+        </message>
+        <message>
+            <source>查看整合包版本</source>
+            <translation>View modpack versions</translation>
+        </message>
+        <message>
+            <source>在浏览器中打开整合包的版本列表。</source>
+            <translation>Open the modpack version list in your browser.</translation>
+        </message>
+        <message>
+            <source>单独更新模组可能使整合包无法启动，建议优先更新整合包。</source>
+            <translation>Updating individual mods can stop this modpack from launching. Check for a modpack update first.</translation>
+        </message>
+        <message>
+            <source>更换游戏版本或加载器可能使整合包无法启动，建议先查看新版。</source>
+            <translation>Changing the game version or loader can stop this modpack from launching. Check for a newer modpack release first.</translation>
+        </message>
         <message>
             <source>自动选择</source>
             <translation>Automatically select</translation>
@@ -18505,8 +18629,8 @@ Use a different instance name to keep the existing progress. To resume that impo
             <translation>Manual</translation>
         </message>
         <message>
-            <source>主页正选中此实例：启动时内存按设置页的分配，这里的设置在它不被主页选中时生效。</source>
-            <translation>This instance is selected on Home, so its memory follows Settings when it launches. These settings apply when it is not selected on Home.</translation>
+            <source>整合包建议 %1 MB。</source>
+            <translation>The modpack recommends %1 MB.</translation>
         </message>
         <message>
             <source>实例名</source>
@@ -18515,14 +18639,6 @@ Use a different instance name to keep the existing progress. To resume that impo
         <message>
             <source>检查更新</source>
             <translation>Check for updates</translation>
-        </message>
-        <message>
-            <source>更新中心</source>
-            <translation>Update center</translation>
-        </message>
-        <message>
-            <source>支持更新、忽略版本、固定版本和撤销上次更新。</source>
-            <translation>Supports updating, ignoring, pinning versions, and undoing the last update.</translation>
         </message>
         <message>
             <source>复制实例</source>
@@ -18603,10 +18719,6 @@ Use a different instance name to keep the existing progress. To resume that impo
         <message>
             <source>按当前游戏版本和加载器检查模组更新；无法识别的标为「无法确认」。</source>
             <translation>Checks mod updates for the current game version and loader; unrecognized items are marked "Can't verify".</translation>
-        </message>
-        <message>
-            <source>查看检查结果、更新模组或撤销上次更新。</source>
-            <translation>View check results, update mods, or undo the last update.</translation>
         </message>
         <message>
             <source>检查并修复</source>
@@ -18777,8 +18889,8 @@ Use a different instance name to keep the existing progress. To resume that impo
             <translation>Advanced options</translation>
         </message>
         <message>
-            <source>每行一条，追加在全局参数之后；相同参数以最后一项为准。</source>
-            <translation>One per line, appended after global arguments; later values take precedence.</translation>
+            <source>每行一条，追加在当前生效的额外 JVM 参数之后。内存参数以最后一项为准。</source>
+            <translation>Enter one argument per line. These follow the active JVM arguments. The last value for each memory option takes precedence.</translation>
         </message>
         <message>
             <source>收藏保存在启动器中，不修改游戏的服务器列表。</source>
@@ -18793,20 +18905,20 @@ Use a different instance name to keep the existing progress. To resume that impo
             <translation>Java path</translation>
         </message>
         <message>
-            <source>留空时使用全局 Java。</source>
-            <translation>Leave blank to use global Java.</translation>
+            <source>输入路径或浏览本机的 Java 可执行文件，清空路径可恢复跟随全局。</source>
+            <translation>Enter a path or browse for the Java executable. Clear the path to use the global setting.</translation>
+        </message>
+        <message>
+            <source>输入或浏览 Java 路径</source>
+            <translation>Enter a Java path or click Browse</translation>
         </message>
         <message>
             <source>浏览…</source>
             <translation>Browse…</translation>
         </message>
         <message>
-            <source>选择 java.exe</source>
-            <translation>Select java.exe</translation>
-        </message>
-        <message>
-            <source>Java 可执行文件 (java.exe);;所有文件 (*)</source>
-            <translation>Java executable (java.exe);;All files (*)</translation>
+            <source>选择 Java 可执行文件</source>
+            <translation>Select Java executable</translation>
         </message>
         <message>
             <source>「跟随全局」用设置页那一份；「自动分配」按系统内存现算；「手动分配」用「最大内存」那一行。</source>
@@ -19209,6 +19321,10 @@ In-place upgrade keeps all user files.</translation>
         <message>
             <source>按当前版本新建服务端，可预览模组并选择存档。</source>
             <translation>Create a server for this version. Preview the mods and choose a world to copy.</translation>
+        </message>
+        <message>
+            <source>全局内存仍为出厂值 %1 MB，本实例按整合包需要自动分配。</source>
+            <translation>Global memory is still at the default of %1 MB. This instance uses the modpack recommendation.</translation>
         </message>
     </context>
     <context>
@@ -20574,6 +20690,26 @@ Full snapshot: %1</translation>
             <source>不可用，请检查文件路径。</source>
             <translation>Unavailable. Check the file path.</translation>
         </message>
+        <message>
+            <source>「指定 Java」会同时添加并全局选用。「添加 Java」只登记路径，移除登记时保留文件。下载的 Java 保存在启动器目录的 WTFML 文件夹。</source>
+            <translation>Choose Java adds a runtime and sets it as the global default. Add Java only registers the path. Removing a registration keeps the files. Downloaded runtimes are in the WTFML folder next to the launcher.</translation>
+        </message>
+        <message>
+            <source>指定 Java…</source>
+            <translation>Choose Java…</translation>
+        </message>
+        <message>
+            <source>选择本机的 Java 可执行文件，验证后设为全局默认。</source>
+            <translation>Select a local Java executable to verify and use as the global default.</translation>
+        </message>
+        <message>
+            <source>登记本机的 Java 可执行文件，保留当前选择。</source>
+            <translation>Register a local Java executable and keep the current selection.</translation>
+        </message>
+        <message>
+            <source>复制路径</source>
+            <translation>Copy path</translation>
+        </message>
     </context>
     <context>
         <name>JavaMismatchDialog</name>
@@ -20656,6 +20792,10 @@ An incompatible Java version may prevent launching. Switching to a compatible ve
             <translation>Java %1</translation>
         </message>
         <message>
+            <source>指定 Java…</source>
+            <translation>Choose Java…</translation>
+        </message>
+        <message>
             <source>Java 管理…</source>
             <translation>Manage Java…</translation>
         </message>
@@ -20694,20 +20834,28 @@ Try again, or install manually and click "Detect Java".</translation>
             <translation>Can't open Manage Java: another overlay page is open.</translation>
         </message>
         <message>
-            <source>选择 java.exe</source>
-            <translation>Select java.exe</translation>
+            <source>Java 管理</source>
+            <translation>Manage Java</translation>
         </message>
         <message>
-            <source>Java 可执行文件 (java.exe);;所有文件 (*)</source>
-            <translation>Java executable (java.exe);;All files (*)</translation>
+            <source>正在处理 Java，请稍后再试。</source>
+            <translation>A Java operation is in progress. Try again shortly.</translation>
+        </message>
+        <message>
+            <source>选择 Java 可执行文件</source>
+            <translation>Select Java executable</translation>
+        </message>
+        <message>
+            <source>Java 可执行文件 (%1);;所有文件 (*)</source>
+            <translation>Java executable (%1);;All files (*)</translation>
         </message>
         <message>
             <source>未找到手动指定的 Java：%1</source>
             <translation>Manually set Java not found: %1</translation>
         </message>
         <message>
-            <source>未选择 java.exe</source>
-            <translation>java.exe not selected</translation>
+            <source>未选择 Java 可执行文件</source>
+            <translation>No Java executable selected</translation>
         </message>
         <message>
             <source>Java 不可用</source>
@@ -20731,9 +20879,9 @@ Try again, or install manually and click "Detect Java".</translation>
         </message>
         <message>
             <source>无法识别 %1 的 Java 主版本。
-请从 Java 安装目录的 bin 文件夹中选择可运行的 java.exe。</source>
-            <translation>Can't identify the Java major version for %1.
-Select a working java.exe from a Java installation's bin folder.</translation>
+请从 Java 安装目录的 bin 文件夹中选择可运行的 %2。</source>
+            <translation>Can't determine the Java major version for %1.
+Select a working %2 in the bin folder of your Java installation.</translation>
         </message>
         <message>
             <source>自动给出的最大内存</source>
@@ -20760,10 +20908,6 @@ Select a working java.exe from a Java installation's bin folder.</translation>
             <translation>Total RAM: %1 (%2 available); launcher set minimum memory to %3 MB.</translation>
         </message>
         <message>
-            <source>主页选中「%1」时按这里走；其他实例按各自「启动设置」里的分配方式与最大内存。</source>
-            <translation>Applies to "%1" while it is selected on Home. Other instances use the allocation and max memory in their own "Launch settings".</translation>
-        </message>
-        <message>
             <source>实例指定的 Java 版本不符时：会提醒。</source>
             <translation>Java mismatch for instance: warn before launch.</translation>
         </message>
@@ -20782,10 +20926,10 @@ Select a working java.exe from a Java installation's bin folder.</translation>
 Retry, or install Java and choose "Detect Java". You can also pick a runtime in the instance settings.</translation>
         </message>
         <message>
-            <source>请选择 Java 安装目录 bin 文件夹中的 java.exe。
-%1</source>
-            <translation>Select the java.exe in the bin folder of a Java installation.
-%1</translation>
+            <source>请选择 Java 安装目录 bin 文件夹中的 %1。
+%2</source>
+            <translation>Select %1 in the bin folder of your Java installation.
+%2</translation>
         </message>
         <message>
             <source>未找到扫描目录：%1</source>
@@ -20822,6 +20966,37 @@ Retry, or install Java and choose "Detect Java". You can also pick a runtime in 
         <message>
             <source>已添加 Java %1：%2</source>
             <translation>Added Java %1: %2</translation>
+        </message>
+    </context>
+    <context>
+        <name>JvmMemoryHint</name>
+        <message>
+            <source>追加 JVM 参数</source>
+            <translation>the appended JVM arguments</translation>
+        </message>
+        <message>
+            <source>实例额外参数</source>
+            <translation>the instance JVM arguments</translation>
+        </message>
+        <message>
+            <source>全局额外参数</source>
+            <translation>the global JVM arguments</translation>
+        </message>
+        <message>
+            <source>最大内存（-Xmx）优先采用%1中的 %2 MB。</source>
+            <translation>The %2 MB limit in %1 overrides the maximum memory setting (-Xmx).</translation>
+        </message>
+        <message>
+            <source>最大内存（-Xmx）由%1指定，请检查参数值。</source>
+            <translation>Check the maximum memory value (-Xmx) in %1.</translation>
+        </message>
+        <message>
+            <source>初始内存（-Xms）优先采用%1中的 %2 MB。</source>
+            <translation>The %2 MB value in %1 overrides the initial memory setting (-Xms).</translation>
+        </message>
+        <message>
+            <source>初始内存（-Xms）由%1指定，请检查参数值。</source>
+            <translation>Check the initial memory value (-Xms) in %1.</translation>
         </message>
     </context>
     <context>
@@ -21078,6 +21253,14 @@ Re-import the modpack with the same instance name to resume downloading.</transl
             <translation>Changed the Java for "%1" to %2</translation>
         </message>
         <message>
+            <source>JVM 参数指定的初始内存 %1 MB 大于最大内存 %2 MB，请调整 -Xms 或最大内存。</source>
+            <translation>The JVM arguments set initial memory to %1 MB, above the %2 MB limit. Adjust -Xms or increase the memory limit.</translation>
+        </message>
+        <message>
+            <source>内存设置冲突</source>
+            <translation>Conflicting memory settings</translation>
+        </message>
+        <message>
             <source>本次启动最多分配 %1 MB 内存，整合包最低需要 %2 MB。</source>
             <translation>This launch is set to use up to %1 MB of memory; the modpack requires at least %2 MB.</translation>
         </message>
@@ -21226,8 +21409,8 @@ Select the version and click "Download" to fetch its version info.</translation>
             <translation>Global Java switched to %1</translation>
         </message>
         <message>
-            <source>选择「使用 %1 MB 启动」后，本次按 %1 MB 启动。主页选中此实例时，内存按设置页的分配。</source>
-            <translation>If you choose "Launch with %1 MB", this launch uses %1 MB. While this instance is selected on Home, its memory follows the allocation in Settings.</translation>
+            <source>选择「使用 %1 MB 启动」后，本次按 %1 MB 启动。已保存的内存设置保持不变。</source>
+            <translation>Choose "Launch with %1 MB" to use %1 MB for this launch only. Your saved settings stay the same.</translation>
         </message>
         <message>
             <source>可关闭其他程序释放内存，或在设置页调整内存分配。</source>
@@ -21656,6 +21839,22 @@ Change its Java path in Instance settings or switch to Global.</translation>
     <context>
         <name>MainWindow</name>
         <message>
+            <source>恢复原文件 · %1</source>
+            <translation>Restore original file · %1</translation>
+        </message>
+        <message>
+            <source>移除新增文件 · %1</source>
+            <translation>Remove added file · %1</translation>
+        </message>
+        <message>
+            <source>旧版还原点可能覆盖手动修改，请先核对文件。</source>
+            <translation>Older restore points may overwrite manual changes. Review the files first.</translation>
+        </message>
+        <message>
+            <source>这是整合包实例。单独更新模组可能影响兼容性，建议优先查看整合包的新版本。</source>
+            <translation>Updating mods individually may break this modpack. Check for a newer pack release first.</translation>
+        </message>
+        <message>
             <source>这不是无界面资源安装的续传记录。</source>
             <translation>This is not a headless resource-install recovery record.</translation>
         </message>
@@ -21828,12 +22027,16 @@ Change its Java path in Instance settings or switch to Global.</translation>
             <translation>Project not found. Check the resource platform and project ID.</translation>
         </message>
         <message>
-            <source>必需前置</source>
-            <translation>Required dependencies</translation>
+            <source>补全前置</source>
+            <translation>Install missing dependencies</translation>
         </message>
         <message>
-            <source>请选择此模组的必需前置。</source>
-            <translation>Choose the required dependencies for this mod.</translation>
+            <source>这里只列出平台标为必需的前置。可选前置不会自动下载。</source>
+            <translation>Only dependencies marked as required by the provider are listed here. Optional dependencies are never downloaded automatically.</translation>
+        </message>
+        <message>
+            <source>当前加载器没有需要补装的前置。</source>
+            <translation>No dependencies need to be installed for this loader.</translation>
         </message>
         <message>
             <source>按所选下载</source>
@@ -22120,40 +22323,8 @@ Change its Java path in Instance settings or switch to Global.</translation>
             <translation>Clear cache</translation>
         </message>
         <message>
-            <source>清除以下游戏目录中的外观、图标和服务器状态缓存？账号、存档、备份和手动导入的皮肤会保留。
-
-%1</source>
-            <translation>Clear cached skins, icons, and server status for this game directory? Accounts, worlds, backups, and manually imported skins will be kept.
-
-%1</translation>
-        </message>
-        <message>
-            <source>部分缓存未清除</source>
-            <translation>Some cache files couldn't be cleared</translation>
-        </message>
-        <message>
-            <source>以下缓存目录无法清理。请检查目录权限和链接后重试。
-
-%1</source>
-            <translation>These cache folders couldn't be cleared. Check permissions and links, then try again.
-
-%1</translation>
-        </message>
-        <message>
-            <source>缓存已清除</source>
-            <translation>Cache cleared</translation>
-        </message>
-        <message>
-            <source>磁盘缓存已清除。重启后会重新加载外观、图标和服务器状态。</source>
-            <translation>Disk cache cleared. Skins, icons, and server status will reload after restart.</translation>
-        </message>
-        <message>
             <source>%1：%2 项，%3</source>
             <translation>%1: %3 (items: %2)</translation>
-        </message>
-        <message>
-            <source>缓存已清理</source>
-            <translation>Cache cleared</translation>
         </message>
         <message>
             <source>已清理 %1 项，释放 %2。</source>
@@ -22188,32 +22359,12 @@ Change its Java path in Instance settings or switch to Global.</translation>
             <translation>Delete instance snapshots</translation>
         </message>
         <message>
-            <source>另有 %1 份实例快照，占 %2。删除后无法用它们还原实例。</source>
-            <translation>There are also %1 instance snapshots taking up %2. Once deleted, the instance can't be restored from them.</translation>
-        </message>
-        <message>
             <source>删除快照</source>
             <translation>Delete snapshots</translation>
         </message>
         <message>
             <source>删除智能体备份</source>
             <translation>Delete Agent backups</translation>
-        </message>
-        <message>
-            <source>另有 %1 份智能体文件备份，占 %2。删除后对应的智能体写入、修复和安装无法撤销。</source>
-            <translation>There are also %1 Agent file backups taking up %2. Once deleted, the matching Agent writes, repairs and installs can't be undone.</translation>
-        </message>
-        <message>
-            <source>保留</source>
-            <translation>Keep</translation>
-        </message>
-        <message>
-            <source>没有可清理的缓存</source>
-            <translation>No cache to clear</translation>
-        </message>
-        <message>
-            <source>游戏目录里没有可回收的缓存。</source>
-            <translation>The game directory has no cache to clear.</translation>
         </message>
         <message>
             <source>清理缓存</source>
@@ -22230,10 +22381,6 @@ Change its Java path in Instance settings or switch to Global.</translation>
         <message>
             <source>删除回滚数据</source>
             <translation>Delete rollback data</translation>
-        </message>
-        <message>
-            <source>另有 %1 项升级回滚数据，占 %2。删除后无法回滚这些原地升级。</source>
-            <translation>Upgrade rollback data also takes up %2 (items: %1). Once it's deleted, those in-place upgrades can't be rolled back.</translation>
         </message>
         <message>
             <source>无法打开测试窗口</source>
@@ -23322,10 +23469,6 @@ Backup folder: %2</translation>
 Fix them in the form or in "Raw text", then save again.</translation>
         </message>
         <message>
-            <source>无法打开更新中心：界面已被另一页占用。</source>
-            <translation>Can't open Update center while another page is open.</translation>
-        </message>
-        <message>
             <source>此实例尚未检查更新。</source>
             <translation>This instance hasn't been checked for updates.</translation>
         </message>
@@ -23334,32 +23477,32 @@ Fix them in the form or in "Raw text", then save again.</translation>
             <translation>Undo last update (%1 files)</translation>
         </message>
         <message>
-            <source>无法保存更新中心的记录：%1</source>
-            <translation>Couldn't save Update center record: %1</translation>
+            <source>无法保存模组更新设置：%1</source>
+            <translation>Could not save mod update settings. %1</translation>
         </message>
         <message>
             <source>无法忽略此项</source>
             <translation>Can't ignore this item</translation>
         </message>
         <message>
-            <source>「更新中心」：%1 的此版本将不再提示更新。</source>
-            <translation>Update center: no update notifications for this version of %1.</translation>
+            <source>%1 的此版本将不再提示更新。</source>
+            <translation>Updates for this version of %1 will be ignored.</translation>
         </message>
         <message>
-            <source>「更新中心」：%1 已恢复更新提示。</source>
-            <translation>Update center: update notifications resumed for %1.</translation>
+            <source>%1 已恢复更新提示。</source>
+            <translation>Update notifications resumed for %1.</translation>
         </message>
         <message>
             <source>无法固定此项</source>
             <translation>Can't pin this item</translation>
         </message>
         <message>
-            <source>「更新中心」：%1 已固定在此版本，将不再提示更新。</source>
-            <translation>Update center: %1 pinned to this version; no update notifications.</translation>
+            <source>%1 已固定在此版本，将不再提示更新。</source>
+            <translation>Pinned %1 to this version. Update notifications are off.</translation>
         </message>
         <message>
-            <source>「更新中心」：%1 已取消固定。</source>
-            <translation>Update center: %1 unpinned.</translation>
+            <source>%1 已取消固定。</source>
+            <translation>Unpinned %1.</translation>
         </message>
         <message>
             <source>无可撤销的更新</source>
@@ -23456,8 +23599,8 @@ The rollback point is kept so you can retry.</translation>
             <translation>Try again later.</translation>
         </message>
         <message>
-            <source>无法读取「更新中心」的记录：%1</source>
-            <translation>Couldn't read Update center records: %1</translation>
+            <source>无法读取模组更新设置：%1</source>
+            <translation>Could not read mod update settings. %1</translation>
         </message>
         <message>
             <source>登录</source>
@@ -23990,8 +24133,8 @@ This game directory and other instances won't be affected.</translation>
             <translation>Couldn't update</translation>
         </message>
         <message>
-            <source>未找到这些文件的可用更新。请在「概览」中检查更新，再打开「更新中心」。</source>
-            <translation>No updates found for these files. Run "Check for updates" in Overview, then open "Update center".</translation>
+            <source>未找到这些文件的可用更新。请在模组页重新检查更新。</source>
+            <translation>No updates found for these files. Check for updates again on the Mods page.</translation>
         </message>
         <message>
             <source>更新「%1」的 %2 个模组</source>
@@ -24746,8 +24889,8 @@ Exporting a launch script requires a sign-in token. Sign in again and retry.</tr
             <translation>Launch script exported: %1</translation>
         </message>
         <message>
-            <source>此实例未指定 Java。脚本将使用 PATH 中的 java 命令。</source>
-            <translation>No Java specified for this instance; the script uses java from PATH.</translation>
+            <source>未找到可直接使用的 Java %1 路径。脚本将使用 PATH 中的 java 命令。</source>
+            <translation>No usable Java %1 executable was found. The script will use the java command from PATH.</translation>
         </message>
         <message>
             <source>导出的是本次启动使用的参数。修改后可重新导出。</source>
@@ -25008,12 +25151,12 @@ Cancel installation?</translation>
 
 %2
 
-可在「更新中心」中撤销上一次更新。</source>
-            <translation>%1 files couldn't be replaced.
+可在「维护 → 历史记录」中撤销上一次更新。</source>
+            <translation>%1 files could not be replaced.
 
 %2
 
-You can undo the last update in "Update center".</translation>
+You can undo the last update under Maintenance → History.</translation>
         </message>
         <message>
             <source>「%1」的更新未完成：%2</source>
@@ -25567,6 +25710,170 @@ Exit details: %4
             <source>清理</source>
             <translation>Clear</translation>
         </message>
+        <message>
+            <source>管理存储空间</source>
+            <translation>Manage storage</translation>
+        </message>
+        <message>
+            <source>正在统计可清理的空间…</source>
+            <translation>Calculating space you can free…</translation>
+        </message>
+        <message>
+            <source>查看 %1 份受保护的备份</source>
+            <translation>View protected backups (%1)</translation>
+        </message>
+        <message>
+            <source>已跳过无法访问的缓存目录或链接。
+%1</source>
+            <translation>Skipped inaccessible cache folders or links.
+%1</translation>
+        </message>
+        <message>
+            <source>游戏目录已切换</source>
+            <translation>Game folder changed</translation>
+        </message>
+        <message>
+            <source>请重新打开存储空间页。</source>
+            <translation>Reopen Manage storage to check the new folder.</translation>
+        </message>
+        <message>
+            <source>正在清理…</source>
+            <translation>Cleaning up…</translation>
+        </message>
+        <message>
+            <source>清理完成</source>
+            <translation>Cleanup complete</translation>
+        </message>
+        <message>
+            <source>清除启动器共用的外观缓存及此游戏目录的图标、服务器状态缓存？手动导入的皮肤会保留。</source>
+            <translation>Clear the shared appearance cache and the icons and server status for this game folder? Skins you imported will be kept.</translation>
+        </message>
+        <message>
+            <source>删除 %1 份实例快照（%2）？删除后无法用它们还原实例。</source>
+            <translation>Delete %1 instance snapshots (%2)? You won’t be able to restore instances from them.</translation>
+        </message>
+        <message>
+            <source>删除 %1 份智能体文件备份（%2）？删除后对应的写入、修复和安装无法撤销。</source>
+            <translation>Delete %1 agent file backups (%2)? You won’t be able to undo the corresponding edits, repairs, or installs.</translation>
+        </message>
+        <message>
+            <source>删除 %1 项升级回滚数据（%2）？删除后无法回滚这些原地升级。</source>
+            <translation>Delete rollback data for %1 upgrades (%2)? You won’t be able to undo those upgrades.</translation>
+        </message>
+        <message>
+            <source>请关闭游戏，并等待实例安装完成。</source>
+            <translation>Close the game first and wait for instance installation to finish.</translation>
+        </message>
+        <message>
+            <source>无可用更新</source>
+            <translation>No updates</translation>
+        </message>
+        <message>
+            <source>所选项无可安装的更新，请先检查更新。</source>
+            <translation>No installable updates for selected items. Check for updates first.</translation>
+        </message>
+        <message>
+            <source>%1
+%2
+目标文件：%3
+%4</source>
+            <translation>%1
+%2
+Target file: %3
+%4</translation>
+        </message>
+        <message>
+            <source>模组更新差异</source>
+            <translation>Mod update differences</translation>
+        </message>
+        <message>
+            <source>将更新 %1 项。请核对目标版本与前置变化。</source>
+            <translation>Review the target versions and dependency changes for %1 updates.</translation>
+        </message>
+        <message>
+            <source>确认更新</source>
+            <translation>Confirm update</translation>
+        </message>
+        <message>
+            <source>检查并补全必需前置</source>
+            <translation>Check and install required dependencies</translation>
+        </message>
+        <message>
+            <source>无法添加 %1，请检查重名文件、禁用项或下载信息。</source>
+            <translation>Can’t add %1. Check for duplicate file names, disabled mods, or missing download details.</translation>
+        </message>
+        <message>
+            <source>添加前置 %1（%2）</source>
+            <translation>Add dependency %1 (%2)</translation>
+        </message>
+        <message>
+            <source>正在检查必需前置…</source>
+            <translation>Checking required dependencies…</translation>
+        </message>
+        <message>
+            <source>有 %1 个必需前置未在已识别的模组中找到，请确认已安装。</source>
+            <translation>Required dependencies missing from the identified mods: %1. Check that they are installed.</translation>
+        </message>
+        <message>
+            <source>暂时无法更新</source>
+            <translation>Can't update right now</translation>
+        </message>
+        <message>
+            <source>另有 %1 项已变化、已不存在或正在使用，已跳过。</source>
+            <translation>Skipped %1 items that changed, disappeared, or are in use.</translation>
+        </message>
+        <message>
+            <source>将撤销「%1」在 %2 的更新。
+恢复 %3 个文件，移除新增的 %4 个文件。</source>
+            <translation>Undo the update to “%1” from %2?
+This will restore %3 files and remove %4 additions.</translation>
+        </message>
+        <message>
+            <source>撤销「%1」的更新</source>
+            <translation>Undo update to “%1”</translation>
+        </message>
+        <message>
+            <source>还原点 %1 · 恢复 %2 个，移除 %3 个。</source>
+            <translation>Restore point %1 · Restored %2 and removed %3.</translation>
+        </message>
+        <message>
+            <source>文件已恢复，但未能整理还原点。请检查磁盘和文件占用。</source>
+            <translation>Files restored, but the restore point could not be retired. Check the disk and close programs using the files.</translation>
+        </message>
+        <message>
+            <source>无法整理「%1」的回滚点，请检查磁盘和文件占用。</source>
+            <translation>Could not rotate restore points for “%1”. Check the disk and close programs using the files.</translation>
+        </message>
+        <message>
+            <source>%1  ·  %2 的测试副本  ·  %3</source>
+            <translation>%1  ·  Test copy of %2  ·  %3</translation>
+        </message>
+        <message>
+            <source>请返回调整所选模组，解决冲突后再更新。</source>
+            <translation>Go back and adjust the selected mods to resolve the conflict before updating.</translation>
+        </message>
+        <message>
+            <source>无法确认更新：%1
+%2</source>
+            <translation>Update blocked. %1
+%2</translation>
+        </message>
+        <message>
+            <source>前置查询失败。请稍后重试，或取消勾选并自行核对前置。</source>
+            <translation>Dependency lookup failed. Try again later or uncheck this option and verify dependencies yourself.</translation>
+        </message>
+        <message>
+            <source>前置资料不完整。请取消勾选并自行核对前置。</source>
+            <translation>Dependency data is incomplete. Uncheck this option and verify dependencies yourself.</translation>
+        </message>
+        <message>
+            <source>正在检查必需前置，完成后才能确认更新。</source>
+            <translation>Checking required dependencies. You can confirm the update when this finishes.</translation>
+        </message>
+        <message>
+            <source>无法添加前置。请检查同名文件、禁用项和下载信息。</source>
+            <translation>Could not add dependencies. Check duplicate filenames, disabled mods and download details.</translation>
+        </message>
     </context>
     <context>
         <name>MainWindowDownloadPage</name>
@@ -25617,18 +25924,6 @@ Exit details: %4
             <translation>Launcher data</translation>
         </message>
         <message>
-            <source>清除缓存…</source>
-            <translation>Clear cache…</translation>
-        </message>
-        <message>
-            <source>本地缓存</source>
-            <translation>Local cache</translation>
-        </message>
-        <message>
-            <source>清除外观、图标和服务器状态的缓存。</source>
-            <translation>Clear cached skins, icons, and server status.</translation>
-        </message>
-        <message>
             <source>打开测试窗口</source>
             <translation>Open test window</translation>
         </message>
@@ -25653,8 +25948,8 @@ Exit details: %4
             <translation>Java version</translation>
         </message>
         <message>
-            <source>自动选择符合游戏版本要求的 Java；可在实例设置中单独指定。</source>
-            <translation>Automatically picks a Java version matching the game; can be overridden per instance.</translation>
+            <source>作为默认 Java。实例可单独选择自动匹配或指定路径。</source>
+            <translation>Default Java runtime. Each instance can select Java automatically or use a specific path.</translation>
         </message>
         <message>
             <source>内存</source>
@@ -25671,6 +25966,10 @@ Exit details: %4
         <message>
             <source>分配方式</source>
             <translation>Allocation</translation>
+        </message>
+        <message>
+            <source>实例和服务端选择「跟随全局」时使用此设置。</source>
+            <translation>Applies to instances and servers set to Global.</translation>
         </message>
         <message>
             <source>正在读取系统内存…</source>
@@ -25749,8 +26048,8 @@ Exit details: %4
             <translation>Global arguments</translation>
         </message>
         <message>
-            <source>实例参数优先于全局。</source>
-            <translation>Instance arguments override global ones.</translation>
+            <source>实例自定义的额外参数会替换这里的全部参数。追加参数最后生效。</source>
+            <translation>Custom JVM arguments for an instance replace all arguments here. Appended arguments apply last.</translation>
         </message>
         <message>
             <source>启动前</source>
@@ -25783,10 +26082,6 @@ Exit details: %4
         <message>
             <source>反馈问题时请附上此文件。</source>
             <translation>Attach this file when you report a problem.</translation>
-        </message>
-        <message>
-            <source>清理智能体工作区副本、过期暂存和旧报告；实例快照与智能体备份会单独询问。</source>
-            <translation>Clears Agent workspace copies, expired temp files and old reports; instance snapshots and Agent backups are asked about separately.</translation>
         </message>
         <message>
             <source>可选择固定主题或跟随系统。</source>
@@ -25917,14 +26212,6 @@ Exit details: %4
             <translation>Launcher log</translation>
         </message>
         <message>
-            <source>清理缓存…</source>
-            <translation>Clean up cache…</translation>
-        </message>
-        <message>
-            <source>游戏目录缓存</source>
-            <translation>Game directory cache</translation>
-        </message>
-        <message>
             <source>自动清理旧备份</source>
             <translation>Clean up old backups automatically</translation>
         </message>
@@ -26007,6 +26294,18 @@ Exit details: %4
         <message>
             <source>不含工具箱直链下载。</source>
             <translation>Excludes Toolbox direct downloads.</translation>
+        </message>
+        <message>
+            <source>代理失败时直连下载贴图</source>
+            <translation>Try a direct connection if the proxy fails</translation>
+        </message>
+        <message>
+            <source>仅限官方皮肤和披风。直连会向贴图服务器显示你的出口 IP。</source>
+            <translation>Only for official skins and capes. A direct connection reveals your public IP address to the texture server.</translation>
+        </message>
+        <message>
+            <source>连续两次失败后尝试直连一次。系统 VPN 或 TUN 仍可接管流量。</source>
+            <translation>After two failed attempts, try once without the app proxy. A system VPN or TUN may still route the connection.</translation>
         </message>
         <message>
             <source>对之后发起的请求生效。</source>
@@ -26240,6 +26539,26 @@ Exit details: %4
         <message>
             <source>游戏版本使用官方源，模组等资源仍可使用 MCIM 镜像。</source>
             <translation>Game versions use official sources. Mods and other resources can still use the MCIM mirror.</translation>
+        </message>
+        <message>
+            <source>管理存储空间…</source>
+            <translation>Manage storage…</translation>
+        </message>
+        <message>
+            <source>存储空间</source>
+            <translation>Storage</translation>
+        </message>
+        <message>
+            <source>查看缓存、临时文件与恢复数据的大小，按类别清理。</source>
+            <translation>Check cache, temporary file, and recovery data sizes. Clean up one category at a time.</translation>
+        </message>
+        <message>
+            <source>减少动态效果</source>
+            <translation>Reduce motion</translation>
+        </message>
+        <message>
+            <source>开关窗口、切换页面和展开内容时跳过过渡动画。</source>
+            <translation>Skip transitions when opening or closing windows, switching pages, or expanding sections.</translation>
         </message>
     </context>
     <context>
@@ -27752,6 +28071,14 @@ You can still remove online players with "Kick…"; output appears in the consol
             <source>控制台行为</source>
             <translation>Console behavior</translation>
         </message>
+        <message>
+            <source>显示已安装模组加载器的普通实例，不含整合包。</source>
+            <translation>Show regular instances with a mod loader, excluding modpacks.</translation>
+        </message>
+        <message>
+            <source>仅显示有整合包导入记录的实例。</source>
+            <translation>Show only instances with a modpack import record.</translation>
+        </message>
     </context>
     <context>
         <name>McpClient</name>
@@ -28125,6 +28452,14 @@ File ID: %1</translation>
     <context>
         <name>ModDependencies</name>
         <message>
+            <source>%1 [当前加载器不适用] %2</source>
+            <translation>%1 [Not applicable to this loader] %2</translation>
+        </message>
+        <message>
+            <source>%1：不同声明要求的固定版本不一致，请先核对。</source>
+            <translation>%1 requires conflicting versions. Check the version requirements before installing.</translation>
+        </message>
+        <message>
             <source>未提供项目号</source>
             <translation>Missing project ID</translation>
         </message>
@@ -28467,6 +28802,58 @@ Installed dependencies in this instance haven't been checked. Download them toge
         <message>
             <source>接口返回的版本不支持实例的游戏版本或加载器，未采用。</source>
             <translation>The returned version doesn't support this instance's Minecraft version or loader, so it wasn't used.</translation>
+        </message>
+        <message>
+            <source>%1 有多份启用文件，请先处理重复项。</source>
+            <translation>More than one copy of %1 is enabled. Resolve the duplicates first.</translation>
+        </message>
+        <message>
+            <source>%1 仅适用于另一端。</source>
+            <translation>%1 only supports the other runtime environment.</translation>
+        </message>
+        <message>
+            <source>%1 的必需前置缺少项目号，无法自动补全。</source>
+            <translation>A required dependency of %1 has no project ID and can’t be installed automatically.</translation>
+        </message>
+        <message>
+            <source>%1 与 %2 冲突。</source>
+            <translation>%1 conflicts with %2.</translation>
+        </message>
+        <message>
+            <source>无法确认 %1 的已安装版本。</source>
+            <translation>Can’t verify the installed version of %1.</translation>
+        </message>
+        <message>
+            <source>%1 需要 %2 的版本 %3，计划使用 %4。</source>
+            <translation>%1 requires version %3 of %2. The selected version is %4.</translation>
+        </message>
+        <message>
+            <source>%1 同时需要版本 %2 和 %3。</source>
+            <translation>Two different versions of %1 are required at the same time (%2 and %3).</translation>
+        </message>
+        <message>
+            <source>必需前置过多，请分批处理。</source>
+            <translation>Too many required dependencies. Try a smaller batch.</translation>
+        </message>
+        <message>
+            <source>前置依赖过深或版本要求反复变化，请分批处理。</source>
+            <translation>The dependency chain is too deep or the version requirements keep changing. Try a smaller batch.</translation>
+        </message>
+        <message>
+            <source>%1（项目名称未知）</source>
+            <translation>%1 (unknown project name)</translation>
+        </message>
+        <message>
+            <source>%1（版本号未知）</source>
+            <translation>%1 (unknown version)</translation>
+        </message>
+        <message>
+            <source>返回后先取消勾选「%1」，再核对其余更新。</source>
+            <translation>Go back, deselect “%1” and review the remaining updates.</translation>
+        </message>
+        <message>
+            <source>请先为「%1」选择匹配的版本，或暂缓这项更新。</source>
+            <translation>Choose a matching version of “%1” or postpone this update.</translation>
         </message>
     </context>
     <context>
@@ -31035,8 +31422,24 @@ How to complete: Open the project page above, find the file matching the game ve
             <translation>Build number</translation>
         </message>
         <message>
-            <source>内存上限</source>
-            <translation>Memory limit</translation>
+            <source>内存分配</source>
+            <translation>Memory allocation</translation>
+        </message>
+        <message>
+            <source>跟随全局</source>
+            <translation>Global</translation>
+        </message>
+        <message>
+            <source>自动分配</source>
+            <translation>Automatic</translation>
+        </message>
+        <message>
+            <source>手动分配</source>
+            <translation>Manual</translation>
+        </message>
+        <message>
+            <source>最大内存</source>
+            <translation>Max memory</translation>
         </message>
         <message>
             <source>创建</source>
@@ -31453,8 +31856,8 @@ How to complete: Open the project page above, find the file matching the game ve
             <translation>This modpack requires %1 GB of memory, but this machine doesn't have enough available right now, so the game may stutter on launch.</translation>
         </message>
         <message>
-            <source>整合包需要 %1 GB 内存，设置页当前最多分配 %2 GB，启动时可能卡顿。</source>
-            <translation>This modpack requires %1 GB of memory, but Settings currently allocates at most %2 GB, so the game may stutter on launch.</translation>
+            <source>整合包需要 %1 GB 内存，此实例当前最多分配 %2 GB，启动时可能卡顿。</source>
+            <translation>This modpack needs %1 GB of memory. The instance is limited to %2 GB, so the game may stutter on launch.</translation>
         </message>
         <message>
             <source>%1 已启动。</source>
@@ -38594,6 +38997,10 @@ Current file: %2</translation>
             <source>正在重连</source>
             <translation>Reconnecting</translation>
         </message>
+        <message>
+            <source>文件「%1」已变化，请刷新后重试。</source>
+            <translation>The file "%1" changed. Refresh and try again.</translation>
+        </message>
     </context>
     <context>
         <name>QtAgentWebTransport</name>
@@ -39427,6 +39834,10 @@ Current file: %2</translation>
         <message>
             <source>搜索%1失败：%2</source>
             <translation>Couldn't search %1: %2</translation>
+        </message>
+        <message>
+            <source>本页没有新的整合包。</source>
+            <translation>No new modpacks on this page.</translation>
         </message>
     </context>
     <context>
@@ -41994,8 +42405,8 @@ Backup source: %2</translation>
             <translation>Manual</translation>
         </message>
         <message>
-            <source>可分行填写，含空格的参数请用双引号包裹。此处的 -Xmx 会覆盖上方的最大内存。</source>
-            <translation>You can enter arguments on separate lines. Put arguments containing spaces in double quotes. An -Xmx value here overrides the memory limit above.</translation>
+            <source>可分行填写，含空格的参数请用双引号包裹。</source>
+            <translation>You can enter arguments on separate lines. Put arguments containing spaces in double quotes.</translation>
         </message>
         <message>
             <source>日志和崩溃报告</source>
@@ -42008,6 +42419,18 @@ Backup source: %2</translation>
         <message>
             <source>预览和导出均已脱敏，最多保留末尾 512 KiB。预览显示最后 2 万行，超长行折叠中段。分享前请检查聊天内容。</source>
             <translation>Preview and export redact sensitive data and keep the last 512 KiB. The preview shows the last 20,000 lines and shortens very long lines. Review chat messages before sharing.</translation>
+        </message>
+        <message>
+            <source>JVM 参数将最大内存设为 %1 MB，覆盖上方设置。</source>
+            <translation>The JVM arguments override the setting above and limit memory to %1 MB.</translation>
+        </message>
+        <message>
+            <source>初始内存 %1 MB 超过最大内存，启动时会降至最大内存。</source>
+            <translation>The initial memory of %1 MB exceeds the limit. It will be reduced to the limit at startup.</translation>
+        </message>
+        <message>
+            <source>JVM 参数将初始内存设为 %1 MB。</source>
+            <translation>The JVM arguments set initial memory to %1 MB.</translation>
         </message>
         <message>
             <source>沿用启动脚本</source>
@@ -42040,6 +42463,10 @@ Backup source: %2</translation>
         <message>
             <source>共 %1 个插件</source>
             <translation>%1 plugins</translation>
+        </message>
+        <message>
+            <source>输入或浏览 Java 路径</source>
+            <translation>Enter a Java path or click Browse</translation>
         </message>
     </context>
     <context>
@@ -42557,16 +42984,16 @@ Backup source: %2</translation>
             <translation>In manual mode, the launcher won't auto-select Java.</translation>
         </message>
         <message>
-            <source>请在「启动设置」中指定 java.exe，或切换回「自动」。</source>
-            <translation>Specify java.exe in Launch settings, or switch back to Automatic.</translation>
+            <source>请在「启动设置」中指定 Java 可执行文件，或切换回「自动」。</source>
+            <translation>Select a Java executable in Launch settings, or switch back to Automatic.</translation>
         </message>
         <message>
             <source>指定的 Java 不可用</source>
             <translation>Configured Java is unavailable</translation>
         </message>
         <message>
-            <source>请将路径改为存在的 java.exe（或 JDK/JRE 目录），或切换回自动。</source>
-            <translation>Set the path to a valid java.exe (or JDK/JRE folder), or switch back to Automatic.</translation>
+            <source>请指定有效的 Java 可执行文件或 JDK/JRE 目录，或切换回自动。</source>
+            <translation>Select a valid Java executable or JDK/JRE directory, or switch back to Automatic.</translation>
         </message>
         <message>
             <source>此版本需要 Java %1；诊断不启动 JVM，具体主版本以启动日志为准。</source>
@@ -44777,7 +45204,7 @@ Only adds files; doesn't delete or overwrite existing files on target.</translat
         </message>
     </context>
     <context>
-        <name>UpdateCenterController</name>
+        <name>ModUpdateController</name>
         <message>
             <source>此整合包含自定义启动配置</source>
             <translation>This modpack has custom launch settings</translation>
@@ -44797,17 +45224,6 @@ Back up the instance first. Continue anyway?</translation>
         <message>
             <source>取消</source>
             <translation>Cancel</translation>
-        </message>
-    </context>
-    <context>
-        <name>UpdateCenterPage</name>
-        <message>
-            <source>「%1」%2</source>
-            <translation>"%1": %2</translation>
-        </message>
-        <message>
-            <source>更新中心</source>
-            <translation>Update center</translation>
         </message>
     </context>
     <context>
@@ -47418,4 +47834,98 @@ This copy already asked it to bring its window up but got no answer. Find it on 
 This copy already asked it to bring its window up but got no answer. Find it on the taskbar or in a game log window.</translation>
         </message>
     </context>
-    </TS>
+        <context>
+        <name>StoragePage</name>
+        <message>
+            <source>游戏目录 · %1</source>
+            <translation>Game folder · %1</translation>
+        </message>
+        <message>
+            <source>缓存和临时文件</source>
+            <translation>Cache and temporary files</translation>
+        </message>
+        <message>
+            <source>重新统计</source>
+            <translation>Refresh</translation>
+        </message>
+        <message>
+            <source>删除…</source>
+            <translation>Delete…</translation>
+        </message>
+        <message>
+            <source>清理…</source>
+            <translation>Clean up…</translation>
+        </message>
+        <message>
+            <source>%1 · %2</source>
+            <translation>%1 · %2</translation>
+        </message>
+        <message>
+            <source>外观、图标和服务器状态</source>
+            <translation>Appearance, icons, and server status</translation>
+        </message>
+        <message>
+            <source>保留手动导入的皮肤。联网外观缓存由启动器共用。</source>
+            <translation>Imported skins are kept. The launcher shares cached appearances across game folders.</translation>
+        </message>
+        <message>
+            <source>临时文件和旧报告</source>
+            <translation>Temporary files and old reports</translation>
+        </message>
+        <message>
+            <source>已结束的智能体工作区副本、过期暂存和旧操作报告。</source>
+            <translation>Inactive agent workspace copies, expired temporary files, and old reports.</translation>
+        </message>
+        <message>
+            <source>恢复数据</source>
+            <translation>Recovery data</translation>
+        </message>
+        <message>
+            <source>实例快照</source>
+            <translation>Instance snapshots</translation>
+        </message>
+        <message>
+            <source>删除后无法还原这些快照。世界备份会保留。</source>
+            <translation>Deleted snapshots can’t be restored. World backups are kept.</translation>
+        </message>
+        <message>
+            <source>智能体文件备份</source>
+            <translation>Agent file backups</translation>
+        </message>
+        <message>
+            <source>删除后无法撤销对应的文件修改。</source>
+            <translation>Deleting these backups prevents you from undoing those file changes.</translation>
+        </message>
+        <message>
+            <source>升级回滚数据</source>
+            <translation>Upgrade rollback data</translation>
+        </message>
+        <message>
+            <source>删除后无法回滚对应的实例升级。</source>
+            <translation>Deleting this data prevents you from rolling back those upgrades.</translation>
+        </message>
+        <message>
+            <source>正在统计可清理的空间…</source>
+            <translation>Calculating space you can free…</translation>
+        </message>
+        <message>
+            <source>%1 项 · %2</source>
+            <translation>%1 items · %2</translation>
+        </message>
+        <message>
+            <source>无可清理项</source>
+            <translation>Nothing to clean up</translation>
+        </message>
+    </context>
+    <context>
+        <name>DependencyPreview</name>
+        <message>
+            <source>正在核对前置适用的加载器…</source>
+            <translation>Checking which mod loaders the dependencies support…</translation>
+        </message>
+        <message>
+            <source>正在补充项目名称和版本号…</source>
+            <translation>Looking up project names and version numbers…</translation>
+        </message>
+    </context>
+</TS>

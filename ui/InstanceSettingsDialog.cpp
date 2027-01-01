@@ -330,9 +330,10 @@ InstanceSettingsDialog::InstanceSettingsDialog(const QString &instanceName,
     // 构造函数里那一串 setChoiceCustom / setValue）：页晚建，值就晚灌一遍。
     m_pageBuilders.insert(overviewCategoryKey(), [this, instanceId] { setupOverviewPage(instanceId); });
     m_pageBuilders.insert(launchCategoryKey(),
-                          [this, current, global, appendJvmArgs, warnJavaMismatch, windowModes] {
-                              setupLaunchPage(global, appendJvmArgs, warnJavaMismatch, windowModes);
-                              applyLaunchValues(current, global);
+                          [this, current, appendJvmArgs, warnJavaMismatch, windowModes] {
+                              emit memoryPreviewRequested();
+                              setupLaunchPage(m_global, appendJvmArgs, warnJavaMismatch, windowModes);
+                              applyLaunchValues(current, m_global);
                           });
     for (const QString &key : filePageKeys())
         m_pageBuilders.insert(key, [this, key] { buildFilePage(key); });
@@ -785,6 +786,7 @@ void InstanceSettingsDialog::applyPageKey(const QString &requestedKey) {
     }
     if (key == QStringLiteral("worldbackup")) refreshLifecycleFiles(key);
     if (key == QStringLiteral("diagnosis")) emit diagnosisRequested();
+    if (key == QStringLiteral("timeline")) emit instanceHistoryRequested();
     if (key == QStringLiteral("migration") || key == QStringLiteral("upgrade")) {
         const QString targetId = transferTarget(key);
         if (key == QStringLiteral("upgrade") || !targetId.isEmpty()) emit transferTargetChosen(key, targetId);
@@ -1980,6 +1982,7 @@ void InstanceSettingsDialog::rebuildNavigationTree() {
              {QStringLiteral("screenshots"), QStringLiteral("replay"),
               QStringLiteral("schematic"), QStringLiteral("structure")});
     auto *maintenance = group(nullptr, tr("维护"), QStringLiteral("maintenance"));
+    leaf(maintenance, QStringLiteral("timeline"));
     leaf(maintenance, QStringLiteral("diagnosis"));
     leaf(maintenance, QStringLiteral("logs"));
     leaf(maintenance, QStringLiteral("operationsmenu"));
@@ -2080,9 +2083,41 @@ QHBoxLayout *InstanceSettingsDialog::choiceRowOf(const QString &field) const {
     return nullptr;
 }
 
+void InstanceSettingsDialog::setGlobalJava(const QString &path, bool automatic) {
+    m_global.javaPath = path;
+    m_global.autoJava = automatic;
+    if (!m_launchPageBuilt || m_javaRuntimeCombo->currentIndex() != JavaRuntimeCombo::Follow) return;
+    const QString inherited = automatic ? tr("自动选择") : path;
+    m_javaPathEdit->setPlaceholderText(inherited);
+    JavaRuntimeCombo::showChoice(m_javaRuntimeCombo, m_javaPathEdit, m_javaSummary, inherited);
+    refreshHints();
+}
+
+void InstanceSettingsDialog::setGlobalMemory(int maximumMb, int initialMb, bool automatic, int capMb) {
+    m_global.xmx = maximumMb;
+    m_global.xms = initialMb;
+    m_global.autoMemory = automatic;
+    m_global.memoryCapMb = capMb;
+    m_usePackDefault = false;
+    if (!m_launchPageBuilt) return;
+    MemoryControls::setLimit(m_memoryMaxSlider, capMb);
+    if (!isCustomChoice(xmsField())) {
+        const QSignalBlocker block(m_memoryMinSpin);
+        m_memoryMinSpin->setValue(initialMb);
+    }
+    refreshHints();
+}
+
+void InstanceSettingsDialog::setMemoryPreview(int suggestedMb, int recommendedMb, bool usePackDefault) {
+    m_global.suggestedMemoryMb = suggestedMb;
+    m_global.recommendedMemoryMb = recommendedMb;
+    m_usePackDefault = usePackDefault;
+}
+
 bool InstanceSettingsDialog::effectiveAutoMemory() const {
     const int mode = memoryModeIndex();
-    return mode == memoryModeAutoIndex() || (mode == memoryModeFollowIndex() && m_global.autoMemory);
+    return mode == memoryModeAutoIndex() ||
+           (mode == memoryModeFollowIndex() && (m_global.autoMemory || m_usePackDefault));
 }
 
 void InstanceSettingsDialog::refreshMemoryControls() {
@@ -2093,7 +2128,14 @@ void InstanceSettingsDialog::refreshMemoryControls() {
     MemoryControls::display(m_memoryMaxSlider, m_memoryMaxSpin, shown, automatic, manual);
     const int cap = m_memoryMaxSlider->maximumMb();
     if (automatic) {
-        m_memoryHint->setText(memoryAutoDisabledHint());
+        QString hint = memoryAutoDisabledHint();
+        if (m_usePackDefault && memoryModeIndex() == memoryModeFollowIndex())
+            hint = tr("全局内存仍为出厂值 %1 MB，本实例按整合包需要自动分配。").arg(m_global.xmx)
+                   + QLatin1Char('\n') + hint;
+        if (m_global.recommendedMemoryMb > 0) {
+            hint += QLatin1Char('\n') + tr("整合包建议 %1 MB。").arg(m_global.recommendedMemoryMb);
+        }
+        m_memoryHint->setText(hint);
     } else if (!manual) {
         m_memoryHint->setText(followHint(QStringLiteral("%1 MB").arg(m_global.xmx)));
     } else if (shown > cap) {
@@ -2235,9 +2277,13 @@ InstanceSettingsDialog::Override InstanceSettingsDialog::override() const {
         if (m_memoryModeChanged || m_currentOverride.autoMemory.has_value()) result.autoMemory = false;
         result.xmx = m_manualMemoryMb;
     }
-    // 最小内存没有独立编辑入口。保留已有的值，但不能大于最大内存。
-    if (!effectiveAutoMemory() && isCustomChoice(xmsField()) &&
-        !(mode == memoryModeFollowIndex() && m_memoryModeChanged)) {
+    // 旧记录可能在自动档仍留着手动值。只改 Java 等其他设置时，保留这些未生效的字段。
+    if (effectiveAutoMemory() && !m_memoryModeChanged) {
+        result.xmx = m_currentOverride.xmx;
+        result.xms = m_currentOverride.xms;
+    } else if (!effectiveAutoMemory() && isCustomChoice(xmsField()) &&
+               !(mode == memoryModeFollowIndex() && m_memoryModeChanged)) {
+        // 最小内存没有独立编辑入口，生效时不能大于最大内存。
         result.xms = qMin(m_memoryMinSpin->value(), result.xmx.value_or(m_global.xmx));
     }
 

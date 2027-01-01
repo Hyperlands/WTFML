@@ -23,9 +23,6 @@ public:
         std::function<QMap<int, QString>(const QString &)> scanJava = {};
         /// 下拉框末尾的「Java 管理…」入口；走主窗口的「等覆盖层空闲再开」路径。
         std::function<void()> openManage = {};
-        /// 主页「已安装版本」里选中的那个实例的显示名（没选 = 空串）。设置页的内存那一行
-        /// 管的就是它，句末要写清这一点。
-        std::function<QString()> boundInstanceName = {};
     };
 
     JavaSettingsController(MainWindowUI *ui, GlobalJavaSettings *settings,
@@ -40,7 +37,9 @@ public:
     void useAuto();
     void useRuntime(int major);
     /// 登记只更新候选，选用时才修改全局模式。
-    void addJava(const QString &path);
+    void addJava(const QString &path, bool selectAfterCheck = false);
+    /// 仅使用已识别且仍存在的本地运行时，不触发扫描或下载。
+    QString detectedJava(int major) const;
     void removeJava(const QString &path);
     /// 添加一个额外的 Java 扫描目录并立刻持久化；目录不存在或已在列表里返回 false。
     bool addScanDir(const QString &path);
@@ -59,9 +58,12 @@ public:
 
 signals:
     void discoveryFinished();
+    /// 设置页可以在实例或服务端页面保留时打开。只在用户提交后同步，不跟随自动估算的计时器。
+    void memoryDefaultsChanged(int maximumMb, int initialMb, bool automatic, int capMb);
+    void javaDefaultChanged(const QString &path, bool automatic);
 
 private:
-    void browseManualJava();
+    void browseManualJava(bool selectAfterCheck);
     /// 按扫描结果重建「Java 版本」下拉框；末尾保留管理页入口。
     void refreshVersionCombo();
     void onJavaVersionComboChanged(int index);
@@ -86,4 +88,5 @@ private:
     quint64 m_discoveryGeneration = 0;
     QMap<int, QString> m_versions;
     bool m_adding = false;
+    quint64 m_selectionRevision = 0;
 };

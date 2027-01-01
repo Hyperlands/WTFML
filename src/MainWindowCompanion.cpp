@@ -342,6 +342,7 @@ void MainWindow::createCompanion(QString sourceId, bool targetIsServer) {
     if (targetIsServer) {
         ServerModel::Info info;
         info.name = id;
+        info.followGlobalMemory = true;
         info.flavor = install.flavor;
         info.flavorKnown = true;
         info.gameVersion = install.gameVersion;

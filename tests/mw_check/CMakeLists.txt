@@ -130,7 +130,7 @@ set(SOURCE_FILES
     ${REPO_ROOT}/src/util/FileAssociations.cpp
     # 启动器实例之间的本地通道（关窗那一节要量「第二份进程把界面叫回来」）。
     ${REPO_ROOT}/src/util/LauncherInstance.cpp
-    ${REPO_ROOT}/src/MainWindowUpdateCenter.cpp
+    ${REPO_ROOT}/src/MainWindowModUpdates.cpp
     ${REPO_ROOT}/src/MainWindowBottomBar.cpp
     ${REPO_ROOT}/src/MainWindowHud.cpp
     ${REPO_ROOT}/src/MainWindowEventFilter.cpp
@@ -253,7 +253,7 @@ set(SOURCE_FILES
     ${REPO_ROOT}/src/update/UpdateInstall.cpp
     ${REPO_ROOT}/src/update/UpdateManifest.cpp
     ${REPO_ROOT}/src/update/UpdatePatch.cpp
-    ${REPO_ROOT}/src/controllers/UpdateCenterController.cpp
+    ${REPO_ROOT}/src/controllers/ModUpdateController.cpp
     # 「服务器列表」那一页上会写盘的那三件事（同上）。它只要 ServerListFile ——
     # 那个已经在清单里了。
     ${REPO_ROOT}/src/controllers/ServerListController.cpp
@@ -513,8 +513,6 @@ set(SOURCE_FILES
     ${REPO_ROOT}/ui/TaskProgressBar.cpp
     # 完整性检查报告页：MainWindow.cpp 直接 new 它。
     ${REPO_ROOT}/ui/IntegrityReportPage.cpp
-    # 更新中心那一页：MainWindow.cpp 直接 new 它。
-    ${REPO_ROOT}/ui/UpdateCenterPage.cpp
     # 「新建服务端」那一页：MainWindow.cpp 直接 new 它。
     ${REPO_ROOT}/ui/NewServerPage.cpp
     # 服务端控制台那一页：U36 整页驱动它。

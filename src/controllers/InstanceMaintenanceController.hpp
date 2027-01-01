@@ -9,6 +9,9 @@
 
 class InstanceMaintenanceController final {
 public:
+    /// 为一次保存预留新的备份目录。调用者持有写锁，返回空串时不得覆盖原配置。
+    static QString reserveConfigBackup(const QString &instanceId, const QString &configDir,
+                                       const QString &path);
     /// 指定配置文件的历史备份，最新在前；忽略缺失文件和越出备份根的链接。
     static QStringList configBackups(const QString &instanceId, const QString &configDir,
                                      const QString &path);

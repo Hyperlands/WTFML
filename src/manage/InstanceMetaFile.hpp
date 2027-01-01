@@ -1,6 +1,9 @@
 #pragma once
+#include <QDateTime>
 #include <QJsonObject>
+#include <QList>
 #include <QString>
+#include <QStringList>
 #include <QtGlobal>
 
 /// `wtfml.meta`（实例自己那份设置）唯一的读 / 合并写口径。
@@ -47,4 +50,15 @@ bool mergeWrite(const QString &path, const QJsonObject &fields, QString *errorOu
  * —— 一次没改动的保存不该因为它被触发。
  */
 bool fieldsAlreadyEqual(const QJsonObject &current, const QJsonObject &fields);
+
+inline constexpr const char kSettingsHistoryKey[] = "settingsHistory";
+struct SettingsChange {
+    QDateTime at; ///< UTC
+    QStringList categories; ///< 仅 memory、java、arguments、window、appearance
+};
+/// 只读，最新在前，最多 20 条。手写的未知字段、类别或无效时间不传给界面。
+QList<SettingsChange> recentSettingsChanges(const QJsonObject &meta);
+/// 把摘要并入本次设置变更，由调用方同一次原子提交。只记录类别和时间。
+void addSettingsChange(const QJsonObject &current, QJsonObject &fields, const QStringList &categories,
+                       const QDateTime &at = QDateTime::currentDateTimeUtc());
 } // namespace InstanceMetaFile

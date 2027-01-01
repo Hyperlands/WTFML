@@ -1,4 +1,5 @@
 #include "ModpackInstallReport.hpp"
+#include "InstanceMetaFile.hpp"
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -57,6 +58,26 @@ QString page(const ModpackImport::FileIssue &issue) {
     return ModpackImport::curseForgeFileWebUrl(issue);
 }
 }
+
+ModpackImport::Origin installedOrigin(const QString &instanceDir, const QJsonObject &instanceMeta) {
+    if (instanceDir.isEmpty() || QFileInfo::exists(QDir(instanceDir).filePath(QStringLiteral("wtfml.importing"))))
+        return {};
+    const auto origin = ModpackImport::Origin::fromJson(instanceMeta.value(QStringLiteral("modpack")).toObject());
+    if (origin.isPack()) return origin;
+    // 老版本的报告只记录包名。不取缺件里的项目号，那是包里某个模组的身份。
+    if (!QFileInfo::exists(QDir(instanceDir).filePath(QStringLiteral("wtfml.import-report.json")))) return {};
+    Report report;
+    if (!read(instanceDir, &report, nullptr) || !report.failureReason.isEmpty() ||
+        (!report.complete && report.issues.isEmpty())) return {};
+    return {true, report.packName.left(160).simplified(), {}, {}, {}, {}, {}};
+}
+
+ModpackImport::Origin installedOrigin(const QString &instanceDir) {
+    const QString meta = QStringLiteral("wtfml.meta");
+    if (instanceDir.isEmpty() || !safeTarget(instanceDir, meta)) return {};
+    return installedOrigin(instanceDir, InstanceMetaFile::read(QDir(instanceDir).filePath(meta)));
+}
+
 bool read(const QString &instanceDir, Report *report, QString *problem) {
     if (report) *report = {};
     if (problem) problem->clear();

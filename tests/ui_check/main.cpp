@@ -3229,8 +3229,6 @@ int main(int argc, char *argv[]) {
 
     if (const int result = UiInstanceFiltersChecks(window, ui, tabs); result != 0) return result;
 
-    std::printf("\n===== U33. 更新中心（「检查更新」查出来的结论摊成能动手的一页）=====\n");
-    if (const int result = UiUpdateCenterChecks(); result != 0) return result;
 
     if (const int result = UiServerModeChecks(window, ui, tabs); result != 0) return result;
 

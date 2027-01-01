@@ -2,6 +2,7 @@
 
 #include "JavaManageDialog.hpp"
 #include "settings/GlobalJavaSettings.hpp"
+#include <QAction>
 #include <QComboBox>
 #include <QFile>
 #include <QDir>
@@ -70,13 +71,29 @@ int runJavaManageChecks() {
     QObject::connect(&page, &JavaManageDialog::manualPathRequested, &page,
                      [&manualRequests] { ++manualRequests; });
     auto *manual = page.findChild<QPushButton *>(JavaManageDialog::manualButtonName());
+    auto *specify = page.findChild<QPushButton *>(JavaManageDialog::specifyButtonName());
+    int specifyRequests = 0;
+    QObject::connect(&page, &JavaManageDialog::specifyPathRequested, &page,
+                     [&specifyRequests] { ++specifyRequests; });
     check(manual != nullptr && manual->text() == JavaManageDialog::manualText(),
           "manual java picker button exists with its own text");
     if (manual != nullptr) manual->click();
-    check(manualRequests == 1, "manual java picker forwards exactly one request");
+    check(manualRequests == 1 && specifyRequests == 0, "adding a Java only requests registration");
+    if (specify) specify->click();
+    check(specify && specifyRequests == 1 && manualRequests == 1,
+          "specifying a Java requests both registration and selection");
     page.setBusy(true);
-    check(manual == nullptr || !manual->isEnabled(), "busy state also disables the manual picker");
+    check(manual && specify && !manual->isEnabled() && !specify->isEnabled(),
+          "busy state disables both Java pickers");
     page.setBusy(false);
+    const auto longPath = QStringLiteral("/opt/") + QStringLiteral("vendor/").repeated(40)
+                        + QStringLiteral("jdk21/bin/java");
+    page.setRuntime(21, longPath);
+    auto *pathLabel = page.findChild<QLabel *>(JavaManageDialog::rowLabelName(21));
+    check(pathLabel && !pathLabel->wordWrap() && pathLabel->property("elideMode").toInt() == Qt::ElideMiddle &&
+              pathLabel->text().contains(longPath) && pathLabel->toolTip() == QDir::toNativeSeparators(longPath) &&
+              !pathLabel->actions().isEmpty() && pathLabel->actions().first()->data().toString() == pathLabel->toolTip(),
+          "long paths retain both ends and the complete path on hover");
 
     // 扫描目录：两颗按钮只发信号，目录行用 setExtraScanDirs 摆出来。
     int addScanRequests = 0, clearScanRequests = 0;

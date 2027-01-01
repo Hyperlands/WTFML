@@ -16,4 +16,8 @@ struct UpdateArrowInfo {
     QString latestAge;       ///< 最新版发布的相对时间
     QString modrinthChangelogUrl;    ///< Modrinth 上这个模组的更新日志页
     QString curseforgeChangelogUrl;  ///< CurseForge 上这个模组的文件页
+    bool canIgnore = false;
+    bool canPin = false;
+    bool ignored = false;
+    bool pinned = false;
 };
