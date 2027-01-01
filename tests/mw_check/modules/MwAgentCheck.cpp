@@ -1817,6 +1817,14 @@ int MwAgentChecks(QApplication &app) {
             check(picked.meta.instanceLock.id == info.id,
                   "任务中心：那条对话原本没绑实例 ⇒ 锁这次崩的那一个",
                   picked.meta.instanceLock.id);
+            auto otherRoot = info;
+            otherRoot.gameRootId = AgentInstanceLocks::gameRootId(root + QStringLiteral("-foreign"));
+            controller->setInstanceContextForTest(root, otherRoot);
+            check(controller->lockedClientIdForTest().isEmpty(),
+                  "实例锁：换目录后不向实例概况和修复事务提供同名客户端");
+            controller->setInstanceContextForTest(root, info);
+            check(controller->lockedClientIdForTest() == info.id,
+                  "实例锁：切回原目录后仍能定位已绑定的客户端");
 
             // ---------- 第三次：「取消」回到上一级（详情页还在下面压着），什么都不发 ----------
             detail->open(QString::number(taskId));

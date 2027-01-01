@@ -460,7 +460,10 @@ AgentInstanceInfo AgentController::findInstance(const QString &id, bool server) 
 
 AgentInstanceInfo AgentController::lockedInstance() const {
     const auto &lock = m_session.meta.instanceLock;
-    return findInstance(lock.id, lock.server);
+    if (!lock.isValid()) return {};
+    const auto current = findInstance(lock.id, lock.server);
+    // 概况、现场指纹和修复事务也要核对目录，不能只在工具开工时检查。
+    return AgentInstanceLocks::isUsable(lock, current) ? current : AgentInstanceInfo{};
 }
 
 QString AgentController::lockedClientId() const {
