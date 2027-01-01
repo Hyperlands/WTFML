@@ -376,6 +376,46 @@ void runGameCrashTests() {
         check(finishAdopted(4256, adoptedFailInstance, 0, adoptedStart, gameRoot)
                   && crashTasks().size() == baseline + 8,
               "T34.12c 接回只检查实例日志末尾 4 MiB");
+        {
+            // 选路径期间替换实例日志。只有选完才读取，才能识别这次变化并回退到接回时的尾段。
+            ActivityCenterController ledger;
+            ledger.tasks()->setHistoryPath(jdk.filePath(QStringLiteral("t34-export.json")));
+            const QString destination = jdk.filePath(QStringLiteral("t34-export.log"));
+            const QByteArray marker = QByteArrayLiteral("\nT34-retained ") + originalAccount.toUtf8();
+            const QByteArray tail = QByteArray(4 * 1024 * 1024 - marker.size(), ' ') + marker;
+            const QByteArray original = QByteArrayLiteral("T34-earlier\n") + tail;
+            writeFileAt(latest, original);
+            bool cancel = true;
+            QString exported;
+            CrashReportController::Host exportHost;
+            exportHost.log = [&](const QString &message) { exported = message; };
+            exportHost.chooseLogExportPath = [&](const QString &) {
+                if (cancel) return QString();
+                writeFileAt(latest, QByteArrayLiteral("T34-replaced"));
+                return destination;
+            };
+            CrashReportController exporter(&ledger, nullptr, nullptr, exportHost);
+            CrashReportController::LaunchFacts facts;
+            facts.adopted = true;
+            facts.instanceId = adoptedFailInstance;
+            facts.accountName = originalAccount;
+            facts.gameScope = Tasks::currentGameScope();
+            facts.startedAtMs = adoptedStart;
+            facts.logBytes = original.size();
+            const QString key = QString::number(exporter.report(0, -1, false, facts, {}, QString::fromUtf8(tail)));
+            exporter.exportFullLog(key);
+            check(!QFileInfo::exists(destination) && exported.isEmpty(),
+                  "T34.12e 取消日志保存时不写文件也不报成功");
+            cancel = false;
+            exporter.exportFullLog(key);
+            QFile saved(destination);
+            const auto body = saved.open(QIODevice::ReadOnly) ? saved.readAll() : QByteArray();
+            check(body.contains("T34-retained") && !body.contains(originalAccount.toUtf8()) &&
+                      !body.contains("T34-earlier") && !body.contains("T34-replaced") &&
+                      body.contains("4 MiB") && exported.contains(QStringLiteral("仅导出日志末尾 4 MiB")) &&
+                      !exported.contains(QStringLiteral("完整日志")),
+                  "T34.12e 原日志在保存框期间变化，只导出脱敏尾段且成功提示说明范围", exported);
+        }
         auto *history = w.findChild<LaunchHistoryController *>();
         check(history != nullptr, "T34.12d 找到启动历史控制器");
         if (history) {

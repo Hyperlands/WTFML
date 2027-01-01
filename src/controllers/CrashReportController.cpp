@@ -80,8 +80,7 @@ CrashReportController::Record CrashReportController::buildRecord(
     record.totalLines = lineCount(fullLog);
     record.errorExcerpt = lastLines(errorLog, GameExitDiagnosis::kExcerptLineLimit);
     record.logTail = lastLines(fullLog, GameExitDiagnosis::kLogTailLineLimit);
-    // 「导出完整日志」要的是整份，不是末尾 500 行；会话结束后日志窗和 LauncherManager
-    // 的记录都不在了，只能在这里留一份。只在崩溃/GUI 退出时留，数量很小。
+    // 保留会话能拿到的全部输出。接回的游戏最多读到末尾 4 MiB，导出时按原始大小判断范围。
     record.fullLog = fullLog;
     record.facts.errorLineCount = record.errorLines;
     record.facts.logCaptured = !record.logTail.isEmpty();
@@ -186,6 +185,8 @@ QString CrashReportController::writeExportFile(const QString &path, const QStrin
 }
 
 namespace {
+
+constexpr qint64 kAdoptedLogTailBytes = 4 * 1024 * 1024;
 
 /// 验证工程会主动制造崩溃；那里只量账本，不等人点卡片。
 bool crashDialogSuppressed() {
@@ -382,22 +383,32 @@ void CrashReportController::exportFullLog(const QString &key) {
     bool parsed = false;
     const Tasks::TaskId id = key.toULongLong(&parsed);
     const auto found = parsed ? m_records.constFind(id) : m_records.cend();
-    if (found == m_records.cend()) {
+    if (found == m_records.cend() || (found->adopted && found->fullLog.isEmpty())) {
         InlineMessage::warning(m_overlay, tr("无完整日志"),
                                tr("本次退出未留下可导出的完整日志。"));
         return;
     }
+    // 保存框会开启嵌套事件循环。先留一份会话快照，确认路径后再核对归属、读取磁盘日志。
     const Record record = found.value();
-    // 真正完整的那一份在实例目录的 logs/latest.log；进程刚退出时优先拿它。
-    // 拿不到（日志关着 / 被移到别处 / 实例已删）才退回会话期间留在内存里的全文。
-    QString completeLog = record.fullLog;
     const QString latestLog = QDir(AppPaths::versionDir(record.facts.instanceId))
                                   .filePath(QStringLiteral("logs/latest.log"));
+    const QString suggested = QDir(exportDirectory()).filePath(
+        ErrorReport::suggestedLogFileName({}, QDateTime::currentDateTime()));
+    const QString path = m_host.chooseLogExportPath
+        ? m_host.chooseLogExportPath(suggested)
+        : QFileDialog::getSaveFileName(m_dialogParent, tr("导出完整日志"), suggested,
+                                       tr("日志文件 (*.log *.txt);;所有文件 (*)"));
+    if (path.isEmpty()) return;
+    if (QFileInfo(path) == QFileInfo(latestLog)) {
+        InlineMessage::warning(m_overlay, tr("导出失败"), tr("请另选文件，保留原始日志。"));
+        return;
+    }
+    QString completeLog = record.fullLog;
     QFile gameLog(latestLog);
     // 切目录、重新开局或替换日志后，只能导出崩溃时已保存的内容。
     const QFileInfo info(latestLog);
     const auto task = m_activity->tasks()->snapshot(id);
-    bool partial = record.adopted && record.logBytes > 4 * 1024 * 1024;
+    bool partial = record.adopted && record.logBytes > kAdoptedLogTailBytes;
     std::error_code linkError;
     if ((!record.adopted || partial) && ActivityCenterController::canAskAboutCrash(task)
         && task.targetId == record.facts.instanceId
@@ -409,7 +420,7 @@ void CrashReportController::exportFullLog(const QString &key) {
         const qint64 size = record.adopted ? record.logBytes : gameLog.size();
         const auto bytes = gameLog.read(size);
         if (size > 0 && bytes.size() == size &&
-            (!record.adopted || QString::fromUtf8(bytes.last(4 * 1024 * 1024)) == record.fullLog)) {
+            (!record.adopted || QString::fromUtf8(bytes.last(kAdoptedLogTailBytes)) == record.fullLog)) {
             completeLog = QString::fromUtf8(bytes);
             partial = false;
         }
@@ -418,18 +429,6 @@ void CrashReportController::exportFullLog(const QString &key) {
     if (completeLog.isEmpty()) {
         InlineMessage::warning(m_overlay, tr("无完整日志"),
                                tr("本次退出未留下可导出的完整日志。"));
-        return;
-    }
-    const QDateTime now = QDateTime::currentDateTime();
-    const QString suggested = QDir(exportDirectory())
-                                  .filePath(ErrorReport::suggestedLogFileName(
-                                      {}, now));
-    const QString path = QFileDialog::getSaveFileName(
-        m_dialogParent, tr("导出完整日志"), suggested,
-        tr("日志文件 (*.log *.txt);;所有文件 (*)"));
-    if (path.isEmpty()) return;
-    if (QFileInfo(path) == QFileInfo(latestLog)) {
-        InlineMessage::warning(m_overlay, tr("导出失败"), tr("请另选文件，保留原始日志。"));
         return;
     }
     const QString error = writeExportFile(path, DiagnosticRedaction::text(completeLog,
@@ -441,7 +440,8 @@ void CrashReportController::exportFullLog(const QString &key) {
                                    .arg(QDir::toNativeSeparators(path), error));
         return;
     }
-    log(TextMarks::done(tr("完整日志已导出：%1").arg(QDir::toNativeSeparators(path))));
+    log(TextMarks::done((partial ? tr("仅导出日志末尾 4 MiB：%1") : tr("完整日志已导出：%1"))
+                            .arg(QDir::toNativeSeparators(path))));
 }
 
 void CrashReportController::exportReport(const QString &key) {
@@ -474,7 +474,8 @@ void CrashReportController::exportReport(const QString &key) {
     // 那时会话底账早就删了 —— 这一份内存里的记录是唯一还能说明"截过"的地方，所以判据
     // 留在这里、从记录里那两个总数和实际留下来的行数比出来。）
     facts.errorTruncated = record.errorLines > lineCount(record.errorExcerpt);
-    facts.logTruncated = record.logBytes > 4 * 1024 * 1024 || record.totalLines > lineCount(record.logTail);
+    facts.logTruncated = record.totalLines > lineCount(record.logTail);
+    facts.sourceTailOnly = record.adopted && record.logBytes > kAdoptedLogTailBytes;
     if (record.facts.usedJavaMajor > 0 && !record.facts.javaPath.isEmpty())
         facts.javaVersion = tr("%1（%2）").arg(record.facts.usedJavaMajor).arg(record.facts.javaPath);
     else if (record.facts.usedJavaMajor > 0)

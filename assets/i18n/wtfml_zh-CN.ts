@@ -12224,6 +12224,10 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>仅导出日志末尾 4 MiB：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>完整日志已导出：%1</source>
             <translation type="unfinished"></translation>
         </message>
@@ -13164,6 +13168,18 @@
         </message>
         <message>
             <source>（此段无内容：本次无 ERROR 及以上级别的输出。日志正文见下文。）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>错误与致命（仅检查日志末尾 4 MiB，列出 %1 行）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>（保留的日志尾段中未发现 ERROR 及以上级别的输出。）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>日志末尾（最近 %1 行，原始总行数未知）</source>
             <translation type="unfinished"></translation>
         </message>
         <message>

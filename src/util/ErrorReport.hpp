@@ -58,6 +58,8 @@ struct Facts {
     /// 全量数），它必须逐字节保持全量标题。
     bool errorTruncated = false;
     bool logTruncated = false;
+    /// 接回进程时只读到了原日志末尾 4 MiB。两个行数仅覆盖这段，整份日志的行数和错误数未知。
+    bool sourceTailOnly = false;
 
     // ---------- 下面这几样只有「游戏异常退出」那一项会填 ----------
 

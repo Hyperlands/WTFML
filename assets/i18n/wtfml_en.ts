@@ -12328,6 +12328,10 @@ Exit code: %2
             <translation>Couldn't export full log: %1</translation>
         </message>
         <message>
+            <source>仅导出日志末尾 4 MiB：%1</source>
+            <translation>Only the last 4 MiB of the log were exported to %1</translation>
+        </message>
+        <message>
             <source>完整日志已导出：%1</source>
             <translation>Full log exported: %1</translation>
         </message>
@@ -13288,6 +13292,18 @@ Instance is ready; preset partially applied:
         <message>
             <source>（此段无内容：本次无 ERROR 及以上级别的输出。日志正文见下文。）</source>
             <translation>(No lines shown: no ERROR or higher output in this session. The log is below.)</translation>
+        </message>
+        <message>
+            <source>错误与致命（仅检查日志末尾 4 MiB，列出 %1 行）</source>
+            <translation>Errors and fatal messages (only the last 4 MiB checked, %1 lines shown)</translation>
+        </message>
+        <message>
+            <source>（保留的日志尾段中未发现 ERROR 及以上级别的输出。）</source>
+            <translation>(No messages at ERROR level or higher were found in the retained log tail.)</translation>
+        </message>
+        <message>
+            <source>日志末尾（最近 %1 行，原始总行数未知）</source>
+            <translation>Log tail (last %1 lines, total line count unknown)</translation>
         </message>
         <message>
             <source>日志末尾（最近 %1 行 / 原始共 %2 行；未导出完整日志）</source>

@@ -55,6 +55,8 @@ public:
         /// 崩溃那一刻启动器常常是藏着的（「启动后」那三档、HUD 形态、用户自己收进托盘）。
         /// 卡片挂在主窗的覆盖层上，界面看不见时先排队，等界面回来再摆（见 `flushPendingDialogs()`）。
         std::function<bool()> launcherVisible;
+        /// 宿主可接管日志保存位置选择，返回空路径表示取消。默认使用系统保存框。
+        std::function<QString(const QString &suggested)> chooseLogExportPath{};
     };
 
     CrashReportController(ActivityCenterController *activity, OverlayHost *overlay,
