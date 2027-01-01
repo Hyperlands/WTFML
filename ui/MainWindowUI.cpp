@@ -2726,7 +2726,7 @@ void MainWindowUI::setLaunchCard(const LaunchCard &card) {
                               && !(m_launchCard.taskId == next.taskId && m_launchCard.phase == LaunchCard::Phase::Succeeded);
     m_launchCard = next;
     if (firstSuccess && homeQuickCurrentSection != nullptr) {
-        QTimer::singleShot(launchCardSuccessHoldMs(), homeQuickCurrentSection, [this, id = next.taskId]() {
+        QTimer::singleShot(launchCardSuccessHoldMs(), Qt::PreciseTimer, homeQuickCurrentSection, [this, id = next.taskId]() {
             if (m_launchCard.taskId != id || m_launchCard.phase != LaunchCard::Phase::Succeeded) return;
             m_launchCardDismissed = id;
             syncLaunchCard();
