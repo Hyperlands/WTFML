@@ -52,6 +52,16 @@ QJsonObject commandEgress() {
         {QStringLiteral("redactionHits"), 0}};
 }
 
+/// 异常类名：`jfr print --json` 里 `thrownClass` 是一个对象（`{"name": "java/lang/…", …}`），
+/// 旧一点的输出是字符串；两种都认，换回点号写法。
+QString thrownClassName(const QJsonValue &value) {
+    QString name = value.isObject()
+                       ? value.toObject().value(QStringLiteral("name")).toString()
+                       : value.toString();
+    name.replace(QLatin1Char('/'), QLatin1Char('.'));
+    return name;
+}
+
 /// JFR 里的类名是 `java/lang/Throwable` 这种斜杠写法；换回点号。
 bool isJdkClass(const QString &type) {
     return type.startsWith(QLatin1String("java/")) || type.startsWith(QLatin1String("javax/")) ||
@@ -519,7 +529,7 @@ QJsonObject AgentJfrToolEngine::summarize(const QByteArray &json, int seconds, b
         }
         ++thrown;
         const QJsonObject values = event.value(QStringLiteral("values")).toObject();
-        const QString type = values.value(QStringLiteral("thrownClass")).toString();
+        const QString type = thrownClassName(values.value(QStringLiteral("thrownClass")));
         if (!type.isEmpty()) byClass[type] += 1;
         const QString site = throwSite(values.value(QStringLiteral("stackTrace")).toObject());
         bySite[site] += 1;

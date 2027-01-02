@@ -22,8 +22,11 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QProcess>
 #include <QStandardPaths>
 #include <QStringList>
+#include <QTemporaryDir>
+#include <QThread>
 
 #include <functional>
 
@@ -55,6 +58,9 @@ public:
     qint64 pid = 4242;
     bool toolsFound = true;
     QString problemText;
+    /// `jfrTools()` 回的路径；真机那一趟换成 PATH 上真的 jcmd / jfr。
+    QString jcmd = QStringLiteral("C:/Java/bin/jcmd.exe");
+    QString jfr = QStringLiteral("C:/Java/bin/jfr.exe");
 
     bool runningGameProcess(const QString &instanceId, qint64 *processId,
                             QString *problem) override {
@@ -74,18 +80,20 @@ public:
             if (problem != nullptr) *problem = QStringLiteral("JRE 不带 jcmd 与 jfr。");
             return false;
         }
-        if (jcmdPath != nullptr) *jcmdPath = QStringLiteral("C:/Java/bin/jcmd.exe");
-        if (jfrPath != nullptr) *jfrPath = QStringLiteral("C:/Java/bin/jfr.exe");
+        if (jcmdPath != nullptr) *jcmdPath = jcmd;
+        if (jfrPath != nullptr) *jfrPath = jfr;
         return true;
     }
 };
 
 /// 一条 `jdk.JavaExceptionThrow` 事件：先 JDK 构造帧，再给若干应用帧。
+/// `thrownClass` 按 `jfr print --json` 的真实形状给（一个带 `name` 的对象）。
 QJsonObject throwEvent(const QString &thrownClass, const QJsonArray &frames) {
     return QJsonObject{
         {QStringLiteral("type"), QStringLiteral("jdk.JavaExceptionThrow")},
         {QStringLiteral("values"),
-         QJsonObject{{QStringLiteral("thrownClass"), thrownClass},
+         QJsonObject{{QStringLiteral("thrownClass"),
+                      QJsonObject{{QStringLiteral("name"), thrownClass}}},
                      {QStringLiteral("message"), QStringLiteral("boom")},
                      {QStringLiteral("stackTrace"),
                       QJsonObject{{QStringLiteral("truncated"), false},
@@ -186,7 +194,7 @@ void runAgentJfrToolsTests() {
                   byClass.at(0).toObject().value(QStringLiteral("class")).toString() ==
                       QStringLiteral("java.lang.IllegalStateException") &&
                   byClass.at(0).toObject().value(QStringLiteral("count")).toInt() == 2,
-              "perf.jfr 计数：按异常类计数，多的在前");
+              "perf.jfr 计数：按异常类计数，多的在前（类名取自 thrownClass.name，斜杠换点号）");
         const QJsonArray bySite = summary.value(QStringLiteral("byThrowSite")).toArray();
         check(bySite.size() == 2 &&
                   bySite.at(0).toObject().value(QStringLiteral("site")).toString() ==
@@ -196,6 +204,8 @@ void runAgentJfrToolsTests() {
         check(bySite.at(1).toObject().value(QStringLiteral("site")).toString() ==
                   QStringLiteral("java.lang.Throwable.<init>(286)"),
               "perf.jfr 计数：全是 JDK 帧时退回最外面那一帧");
+        check(bySite.at(0).toObject().value(QStringLiteral("classes")).toArray().size() == 1,
+              "perf.jfr 计数：抛出点那一行带着它见过的异常类");
         check(!summary.value(QStringLiteral("truncated")).toBool(),
               "perf.jfr 计数：没截断时如实标 false");
         check(AgentJfrToolEngine::summarize(QByteArray("not json"), 10, false).isEmpty(),
@@ -459,5 +469,81 @@ void runAgentJfrToolsTests() {
         check(engine.invoke(jfrCall()).status == AgentToolResult::Status::ApprovalRequired,
               "perf.jfr：取消之后可以再申请");
         engine.cancelPending();
+    }
+
+    // ---------- 真机一趟（要 JDK，默认跳过）----------
+    // 设 `WTFML_AGENT_JFR_LIVE=1` 才跑：起一个真 JVM 不停抛异常，用真的 jcmd / jfr 走完四步。
+    if (qEnvironmentVariableIsSet("WTFML_AGENT_JFR_LIVE")) {
+        const QString java = QStandardPaths::findExecutable(QStringLiteral("java"));
+        const QString jcmd = QStandardPaths::findExecutable(QStringLiteral("jcmd"));
+        const QString jfr = QStandardPaths::findExecutable(QStringLiteral("jfr"));
+        check(!java.isEmpty() && !jcmd.isEmpty() && !jfr.isEmpty(),
+              "perf.jfr 真机：PATH 上要有 java / jcmd / jfr", java + QLatin1Char(' ') + jcmd);
+        QTemporaryDir dir;
+        const QString source = dir.filePath(QStringLiteral("Thrower.java"));
+        {
+            QFile file(source);
+            file.open(QIODevice::WriteOnly);
+            file.write("public class Thrower {\n"
+                       "  static void inner(int i) { if (i % 2 == 0) throw new IllegalStateException(\"boom\"); }\n"
+                       "  static void outer(int i) { try { inner(i); } catch (RuntimeException e) { } }\n"
+                       "  public static void main(String[] a) throws Exception {\n"
+                       "    long end = System.currentTimeMillis() + 30000;\n"
+                       "    for (int i = 0; System.currentTimeMillis() < end; i++) { outer(i); Thread.sleep(1); }\n"
+                       "  }\n"
+                       "}\n");
+        }
+        QProcess child;
+        child.setProgram(java);
+        child.setArguments({source});  // 单文件源码启动，不需要 javac
+        child.setProcessChannelMode(QProcess::MergedChannels);
+        child.start();
+        check(child.waitForStarted(20000), "perf.jfr 真机：被测 JVM 起得来", child.errorString());
+        QThread::msleep(3000);
+
+        JfrHost host;
+        host.pid = child.processId();
+        host.jcmd = jcmd;
+        host.jfr = jfr;
+        AgentJfrToolEngine engine(&host, [](QString *) { return clientContext(); });
+        AgentSettings::setDiagnoseCommandsEnabled(true);
+        AgentToolResult delivered;
+        int deliveries = 0;
+        engine.setCompletionSink([&](const Agent::ToolCall &, const AgentToolResult &result) {
+            delivered = result;
+            ++deliveries;
+        });
+        const AgentToolResult asked =
+            engine.invoke(jfrCall(QJsonObject{{QStringLiteral("seconds"), 2}}));
+        check(asked.status == AgentToolResult::Status::ApprovalRequired, "perf.jfr 真机：出审批卡");
+        engine.resolveApproval(asked.approval.value(QStringLiteral("approvalId")).toString(), true);
+        for (int i = 0; i < 400 && deliveries == 0; ++i) {
+            QCoreApplication::processEvents();
+            QThread::msleep(50);
+        }
+        child.kill();
+        child.waitForFinished(5000);
+        check(deliveries == 1 && delivered.status == AgentToolResult::Status::Ok,
+              "perf.jfr 真机：四步跑完并交回结果", delivered.summary);
+        const QJsonObject data = delivered.data;
+        const int thrown = data.value(QStringLiteral("events")).toObject()
+                               .value(QStringLiteral("javaExceptionThrow")).toInt();
+        check(thrown > 0 && data.value(QStringLiteral("byThrowSite")).toArray().size() > 0,
+              "perf.jfr 真机：真录到异常并认出抛出点",
+              QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Compact)).left(600));
+        // JVM 自己启动时也会抛几类别的，数量很少：认「最多的那一类是我们抛的那个」。
+        const QJsonArray classes = data.value(QStringLiteral("byClass")).toArray();
+        check(!classes.isEmpty() &&
+                  classes.at(0).toObject().value(QStringLiteral("class")).toString() ==
+                      QStringLiteral("java.lang.IllegalStateException") &&
+                  classes.at(0).toObject().value(QStringLiteral("count")).toInt() > 100,
+              "perf.jfr 真机：按异常类也认得出来",
+              QString::fromUtf8(QJsonDocument(data.value(QStringLiteral("byClass")).toArray())
+                                    .toJson(QJsonDocument::Compact)));
+        const QJsonArray sites = data.value(QStringLiteral("byThrowSite")).toArray();
+        check(sites.at(0).toObject().value(QStringLiteral("site")).toString().contains(
+                  QStringLiteral("Thrower.inner")),
+              "perf.jfr 真机：抛出点是那个循环里的 inner",
+              sites.at(0).toObject().value(QStringLiteral("site")).toString());
     }
 }
