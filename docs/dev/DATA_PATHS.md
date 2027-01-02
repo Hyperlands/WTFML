@@ -29,7 +29,7 @@
 | `wtfml.updates` | 忽略/固定模组更新的记录；跨游戏文件夹共用 |
 | `wtfml.game-sessions` | 运行中游戏会话的账（进程号、进程创建时间、实例、身份、游戏目录、实际启动的程序；带模组启动的那几份另有一栏 `environment`，是那一趟环境变量的 DPAPI 密文 base64，明文令牌不落盘）。启动器关掉后游戏还在跑时，重开靠它接回；对不上的记录在重开或切目录时当场清掉 |
 | `update/state.json` | 启动器自动更新的记录：已下好的版本、待确认的版本与启动次数、换回提示、坏版本 |
-| `update/staged.exe` | 已下好并通过自检、等退出时替换的新程序 |
+| `update/staged.exe` | 已下好并通过自检、等退出时替换的新程序；依次套用几份补丁的途中是中间版本，没做完就删 |
 | `update/package.bin`、`update/parts/`、`update/unpacked/` | 下载中的更新包、分段缓存与解压目录，用完即删 |
 | `update/update.lock` | 替换与启动确认期间的互斥锁 |
 | `download-batches/<uuid>.receipt` | 可恢复下载批次记录（最多 64 份，DPAPI 密文） |

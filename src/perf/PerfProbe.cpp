@@ -354,7 +354,7 @@ private:
             m_tasks.append(item);
         }
         m_steps.push_back({QStringLiteral("tasks:open-200"), [this] {
-            m_taskPanel = new TaskCenterPanel(&m_window, [this] { return m_tasks; }, {}, {}, {}, {}, &m_window, true);
+            m_taskPanel = new TaskCenterPanel(&m_window, [this] { return m_tasks; }, {}, {}, &m_window, true);
             m_taskPanel->setGeometry(m_window.rect().adjusted(12, 80, -12, -72));
             m_taskPanel->setRowActionHandler([](const QString &, TaskCenter::RowAction) {});
             m_taskPanel->setRowActivatedHandler([](const QString &) {});

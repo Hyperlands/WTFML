@@ -67,7 +67,7 @@ private:
     enum class Prepared { Ready, BadPackage, DiskFull, SelfCheckFailed, Cancelled };
     struct Attempt {
         int source = 0;
-        Update::Package package;
+        QList<Update::Package> steps;  ///< 一个 zip，或依次套用的补丁；正在做的那一份已取出
     };
 
     void setStatus(UpdateState state, UpdateProblem problem = UpdateProblem::None);
@@ -84,11 +84,12 @@ private:
     void startDownload(bool automatic);
     void buildAttempts(const QString &localSha256);
     void nextAttempt();
+    void fetchStep();
     void attemptFailed(UpdateProblem problem);
-    void prepare(const Update::Package &package);
+    void prepare();
     void prepared(Prepared result);
-    static Prepared runPrepare(const Update::Paths &paths, const Update::Manifest &manifest,
-                               const Update::Package &package, const LauncherUpdaterConfig::SelfCheck &selfCheck,
+    /// 把 @p base 加上下好的包变成 staged()；接力途中 @p base 就是上一段留下的 staged()。
+    static Prepared runPrepare(const Update::Paths &paths, const QString &base, const Update::Package &package,
                                const std::function<bool()> &cancelled);
     QString packagePath() const { return m_config.paths.dir + QStringLiteral("/package.bin"); }
 
@@ -112,5 +113,8 @@ private:
     int m_source = 0;  ///< 清单来自哪条线路，下载先从它开始
     QList<Attempt> m_attempts;
     Attempt m_current;
+    Update::Package m_step;      ///< 正在下载或还原的那一份
+    bool m_relaying = false;     ///< 前面已经还原过至少一段，staged() 是中间产物
+    qint64 m_finishedBytes = 0;  ///< 前面各段的合计
     UpdateProblem m_problem = UpdateProblem::None;
 };

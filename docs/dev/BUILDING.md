@@ -58,14 +58,34 @@ CMakeLists 一个字都不用改：
 $env:PATH = 'D:\Qt\Tools\mingw1310_64\bin;D:\Qt\wtfml-tools\ninja;D:\Qt\Tools\CMake_64\bin;C:\Windows\system32;C:\Windows'
 cmake -S . -B build/static-release -G Ninja `
       -DCMAKE_BUILD_TYPE=Release `
-      -DCMAKE_PREFIX_PATH=D:/Qt/static-6.10.1-mingw13/install `
+      -DCMAKE_PREFIX_PATH=D:/Qt/static-6.10.1-mingw13-slim/install `
       -DCMAKE_CXX_COMPILER=D:/Qt/Tools/mingw1310_64/bin/g++.exe
 cmake --build build/static-release --target WTFMinecraftLauncher -j 8
 ```
 
-静态 Qt 是 `D:/Qt/static-6.10.1-mingw13/install`：qtbase 6.10.1，用开发同一套 MinGW 13.1
-编（`-static -static-runtime`，TLS 走 schannel），配置脚本与踩过的坑在
-`D:/Qt/static-6.10.1-mingw13/README.txt`。窗口、图片格式、TLS 这些插件由 Qt 的 CMake
+静态 Qt 的 Release 构建会自动加 `-Os -fno-ipa-sra`（链接加 `-Wl,--allow-multiple-definition`），
+四个逐像素的文件 `ui/Glass.cpp`、`ui/SkinModel.cpp`、`ui/BrandMark.cpp`、`src/manage/ItemIcons.cpp`
+单独留 `-O3`。这几条写在 `CMakeLists.txt` 里，条件是 MinGW + 静态 Qt + Release，动态 Qt 的构建不受影响，
+配置时不加任何开关。
+
+正式包只用一套工具链：编译器 `mingw1310_64`（GCC 13.1.0，binutils 2.39，C 运行库 msvcrt），
+静态 Qt 6.10.1 的 qtbase 用同一套 MinGW 13.1 编，装在 `D:/Qt/static-6.10.1-mingw13-slim/install`。
+原因有两条：CI 和日常开发用的就是这一套，发布的程序要与测试的一致；各版工具链一致，
+更新补丁才小，一致时约 5 MB，不一致时超过 20 MB。
+
+这份静态 Qt 用官方 `qtbase-everywhere-src-6.10.1`，在单独的 build 目录里编，PATH 只留 MinGW
+13.1、ninja、CMake 和系统目录：
+
+```bat
+configure.bat -static -static-runtime -release -opensource -confirm-license -nomake tests -nomake examples -platform win32-g++ -prefix D:/Qt/static-6.10.1-mingw13-slim/install -schannel -no-feature-timezone -no-feature-style-windowsvista -no-feature-style-windows11
+ninja
+ninja install
+```
+
+三个 `-no-feature` 关掉时区名称表（静态库 4.1 MB，exe 的 `.rdata` 少 3.77 MB）和两个 Windows 原生样式。
+时区只在诊断附件的本地时区显示名上用得到，UTC 与固定偏移的写法不受影响。
+
+8 线程约 20 分钟。窗口、图片格式、TLS 这些插件由 Qt 的 CMake
 自动链进来，不用写 `Q_IMPORT_PLUGIN`。这一段 PATH 与静态 Qt 的路径按 `D:/Qt` 那一种布局写，换机器时按上表把根目录换掉。
 
 ★ **PATH 先按上面那行重写**：只留 MinGW 13.1、ninja、CMake 和系统目录。混进 Git / MSYS
@@ -79,11 +99,14 @@ bin（`D:/Qt/6.10.1/mingw_64/bin` 与 `D:/Qt/Qt/6.10.1/mingw_64/bin`）里找，
 只有显式 `-DWTFML_I18N=OFF` 才跳过（那一份 exe 没有英文界面）。改文案与刷新 .ts 的流程见
 [I18N.md](I18N.md)。
 
-0.6.0 实测（2026-11-14，`-j 8`）：334 步 215 秒，exe 76 MB，去符号后 48 MB；导入表只有
-Windows 系统 DLL。
+0.8.4 实测（2027-01-02，Ninja，`-j 7`）：498 个目标 287 秒，exe 93,087,153 字节，经
+`prepare-release-copy.ps1` 去符号后 49,878,898 字节，只含 exe 的 zip 25,553,827 字节；
+导入表只有 Windows 系统 DLL。
 
 要拿去发布的那一份再走 `tools/prepare-release-copy.ps1 -BuildDir build/static-release`：
-只对**副本**去符号，调试信息单独留一份。脚本把 `assets/pinyin/LICENSE` 复制为
+只对**副本**去符号，调试信息单独留一份。脚本会核对工具链，构建目录的 g++ 不是 13.1.0、
+exe 里的 Qt 构建串不符，或构建目录用的静态 Qt 还带着时区名称表（`qtcore-config.h` 里
+`QT_FEATURE_timezone` 不是 -1）就停止，不创建输出目录。脚本把 `assets/pinyin/LICENSE` 复制为
 `Unicode-Pinyin-LICENSE.txt`，发布时和可执行文件一起提供。
 
 版本号**只有一个出处**：`CMakeLists.txt` 的 `project(... VERSION x.y.z)`，编成

@@ -1,6 +1,6 @@
 name: Update manifest
 
-# 正式版发布后生成自动更新文件：update.json、update.json.sig 和 *.wtfmpatch，
+# 正式版发布后生成自动更新文件：update.json、update.json.sig 和一份 .wtfmpatch（上一个正式版到本版），
 # 先传补丁和签名，最后传 update.json。格式与补传办法见 docs/dev/RELEASE_NOTES.md。
 on:
   release:
@@ -45,6 +45,7 @@ jobs:
           Write-Host "发布标签：$tag"
 
       - name: Download release assets
+        id: assets
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -59,26 +60,31 @@ jobs:
           gh release download $env:TAG --pattern $exe --pattern $zip --dir $dir
           if ($LASTEXITCODE -ne 0) { Write-Error "下载 $env:TAG 的 exe 和 zip 失败"; exit 1 }
 
-          # 版本号比本次标签小、带 exe 的正式版，取最近的 5 个
+          # 比本次标签小、带 exe 的正式版里版本号最大的那一个
           $current = [version]($env:TAG -replace '^v', '')
           $releases = @(gh api "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" | ConvertFrom-Json)
           if ($LASTEXITCODE -ne 0) { Write-Error '取发布列表失败'; exit 1 }
-          $olds = @($releases | Where-Object {
+          $previous = $releases | Where-Object {
               -not $_.draft -and -not $_.prerelease -and $_.tag_name -ne $env:TAG -and
               $_.tag_name -match '^v\d+(\.\d+)*$' -and
               [version]($_.tag_name -replace '^v', '') -lt $current -and
               ($_.assets.name -contains "WTFMinecraftLauncher-$($_.tag_name).exe")
-            } | Sort-Object { [datetime]$_.published_at } -Descending | Select-Object -First 5)
-          $lines = @()
-          foreach ($release in $olds) {
-            $old = $release.tag_name
-            $file = "WTFMinecraftLauncher-$old.exe"
-            gh release download $old --pattern $file --dir $dir
-            if ($LASTEXITCODE -ne 0) { Write-Error "下载 $old 的 exe 失败"; exit 1 }
-            $lines += "$old=$(Join-Path $dir $file)"
+            } | Sort-Object { [version]($_.tag_name -replace '^v', '') } -Descending | Select-Object -First 1
+          if (-not $previous) { Write-Host '没有更早的正式版，不做补丁'; exit 0 }
+          $old = $previous.tag_name
+          gh release download $old --pattern "WTFMinecraftLauncher-$old.exe" --dir $dir
+          if ($LASTEXITCODE -ne 0) { Write-Error "下载 $old 的 exe 失败"; exit 1 }
+          # 上一版的清单用来接上以前各版的补丁；那一版没有清单就只做本版这一份
+          foreach ($file in @('update.json', 'update.json.sig')) {
+            if ($previous.assets.name -notcontains $file) { Write-Host "$old 没有 $file"; continue }
+            gh release download $old --pattern $file --dir (Join-Path $work 'previous')
+            if ($LASTEXITCODE -ne 0) { Write-Error "下载 $old 的 $file 失败"; exit 1 }
           }
-          Set-Content -Path (Join-Path $work 'old.txt') -Value ($lines -join "`r`n") -Encoding ascii
-          Write-Host "旧版本：$($olds.tag_name -join ', ')"
+          # 清单里列过、发布页上已经删掉的补丁不能再接，把现有的附件名交给脚本核对
+          $releases | ForEach-Object { $tag = $_.tag_name; $_.assets.name | ForEach-Object { "$tag/$_" } } |
+            Set-Content -Path (Join-Path $work 'published.txt') -Encoding utf8
+          "old=$old" >> $env:GITHUB_OUTPUT
+          Write-Host "上一个正式版：$old"
 
       - name: Install Python packages
         shell: pwsh
@@ -91,6 +97,7 @@ jobs:
         shell: pwsh
         env:
           TAG: ${{ steps.rel.outputs.tag }}
+          OLD_TAG: ${{ steps.assets.outputs.old }}
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: |
           $ErrorActionPreference = 'Stop'
@@ -101,8 +108,10 @@ jobs:
                     '--exe', (Join-Path $dir "WTFMinecraftLauncher-$env:TAG.exe"),
                     '--zip', (Join-Path $dir "WTFMinecraftLauncher-$env:TAG.zip"),
                     '--out', $out)
-          foreach ($line in (Get-Content (Join-Path $work 'old.txt') | Where-Object { $_ })) {
-            $argv += @('--old', $line)
+          if ($env:OLD_TAG) {
+            $argv += @('--old', "$env:OLD_TAG=$(Join-Path $dir "WTFMinecraftLauncher-$env:OLD_TAG.exe")",
+                       '--old-manifest', (Join-Path $work 'previous\update.json'),
+                       '--published', (Join-Path $work 'published.txt'))
           }
           & python @argv
           if ($LASTEXITCODE -ne 0) { Write-Error '生成更新文件失败'; exit 1 }
