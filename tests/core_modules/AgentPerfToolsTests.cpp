@@ -24,7 +24,10 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QProcess>
+#include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QThread>
 #include <QTimer>
 
 #include <memory>
@@ -549,5 +552,58 @@ void runAgentPerfToolsTests() {
                   .data.value(QStringLiteral("errorCode")).toString() ==
                   QStringLiteral("not_found"),
               "server.overview：服务端不在当前游戏目录时回 not_found");
+    }
+
+    // ---------- 真机一趟（要 JDK，默认跳过）----------
+    // 设 `WTFML_AGENT_PERF_LIVE=1` 才跑：起一个真 JVM 空转，用真的进程句柄与 PDH 采样。
+    if (qEnvironmentVariableIsSet("WTFML_AGENT_PERF_LIVE")) {
+        const QString java = QStandardPaths::findExecutable(QStringLiteral("java"));
+        check(!java.isEmpty(), "perf.sample 真机：PATH 上要有 java", java);
+        QTemporaryDir dir;
+        const QString source = dir.filePath(QStringLiteral("Spinner.java"));
+        {
+            QFile file(source);
+            file.open(QIODevice::WriteOnly);
+            file.write("public class Spinner {\n"
+                       "  public static void main(String[] a) throws Exception {\n"
+                       "    long end = System.currentTimeMillis() + 30000;\n"
+                       "    long x = 0;\n"
+                       "    while (System.currentTimeMillis() < end) { for (int i = 0; i < 100000; i++) x += i; }\n"
+                       "    System.out.println(x);\n"
+                       "  }\n"
+                       "}\n");
+        }
+        QProcess child;
+        child.setProgram(java);
+        child.setArguments({source});  // 单文件源码启动，不需要 javac
+        child.setProcessChannelMode(QProcess::MergedChannels);
+        child.start();
+        check(child.waitForStarted(20000), "perf.sample 真机：被测 JVM 起得来", child.errorString());
+        QThread::msleep(1500);
+
+        PerfHost host;
+        host.pid = child.processId();
+        AgentPerfToolEngine engine(&host, [](QString *) { return clientContext(); });
+        const AgentToolResult result =
+            sampleOnce(&engine, QJsonObject{{QStringLiteral("seconds"), 2}});
+        child.kill();
+        child.waitForFinished(5000);
+        check(result.status == AgentToolResult::Status::Ok, "perf.sample 真机：采样完成", result.summary);
+        const QJsonObject data = result.data;
+        const QJsonObject cpu = data.value(QStringLiteral("cpu")).toObject();
+        check(cpu.value(QStringLiteral("samples")).toInt() >= 2 &&
+                  cpu.value(QStringLiteral("avgPercent")).toDouble() > 0.0,
+              "perf.sample 真机：处理器占用读得到",
+              QString::fromUtf8(QJsonDocument(cpu).toJson(QJsonDocument::Compact)));
+        check(data.value(QStringLiteral("memory")).toObject()
+                      .value(QStringLiteral("workingSetMaxBytes")).toInteger() > 0,
+              "perf.sample 真机：工作集读得到");
+        const QJsonObject gpu = data.value(QStringLiteral("gpu")).toObject();
+        check(gpu.contains(QStringLiteral("supported")),
+              "perf.sample 真机：显卡那一格如实说读不读得到",
+              QString::fromUtf8(QJsonDocument(gpu).toJson(QJsonDocument::Compact)));
+        check(data.value(QStringLiteral("logicalCores")).toInt() >= 1 &&
+                  data.value(QStringLiteral("series")).toArray().size() >= 1,
+              "perf.sample 真机：逻辑核数与按秒序列给得出来");
     }
 }

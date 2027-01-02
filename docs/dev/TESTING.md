@@ -114,6 +114,8 @@ ctest --preset visual                        # 只跑 visual 标签（完整历�
 | `WTFML_TEST_JAVA_DOWNLOAD=1` | 让 `verify` 的「E. Java 运行时选择」真的去下载运行时。默认只在本机找（`ensureJavaForVersion(..., allowDownload=false)`），找不到就打印"本机没有，按设置未下载"，不碰网络 |
 | `QT_QPA_PLATFORM=offscreen` | UI 测试和 `WTFMLNetworkDiag --self-test` 用的离屏平台 |
 | `WTFML_UC_SKIP_U10O=1` / `WTFML_SKIP_JUNCTION=1` | `ui_check` 的 U10O 整段 / junction 局部的逃生口；默认不设 |
+| `WTFML_AGENT_PERF_LIVE=1` | `core-agent` 起一个真 JVM 空转，用真的进程句柄与 PDH 跑一趟 `perf.sample`（要 PATH 上有 java；默认不设，CI 不跑） |
+| `WTFML_AGENT_JFR_LIVE=1` | `core-agent` 起一个真 JVM 不停抛异常，用真的 jcmd / jfr 跑一趟 `perf.jfr` 四步（要 JDK，默认不设，CI 不跑） |
 | `WTFML_AGENT_LOG_SCALE_MB=<MB>` | `core-agent` 的日志索引用例生成一份该大小的合成日志并打印建索引/搜索耗时，只打印不断言（默认不设，CI 不跑） |
 | `WTFML_FILES_PAINT_PROBE_ROWS=<行数>` | `mw_check_mod_action_panel` 打印文件页首绘/重列/滚动耗时（只打印、不断言），见 [LIST_PAINT.md](perf-notes/LIST_PAINT.md) |
 | `WTFML_MOD_SELECTION_PROBE_ROWS=<行数>` | 同一专项里的反选规模测量 |
