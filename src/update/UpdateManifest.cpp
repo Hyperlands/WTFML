@@ -30,6 +30,17 @@ bool isPlainName(const QString &text) {
 
 bool isFileSize(qint64 size) { return size > 0 && size <= kMaxFileBytes; }
 
+/// packages 与 chain 共用的字段；from 只有补丁才核对。
+bool readFile(const QJsonObject &object, bool patch, Package *package) {
+    package->patch = patch;
+    package->from = object.value(QLatin1String("from")).toString();
+    package->name = object.value(QLatin1String("name")).toString();
+    package->size = object.value(QLatin1String("size")).toInteger(-1);
+    package->sha256 = object.value(QLatin1String("sha256")).toString();
+    return (!patch || isSha256(package->from)) && isPlainName(package->name) && isFileSize(package->size) &&
+           isSha256(package->sha256);
+}
+
 QVersionNumber parseVersion(const QString &text) {
     qsizetype end = 0;
     const auto version = QVersionNumber::fromString(text, &end);
@@ -68,20 +79,57 @@ std::optional<Manifest> parseManifest(const QByteArray &json) {
         const auto object = value.toObject();
         const QString kind = object.value(QLatin1String("kind")).toString();
         Package package;
-        package.patch = kind == QLatin1String("patch");
-        package.from = object.value(QLatin1String("from")).toString();
-        package.name = object.value(QLatin1String("name")).toString();
-        package.size = object.value(QLatin1String("size")).toInteger(-1);
-        package.sha256 = object.value(QLatin1String("sha256")).toString();
-        if ((!package.patch && kind != QLatin1String("zip")) || (package.patch && !isSha256(package.from)) ||
-            !isPlainName(package.name) || !isFileSize(package.size) || !isSha256(package.sha256)) {
-            return std::nullopt;
-        }
+        const bool patch = kind == QLatin1String("patch");
+        if ((!patch && kind != QLatin1String("zip")) || !readFile(object, patch, &package)) return std::nullopt;
+        package.tag = manifest.tag;
+        package.to = manifest.exeSha256;
+        package.toSize = manifest.exeSize;
         zips += package.patch ? 0 : 1;
         manifest.packages.append(package);
     }
     if (zips != 1) return std::nullopt;
+
+    const auto chain = root.value(QLatin1String("chain"));
+    if (!chain.isUndefined() && !chain.isArray()) return std::nullopt;
+    for (const auto &value : chain.toArray()) {
+        const auto object = value.toObject();
+        Package package;
+        package.tag = object.value(QLatin1String("tag")).toString();
+        package.to = object.value(QLatin1String("to")).toString();
+        package.toSize = object.value(QLatin1String("toSize")).toInteger(-1);
+        if (!readFile(object, true, &package) || !isPlainName(package.tag) || !isSha256(package.to) ||
+            !isFileSize(package.toSize)) {
+            return std::nullopt;
+        }
+        manifest.chain.append(package);
+    }
     return manifest;
+}
+
+QList<Package> patchRoute(const Manifest &manifest, const QString &localSha256) {
+    const auto startingAt = [](const QList<Package> &list, const QString &from) {
+        return std::find_if(list.begin(), list.end(),
+                            [&](const Package &package) { return package.patch && package.from == from; });
+    };
+    const auto zip = std::find_if(manifest.packages.begin(), manifest.packages.end(),
+                                  [](const Package &package) { return !package.patch; });
+    QList<Package> route;
+    QString at = localSha256;
+    qint64 total = 0;
+    // 每份补丁最多走一次，绕成一圈时走满就停。
+    while (route.size() <= manifest.chain.size()) {
+        if (const auto last = startingAt(manifest.packages, at); last != manifest.packages.end()) {
+            total += last->size;
+            route.append(*last);
+            return route.size() == 1 || total < zip->size ? route : QList<Package>();
+        }
+        const auto next = startingAt(manifest.chain, at);
+        if (next == manifest.chain.end()) break;
+        total += next->size;
+        route.append(*next);
+        at = next->to;
+    }
+    return {};
 }
 
 bool verifySignature(const QByteArray &data, const QByteArray &signature, const QByteArray &publicKey) {

@@ -20,6 +20,8 @@
 #include <QTemporaryFile>
 #include <QtConcurrent/QtConcurrentRun>
 
+#include <algorithm>
+
 // 只供本机端到端测试，见 CMakeLists.txt。空 = 用正式的线路和公钥。
 #ifndef WTFML_UPDATE_BASE_URL
 #define WTFML_UPDATE_BASE_URL ""
@@ -102,6 +104,7 @@ LauncherUpdater::~LauncherUpdater() {
     m_prepare.disconnect(this);
     m_hash.waitForFinished();
     m_prepare.waitForFinished();
+    if (m_downloading) QFile::remove(m_config.paths.staged());  // 还没登记的半成品
 }
 
 void LauncherUpdater::setStatus(UpdateState state, UpdateProblem problem) {
@@ -311,26 +314,25 @@ void LauncherUpdater::startDownload(bool automatic) {
 
 void LauncherUpdater::buildAttempts(const QString &localSha256) {
     m_attempts.clear();
+    const auto route = Update::patchRoute(*m_manifest, localSha256);
     // 清单已经验过签，其余线路只要文件校验得上就能用；先从给出清单的那一条开始。
     for (int offset = 0; offset < m_config.sources.size(); ++offset) {
         const int source = int((m_source + offset) % m_config.sources.size());
-        for (const bool patch : {true, false}) {
-            for (const auto &package : m_manifest->packages) {
-                if (package.patch == patch && (!patch || package.from == localSha256)) {
-                    m_attempts.append({source, package});
-                }
-            }
+        if (!route.isEmpty()) m_attempts.append({source, route});
+        for (const auto &package : m_manifest->packages) {
+            if (!package.patch) m_attempts.append({source, {package}});
         }
     }
     nextAttempt();
 }
 
 void LauncherUpdater::attemptFailed(UpdateProblem problem) {
-    qWarning().noquote() << "[update] 没下成" << m_current.package.name << "原因" << int(problem);  // i18n-ignore
+    qWarning().noquote() << "[update] 没下成" << m_step.name << "原因" << int(problem);  // i18n-ignore
     m_problem = problem;
+    QFile::remove(m_config.paths.staged());  // 接力停在半路时，里面是中间版本
     // 补丁本身有问题，换条线路还是同一份：只留整包。
-    if (problem == UpdateProblem::Invalid && m_current.package.patch) {
-        m_attempts.removeIf([](const Attempt &attempt) { return attempt.package.patch; });
+    if (problem == UpdateProblem::Invalid && m_step.patch) {
+        m_attempts.removeIf([](const Attempt &attempt) { return attempt.steps.first().patch; });
     }
     nextAttempt();
 }
@@ -342,29 +344,42 @@ void LauncherUpdater::nextAttempt() {
         return;
     }
     m_current = m_attempts.takeFirst();
-    const auto &package = m_current.package;
+    qint64 total = 0, largestExe = 0;
+    for (const auto &step : m_current.steps) {
+        total += step.size;
+        largestExe = std::max(largestExe, step.toSize);
+    }
+    // 接力时前一段的程序要留到后一段写完，最多同时有两份。
+    const int exes = m_current.steps.size() > 1 ? 2 : 1;
+    m_step = m_current.steps.takeFirst();
+    m_relaying = false;
+    m_finishedBytes = 0;
     // 分段缓存和拼好的文件各占一份，另加解出来的程序。
-    if (diskFull(m_config.paths.dir, 2 * package.size + m_manifest->exeSize + kSpareDiskBytes)) {
+    if (diskFull(m_config.paths.dir, 2 * total + exes * largestExe + kSpareDiskBytes)) {
         attemptFailed(UpdateProblem::DiskFull);
         return;
     }
-    QFile::remove(packagePath());
     m_status.received = 0;
-    m_status.total = package.size;
+    m_status.total = total;
     setStatus(UpdateState::Downloading);
+    fetchStep();
+}
 
+void LauncherUpdater::fetchStep() {
+    QFile::remove(packagePath());
     if (!m_download) {
         m_download = new ResumableDownload(this);
         connect(m_download, &ResumableDownload::progress, this, [this](qint64 done, qint64) {
             const qint64 total = m_status.total;
             const auto percent = [total](qint64 bytes) { return total > 0 ? bytes * 100 / total : 0; };
-            const bool visible = percent(done) != percent(m_status.received);
-            m_status.received = done;
+            const qint64 received = m_finishedBytes + done;
+            const bool visible = percent(received) != percent(m_status.received);
+            m_status.received = received;
             if (visible) emit statusChanged();
         });
         connect(m_download, &ResumableDownload::finished, this, [this](bool success, const QString &error) {
             if (success) {
-                prepare(m_current.package);
+                prepare();
                 return;
             }
             qInfo().noquote() << "[update]" << error;
@@ -372,23 +387,32 @@ void LauncherUpdater::nextAttempt() {
                                                                        : UpdateProblem::Network);
         }, Qt::QueuedConnection);
     }
-    m_download->start(m_config.sources.at(m_current.source).fileUrl(m_manifest->tag, package.name), packagePath(), {},
-                      package.size, true, m_config.paths.dir + QStringLiteral("/parts"));
+    m_download->start(m_config.sources.at(m_current.source).fileUrl(m_step.tag, m_step.name), packagePath(), {},
+                      m_step.size, true, m_config.paths.dir + QStringLiteral("/parts"));
 }
 
-void LauncherUpdater::prepare(const Update::Package &package) {
-    m_prepare.setFuture(QtConcurrent::run([paths = m_config.paths, manifest = *m_manifest, package,
+void LauncherUpdater::prepare() {
+    const QString base = m_relaying ? m_config.paths.staged() : m_config.paths.exe;
+    m_prepare.setFuture(QtConcurrent::run([paths = m_config.paths, base, package = m_step,
+                                           last = m_current.steps.isEmpty(), version = m_manifest->version,
                                            selfCheck = m_config.selfCheck, abort = m_abort] {
-        const Prepared result = runPrepare(paths, manifest, package, selfCheck, [abort] { return abort->load(); });
+        const auto cancelled = [abort] { return abort->load(); };
+        Prepared result = runPrepare(paths, base, package, cancelled);
+        if (result == Prepared::Ready && last) {
+            switch (selfCheck(paths.staged(), version, cancelled)) {
+            case Update::SelfCheckResult::Passed: break;
+            case Update::SelfCheckResult::Failed: result = Prepared::SelfCheckFailed; break;
+            case Update::SelfCheckResult::Cancelled: result = Prepared::Cancelled; break;
+            }
+        }
         QFile::remove(paths.dir + QStringLiteral("/package.bin"));
         if (result != Prepared::Ready) QFile::remove(paths.staged());
         return result;
     }));
 }
 
-LauncherUpdater::Prepared LauncherUpdater::runPrepare(const Update::Paths &paths, const Update::Manifest &manifest,
+LauncherUpdater::Prepared LauncherUpdater::runPrepare(const Update::Paths &paths, const QString &base,
                                                       const Update::Package &package,
-                                                      const LauncherUpdaterConfig::SelfCheck &selfCheck,
                                                       const std::function<bool()> &cancelled) {
     const QString packageFile = paths.dir + QStringLiteral("/package.bin");
     const QString staged = paths.staged();
@@ -396,20 +420,21 @@ LauncherUpdater::Prepared LauncherUpdater::runPrepare(const Update::Paths &paths
         Update::fileSha256(packageFile, cancelled) != package.sha256) {
         return cancelled() ? Prepared::Cancelled : Prepared::BadPackage;
     }
-    QFile::remove(staged);
     if (package.patch) {
-        QFile oldExe(paths.exe);
+        QFile oldExe(base);
         QFile patch(packageFile);
         if (!oldExe.open(QIODevice::ReadOnly) || !patch.open(QIODevice::ReadOnly)) return Prepared::BadPackage;
         const auto payload = Update::decompressLzms(patch.readAll(), 2 * Update::kMaxFileBytes);
         if (!payload || cancelled()) return cancelled() ? Prepared::Cancelled : Prepared::BadPackage;
-        const auto bytes = Update::applyPatch(oldExe.readAll(), *payload, manifest.exeSize);
+        const auto bytes = Update::applyPatch(oldExe.readAll(), *payload, package.toSize);
         if (!bytes) return Prepared::BadPackage;
+        oldExe.close();  // 接力时它就是下面要换掉的文件
         QSaveFile output(staged);
         if (!output.open(QIODevice::WriteOnly) || output.write(*bytes) != bytes->size() || !output.commit()) {
-            return diskFull(paths.dir, manifest.exeSize) ? Prepared::DiskFull : Prepared::BadPackage;
+            return diskFull(paths.dir, package.toSize) ? Prepared::DiskFull : Prepared::BadPackage;
         }
     } else {
+        QFile::remove(staged);
         const QString folder = paths.dir + QStringLiteral("/unpacked");
         QDir(folder).removeRecursively();
         ZipUtil::ExtractOptions options;
@@ -422,7 +447,7 @@ LauncherUpdater::Prepared LauncherUpdater::runPrepare(const Update::Paths &paths
             QDirIterator files(folder, {QStringLiteral("*.exe")}, QDir::Files, QDirIterator::Subdirectories);
             while (!moved && files.hasNext()) {
                 const QFileInfo info = files.nextFileInfo();
-                moved = info.size() == manifest.exeSize && QFile::rename(info.absoluteFilePath(), staged);
+                moved = info.size() == package.toSize && QFile::rename(info.absoluteFilePath(), staged);
             }
         } else {
             qWarning().noquote() << "[update]" << problem;
@@ -431,15 +456,10 @@ LauncherUpdater::Prepared LauncherUpdater::runPrepare(const Update::Paths &paths
         if (cancelled()) return Prepared::Cancelled;
         if (!moved) return failure == ZipUtil::ExtractFailure::NoSpace ? Prepared::DiskFull : Prepared::BadPackage;
     }
-    if (QFileInfo(staged).size() != manifest.exeSize || Update::fileSha256(staged, cancelled) != manifest.exeSha256) {
+    if (QFileInfo(staged).size() != package.toSize || Update::fileSha256(staged, cancelled) != package.to) {
         return cancelled() ? Prepared::Cancelled : Prepared::BadPackage;
     }
-    switch (selfCheck(staged, manifest.version, cancelled)) {
-    case Update::SelfCheckResult::Passed: return Prepared::Ready;
-    case Update::SelfCheckResult::Failed: return Prepared::SelfCheckFailed;
-    case Update::SelfCheckResult::Cancelled: break;
-    }
-    return Prepared::Cancelled;
+    return Prepared::Ready;
 }
 
 void LauncherUpdater::prepared(Prepared result) {
@@ -449,6 +469,13 @@ void LauncherUpdater::prepared(Prepared result) {
     case Prepared::DiskFull: attemptFailed(UpdateProblem::DiskFull); return;
     case Prepared::Ready:
     case Prepared::SelfCheckFailed: break;
+    }
+    if (result == Prepared::Ready && !m_current.steps.isEmpty()) {
+        m_finishedBytes += m_step.size;
+        m_step = m_current.steps.takeFirst();
+        m_relaying = true;
+        fetchStep();
+        return;
     }
     m_downloading = false;
     Update::State state = Update::loadState(m_config.paths);
@@ -466,7 +493,7 @@ void LauncherUpdater::prepared(Prepared result) {
         return;
     }
     QDir(m_config.paths.dir + QStringLiteral("/parts")).removeRecursively();  // 连同以前没下完的几版
-    qInfo().noquote() << "[update] 新版已就绪" << state.stagedVersion << m_current.package.name;  // i18n-ignore
+    qInfo().noquote() << "[update] 新版已就绪" << state.stagedVersion << m_step.name;  // i18n-ignore
     // 下载途中玩家关掉了自动更新：东西留着，但退出时不换。
     setStatus(m_automatic && m_mode == LauncherUpdateMode::Off ? UpdateState::Available : UpdateState::Ready);
 }

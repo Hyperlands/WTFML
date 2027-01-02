@@ -4,12 +4,14 @@
  *
  * 只写临时目录；密钥现生成；服务器是本进程里的回环 HTTP。
  * 拿真补丁核对：设 WTFML_UPDATE_TEST_OLD_EXE、WTFML_UPDATE_TEST_PATCH、WTFML_UPDATE_TEST_NEW_EXE 三个路径再跑。
+ * 拿真清单核对接力：设 WTFML_UPDATE_TEST_RELAY_DIR，目录内容见 relayFromRealFiles()。
  */
 #include "Support.hpp"
 
 #include "update/LauncherUpdater.hpp"
 #include "update/UpdatePatch.hpp"
 
+#include <QDirIterator>
 #include <QRandomGenerator>
 #include <QtEndian>
 
@@ -122,7 +124,13 @@ QJsonObject manifestObject(const QString &version, const QByteArray &exe, const 
             {"exe", QJsonObject{{"size", exe.size()}, {"sha256", sha(exe)}}}, {"packages", packages}};
 }
 
-/// 回环 HTTP：路径 → 正文，没有就 404。不支持 Range，一律回整份。
+QJsonObject chainItem(const QString &tag, const QString &name, const QByteArray &patch, const QByteArray &from,
+                      const QByteArray &to) {
+    return {{"tag", tag}, {"name", name}, {"size", patch.size()}, {"sha256", sha(patch)},
+            {"from", sha(from)}, {"to", sha(to)}, {"toSize", to.size()}};
+}
+
+/// 回环 HTTP：路径 → 正文，没有就 404，hang 里的路径收下请求但不回。不支持 Range，一律回整份。
 class FileServer : public QTcpServer {
 public:
     FileServer() {
@@ -136,6 +144,7 @@ public:
                     const QByteArray request = m_buffers.take(socket);
                     const QByteArray path = request.split(' ').value(1);
                     requests.append(path);
+                    if (path == hang) return;
                     const bool found = files.contains(path);
                     const QByteArray body = files.value(path);
                     socket->write("HTTP/1.1 " + QByteArray(found ? "200 OK" : "404 Not Found") +
@@ -152,6 +161,7 @@ public:
     }
     QMap<QByteArray, QByteArray> files;
     QByteArrayList requests;
+    QByteArray hang;
 
 private:
     QHash<QTcpSocket *, QByteArray> m_buffers;
@@ -191,6 +201,24 @@ struct Rig {
         server.files["/up/v" + version.toLatin1() + "/launcher.zip"] = zip;
         if (!patch.isEmpty()) server.files["/up/v" + version.toLatin1() + "/update.wtfmpatch"] = patch;
     }
+    /// 补丁只从 midExe 出发，玩家手里的 oldExe 要先用 v0.8.1 发布页上的那份补丁接到 midExe。
+    void relay() {
+        midExe = oldExe;
+        midExe[200] = char(midExe[200] ^ 0x33);
+        midExe += noise(1000);
+        firstPatch = lzms(simplePayload(oldExe, midExe));
+        patch = lzms(simplePayload(midExe, newExe));
+        server.files["/up/v0.8.1/first.wtfmpatch"] = firstPatch;
+        publishRelay({chainItem("v0.8.1", "first.wtfmpatch", firstPatch, oldExe, midExe)}, midExe);
+    }
+    void publishRelay(const QJsonArray &chain, const QByteArray &lastFrom) {
+        QJsonObject object = manifestObject("0.8.2", newExe, zip, patch, lastFrom);
+        object["chain"] = chain;
+        const QByteArray json = QJsonDocument(object).toJson();
+        server.files["/up/update.json"] = json;
+        server.files["/up/update.json.sig"] = key.sign(json);
+        server.files["/up/v0.8.2/update.wtfmpatch"] = patch;
+    }
     /// 等到状态落在终点（不在检查、不在下载）。
     bool settle(LauncherUpdater &updater, int timeoutMs = 60000) {
         QElapsedTimer clock;
@@ -220,6 +248,7 @@ struct Rig {
     FileServer server;
     Paths paths;
     QByteArray oldExe, newExe, zip, patch;
+    QByteArray midExe, firstPatch;
     LauncherUpdaterConfig config;
     int selfChecks = 0;
     QByteArray selfCheckedBytes;
@@ -308,6 +337,35 @@ void manifestTests() {
               compareVersions("0.8.1", "0.9.0").value_or(0) < 0 && !compareVersions("0.8.1-beta", "0.8.1") &&
               !compareVersions("", "0.8.1"),
           "UP2.10 版本按数字比，认不出来就不比");
+
+    const QJsonObject item = chainItem("v0.8.0", "old.wtfmpatch", patch, from, exe);
+    const auto withChain = [&](const QJsonValue &chain) {
+        QJsonObject object = good;
+        object["chain"] = chain;
+        return parse(object);
+    };
+    check(withChain(QJsonArray{item}) && withChain(QJsonArray()), "UP2.11 带 chain 的清单有效");
+    accepted.clear();
+    const auto badItem = [&](const QString &field, const QJsonValue &value) {
+        QJsonObject broken = item;
+        if (value.isUndefined()) broken.remove(field);
+        else broken[field] = value;
+        if (withChain(QJsonArray{item, broken})) accepted << field + '=' + value.toVariant().toString();
+    };
+    for (const QString &field : item.keys()) badItem(field, QJsonValue(QJsonValue::Undefined));
+    badItem("tag", "../v1");
+    badItem("name", "a/b.wtfmpatch");
+    badItem("size", 0);
+    badItem("size", kMaxFileBytes + 1);
+    badItem("toSize", -1);
+    badItem("toSize", kMaxFileBytes + 1);
+    badItem("sha256", sha(patch).toUpper());
+    badItem("from", "abc");
+    badItem("to", "abc");
+    for (const QJsonValue &chain : {QJsonValue("x"), QJsonValue(QJsonObject()), QJsonValue(QJsonArray{"x"})}) {
+        if (withChain(chain)) accepted << QStringLiteral("chain");
+    }
+    check(accepted.isEmpty(), "UP2.12 chain 里有一处不对，整份清单无效", accepted.join(','));
 }
 
 void patchTests() {
@@ -363,6 +421,156 @@ void patchTests() {
     const auto result = real ? applyPatch(readAll(oldPath), *real, expected.size()) : std::nullopt;
     check(!expected.isEmpty() && result && sha(*result) == sha(expected), "UP3.9 真补丁还原出真程序",
           QStringLiteral("%1 ms, %2").arg(clock.elapsed()).arg(sha(expected)));
+}
+
+/**
+ * 用发布页上的真文件走一遍检查、接力、还原；自检换成假的，不运行目录里的程序。
+ * 目录里放 old.exe、public.txt（X||Y 十六进制）、update.json、update.json.sig 和 <标签>/<文件>。
+ */
+void relayFromRealFiles() {
+    const QString folder = qEnvironmentVariable("WTFML_UPDATE_TEST_RELAY_DIR");
+    if (folder.isEmpty()) return;
+    Rig rig;
+    rig.server.files.clear();
+    QDirIterator files(folder, QDir::Files, QDirIterator::Subdirectories);
+    while (files.hasNext()) {
+        const QString path = files.next();
+        rig.server.files["/up/" + QDir(folder).relativeFilePath(path).toUtf8()] = readAll(path);
+    }
+    put(rig.paths.exe, rig.server.files.take("/up/old.exe"));
+    rig.config.currentVersion = "0.0.1";
+    rig.config.publicKey = QByteArray::fromHex(readAll(folder + "/public.txt").trimmed());
+    const auto manifest = parseManifest(rig.server.files["/up/update.json"]);
+    QElapsedTimer clock;
+    clock.start();
+    LauncherUpdater updater(nullptr, rig.config);
+    updater.setMode(LauncherUpdateMode::Automatic);
+    updater.check();
+    rig.settle(updater);
+    check(manifest && is(updater, UpdateState::Ready) && !rig.asked(".zip") &&
+              sha(readAll(rig.paths.staged())) == manifest->exeSha256,
+          "UP4.40 真补丁接力还原出真程序",
+          QStringLiteral("%1 ms, %2 字节, %3, %4").arg(clock.elapsed()).arg(QFileInfo(rig.paths.staged()).size())
+              .arg(sha(readAll(rig.paths.staged())), QString::fromUtf8(rig.server.requests.join(' '))));
+}
+
+void relayTests() {
+    const auto run = [](Rig &rig, LauncherUpdater &updater) {
+        updater.setMode(LauncherUpdateMode::Automatic);
+        updater.check();
+        rig.settle(updater);
+    };
+    const auto installedFromZip = [](const Rig &rig, const LauncherUpdater &updater) {
+        return is(updater, UpdateState::Ready) && rig.asked(".zip") && readAll(rig.paths.staged()) == rig.newExe;
+    };
+    {
+        Rig rig;
+        rig.relay();
+        LauncherUpdater updater(nullptr, rig.config);
+        qint64 last = 0;
+        bool steady = true;
+        QObject::connect(&updater, &LauncherUpdater::statusChanged, &updater, [&] {
+            const auto &status = updater.status();
+            if (status.state != UpdateState::Downloading) return;
+            steady = steady && status.received >= last &&
+                     (status.total == 0 || status.total == rig.firstPatch.size() + rig.patch.size());
+            last = status.received;
+        });
+        run(rig, updater);
+        check(is(updater, UpdateState::Ready) && rig.asked("/v0.8.1/first.wtfmpatch") &&
+                  rig.asked("/v0.8.2/update.wtfmpatch") && !rig.asked(".zip") &&
+                  readAll(rig.paths.staged()) == rig.newExe,
+              "UP4.27 隔了一版：两份补丁接力装好", show(updater.status()));
+        check(rig.selfChecks == 1 && rig.selfCheckedBytes == rig.newExe, "UP4.28 只对最后还原出的程序做自检");
+        check(steady && last == rig.firstPatch.size() + rig.patch.size(), "UP4.29 进度按两段合计，换段不归零",
+              QString::number(last));
+        check(readAll(rig.paths.exe) == rig.oldExe &&
+                  QDir(rig.paths.dir).entryList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot) ==
+                      QStringList({"staged.exe", "state.json"}),
+              "UP4.30 不动玩家的程序，中间产物不留下", QDir(rig.paths.dir).entryList().join(','));
+    }
+    {
+        Rig rig;
+        rig.relay();
+        put(rig.paths.exe, rig.midExe);
+        LauncherUpdater updater(nullptr, rig.config);
+        run(rig, updater);
+        check(is(updater, UpdateState::Ready) && !rig.asked("first.wtfmpatch") && !rig.asked(".zip"),
+              "UP4.31 有直达补丁就用直达的", show(updater.status()));
+    }
+    for (const int spare : {0, 1}) {
+        Rig rig;
+        rig.relay();
+        // 把第一段撑到两段合计正好等于 zip，或只比它小一个字节；大小是写出来的，只看有没有去下。
+        QJsonObject item = chainItem("v0.8.1", "first.wtfmpatch", rig.firstPatch, rig.oldExe, rig.midExe);
+        item["size"] = rig.zip.size() - rig.patch.size() - spare;
+        rig.publishRelay({item}, rig.midExe);
+        LauncherUpdater updater(nullptr, rig.config);
+        run(rig, updater);
+        check(installedFromZip(rig, updater) && rig.asked(".wtfmpatch") == (spare == 1),
+              spare ? "UP4.33 合计比 zip 小就先试补丁" : "UP4.32 合计不小于 zip 就直接下 zip", show(updater.status()));
+    }
+    for (const bool first : {true, false}) {
+        Rig rig;
+        rig.relay();
+        rig.server.files.remove(first ? "/up/v0.8.1/first.wtfmpatch" : "/up/v0.8.2/update.wtfmpatch");
+        LauncherUpdater updater(nullptr, rig.config);
+        run(rig, updater);
+        check(installedFromZip(rig, updater) && rig.asked("first.wtfmpatch") && rig.asked("update.wtfmpatch") != first,
+              first ? "UP4.34 第一段下不下来，改下 zip" : "UP4.35 第二段下不下来，改下 zip", show(updater.status()));
+    }
+    {
+        Rig rig;
+        rig.relay();
+        rig.server.files.remove("/up/v0.8.2/update.wtfmpatch");
+        rig.server.files.remove("/up/v0.8.2/launcher.zip");
+        LauncherUpdater updater(nullptr, rig.config);
+        run(rig, updater);
+        check(is(updater, UpdateState::Failed, UpdateProblem::Network) && rig.asked("first.wtfmpatch") &&
+                  !QFileInfo::exists(rig.paths.staged()) && !exitPlan().install,
+              "UP4.36 第二段和 zip 都下不下来：还原到一半的程序删掉", show(updater.status()));
+    }
+    {
+        Rig rig;
+        rig.relay();
+        // 补丁本身是好的，清单要的却是另一个程序：大小一样，校验值对不上。
+        QByteArray wanted = rig.midExe;
+        wanted[0] = char(wanted[0] ^ 1);
+        rig.publishRelay({chainItem("v0.8.1", "first.wtfmpatch", rig.firstPatch, rig.oldExe, wanted)}, wanted);
+        LauncherUpdater updater(nullptr, rig.config);
+        run(rig, updater);
+        check(installedFromZip(rig, updater) && rig.asked("first.wtfmpatch") && !rig.asked("update.wtfmpatch"),
+              "UP4.37 中间一段还原结果不对，不再往下接，改下 zip", show(updater.status()));
+    }
+    for (const bool loop : {false, true}) {
+        Rig rig;
+        rig.relay();
+        QJsonArray chain{chainItem("v0.8.1", "first.wtfmpatch", rig.firstPatch, rig.oldExe, rig.midExe)};
+        if (loop) chain.append(chainItem("v0.8.1", "back.wtfmpatch", rig.firstPatch, rig.midExe, rig.oldExe));
+        rig.publishRelay(chain, "someone else");
+        LauncherUpdater updater(nullptr, rig.config);
+        run(rig, updater);
+        check(installedFromZip(rig, updater) && !rig.asked(".wtfmpatch"),
+              loop ? "UP4.39 补丁绕成一圈就下 zip" : "UP4.38 接不到本版就下 zip", show(updater.status()));
+    }
+    relayFromRealFiles();
+    {
+        Rig rig;
+        rig.relay();
+        rig.server.hang = "/up/v0.8.2/update.wtfmpatch";
+        auto updater = std::make_unique<LauncherUpdater>(nullptr, rig.config);
+        updater->setMode(LauncherUpdateMode::Automatic);
+        updater->check();
+        QElapsedTimer clock;
+        clock.start();
+        while (!rig.asked("update.wtfmpatch") && clock.elapsed() < 20000) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        }
+        const bool halfway = rig.asked("update.wtfmpatch") && readAll(rig.paths.staged()) == rig.midExe;
+        updater.reset();
+        check(halfway && !QFileInfo::exists(rig.paths.staged()) && readAll(rig.paths.exe) == rig.oldExe,
+              "UP4.41 接力途中关掉启动器：还原到一半的程序删掉");
+    }
 }
 
 void flowTests() {
@@ -720,6 +928,7 @@ void runLauncherUpdateTests() {
     manifestTests();
     patchTests();
     flowTests();
+    relayTests();
     installTests();
     selfCheckTests();
 }

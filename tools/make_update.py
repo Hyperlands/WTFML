@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """构建 WTFML 启动器自动更新需要的文件：update.json、update.json.sig 和 *.wtfmpatch。
 
-格式约定见 docs/dev/RELEASE_NOTES.md 的「自动更新文件」一节，启动器的 `src/update/` 按同一份读。
+格式约定见 docs/features/LAUNCHER_UPDATE.md 的「发布文件」一节，启动器的 `src/update/` 按同一份读。
 
   make_update.py build --tag v0.8.0 --exe WTFMinecraftLauncher-v0.8.0.exe \
                        --zip WTFMinecraftLauncher-v0.8.0.zip --out DIR \
-                       [--old v0.7.0=...exe]... [--key-file KEY.pem]
+                       [--old v0.7.0=...exe [--old-manifest update.json --published LIST.txt]] \
+                       [--key-file KEY.pem]
   make_update.py selftest
 
 私钥从环境变量 UPDATE_SIGNING_KEY（PKCS#8 PEM 内容）或 --key-file 读，任何输出里都不打印。
@@ -30,9 +31,10 @@ MAGIC = b'WTFMPD01'             # 补丁解压后头 8 字节
 HEADER = struct.Struct('<8sQQQQ')   # 魔数、新 exe 大小、控制块条数、diff 字节数、extra 字节数
 CONTROL = struct.Struct('<qqq')     # 每条控制块：diff 长度、extra 长度、旧文件指针位移
 MAX_BYTES = 512 * 1024 * 1024   # 清单里任何文件的上限，超过就是无效清单
-MAX_OLD = 5                     # 补丁覆盖此前最多 5 个带 exe 的正式版
 MAX_PATCH_BLOB = 2 * 1024 * 1024 * 1024  # 补丁解压后的上限
 TAG_RE = re.compile(r'v\d+(?:\.\d+)*')
+NAME_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,199}')   # 标签和文件名，同启动器的 isPlainName
+CHAIN_KEYS = ('tag', 'name', 'size', 'sha256', 'from', 'to', 'toSize')
 # 启动器程序里内置的公钥（X||Y，64 字节十六进制），签完必须用它验得过。
 PUBLIC_KEY = ('65bea598ebc8bc62ca354cd71e20f736951fbd3e0780bca0c2e137334a55c4e8'
               'cffd739f645375130c816020c20b8c3afd02be5e49ea94e9f5a8fc233a2dda89')
@@ -324,15 +326,20 @@ def check_size_sha(entry: dict, what: str) -> None:
         raise UpdateError(f'清单里 {what} 的 sha256 不是 64 位小写十六进制')
 
 
+def check_name(name, what: str) -> None:
+    if not isinstance(name, str) or not NAME_RE.fullmatch(name):
+        raise UpdateError(f'清单里的{what}不是普通文件名')
+
+
 def check_manifest(manifest: dict) -> None:
     """照启动器的判据检查清单，不合规就是无效清单。"""
     if not isinstance(manifest, dict):
         raise UpdateError('清单不是 JSON 对象')
     if manifest.get('format') != FORMAT:
         raise UpdateError('清单 format 不是 1')
-    for key in ('version', 'tag'):
-        if not isinstance(manifest.get(key), str) or not manifest[key]:
-            raise UpdateError(f'清单缺 {key}')
+    if not isinstance(manifest.get('version'), str) or not manifest['version']:
+        raise UpdateError('清单缺 version')
+    check_name(manifest.get('tag'), '标签')
     exe = manifest.get('exe')
     if not isinstance(exe, dict):
         raise UpdateError('清单缺 exe')
@@ -340,16 +347,14 @@ def check_manifest(manifest: dict) -> None:
     packages = manifest.get('packages')
     if not isinstance(packages, list) or not packages:
         raise UpdateError('清单缺 packages')
-    zips = patches = 0
+    zips = 0
     for item in packages:
         if not isinstance(item, dict):
             raise UpdateError('清单 packages 里有不是对象的项')
         kind = item.get('kind')
         name = item.get('name')
-        if not isinstance(name, str) or not name or '/' in name or '\\' in name or name in ('.', '..'):
-            raise UpdateError('清单里有非法文件名')
+        check_name(name, '文件名')
         if kind == 'patch':
-            patches += 1
             check_size_sha({k: v for k, v in item.items() if k != 'from'}, f'补丁 {name}')
             check_size_sha({'sha256': item.get('from'), 'size': 1}, f'补丁 {name} 的 from')
         elif kind == 'zip':
@@ -359,15 +364,63 @@ def check_manifest(manifest: dict) -> None:
             raise UpdateError(f'清单里有未知的 kind：{kind}')
     if zips != 1:
         raise UpdateError(f'清单里要恰好一个 zip，现在是 {zips} 个')
-    if patches > MAX_OLD:
-        raise UpdateError(f'清单里补丁超过 {MAX_OLD} 个')
+    chain = manifest.get('chain', [])
+    if not isinstance(chain, list):
+        raise UpdateError('清单 chain 不是数组')
+    for item in chain:
+        if not isinstance(item, dict):
+            raise UpdateError('清单 chain 里有不是对象的项')
+        check_name(item.get('tag'), '标签')
+        check_name(item.get('name'), '文件名')
+        name = item['name']
+        check_size_sha(item, f'补丁 {name}')
+        check_size_sha({'sha256': item.get('from'), 'size': 1}, f'补丁 {name} 的 from')
+        check_size_sha({'sha256': item.get('to'), 'size': item.get('toSize')}, f'补丁 {name} 的 to / toSize')
+
+
+def read_history(path: Path, old_tag: str, old_sha: str, published: set[str]) -> list[dict]:
+    """上一版清单里列过、发布页上还在的补丁，写成 chain 的格式。清单读不了或对不上就打印原因、回空列表。
+
+    published 是各版发布页现有的附件，每个写成 标签/文件名。
+    """
+    try:
+        raw = path.read_bytes()
+        verify_bytes(raw, path.with_name(path.name + '.sig').read_text('ascii'))
+        manifest = json.loads(raw)
+        check_manifest(manifest)
+        if manifest['tag'] != old_tag or manifest['exe']['sha256'] != old_sha:
+            raise UpdateError(f'清单写的是 {manifest["tag"]}，或它的 exe 和现在的 {old_tag} exe 不是同一份')
+    except (OSError, ValueError, UpdateError) as exc:
+        print(f'没有接上以前的补丁，chain 留空：{exc}')
+        return []
+    exe = manifest['exe']
+    own = [dict(item, tag=old_tag, to=exe['sha256'], toSize=exe['size'])
+           for item in manifest['packages'] if item['kind'] == 'patch']
+    history = []
+    for item in own + manifest.get('chain', []):
+        where = f'{item["tag"]}/{item["name"]}'
+        if where in published:
+            history.append({key: item[key] for key in CHAIN_KEYS})
+        else:
+            print(f'跳过 {where}：发布页上已经没有这份补丁')
+    return history
+
+
+def build_chain(history: list[dict], old_sha: str, patch_size: int, zip_size: int) -> list[dict]:
+    """从上一版往回接：每个旧 exe 只留合计最小的一条路，合计（含本版补丁）不小于 zip 的不要。"""
+    totals = {old_sha: patch_size}
+    chain = []
+    while True:
+        ready = [(totals[item['to']] + item['size'], index) for index, item in enumerate(history)
+                 if item['to'] in totals and item['from'] not in totals]
+        if not ready or min(ready)[0] >= zip_size:
+            return chain
+        total, index = min(ready)
+        totals[history[index]['from']] = total
+        chain.append(history[index])
 
 
 # ---------------------------------------------------------------- build
-
-def version_key(tag: str) -> tuple[int, ...]:
-    return tuple(int(part) for part in tag[1:].split('.'))
-
 
 def cmd_build(args) -> int:
     tag = args.tag.strip()
@@ -394,25 +447,21 @@ def cmd_build(args) -> int:
     key_pem = load_key(args.key_file)
     sign_bytes(b'', key_pem, public_hex)
 
-    olds = []
-    for item in args.old:
-        if '=' not in item:
-            raise UpdateError(f'--old 要写成 标签=exe路径：{item}')
-        old_tag, old_path = item.split('=', 1)
-        old_tag = old_tag.strip()
+    if args.old:
+        if '=' not in args.old:
+            raise UpdateError(f'--old 要写成 标签=exe路径：{args.old}')
+        old_tag, old_path = (part.strip() for part in args.old.split('=', 1))
         if not TAG_RE.fullmatch(old_tag):
             raise UpdateError(f'旧版本标签格式不对：{old_tag}')
         if old_tag == tag:
             raise UpdateError(f'旧版本不能是当前版本 {tag}')
-        path = Path(old_path.strip())
-        if not path.is_file():
-            raise UpdateError(f'找不到旧版本 exe：{path}')
-        olds.append((old_tag, path))
-    olds.sort(key=lambda pair: version_key(pair[0]), reverse=True)
-    if len(olds) > MAX_OLD:
-        dropped = ', '.join(t for t, _ in olds[MAX_OLD:])
-        print(f'只取最新的 {MAX_OLD} 个旧版本，忽略：{dropped}')
-        olds = olds[:MAX_OLD]
+        if not Path(old_path).is_file():
+            raise UpdateError(f'找不到旧版本 exe：{old_path}')
+    published = set()
+    if args.old_manifest:
+        if not args.published or not Path(args.published).is_file():
+            raise UpdateError('给了 --old-manifest 就要用 --published 给出各版发布页现有的附件')
+        published = set(Path(args.published).read_text('utf-8-sig').splitlines())
 
     exe_sha, exe_size = sha256_file(exe_path)
     zip_sha, zip_size = sha256_file(zip_path)
@@ -428,33 +477,35 @@ def cmd_build(args) -> int:
             stale.unlink()
 
     patches = []
-    seen = {}
-    for old_tag, path in olds:
-        old_data = path.read_bytes()
-        old_sha = hashlib.sha256(old_data).hexdigest()
-        if old_sha == exe_sha:
-            print(f'跳过 {old_tag}：exe 和 {tag} 是同一份')
-            continue
-        if old_sha in seen:
-            print(f'跳过 {old_tag}：exe 和 {seen[old_sha]} 是同一份')
-            continue
-        seen[old_sha] = old_tag
+    chain = []
+    old_data = Path(old_path).read_bytes() if args.old else new_data
+    old_sha = hashlib.sha256(old_data).hexdigest()
+    if old_sha == exe_sha:
+        print('不做补丁：' + (f'{old_tag} 的 exe 和 {tag} 是同一份' if args.old else '没给旧版本'))
+    else:
         name = f'WTFMinecraftLauncher-{old_tag}-to-{tag}.wtfmpatch'
         started = time.perf_counter()
         patch = build_patch(old_data, new_data)
         made = time.perf_counter()
-        if len(patch) > zip_size:
-            print(f'跳过 {name}：补丁 {len(patch)} 字节比 zip 的 {zip_size} 字节还大')
-            continue
-        (out_dir / name).write_bytes(patch)
-        # 写完立刻按还原办法读回来还原一遍
-        restored = apply_patch((out_dir / name).read_bytes(), old_data)
-        verified = time.perf_counter()
-        if hashlib.sha256(restored).hexdigest() != exe_sha:
-            raise UpdateError(f'{name} 还原后和 {exe_name} 的 SHA-256 不一致，已停手')
-        patches.append({'kind': 'patch', 'from': old_sha, 'name': name,
-                        'size': len(patch), 'sha256': hashlib.sha256(patch).hexdigest()})
-        print(f'{name}  {len(patch)} 字节  生成 {made - started:.1f}s  还原校验 {verified - made:.1f}s  OK')
+        if len(patch) >= zip_size:
+            print(f'不做补丁：{name} 有 {len(patch)} 字节，不比 zip 的 {zip_size} 字节小')
+        else:
+            (out_dir / name).write_bytes(patch)
+            # 写完立刻按还原办法读回来还原一遍
+            restored = apply_patch((out_dir / name).read_bytes(), old_data)
+            verified = time.perf_counter()
+            if hashlib.sha256(restored).hexdigest() != exe_sha:
+                raise UpdateError(f'{name} 还原后和 {exe_name} 的 SHA-256 不一致，已停手')
+            patches.append({'kind': 'patch', 'from': old_sha, 'name': name,
+                            'size': len(patch), 'sha256': hashlib.sha256(patch).hexdigest()})
+            print(f'{name}  {len(patch)} 字节  生成 {made - started:.1f}s  还原校验 {verified - made:.1f}s  OK')
+            if args.old_manifest:
+                chain = build_chain(read_history(Path(args.old_manifest), old_tag, old_sha, published),
+                                    old_sha, len(patch), zip_size)
+            else:
+                print(f'没给 {old_tag} 的 update.json，chain 留空')
+            for item in chain:
+                print(f'接上 {item["tag"]}/{item["name"]}  {item["size"]} 字节')
 
     packages = patches + [{'kind': 'zip', 'name': zip_name, 'size': zip_size, 'sha256': zip_sha}]
     manifest = {
@@ -463,6 +514,7 @@ def cmd_build(args) -> int:
         'tag': tag,
         'exe': {'size': exe_size, 'sha256': exe_sha},
         'packages': packages,
+        'chain': chain,
     }
     check_manifest(manifest)
     raw = (json.dumps(manifest, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
@@ -645,8 +697,11 @@ def cmd_selftest() -> None:
             {'kind': 'patch', 'from': good_sha, 'name': 'a.wtfmpatch', 'size': 1, 'sha256': good_sha},
             {'kind': 'zip', 'name': 'a.zip', 'size': 1, 'sha256': good_sha},
         ],
+        'chain': [{'tag': 'v0.8.1', 'name': 'b.wtfmpatch', 'size': 1, 'sha256': good_sha,
+                   'from': good_sha, 'to': good_sha, 'toSize': 1}],
     }
     check_manifest(manifest)
+    check_manifest({key: value for key, value in manifest.items() if key != 'chain'})
 
     def broken(mutate):
         bad = json.loads(json.dumps(manifest))
@@ -672,6 +727,13 @@ def cmd_selftest() -> None:
         '漏掉合法大小判断的补丁': broken(lambda m: m['packages'][0].update(size=MAX_BYTES + 1)),
         'zip 超过 512 MiB': broken(lambda m: m['packages'][1].update(size=MAX_BYTES + 1)),
         'packages 不是数组': broken(lambda m: m.update(packages={})),
+        'chain 不是数组': broken(lambda m: m.update(chain={})),
+        'chain 里不是对象': broken(lambda m: m.update(chain=['x'])),
+        'chain 标签带路径': broken(lambda m: m['chain'][0].update(tag='../v1')),
+        'chain 文件名带路径': broken(lambda m: m['chain'][0].update(name='a/b')),
+        'chain 大小是 0': broken(lambda m: m['chain'][0].update(size=0)),
+        'chain toSize 超过 512 MiB': broken(lambda m: m['chain'][0].update(toSize=MAX_BYTES + 1)),
+        **{f'chain 缺 {key}': broken(lambda m, key=key: m['chain'][0].pop(key)) for key in CHAIN_KEYS},
     }
     for name, bad in bad_manifests.items():
         try:
@@ -680,6 +742,16 @@ def cmd_selftest() -> None:
             pass
         else:
             raise AssertionError(f'坏清单没被拦住：{name}')
+
+    # 往回接：同一个 from 只留合计最小的路，到 zip 大小为止，接不上和绕回来的不要
+    def link(start: str, end: str, size: int) -> dict:
+        return {'from': start, 'to': end, 'size': size}
+
+    history = [link('a', 'c', 50), link('b', 'c', 10), link('a', 'b', 10), link('c', 'a', 1),
+               link('z', 'y', 1), link('far', 'a', 65)]
+    assert build_chain(history, 'c', 15, 101) == [history[1], history[2], history[5]]
+    assert build_chain(history, 'c', 15, 100) == [history[1], history[2]], '合计等于 zip 的不该列'
+    assert build_chain([], 'c', 15, 100) == []
 
     # 小数据走一遍完整的 build 流程（临时密钥，临时换掉模块里的内置公钥）
     import zipfile
@@ -694,16 +766,16 @@ def cmd_selftest() -> None:
         exe.write_bytes(b'new launcher ' * 200)
         old_exe = root / 'WTFMinecraftLauncher-v0.9.8.exe'
         old_exe.write_bytes(b'old launcher ' * 200)
-        old_same = root / 'WTFMinecraftLauncher-v0.9.7.exe'
-        old_same.write_bytes(exe.read_bytes())
         zip_path = root / zip_name
         with zipfile.ZipFile(zip_path, 'w') as archive:
             archive.write(exe, exe_name)
         out = root / 'out'
+        published_path = root / 'published.txt'
+        published_path.write_text('v0.9.8/old.wtfmpatch\nv0.9.7/older.wtfmpatch\n', 'utf-8')
 
         def make_args(**over):
-            base = dict(tag='v0.9.9', exe=str(exe), zip=str(zip_path), old=[f'v0.9.8={old_exe}'],
-                        out=str(out), key_file=str(key_path), public_key=None)
+            base = dict(tag='v0.9.9', exe=str(exe), zip=str(zip_path), old=f'v0.9.8={old_exe}',
+                        old_manifest=None, published=str(published_path), out=str(out), key_file=str(key_path), public_key=None)
             base.update(over)
             return argparse.Namespace(**base)
 
@@ -723,14 +795,62 @@ def cmd_selftest() -> None:
                          (out / 'update.json.sig').read_text('ascii'), temp_public)
             patch_file = out / manifest['packages'][0]['name']
             assert apply_patch(patch_file.read_bytes(), old_exe.read_bytes()) == exe.read_bytes()
-            assert not any(n.startswith('WTFMinecraftLauncher-v0.9.7') for n in os.listdir(out)), \
-                '和当前版本相同的旧 exe 不该出补丁'
-            # 旧 exe 和当前相同就跳过，只剩 zip
-            assert cmd_build(make_args(old=[f'v0.9.8={exe}'])) == 0
-            manifest = json.loads((out / 'update.json').read_text('utf-8'))
-            assert [p['kind'] for p in manifest['packages']] == ['zip']
+            assert manifest['chain'] == []
+            # 旧 exe 和当前相同、或没有旧版：只剩 zip
+            for old in (f'v0.9.8={exe}', None):
+                assert cmd_build(make_args(old=old)) == 0
+                manifest = json.loads((out / 'update.json').read_text('utf-8'))
+                assert [p['kind'] for p in manifest['packages']] == ['zip'] and manifest['chain'] == []
+
+            # 上一版清单里有一份自己的补丁和一份更早的，两份都接进来
+            old_sha = hashlib.sha256(old_exe.read_bytes()).hexdigest()
+            earlier = {'tag': 'v0.9.7', 'name': 'older.wtfmpatch', 'size': 9, 'sha256': good_sha,
+                       'from': 'b' * 64, 'to': 'c' * 64, 'toSize': 7}
+            previous = {
+                'format': FORMAT, 'version': '0.9.8', 'tag': 'v0.9.8',
+                'exe': {'size': old_exe.stat().st_size, 'sha256': old_sha},
+                'packages': [
+                    {'kind': 'patch', 'from': 'c' * 64, 'name': 'old.wtfmpatch', 'size': 8, 'sha256': good_sha},
+                    {'kind': 'zip', 'name': 'old.zip', 'size': 99, 'sha256': good_sha}],
+                'chain': [earlier],
+            }
+            previous_path = root / 'previous' / 'update.json'
+            previous_path.parent.mkdir()
+            signature_path = previous_path.with_name('update.json.sig')
+
+            def chain_after(content: dict, signer: bytes = pem, public: str = temp_public) -> list:
+                raw = json.dumps(content).encode('utf-8')
+                previous_path.write_bytes(raw)
+                signature_path.write_text(sign_bytes(raw, signer, public) + '\n', 'ascii')
+                return built_chain()
+
+            def built_chain() -> list:
+                assert cmd_build(make_args(old_manifest=str(previous_path))) == 0
+                built = json.loads((out / 'update.json').read_text('utf-8'))
+                assert [p['kind'] for p in built['packages']] == ['patch', 'zip']
+                return built['chain']
+
+            assert built_chain() == [], '没有上一版清单时 chain 要留空'
+            own = {'tag': 'v0.9.8', 'name': 'old.wtfmpatch', 'size': 8, 'sha256': good_sha,
+                   'from': 'c' * 64, 'to': old_sha, 'toSize': old_exe.stat().st_size}
+            assert chain_after(previous) == [own, earlier]
+            # 发布页上删掉的不收；各按自己的标签查，别的版本有同名文件不算
+            published_path.write_text('v0.9.8/old.wtfmpatch\nv0.9.8/older.wtfmpatch\n', 'utf-8')
+            assert built_chain() == [own], '发布页上已经删掉的补丁不能列进 chain'
+            published_path.write_text('v0.9.7/old.wtfmpatch\nv0.9.7/older.wtfmpatch\n', 'utf-8')
+            assert built_chain() == [], '中间断开后，更早的那份接不到本版，也不能列'
+            published_path.write_text('v0.9.8/old.wtfmpatch\nv0.9.7/older.wtfmpatch\n', 'utf-8')
+            other_key = ec.generate_private_key(ec.SECP256R1()).private_bytes(
+                serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+            assert chain_after(previous, other_key, '') == [], '别的密钥签的清单不能用'
+            assert chain_after(dict(previous, tag='v0.9.6')) == [], '别的版本的清单不能用'
+            assert chain_after(dict(previous, exe={'size': 1, 'sha256': good_sha})) == [], 'exe 换过的清单不能用'
+            assert chain_after(dict(previous, packages=[])) == [], '不合格式的清单不能用'
+            signature_path.unlink()
+            assert built_chain() == [], '没有签名的清单不能用'
             # 坏输入：标签和文件名对不上、zip 里没有本版 exe、私钥和公钥不是一对
-            for over in (dict(tag='v0.9.8'), dict(old=['v0.9.9=' + str(old_exe)]),
+            for over in (dict(tag='v0.9.8'), dict(old='v0.9.9=' + str(old_exe)),
+                         dict(old_manifest=str(previous_path), published=None),
                          dict(zip=str(zip_path.with_name('other.zip')))):
                 try:
                     cmd_build(make_args(**over))
@@ -758,7 +878,7 @@ def cmd_selftest() -> None:
         finally:
             module.PUBLIC_KEY = saved_public
 
-    print('make_update.py selftest 通过：LZMS、补丁还原、坏补丁、签名、私钥来源、清单校验、完整 build')
+    print('make_update.py selftest 通过：LZMS、补丁还原、坏补丁、签名、私钥来源、清单校验、接力、完整 build')
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -771,8 +891,11 @@ def main(argv: list[str] | None = None) -> int:
     build.add_argument('--tag', required=True, help='本次发版的标签，如 v0.8.2')
     build.add_argument('--exe', required=True, help='本版 exe')
     build.add_argument('--zip', required=True, help='本版 zip')
-    build.add_argument('--old', action='append', default=[], metavar='TAG=FILE',
-                       help='旧版本 exe，可重复；给多余的只留最新的 5 个')
+    build.add_argument('--old', metavar='TAG=FILE', help='上一个正式版的 exe，不给就不做补丁')
+    build.add_argument('--old-manifest', metavar='FILE',
+                       help='上一个正式版的 update.json，同目录要有 update.json.sig；用来接上以前的补丁')
+    build.add_argument('--published', metavar='FILE',
+                       help='各版发布页现有的附件，一行一个 标签/文件名；chain 只收还在的补丁')
     build.add_argument('--out', required=True, help='产物目录')
     build.add_argument('--key-file', help='私钥 PEM 路径，不给就读 UPDATE_SIGNING_KEY')
     build.add_argument('--public-key', metavar='HEX',
