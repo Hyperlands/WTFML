@@ -91,7 +91,7 @@ function Get-QtBuildString([string]$Path) {
     return ''
 }
 
-# 两份不同的工具链编出来的 exe 套不上补丁：工具链不对就停在这里，不创建输出目录。
+# 各版工具链不一致时更新补丁会从约 5 MB 变成 20 多 MB：工具链不对就停在这里，不创建输出目录。
 $actualGcc = (Invoke-Bounded 'g++.exe' @('-dumpfullversion')).Trim()
 if ($actualGcc -ne $expectedGcc) {
     throw "构建目录用的 g++ 是 $actualGcc，正式包要求 GCC $expectedGcc（$bin\g++.exe）；工具链约定见 docs/dev/BUILDING.md「构建」。"

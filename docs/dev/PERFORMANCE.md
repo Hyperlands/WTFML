@@ -764,7 +764,7 @@ pwsh -File tools/perf-download.ps1            # 全表；-Only '*seg*' 只跑一
 
 ## 发布体积
 
-2026-11-01：静态 Qt 的 `-O3` 单文件 73,531,415 字节，`strip --strip-unneeded` 后 43,288,540（−41.1%），导入 DLL 清单逐条相同；启动三跑 visible 原件 188 / 199 / 189 ms、去符号副本 171 / 185 / 190 ms，没有变慢。`-Os`（MinSizeRel）再去 4.9 MB，但启动中位 189 → 238 ms，不采用；`-flto=auto` 在这条工具链上链接不过（16 个自家符号被判未定义），不引入。工具是 `tools/prepare-release-copy.ps1`（只动副本、留 `.debug`、写 `release-copy.json`）。构建口径（必须用 `C:/mingw64` 编译器）、证据目录和未验项见 [RELEASE_SIZE.md](perf-notes/RELEASE_SIZE.md)。
+2026-11-01：静态 Qt 的 `-O3` 单文件 73,531,415 字节，`strip --strip-unneeded` 后 43,288,540（−41.1%），导入 DLL 清单逐条相同；启动三跑 visible 原件 188 / 199 / 189 ms、去符号副本 171 / 185 / 190 ms，没有变慢。`-Os`（MinSizeRel）再去 4.9 MB，但启动中位 189 → 238 ms，不采用；`-flto=auto` 在这条工具链上链接不过（16 个自家符号被判未定义），不引入。工具是 `tools/prepare-release-copy.ps1`（只动副本、留 `.debug`、写 `release-copy.json`）。构建口径（当时用 `C:/mingw64` 编译器）、证据目录和未验项见 [RELEASE_SIZE.md](perf-notes/RELEASE_SIZE.md)。
 
 ## 整合包推荐堆内存
 
