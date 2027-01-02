@@ -12133,22 +12133,6 @@
     <context>
         <name>CrashReportController</name>
         <message>
-            <source>核对模组前置</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>调整 Java 和内存</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>查看最近改动</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>检查与诊断</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>[原日志已变更或不可用，仅导出最后 4 MiB]
 </source>
             <translation type="unfinished"></translation>
@@ -12212,6 +12196,10 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>取消</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>使用智能体询问</source>
             <translation type="unfinished"></translation>
         </message>
@@ -12264,7 +12252,7 @@
         <message>
             <source>
 
-如为偶发，可先重启游戏；反复出现时，建议先按上述提示处理，再导出报告或完整日志。</source>
+如为偶发，可先重启游戏；反复出现时，建议先按上述提示处理，再导出报告。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -12273,10 +12261,6 @@
         </message>
         <message>
             <source>游戏已崩溃</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>确定</source>
             <translation type="unfinished"></translation>
         </message>
         <message>

@@ -294,12 +294,13 @@ int UiOverlayGeometryChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * 
         checkButtonRows(QStringLiteral("预设未保存四颗（中文）"),
                         {QStringLiteral("保存为草稿"), QStringLiteral("保存为预设"), QStringLiteral("不保存"),
                          QStringLiteral("取消")}, 3, 3, false);
-        checkButtonRows(QStringLiteral("崩溃四颗（中文）"),
-                        {QStringLiteral("确定"), QStringLiteral("导出错误报告"), QStringLiteral("导出完整日志"),
-                         QStringLiteral("使用智能体询问")}, 0, -1, false);
-        checkButtonRows(QStringLiteral("崩溃四颗（英文）"),
-                        {QStringLiteral("OK"), QStringLiteral("Export error report"), QStringLiteral("Export full log"),
-                         QStringLiteral("Ask Agent")}, 0, -1, false);
+        // 崩溃卡片现在只有三颗（导出错误报告 / 使用智能体询问 / 取消），且必须排成一排。
+        checkButtonRows(QStringLiteral("崩溃三颗（中文）"),
+                        {QStringLiteral("导出错误报告"), QStringLiteral("使用智能体询问"),
+                         QStringLiteral("取消")}, 2, -1, true);
+        checkButtonRows(QStringLiteral("崩溃三颗（英文）"),
+                        {QStringLiteral("Export error report"), QStringLiteral("Ask Agent"),
+                         QStringLiteral("Cancel")}, 2, -1, true);
         checkButtonRows(QStringLiteral("还原事务四颗（中文）"),
                         {QStringLiteral("打开所在目录"), QStringLiteral("用旧目录替换（两份都保留）"),
                          QStringLiteral("保留两份，标记已检查"), QStringLiteral("关闭")}, 3, -1, false);

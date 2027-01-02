@@ -576,11 +576,6 @@ MainWindow::MainWindow(QWidget *parent, LauncherUpdaterConfig updates)
     m_crashReports = new CrashReportController(
         m_activityCenter, m_ui->overlay(), this,
         CrashReportController::Host{
-            [this](const QString &id, const QString &page) {
-                runWhenOverlayFree([this, id, page, root = AppPaths::minecraftDir()] {
-                    if (root == AppPaths::minecraftDir()) openInstanceSettings(id, page);
-                });
-            },
             [this](const QString &text) { appendLog(text); },
             [this](const QString &context, const QString &instanceId, const QString &crashKey,
                    const QString &sessionId) {

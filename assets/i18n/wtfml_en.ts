@@ -12230,22 +12230,6 @@ Pre-restore snapshot saved at:
     <context>
         <name>CrashReportController</name>
         <message>
-            <source>核对模组前置</source>
-            <translation>Check mod dependencies</translation>
-        </message>
-        <message>
-            <source>调整 Java 和内存</source>
-            <translation>Adjust Java and memory</translation>
-        </message>
-        <message>
-            <source>查看最近改动</source>
-            <translation>View recent changes</translation>
-        </message>
-        <message>
-            <source>检查与诊断</source>
-            <translation>Run diagnostics</translation>
-        </message>
-        <message>
             <source>[原日志已变更或不可用，仅导出最后 4 MiB]
 </source>
             <translation>[The original log changed or is unavailable. Only the last 4 MiB are included.]
@@ -12316,6 +12300,10 @@ Exit code: %2
             <translation>Export full log</translation>
         </message>
         <message>
+            <source>取消</source>
+            <translation>Cancel</translation>
+        </message>
+        <message>
             <source>使用智能体询问</source>
             <translation>Ask Agent</translation>
         </message>
@@ -12370,10 +12358,10 @@ No clear cause was identified from the exit code or log. You can export a report
         <message>
             <source>
 
-如为偶发，可先重启游戏；反复出现时，建议先按上述提示处理，再导出报告或完整日志。</source>
+如为偶发，可先重启游戏；反复出现时，建议先按上述提示处理，再导出报告。</source>
             <translation>
 
-If this happened only once, try restarting the game. If it keeps happening, follow the suggestions above, then export a report or full log.</translation>
+If this happened only once, try restarting the game. If it keeps happening, follow the suggestions above, then export a report.</translation>
         </message>
         <message>
             <source>日志中未识别出明确原因。</source>
@@ -12382,10 +12370,6 @@ If this happened only once, try restarting the game. If it keeps happening, foll
         <message>
             <source>游戏已崩溃</source>
             <translation>Game crashed</translation>
-        </message>
-        <message>
-            <source>确定</source>
-            <translation>OK</translation>
         </message>
         <message>
             <source>无完整日志</source>
