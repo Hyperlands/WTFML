@@ -63,9 +63,21 @@ cmake -S . -B build/static-release -G Ninja `
 cmake --build build/static-release --target WTFMinecraftLauncher -j 8
 ```
 
-静态 Qt 是 `D:/Qt/static-6.10.1-mingw13/install`：qtbase 6.10.1，用开发同一套 MinGW 13.1
-编（`-static -static-runtime`，TLS 走 schannel），配置脚本与踩过的坑在
-`D:/Qt/static-6.10.1-mingw13/README.txt`。窗口、图片格式、TLS 这些插件由 Qt 的 CMake
+正式包只用一套工具链：编译器 `mingw1310_64`（GCC 13.1.0，binutils 2.39，C 运行库 msvcrt），
+静态 Qt 6.10.1 的 qtbase 用同一套 MinGW 13.1 编，装在 `D:/Qt/static-6.10.1-mingw13/install`。
+原因有两条：CI 和日常开发用的就是这一套，发布的程序要与测试的一致；各版工具链一致，
+更新补丁才小，一致时约 5 MB，不一致时超过 20 MB。
+
+这份静态 Qt 用官方 `qtbase-everywhere-src-6.10.1`，在单独的 build 目录里编，PATH 只留 MinGW
+13.1、ninja、CMake 和系统目录：
+
+```bat
+configure.bat -static -static-runtime -release -opensource -confirm-license -nomake tests -nomake examples -platform win32-g++ -prefix D:/Qt/static-6.10.1-mingw13/install -schannel
+ninja
+ninja install
+```
+
+8 线程约 20 分钟。窗口、图片格式、TLS 这些插件由 Qt 的 CMake
 自动链进来，不用写 `Q_IMPORT_PLUGIN`。这一段 PATH 与静态 Qt 的路径按 `D:/Qt` 那一种布局写，换机器时按上表把根目录换掉。
 
 ★ **PATH 先按上面那行重写**：只留 MinGW 13.1、ninja、CMake 和系统目录。混进 Git / MSYS
@@ -83,7 +95,8 @@ bin（`D:/Qt/6.10.1/mingw_64/bin` 与 `D:/Qt/Qt/6.10.1/mingw_64/bin`）里找，
 Windows 系统 DLL。
 
 要拿去发布的那一份再走 `tools/prepare-release-copy.ps1 -BuildDir build/static-release`：
-只对**副本**去符号，调试信息单独留一份。脚本把 `assets/pinyin/LICENSE` 复制为
+只对**副本**去符号，调试信息单独留一份。脚本会核对工具链，构建目录的 g++ 不是 13.1.0 或
+exe 里的 Qt 构建串不符就停止，不创建输出目录。脚本把 `assets/pinyin/LICENSE` 复制为
 `Unicode-Pinyin-LICENSE.txt`，发布时和可执行文件一起提供。
 
 版本号**只有一个出处**：`CMakeLists.txt` 的 `project(... VERSION x.y.z)`，编成

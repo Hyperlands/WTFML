@@ -42,6 +42,7 @@ GitHub 发版页面上中英两段都显示，读者自己选着看。版本号�
 
 - 以前各版发布页上的 `.wtfmpatch` 不能删，也不能换成别的内容：清单里记着它们的校验值，接力要用。从 0.8.1 及更早版本出发的补丁除外：那些版本没有自动更新，不会来下载。
 - exe 和 zip 的文件名保持 `WTFMinecraftLauncher-v<版本>.exe`、`WTFMinecraftLauncher-v<版本>.zip`，zip 根目录里放同一个 exe；对不上时脚本报错退出，不生成清单。
+- 正式包的工具链见 [BUILDING.md](BUILDING.md)，各版不能混用。
 - 发布后如果更换了 exe 或 zip，要在 Actions 里选 Update manifest 点「Run workflow」填这个标签补做一次，否则清单和文件对不上。之后已经发过更新的正式版时，再按版本从旧到新逐个补做，接力才能重新接上。
 - 工作流红了同样点「Run workflow」补做。同名文件会被覆盖（`--clobber`），已经传上去的文件不用手工删。那次运行的 artifact 里也有全套文件，可以手工上传。
 - 补传还是失败时，先看日志里是缺 Secret、私钥和公钥不是一对，还是补丁还原校验没过；这几种都会在写 `update.json` 之前停下。

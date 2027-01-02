@@ -43,8 +43,8 @@
 | 项 | 值 |
 | --- | --- |
 | 机器 | Intel Core Ultra 9 275HX / 31.4 GB / Windows 11 家庭版 中文版 26200 |
-| 编译器 | MinGW 13.1.0（`D:/Qt/Tools/mingw1310_64`）；静态发布用 `C:/mingw64`（GCC 15.2） |
-| Qt | 6.10.1（`D:/Qt/6.10.1/mingw_64`）；静态版 `D:/Qt/static-6.10.1/install` |
+| 编译器 | MinGW 13.1.0（`D:/Qt/Tools/mingw1310_64`），静态发布也用这一套（binutils 2.39，msvcrt）；2026-11-14 之前的静态数字用 `C:/mingw64`（GCC 15.2）量的 |
+| Qt | 6.10.1（`D:/Qt/6.10.1/mingw_64`）；静态版 `D:/Qt/static-6.10.1-mingw13/install` |
 | 构建 | MinGW Makefiles / `CMAKE_BUILD_TYPE=Release` / 并行 8（各节另注） |
 | 提交 | 2026-10-25 的首批数字在 `1473e52` + 未提交工作区（`tools/perf-*.ps1`、`src/perf/`、`CMakeLists.txt` 的探针开关）上量；之后每节自注日期与构建 |
 

@@ -10,14 +10,16 @@
 
     做的事（按顺序，任何一步不对就整个失败，不留半份产物）：
 
-    1. 读原 exe 的 SHA-256 与导入 DLL 清单；
-    2. 复制一份到输出目录，只对**副本**跑 `strip.exe --strip-unneeded`；
-    3. 再读一次副本的导入清单，必须和原件逐条相同（去掉的是符号，不是依赖）；
-    4. 把原 exe 的调试信息单独留一份（`objcopy --only-keep-debug` → `<名字>.debug`），
+    1. 核对工具链：构建目录用的 g++ 必须是正式包那套 MinGW 13.1.0，exe 里的 Qt 构建串必须
+       含 `static release build; by GCC 13.1.0`；不符就停下，输出目录都不创建；
+    2. 读原 exe 的 SHA-256 与导入 DLL 清单；
+    3. 复制一份到输出目录，只对**副本**跑 `strip.exe --strip-unneeded`；
+    4. 再读一次副本的导入清单，必须和原件逐条相同（去掉的是符号，不是依赖）；
+    5. 把原 exe 的调试信息单独留一份（`objcopy --only-keep-debug` → `<名字>.debug`），
        再给副本挂上 debuglink（`.gnu_debuglink` 只是指个名字，几十字节）。
        这一步在部分 binutils 上不支持 PE 目标 —— 不支持就**跳过并写明**，不算失败：
        排查用的原件本来也留在构建目录里。
-    5. 复制内嵌拼音数据的许可声明，并写 `release-copy.json`：两份的字节数与 SHA-256、导入清单、原件路径。
+    6. 复制内嵌拼音数据的许可声明，并写 `release-copy.json`：两份的字节数与 SHA-256、导入清单、原件路径。
 
     原 exe 的 SHA-256 最后会再读一次核对一次：它要是变了，说明有人同时在构建，
     这一份副本的来路就说不清，脚本报错退出。
@@ -49,18 +51,9 @@ $compilerLine = Select-String -LiteralPath (Join-Path $build 'CMakeCache.txt') `
     -Pattern '^CMAKE_CXX_COMPILER:[^=]+=(.+)$' | Select-Object -First 1
 if (-not $compilerLine) { throw "这个构建目录里没有 CMakeCache.txt：$build" }
 $bin = Split-Path $compilerLine.Matches[0].Groups[1].Value -Parent
-foreach ($tool in @('strip.exe', 'objdump.exe', 'objcopy.exe')) {
-    if (-not (Test-Path -LiteralPath (Join-Path $bin $tool))) {
-        throw "缺 GNU $tool（在 $bin）；原件没有被改动。"
-    }
-}
 
-if ([string]::IsNullOrWhiteSpace($OutputDir)) {
-    $OutputDir = Join-Path $repo ('build/release-copy-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
-}
-$out = [IO.Path]::GetFullPath($OutputDir, $repo)
-if (Test-Path -LiteralPath $out) { throw "输出目录已经存在，换个名字：$out" }
-$null = New-Item -ItemType Directory -Path $out
+# 正式包只用一套工具链（docs/dev/BUILDING.md「构建」）：期望的版本号只写在这一处。
+$expectedGcc = '13.1.0'
 
 # 外部工具一律带超时：strip/objcopy 碰到奇怪文件会卡在那儿，这一步不值得挂住整个发布。
 function Invoke-Bounded([string]$Tool, [string[]]$Arguments) {
@@ -79,6 +72,49 @@ function Get-Imports([string]$Path) {
     return @([regex]::Matches($dump, 'DLL Name:\s*(\S+)') | ForEach-Object { $_.Groups[1].Value } | Sort-Object)
 }
 function Get-Hash([string]$Path) { (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash }
+
+# Qt 构建串是 ASCII，编在 QtCore 里。分块读、块间留一点重叠：上百 MB 的 exe 不必整份进内存。
+function Get-QtBuildString([string]$Path) {
+    $chunk = 4MB
+    $overlap = 200
+    $buffer = [byte[]]::new($chunk)
+    $stream = [IO.File]::OpenRead($Path)
+    try {
+        $carry = ''
+        while (($read = $stream.Read($buffer, 0, $chunk)) -gt 0) {
+            $text = $carry + [Text.Encoding]::Latin1.GetString($buffer, 0, $read)
+            $match = [regex]::Match($text, 'Qt \d+\.\d+\.\d+ \([^)]*build[^)]*\)')
+            if ($match.Success) { return $match.Value }
+            $carry = $text.Substring([Math]::Max(0, $text.Length - $overlap))
+        }
+    } finally { $stream.Dispose() }
+    return ''
+}
+
+# 两份不同的工具链编出来的 exe 套不上补丁：工具链不对就停在这里，不创建输出目录。
+$actualGcc = (Invoke-Bounded 'g++.exe' @('-dumpfullversion')).Trim()
+if ($actualGcc -ne $expectedGcc) {
+    throw "构建目录用的 g++ 是 $actualGcc，正式包要求 GCC $expectedGcc（$bin\g++.exe）；工具链约定见 docs/dev/BUILDING.md「构建」。"
+}
+$expectedQt = "static release build; by GCC $expectedGcc"
+$qtBuild = Get-QtBuildString $exe
+if ($qtBuild -notlike "*$expectedQt*") {
+    $found = if ($qtBuild) { $qtBuild } else { 'exe 里没有找到 Qt 构建串' }
+    throw "exe 里的 Qt 构建串不符：实际「$found」，期望含「$expectedQt」；工具链约定见 docs/dev/BUILDING.md「构建」。"
+}
+
+foreach ($tool in @('strip.exe', 'objdump.exe', 'objcopy.exe')) {
+    if (-not (Test-Path -LiteralPath (Join-Path $bin $tool))) {
+        throw "缺 GNU $tool（在 $bin）；原件没有被改动。"
+    }
+}
+
+if ([string]::IsNullOrWhiteSpace($OutputDir)) {
+    $OutputDir = Join-Path $repo ('build/release-copy-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+}
+$out = [IO.Path]::GetFullPath($OutputDir, $repo)
+if (Test-Path -LiteralPath $out) { throw "输出目录已经存在，换个名字：$out" }
+$null = New-Item -ItemType Directory -Path $out
 
 $sourceHash = Get-Hash $exe
 $sourceBytes = (Get-Item -LiteralPath $exe).Length
