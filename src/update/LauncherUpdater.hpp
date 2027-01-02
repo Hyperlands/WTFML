@@ -24,6 +24,10 @@ class QNetworkAccessManager;
 class QNetworkReply;
 class ResumableDownload;
 
+namespace Update {
+class RegionProbe;
+}
+
 struct LauncherUpdaterConfig {
     using SelfCheck = std::function<Update::SelfCheckResult(const QString &exe, const QString &version,
                                                             const std::function<bool()> &cancelled)>;
@@ -36,6 +40,10 @@ struct LauncherUpdaterConfig {
     int firstCheckMs = 10 * 1000;
     int intervalMs = 6 * 60 * 60 * 1000;
     SelfCheck selfCheck;  ///< 空 = 真的把新程序跑一遍
+    /// 探测出口 IP 所在国家来决定线路顺序；空 = 不探测，按 sources 的原顺序试。
+    QList<QUrl> regionProbeEndpoints;
+    int regionProbeTimeoutMs = 4000;
+    bool regionProbeFallbackChina = false;  ///< 探测全都不通时按哪个地区排线路
 
     static LauncherUpdaterConfig production();
 };
@@ -76,6 +84,7 @@ private:
     void dropStaged();
 
     void startCheck(bool manual);
+    void orderSourcesThenCheck();
     void fetchManifest(int source);
     void get(const QUrl &url, std::function<void(QNetworkReply *)> done);
     void sourceFailed(int source, UpdateProblem problem);
@@ -98,6 +107,7 @@ private:
     UpdateStatus m_status;
     QTimer m_timer;
     QNetworkAccessManager *m_network = nullptr;
+    Update::RegionProbe *m_probe = nullptr;
     ResumableDownload *m_download = nullptr;
     QFutureWatcher<QString> m_hash;
     QFutureWatcher<Prepared> m_prepare;

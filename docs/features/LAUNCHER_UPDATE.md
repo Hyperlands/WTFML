@@ -6,6 +6,7 @@
 
 - 只有 Windows 静态构建会自己换自己（`LauncherUpdater::supported()`）。动态 Qt 的开发构建、其他系统、首次使用测试和启动验收的隔离档案不自动检查、不下载。
 - 三档：自动更新（默认）、仅提示、关闭。主窗口显示 10 秒后查一次，之后每 6 小时一次；关闭档只停定时检查，手动检查仍可用。
+- 线路按出口地区排队：每次检查前向三个地址问出口 IP 所在国家，走「设置 → 下载 → 代理」，判的是代理之后的出口。在中国大陆把 Gitee 线路排到最前，其余地区把 GitHub 排到最前；三个地址都不通时按 Windows 的「国家或地区」，认不出来就按 GitHub 优先。一个进程只探一次。两条线路始终都在列表里，一条不通换下一条，探测只定顺序。
 - 清单版本高于当前才算有新版。本机程序的 SHA-256 对得上本版补丁就下这一份；隔了几版就从 `chain` 里接上以前各版的补丁，依次套用。接不上、或接力合计不小于 zip 时下 zip。
 - 每份补丁先核对包的 SHA-256，还原后核对程序的大小和 SHA-256，对了才做下一份。任何一份下载或还原失败都改下 zip。中间版本只写在暂存位置，用完即删；自检只对最后的新程序做。
 - 下载进度和磁盘空间都按各份补丁合计算，换下一份时进度不归零。
@@ -26,6 +27,7 @@
 | --- | --- |
 | `src/update/LauncherUpdater` | 主流程：定时、检查、下载、准备；对外只给 `UpdateStatus` |
 | `src/update/UpdateManifest` | 清单解析、ECDSA 验签（Windows CNG）、版本比较 |
+| `src/update/UpdateRegionProbe` | 出口地区探测与国家码解析，决定线路顺序 |
 | `src/update/UpdatePatch` | LZMS 解压（`cabinet`）与补丁还原 |
 | `src/update/UpdateInstall` | 记录文件、自检进程、替换、换回 |
 | `src/update/UpdateSources.hpp` | 线路与正式公钥 |
@@ -77,7 +79,17 @@
 
 ## 加一条线路
 
-在 `src/update/UpdateSources.hpp` 的 `updateSources()` 里加一行 `Source::mirror(QStringLiteral("https://…"))`。前缀下放 `update.json`、`update.json.sig` 和 `<标签>/<文件>`。按顺序试，必须是 HTTPS。清单验过签后，文件可以从任何一条线路取。以前各版文件夹里的补丁也要放上并一直保留，接力时要用；缺了就改下 zip。
+在 `src/update/UpdateSources.hpp` 的 `updateSources()` 里加一行 `{清单前缀, 文件前缀, 是否大陆线路}`，或用 `Source::mirror(QStringLiteral("https://…"))`（清单与各版本文件夹同一个前缀，默认不是大陆线路）。前缀下放 `update.json`、`update.json.sig` 和 `<标签>/<文件>`。按顺序试，必须是 HTTPS。清单验过签后，文件可以从任何一条线路取。以前各版文件夹里的补丁也要放上并一直保留，接力时要用；缺了就改下 zip。
+
+`chinaMirror` 为真的线路在出口 IP 属于中国大陆时排到最前，其余时候排到最后。
+
+Gitee 的三条限制决定了它的前缀写法：
+
+- `releases/latest/download/<文件>` 会跳到源码归档，取不到附件。清单放在固定标签的通道发行版里，前缀写成 `https://gitee.com/<空间>/<仓库>/releases/download/update-channel`。
+- 附件不支持 Range，启动器会退成单流下载，不能分段也不能续传。
+- 附件名大小写敏感，发行版里的名字要和清单逐字相同。
+
+Gitee 上的发行版和附件由 `tools/sync_gitee_release.py` 同步，步骤见 [RELEASE_NOTES.md](../dev/RELEASE_NOTES.md)。
 
 ## 本机测试
 
@@ -86,6 +98,8 @@
 ./tools/test.ps1 -Suite affected -Modules window               # 含主窗口接线 T43U
 build/verification-mingw13/tests/mw_check/mw_check.exe launcher-update-check   # 只跑 T43U
 ```
+
+地区探测与线路顺序的用例在 `core-update` 的 UP7，用回环服务器当线路和探测地址，不发真实请求。
 
 核对真补丁：设 `WTFML_UPDATE_TEST_OLD_EXE`、`WTFML_UPDATE_TEST_PATCH`、`WTFML_UPDATE_TEST_NEW_EXE` 为三个文件的完整路径再跑，多出 `UP3.9` 一条。
 
