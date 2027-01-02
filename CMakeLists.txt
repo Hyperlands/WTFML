@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(WTFMinecraftLauncher VERSION 0.8.4 LANGUAGES CXX)
+project(WTFMinecraftLauncher VERSION 0.8.5 LANGUAGES CXX)
 include(${CMAKE_CURRENT_SOURCE_DIR}/ui/MainWindowPages.cmake)
 
 set(CMAKE_CXX_STANDARD 23)
