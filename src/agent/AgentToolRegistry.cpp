@@ -9,6 +9,7 @@
 #include "AgentGameToolEngine.hpp"
 #include "AgentLauncherTools.hpp"
 #include "AgentModToolEngine.hpp"
+#include "AgentJfrToolEngine.hpp"
 #include "AgentOperationReportTools.hpp"
 #include "AgentPerfToolEngine.hpp"
 #include "AgentPlayToolEngine.hpp"
@@ -375,6 +376,7 @@ const QHash<QString, AgentToolScope> &scopeTable() {
         {QStringLiteral("game.context"), AgentToolScope::Session},
         {QStringLiteral("game.items"), AgentToolScope::Session},
         {QStringLiteral("game.recipes"), AgentToolScope::Session},
+        {QStringLiteral("game.perf"), AgentToolScope::Session},
         // 客户端实例与服务端会话都能取证：日志、崩溃报告、崩溃快照
         {QStringLiteral("logs.tail"), AgentToolScope::InstanceOrServer},
         {QStringLiteral("logs.search"), AgentToolScope::InstanceOrServer},
@@ -399,6 +401,7 @@ const QHash<QString, AgentToolScope> &scopeTable() {
         {QStringLiteral("instance.testLaunch"), AgentToolScope::Instance},
         {QStringLiteral("diagnostics.startup"), AgentToolScope::Instance},
         {QStringLiteral("perf.sample"), AgentToolScope::Instance},
+        {QStringLiteral("perf.jfr"), AgentToolScope::Instance},
         {QStringLiteral("mods.list"), AgentToolScope::Instance},
         {QStringLiteral("mods.setEnabled"), AgentToolScope::Instance},
         {QStringLiteral("mods.remove"), AgentToolScope::Instance},
@@ -455,8 +458,10 @@ bool AgentToolRegistry::allowedInGameTurn(const QString &internalName) {
         internalName.startsWith(QLatin1String("web."))) {
         return true;
     }
+    // `perf.sample` 也是只读：游戏里问「为什么卡」时量一下正在跑的进程，不改任何东西。
     return internalName == QStringLiteral("skill.load") ||
-           internalName == QStringLiteral("workflow.reportBlocked");
+           internalName == QStringLiteral("workflow.reportBlocked") ||
+           internalName == QStringLiteral("perf.sample");
 }
 
 bool AgentToolRegistry::availableInSession(const QString &internalName,
@@ -718,8 +723,9 @@ QList<AgentToolSpec> buildSpecs() {
     list.append(AgentPlayToolEngine::specs());
     // 游戏内提问（#204）：三个只读查询，线上名 `game_*`。只在开关打开时下发（AgentSkill）。
     list.append(AgentGameToolEngine::specs());
-    // 运行中进程的只读取样（`perf.sample`）。
+    // 运行中进程的只读取样（`perf.sample`）与 JFR 录制（`perf.jfr`）。
     list.append(AgentPerfToolEngine::specs());
+    list.append(AgentJfrToolEngine::specs());
     return list;
 }
 

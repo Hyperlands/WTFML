@@ -62,6 +62,7 @@ class AgentPlayToolEngine;
 class AgentGameHost;
 class AgentGameToolEngine;
 class AgentPerfToolEngine;
+class AgentJfrToolEngine;
 class AgentSkillToolEngine;
 class AgentOperationReportTools;
 class AgentPage;
@@ -585,6 +586,8 @@ private:
     AgentGameToolEngine *m_gameTools = nullptr;
     /// 运行中进程的只读取样（`perf.sample`）；宿主与启动器工具共用同一张表。
     AgentPerfToolEngine *m_perfTools = nullptr;
+    /// JFR 录制与异常计数（`perf.jfr`）；只在「允许诊断命令」开着时下发。
+    AgentJfrToolEngine *m_jfrTools = nullptr;
     QPointer<AgentMcpPage> m_mcpPage;
     AgentSession m_session;
     InstanceProvider m_instanceProvider;

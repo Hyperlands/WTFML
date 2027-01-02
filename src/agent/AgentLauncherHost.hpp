@@ -494,6 +494,20 @@ public:
         return false;
     }
 
+    /// `perf.jfr`：这一趟游戏用的 Java 运行时里 `jcmd` 与 `jfr` 的绝对路径（没有就回 false 并写
+    /// 原因：JRE 不带这两个工具）。默认不实现。
+    virtual bool jfrTools(const QString &instanceId, QString *jcmdPath, QString *jfrPath,
+                          QString *problem) {
+        Q_UNUSED(instanceId);
+        Q_UNUSED(jcmdPath);
+        Q_UNUSED(jfrPath);
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate("AgentLauncherHost",
+                                                   "当前宿主不支持查找 JFR 工具。");
+        }
+        return false;
+    }
+
     /// `server.overview`：服务端会话关联的那台服务端、启动器自己记的那一份事实（端类型、版本、
     /// 端口、装好没有、Java、内存、JVM 参数）。**不含任何本机路径**；备注与 JVM 参数里万一带
     /// 路径，由工具那一侧再过一遍遮挡。默认不实现。

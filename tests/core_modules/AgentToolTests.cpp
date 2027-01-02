@@ -18,6 +18,7 @@
 #include "agent/AgentModToolEngine.hpp"
 #include "agent/AgentOperationReportTools.hpp"
 #include "agent/AgentPlayToolEngine.hpp"
+#include "agent/AgentJfrToolEngine.hpp"
 #include "agent/AgentPerfToolEngine.hpp"
 #include "agent/AgentRepairToolEngine.hpp"
 #include "agent/AgentRepairTransaction.hpp"
@@ -392,12 +393,13 @@ void runAgentToolTests() {
         AgentWebTools webTools(nullptr);
         AgentCommandTools commandTools;
         AgentOperationReportTools operationReportTools(nullptr, {});
-        // 运行中进程的只读取样（`perf.sample`）。
+        // 运行中进程的只读取样（`perf.sample`）与 JFR 录制（`perf.jfr`）。
         AgentPerfToolEngine perfTools(nullptr, context);
+        AgentJfrToolEngine jfrTools(nullptr, context);
         const QList<AgentToolEngine *> engines{&fileEngine, &launcherTools, &modTools, &repairTools,
                                               &testLaunch, &workflowEngine, &skillEngine, &playTools,
                                               &gameTools, &webTools, &commandTools,
-                                              &operationReportTools, &perfTools};
+                                              &operationReportTools, &perfTools, &jfrTools};
         QStringList unhandled;
         for (const AgentToolSpec &spec : AgentToolRegistry::builtins()) {
             bool handled = false;
@@ -1409,17 +1411,19 @@ void runAgentToolTests() {
         inGame.instanceLocked = true;
         inGame.inGameTurn = true;
         check(AgentToolRegistry::availableInSession(QStringLiteral("game.context"), inGame) &&
+                  AgentToolRegistry::availableInSession(QStringLiteral("game.perf"), inGame) &&
                   AgentToolRegistry::availableInSession(QStringLiteral("web.search"), inGame) &&
                   AgentToolRegistry::availableInSession(QStringLiteral("skill.load"), inGame) &&
                   AgentToolRegistry::availableInSession(QStringLiteral("workflow.reportBlocked"),
                                                         inGame) &&
+                  AgentToolRegistry::availableInSession(QStringLiteral("perf.sample"), inGame) &&
                   !AgentToolRegistry::availableInSession(QStringLiteral("fs.read"), inGame) &&
                   !AgentToolRegistry::availableInSession(QStringLiteral("mods.list"), inGame) &&
                   !AgentToolRegistry::availableInSession(QStringLiteral("play.launch"), inGame) &&
                   !AgentToolRegistry::availableInSession(QStringLiteral("workflow.submitPlan"),
                                                          inGame) &&
                   !AgentToolRegistry::availableInSession(QStringLiteral("mcp__x__y"), inGame),
-              "工具：游戏内提问那一回合只留查游戏、联网、加载手册与上报阻塞");
+              "工具：游戏内提问那一回合只留查游戏、联网、加载手册、上报阻塞与进程取样");
         const QStringList inGameGroups = AgentToolRegistry::unavailableGroups(inGame);
         check(inGameGroups.contains(QStringLiteral("fs.*")) &&
                   inGameGroups.contains(QStringLiteral("mods.*")) &&

@@ -52,6 +52,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QSaveFile>
+#include <QStandardPaths>
 #include <QFutureWatcher>
 #include <QEventLoop>
 #include <QTimer>
@@ -2401,5 +2402,51 @@ bool AgentLauncherHostImpl::serverFacts(const QString &serverId, QJsonObject *da
         out.insert(QStringLiteral("jvmArguments"), info.jvmArguments);
     }
     *data = out;
+    return true;
+}
+
+bool AgentLauncherHostImpl::jfrTools(const QString &instanceId, QString *jcmdPath, QString *jfrPath,
+                                     QString *problem) {
+    if (m_owner == nullptr) {
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate("AgentLauncherHostImpl",
+                                                   "启动器还没准备好，找不到 JFR 工具。");
+        }
+        return false;
+    }
+    // 先看这一趟游戏用的 Java 旁边有没有（会话事实里记着当初挑的那条路径）。
+    QString javaPath;
+    if (m_owner->m_launcherManager != nullptr) {
+        const QList<LauncherManager::GameSession> games = m_owner->m_launcherManager->runningGames();
+        for (const LauncherManager::GameSession &game : games) {
+            if (game.versionId != instanceId || game.processId <= 0) continue;
+            if (m_owner->m_gameSessionController != nullptr) {
+                javaPath = m_owner->m_gameSessionController->sessionFacts(game.sessionId).javaPath;
+            }
+            break;
+        }
+    }
+    QString jcmd;
+    QString jfr;
+    if (!javaPath.isEmpty()) {
+        const QDir bin(QFileInfo(javaPath).absoluteDir());
+        const QString jcmdCandidate = bin.filePath(QStringLiteral("jcmd.exe"));
+        if (QFileInfo::exists(jcmdCandidate)) jcmd = jcmdCandidate;
+        const QString jfrCandidate = bin.filePath(QStringLiteral("jfr.exe"));
+        if (QFileInfo::exists(jfrCandidate)) jfr = jfrCandidate;
+    }
+    if (jcmd.isEmpty()) jcmd = QStandardPaths::findExecutable(QStringLiteral("jcmd"));
+    if (jfr.isEmpty()) jfr = QStandardPaths::findExecutable(QStringLiteral("jfr"));
+    if (jcmd.isEmpty() || jfr.isEmpty()) {
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate(
+                "AgentLauncherHostImpl",
+                "找不到 jcmd 与 jfr：这一趟用的 Java 旁边没有，PATH 上也没有。"
+                "JRE 不带这两个工具，需要用 JDK 启动游戏，或把 JDK 的 bin 放进 PATH。");
+        }
+        return false;
+    }
+    if (jcmdPath != nullptr) *jcmdPath = jcmd;
+    if (jfrPath != nullptr) *jfrPath = jfr;
     return true;
 }

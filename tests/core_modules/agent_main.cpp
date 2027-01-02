@@ -85,6 +85,7 @@ void runAgentGameAnswerStepsTests();
 void runAgentGameToolsTests();
 void runAgentGameAskTests();
 void runAgentPerfToolsTests();
+void runAgentJfrToolsTests();
 void runGameAskDeckTests();
 
 
@@ -309,6 +310,8 @@ int main(int argc, char **argv) {
     runGameAskDeckTests();
     // 运行中进程的只读取样与服务端概况。
     runAgentPerfToolsTests();
+    // JFR 录制与异常计数。
+    runAgentJfrToolsTests();
 
     out() << "agent: " << g_checks - g_failures << "/" << g_checks << "\n";
     return g_failures == 0 ? 0 : 1;

@@ -5,9 +5,12 @@
 
 #include "AgentGameToolEngine.hpp"
 
+#include "AgentDiagnosticProjection.hpp"
+
 #include "util/SentenceJoin.hpp"
 
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -24,6 +27,11 @@ constexpr int kDefaultItemLimit = 20;
 constexpr int kMaxItemLimit = 50;
 constexpr int kDefaultRecipeLimit = 10;
 constexpr int kMaxRecipeLimit = 20;
+/// `game.perf`：帧时间窗口的默认与上限秒数；按秒的序列最多这么多格。
+constexpr int kDefaultPerfSeconds = 10;
+constexpr int kMaxPerfSeconds = 60;
+/// 显卡与驱动那几串（`GL_VENDOR` / `GL_RENDERER` / `GL_VERSION`）交给模型时截到这么长。
+constexpr int kMaxRendererChars = 200;
 /// 没有格子信息、只有 `raw` 的模组配方，序列化后最多给模型这么多字符。
 constexpr int kRawRecipeLimit = 2000;
 /// 一格有多种可选物品时，`anyOf` 只列前几个名字（排在 `name` 那个之后的先不列）。
@@ -172,6 +180,15 @@ QList<AgentToolSpec> AgentGameToolEngine::specs() {
                                                  {QStringLiteral("make"),
                                                   QStringLiteral("use")})}}},
                                {QStringLiteral("limit"), limitField(1, kMaxRecipeLimit)}})),
+        makeSpec(QStringLiteral("game.perf"),
+                 QCoreApplication::translate("AgentGameToolEngine", "看游戏帧率"),
+                 QStringLiteral("读正在跑的游戏最近一段时间的帧时间：平均、95% 与最长一帧，"  // i18n-ignore
+                                "超过 50 毫秒的帧数，按秒的序列；另带显卡与驱动、渲染距离等设置、"  // i18n-ignore
+                                "实体与区块数、堆内存。seconds 是窗口秒数（默认 10，最多 60）。"  // i18n-ignore
+                                "帧数是游戏自己一帧一帧记的，量的是帧时间不是显卡占用；"  // i18n-ignore
+                                "显卡占用看 perf.sample。模组版本太旧时不认识这个查询。"),  // i18n-ignore
+                 objectSchema({}, {{QStringLiteral("seconds"),
+                                    limitField(1, kMaxPerfSeconds)}})),
     };
 }
 
@@ -273,8 +290,14 @@ AgentToolResult AgentGameToolEngine::invoke(const Agent::ToolCall &call) {
     QString name;
     QJsonObject args;
     int limit = 0;
+    int seconds = 0;
     if (internal == QLatin1String("game.context")) {
         name = QStringLiteral("context");
+    } else if (internal == QLatin1String("game.perf")) {
+        name = QStringLiteral("perf");
+        seconds = qBound(1, routed.arguments.value(QStringLiteral("seconds")).toInt(kDefaultPerfSeconds),
+                         kMaxPerfSeconds);
+        args.insert(QStringLiteral("seconds"), seconds);
     } else if (internal == QLatin1String("game.items")) {
         name = QStringLiteral("items");
         const QString text = routed.arguments.value(QStringLiteral("text")).toString().trimmed();
@@ -298,8 +321,26 @@ AgentToolResult AgentGameToolEngine::invoke(const Agent::ToolCall &call) {
     QString startProblem;
     const bool started = m_host->query(
         name, args,
-        [this, routed, internal, limit](bool ok, const QJsonObject &data, const QString &error) {
+        [this, routed, internal, limit, seconds](bool ok, const QJsonObject &data,
+                                                 const QString &error) {
             if (!ok) {
+                if (internal == QLatin1String("game.perf")) {
+                    // 老模组不认识 `perf` 查询：说清是模组旧，别让模型以为是游戏没连上。
+                    AgentToolResult unsupported = errorResult(
+                        Agent::ErrorKind::ToolError,
+                        QCoreApplication::translate(
+                            "AgentGameToolEngine",
+                            "游戏内取不到帧时间数据：%1。模组版本太旧时不认识这个查询，"
+                            "请更新模组或让启动器附带新版本后再试。")
+                            .arg(error.isEmpty()
+                                     ? QCoreApplication::translate("AgentGameToolEngine",
+                                                                   "游戏未返回结果。")
+                                     : error));
+                    unsupported.data.insert(QStringLiteral("errorCode"),
+                                            QStringLiteral("unsupported_operation"));
+                    deliver(routed, unsupported);
+                    return;
+                }
                 deliver(routed,
                         errorResult(Agent::ErrorKind::ToolError,
                                     error.isEmpty()
@@ -340,6 +381,53 @@ AgentToolResult AgentGameToolEngine::invoke(const Agent::ToolCall &call) {
                         {out.summary,
                          QCoreApplication::translate("AgentGameToolEngine", "服务器未提供全部配方。")});
                 }
+            } else if (internal == QLatin1String("game.perf")) {
+                QJsonObject shaped = data;
+                // 按秒的序列最多 60 格；显卡与驱动那几串截到 200 字符（驱动串偶尔很长）。
+                const QJsonArray series = shaped.value(QStringLiteral("series")).toArray();
+                if (series.size() > kMaxPerfSeconds) {
+                    QJsonArray kept;
+                    for (int i = 0; i < kMaxPerfSeconds; ++i) kept.append(series.at(i));
+                    shaped.insert(QStringLiteral("series"), kept);
+                    shaped.insert(QStringLiteral("seriesTruncated"), true);
+                }
+                QJsonObject renderer = shaped.value(QStringLiteral("renderer")).toObject();
+                for (const QString &key : {QStringLiteral("vendor"), QStringLiteral("renderer"),
+                                           QStringLiteral("version")}) {
+                    const QString value = renderer.value(key).toString();
+                    if (value.size() > kMaxRendererChars) {
+                        renderer.insert(key, value.left(kMaxRendererChars));
+                    }
+                }
+                shaped.insert(QStringLiteral("renderer"), renderer);
+                const QJsonObject frameMs = shaped.value(QStringLiteral("frameMs")).toObject();
+                const QJsonObject fps = shaped.value(QStringLiteral("fps")).toObject();
+                const int frames = shaped.value(QStringLiteral("frames")).toInt();
+                const int stutter =
+                    shaped.value(QStringLiteral("stutter")).toObject()
+                        .value(QStringLiteral("over50ms")).toInt();
+                out.summary =
+                    frames > 0
+                        ? QCoreApplication::translate(
+                              "AgentGameToolEngine",
+                              "游戏内帧时间：最近 %1 秒 %2 帧，平均 %3 帧，最长一帧 %4 毫秒，"
+                              "超过 50 毫秒的帧 %5 个。")
+                              .arg(seconds)
+                              .arg(frames)
+                              .arg(fps.value(QStringLiteral("avg")).toDouble(), 0, 'f', 1)
+                              .arg(frameMs.value(QStringLiteral("max")).toDouble(), 0, 'f', 1)
+                              .arg(stutter)
+                        : QCoreApplication::translate("AgentGameToolEngine",
+                                                      "游戏内还没有记到帧时间，请稍后再问一次。");
+                AgentDiagnosticProjection::Evidence evidence;
+                evidence.id = QStringLiteral("E1");
+                evidence.kind = QStringLiteral("game");
+                evidence.source = QStringLiteral("game.perf");
+                evidence.capturedAt = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
+                evidence.excerpt = out.summary;
+                shaped.insert(QStringLiteral("evidence"), QJsonArray{evidence.toJson()});
+                shaped.insert(QStringLiteral("evidenceIds"), QJsonArray{evidence.id});
+                out.data = shaped;
             } else {
                 out.summary =
                     QCoreApplication::translate("AgentGameToolEngine", "已读取游戏现场。");

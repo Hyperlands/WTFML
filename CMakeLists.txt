@@ -264,6 +264,7 @@ set(HEADER_FILES
     src/agent/AgentLauncherToolsInternals.hpp
     src/agent/AgentPerfSampler.hpp
     src/agent/AgentPerfToolEngine.hpp
+    src/agent/AgentJfrToolEngine.hpp
     src/agent/AgentWorkflow.hpp
     src/agent/AgentWorkflowEngine.hpp
     src/agent/AgentCompositeToolEngine.hpp
@@ -736,6 +737,7 @@ set(SOURCE_FILES
     src/agent/AgentLauncherToolsWrites.cpp
     src/agent/AgentPerfSampler.cpp
     src/agent/AgentPerfToolEngine.cpp
+    src/agent/AgentJfrToolEngine.cpp
     src/agent/AgentWorkflow.cpp
     src/agent/AgentWorkflowEngine.cpp
     src/agent/AgentCompositeToolEngine.cpp

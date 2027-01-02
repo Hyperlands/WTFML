@@ -320,6 +320,8 @@ add_library(core_cases_agent OBJECT
  core_modules/GameAskDeckTests.cpp
  # 运行中进程的只读取样（`perf.sample`）与服务端概况（`server.overview`）。
  core_modules/AgentPerfToolsTests.cpp
+ # JFR 录制与异常计数（`perf.jfr`）。
+ core_modules/AgentJfrToolsTests.cpp
 )
 wtfml_core_compile(core_cases_agent)
 list(APPEND WTFML_CORE_CASE_OBJECTS $<TARGET_OBJECTS:core_cases_agent>)

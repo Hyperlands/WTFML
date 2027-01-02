@@ -128,6 +128,9 @@ public:
     /// `server.overview`：启动器记的那一份服务端事实；白名单字段，不含任何本机路径。
     bool serverFacts(const QString &serverId, QJsonObject *data, QString *problem,
                      QString *errorCode = nullptr) override;
+    /// `perf.jfr`：这一趟用的 Java 旁边的 `jcmd.exe` / `jfr.exe`，找不到就退回 PATH。
+    bool jfrTools(const QString &instanceId, QString *jcmdPath, QString *jfrPath,
+                  QString *problem) override;
 
     // ---------- 测试启动（异步） ----------
     bool startTestLaunch(const QString &instanceId, const QString &workspaceId,

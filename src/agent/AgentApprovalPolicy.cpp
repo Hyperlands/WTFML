@@ -175,8 +175,10 @@ bool alwaysConfirm(const Agent::ToolCall &call) {
         (!unregistered && spec.risk == AgentRisk::ExternalMcp)) {
         return true;
     }
-    // D9 诊断命令：默认关，开了也三档逐次确认。
-    if (name == QStringLiteral("command.diagnose")) return true;
+    // D9 诊断命令：默认关，开了也三档逐次确认。`perf.jfr` 跑的是 jcmd / jfr，同一档。
+    if (name == QStringLiteral("command.diagnose") || name == QStringLiteral("perf.jfr")) {
+        return true;
+    }
     // 底线清单：`java.path` / `args.extraJvm` / `launch.wrapper`、`saves/` 下写、
     // `backup.restore`、`instance.repairCore`。
     //
@@ -356,6 +358,11 @@ Verdict decide(const Agent::ToolCall &call, const Context &context) {
         if (name == QStringLiteral("command.diagnose") && !context.diagnoseCommandsEnabled) {
             return block(BlockKind::Precondition,
                          QCoreApplication::translate("AgentCommandTools", "诊断命令默认关闭，需先在智能体设置中开启「允许诊断命令」。"));
+        }
+        if (name == QStringLiteral("perf.jfr") && !context.diagnoseCommandsEnabled) {
+            return block(BlockKind::Precondition,
+                         QCoreApplication::translate("AgentJfrToolEngine",
+                                                     "JFR 录制默认关闭，需先在智能体设置中开启「允许诊断命令」。"));
         }
         if (context.hasActiveTransaction) {
             if (isWorkspaceBoundTool(name) && workspaceId.isEmpty()) {

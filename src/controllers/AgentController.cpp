@@ -32,6 +32,7 @@
 #include "agent/AgentPlayHost.hpp"
 #include "agent/AgentPlayToolEngine.hpp"
 #include "agent/AgentPerfToolEngine.hpp"
+#include "agent/AgentJfrToolEngine.hpp"
 #include "agent/AgentGameHost.hpp"
 #include "agent/AgentGameToolEngine.hpp"
 #include "agent/AgentRepairToolEngine.hpp"
@@ -199,6 +200,9 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
     // 运行中进程的只读取样（`perf.sample`）：宿主与启动器工具共用同一张表。
     m_perfTools = new AgentPerfToolEngine(
         nullptr, [this](QString *problem) { return toolContext(problem); });
+    // JFR 录制（`perf.jfr`）：跑 jcmd / jfr，Command 档，每次审批。
+    m_jfrTools = new AgentJfrToolEngine(
+        nullptr, [this](QString *problem) { return toolContext(problem); }, this);
     m_permissionMode = AgentSettings::permissionMode();
     m_compositeEngine = new AgentCompositeToolEngine;
     m_compositeEngine->addEngine(m_toolEngine);
@@ -215,6 +219,7 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
     m_compositeEngine->addEngine(m_playTools);
     m_compositeEngine->addEngine(m_gameTools);
     m_compositeEngine->addEngine(m_perfTools);
+    m_compositeEngine->addEngine(m_jfrTools);
     // #498：「正在写回实例文件」由引擎现答 —— 停在审批卡上、回滚时任务中心照样能取消。
     m_taskLedger->setCommittingProvider([this] {
         return m_compositeEngine != nullptr && m_compositeEngine->committing();
@@ -749,6 +754,7 @@ void AgentController::shutdown() {
         if (m_modTools != nullptr) m_modTools->cancelPending();
         if (m_gameTools != nullptr) m_gameTools->cancelPending();
         if (m_perfTools != nullptr) m_perfTools->cancelPending();
+        if (m_jfrTools != nullptr) m_jfrTools->cancelPending();
         if (m_loop != nullptr) m_loop->setToolEngine(nullptr);
         delete m_execution;
         m_execution = nullptr;
@@ -785,6 +791,8 @@ void AgentController::shutdown() {
         m_gameTools = nullptr;
         delete m_perfTools;
         m_perfTools = nullptr;
+        delete m_jfrTools;
+        m_jfrTools = nullptr;
         delete m_toolEngine;
         m_toolEngine = nullptr;
     }

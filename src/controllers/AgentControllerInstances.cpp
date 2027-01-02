@@ -21,6 +21,7 @@
 #include "agent/AgentModHost.hpp"
 #include "agent/AgentModToolEngine.hpp"
 #include "agent/AgentPlayToolEngine.hpp"
+#include "agent/AgentJfrToolEngine.hpp"
 #include "agent/AgentPerfToolEngine.hpp"
 #include "agent/AgentRepairHost.hpp"
 #include "agent/AgentRepairToolEngine.hpp"
@@ -581,6 +582,7 @@ void AgentController::setLauncherHost(AgentLauncherHost *host) {
     m_launcherHost = host;
     if (m_launcherTools != nullptr) m_launcherTools->setHost(host);
     if (m_perfTools != nullptr) m_perfTools->setHost(host);
+    if (m_jfrTools != nullptr) m_jfrTools->setHost(host);
     if (m_testLaunchTools != nullptr) {
         m_testLaunchTools->setHost(dynamic_cast<AgentLaunchHost *>(host));
     }

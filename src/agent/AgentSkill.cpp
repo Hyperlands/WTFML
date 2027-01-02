@@ -26,6 +26,8 @@ QStringList allTools() {
     QStringList list;
     for (const AgentToolSpec &spec : AgentToolRegistry::builtins()) {
         if (spec.name == QStringLiteral("command.diagnose") && !diagnoseEnabled) continue;
+        // `perf.jfr` 跑的是 jcmd / jfr：与诊断命令同一个开关。
+        if (spec.name == QStringLiteral("perf.jfr") && !diagnoseEnabled) continue;
         if (spec.name.startsWith(QLatin1String("game.")) && !gameEnabled) continue;
         list.append(spec.name);
     }

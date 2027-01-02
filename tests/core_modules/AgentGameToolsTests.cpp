@@ -80,7 +80,7 @@ void runAgentGameToolsTests() {
     section("game.* 工具：schema、注册、有连接与无连接、截断与失败");
     {
         const QList<AgentToolSpec> specs = AgentGameToolEngine::specs();
-        check(specs.size() == 3, "game 工具：一共 3 个", QString::number(specs.size()));
+        check(specs.size() == 4, "game 工具：一共 4 个", QString::number(specs.size()));
         QStringList names;
         QStringList notReadOnly;
         QStringList notRegistered;
@@ -90,9 +90,9 @@ void runAgentGameToolsTests() {
             if (AgentToolRegistry::find(spec.name).name != spec.name) notRegistered.append(spec.name);
         }
         check(names == QStringList({QStringLiteral("game.context"), QStringLiteral("game.items"),
-                                    QStringLiteral("game.recipes")}),
+                                    QStringLiteral("game.recipes"), QStringLiteral("game.perf")}),
               "game 工具：名字与顺序", names.join(QLatin1Char(',')));
-        check(notReadOnly.isEmpty(), "game 工具：三个都是只读（三档权限下都不弹确认）",
+        check(notReadOnly.isEmpty(), "game 工具：四个都是只读（三档权限下都不弹确认）",
               notReadOnly.join(QLatin1Char(',')));
         check(notRegistered.isEmpty(), "game 工具：都登记进了工具注册表",
               notRegistered.join(QLatin1Char(',')));
@@ -100,6 +100,7 @@ void runAgentGameToolsTests() {
                   QStringLiteral("game.items"),
               "game 工具：线上名 game_* 折得回内部名");
         check(AgentToolRegistry::scopeOf(QStringLiteral("game.items")) == AgentToolScope::Session &&
+                  AgentToolRegistry::scopeOf(QStringLiteral("game.perf")) == AgentToolScope::Session &&
                   AgentToolRegistry::availableInSession(QStringLiteral("game.context"),
                                                         AgentToolAvailability{false, true}),
               "game 工具：不要求实例锁（服务端会话里也留着）");
@@ -364,7 +365,72 @@ void runAgentGameToolsTests() {
         check(engine.handles(QStringLiteral("game.items")) &&
                   !engine.handles(QStringLiteral("play.launch")),
               "game 工具：分派只认自己的三个名字");
-        check(engine.schemas().size() == 3, "game 工具：schemas() 发三条");
+        check(engine.schemas().size() == 4, "game 工具：schemas() 发四条");
+        engine.cancelPending();
+    }
+
+    // ---- game.perf：窗口秒数、序列与渲染器串的收口、老模组的回绝 ----
+    {
+        AgentGameToolEngine engine;
+        FakeGameHost host;
+        engine.setHost(&host);
+        QList<AgentToolResult> delivered;
+        engine.setCompletionSink([&](const Agent::ToolCall &, const AgentToolResult &result) {
+            delivered.append(result);
+        });
+
+        const AgentToolResult tooLong =
+            engine.invoke(gameCall(QStringLiteral("game.perf"), QJsonObject{{QStringLiteral("seconds"), 61}}));
+        check(tooLong.status == AgentToolResult::Status::Error &&
+                  tooLong.summary.contains(QStringLiteral("maximum")),
+              "game.perf：seconds 超上限被本地校验拒绝", tooLong.summary);
+
+        const AgentToolResult pending = engine.invoke(gameCall(QStringLiteral("game.perf")));
+        check(pending.status == AgentToolResult::Status::Pending &&
+                  host.queried.constLast() == QStringLiteral("perf") &&
+                  host.argsSent.constLast().value(QStringLiteral("seconds")).toInt() == 10,
+              "game.perf：不带参数时按默认 10 秒问 perf");
+        QJsonArray series;
+        for (int i = 0; i < 80; ++i) {
+            series.append(QJsonObject{{QStringLiteral("second"), i},
+                                     {QStringLiteral("frames"), 60},
+                                     {QStringLiteral("frameMsAvg"), 16.6},
+                                     {QStringLiteral("frameMsMax"), 21.0}});
+        }
+        host.answer(true, QJsonObject{{QStringLiteral("frames"), 4800},
+                                      {QStringLiteral("fps"), QJsonObject{{QStringLiteral("avg"), 60.0}}},
+                                      {QStringLiteral("frameMs"),
+                                       QJsonObject{{QStringLiteral("avg"), 16.6},
+                                                   {QStringLiteral("p95"), 18.0},
+                                                   {QStringLiteral("max"), 78.1}}},
+                                      {QStringLiteral("stutter"), QJsonObject{{QStringLiteral("over50ms"), 3}}},
+                                      {QStringLiteral("series"), series},
+                                      {QStringLiteral("renderer"),
+                                       QJsonObject{{QStringLiteral("vendor"), QString(500, QLatin1Char('v'))},
+                                                   {QStringLiteral("renderer"), QStringLiteral("RTX 5070")}}}});
+        const AgentToolResult result = delivered.constLast();
+        check(result.ok() && result.data.value(QStringLiteral("series")).toArray().size() == 60 &&
+                  result.data.value(QStringLiteral("seriesTruncated")).toBool(),
+              "game.perf：按秒的序列截到 60 格并标出截断");
+        check(result.data.value(QStringLiteral("renderer")).toObject()
+                      .value(QStringLiteral("vendor")).toString().size() == 200,
+              "game.perf：显卡与驱动那几串截到 200 字符");
+        check(result.data.value(QStringLiteral("evidence")).toArray().size() == 1 &&
+                  result.data.value(QStringLiteral("evidenceIds")).toArray().size() == 1 &&
+                  result.summary.contains(QStringLiteral("78.1")),
+              "game.perf：结果带一条证据，摘要里有最长一帧", result.summary);
+
+        // 老模组：不认识 perf 查询时别让模型以为是游戏没连上。
+        engine.invoke(gameCall(QStringLiteral("game.perf"), QJsonObject{{QStringLiteral("seconds"), 5}}));
+        check(host.argsSent.constLast().value(QStringLiteral("seconds")).toInt() == 5,
+              "game.perf：秒数原样进 args");
+        host.answer(false, {}, QStringLiteral("不认识的查询：perf"));
+        const AgentToolResult old = delivered.constLast();
+        check(old.status == AgentToolResult::Status::Error &&
+                  old.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("unsupported_operation") &&
+                  old.summary.contains(QStringLiteral("模组版本太旧")),
+              "game.perf：老模组不认识这个查询时说清是模组旧", old.summary);
         engine.cancelPending();
     }
 
