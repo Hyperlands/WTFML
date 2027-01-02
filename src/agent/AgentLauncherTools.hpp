@@ -178,6 +178,10 @@ private:
     /// `loader.attach` 真正落盘的那一段（调用前必须已有审批与快照）。
     bool attachLoaderToInstance(const Pending &pending, AgentToolResult *result, QString *problem);
     AgentToolResult handleOpenPage(const Agent::ToolCall &call, const AgentToolContext &context);
+    /// `server.overview`：服务端会话里那台服务端的只读概况（启动器记的那一份 +
+    /// `server.properties` 的性能键 + 日志里的 tick 超时）。只在服务端会话里可用。
+    AgentToolResult handleServerOverview(const Agent::ToolCall &call,
+                                         const AgentToolContext &context);
     AgentToolResult handleResourcesSearch(const Agent::ToolCall &call,
                                           const AgentToolContext &context);
     AgentToolResult handleResourcesInstall(const Agent::ToolCall &call,

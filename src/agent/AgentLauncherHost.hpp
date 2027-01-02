@@ -478,4 +478,35 @@ public:
     virtual void cancelUpgradePreflights() {}
     /// 只打开已有入口，不执行写操作（§9.4 `launcher.openPage`）。
     virtual bool openPage(const QString &page, const QString &instanceId, QString *problem) = 0;
+
+    // ---------- 运行中的进程 / 服务端（只读） ----------
+
+    /// `perf.sample`：会话锁定实例现在正在跑的游戏进程（没有就回 false 并写原因）。
+    /// 默认不实现：测试夹具与评测宿主不用为它改代码，工具那一侧按"宿主不支持"报错。
+    virtual bool runningGameProcess(const QString &instanceId, qint64 *processId,
+                                    QString *problem) {
+        Q_UNUSED(instanceId);
+        Q_UNUSED(processId);
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate("AgentLauncherHost",
+                                                   "当前宿主不支持读取运行中的游戏进程。");
+        }
+        return false;
+    }
+
+    /// `server.overview`：服务端会话关联的那台服务端、启动器自己记的那一份事实（端类型、版本、
+    /// 端口、装好没有、Java、内存、JVM 参数）。**不含任何本机路径**；备注与 JVM 参数里万一带
+    /// 路径，由工具那一侧再过一遍遮挡。默认不实现。
+    /// @param errorCode 可选：`not_found`（服务端不在当前游戏目录）/ `unsupported_operation`。
+    virtual bool serverFacts(const QString &serverId, QJsonObject *data, QString *problem,
+                             QString *errorCode = nullptr) {
+        Q_UNUSED(serverId);
+        Q_UNUSED(data);
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate("AgentLauncherHost",
+                                                   "当前宿主不支持读取服务端信息。");
+        }
+        if (errorCode != nullptr) *errorCode = QStringLiteral("unsupported_operation");
+        return false;
+    }
 };

@@ -61,6 +61,7 @@ class AgentPlayHost;
 class AgentPlayToolEngine;
 class AgentGameHost;
 class AgentGameToolEngine;
+class AgentPerfToolEngine;
 class AgentSkillToolEngine;
 class AgentOperationReportTools;
 class AgentPage;
@@ -577,6 +578,8 @@ private:
     AgentPlayToolEngine *m_playTools = nullptr;
     /// 游戏内提问的 3 个只读工具（宿主由主窗口事后接上，NULL 时一律报「宿主未接入」）。
     AgentGameToolEngine *m_gameTools = nullptr;
+    /// 运行中进程的只读取样（`perf.sample`）；宿主与启动器工具共用同一张表。
+    AgentPerfToolEngine *m_perfTools = nullptr;
     QPointer<AgentMcpPage> m_mcpPage;
     AgentSession m_session;
     InstanceProvider m_instanceProvider;

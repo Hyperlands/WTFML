@@ -35,6 +35,7 @@
 #include "settings/GlobalJavaSettings.hpp"
 #include "operations/TransferPlanner.hpp"
 #include "operations/UpgradeAttemptMemory.hpp"
+#include "server/ServerRegistry.hpp"
 #include "settings/LauncherSettings.hpp"
 #include "tools/FileHash.hpp"
 #include "util/AppPaths.hpp"
@@ -2330,4 +2331,75 @@ bool AgentLauncherHostImpl::finishTransaction(const QString &transactionId, bool
         return false;
     }
     return m_repairRunner->finish(transactionId, commit, done, problem);
+}
+
+bool AgentLauncherHostImpl::runningGameProcess(const QString &instanceId, qint64 *processId,
+                                               QString *problem) {
+    if (m_owner == nullptr || m_owner->m_launcherManager == nullptr) {
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate("AgentLauncherHostImpl",
+                                                   "启动器还没准备好，读不到运行中的游戏进程。");
+        }
+        return false;
+    }
+    // 同一个实例多开时取最近启动的那一份：那一趟最可能是玩家正在玩的那一趟。
+    const LauncherManager::GameSession *newest = nullptr;
+    const QList<LauncherManager::GameSession> games = m_owner->m_launcherManager->runningGames();
+    for (const LauncherManager::GameSession &game : games) {
+        if (game.versionId != instanceId || game.processId <= 0) continue;
+        if (newest == nullptr || game.startedAtMs > newest->startedAtMs) newest = &game;
+    }
+    if (newest == nullptr) {
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate(
+                "AgentLauncherHostImpl",
+                "这个实例现在没有正在运行的游戏进程；先启动游戏再采样。");
+        }
+        return false;
+    }
+    if (processId != nullptr) *processId = newest->processId;
+    return true;
+}
+
+bool AgentLauncherHostImpl::serverFacts(const QString &serverId, QJsonObject *data, QString *problem,
+                                        QString *errorCode) {
+    if (data == nullptr) return false;
+    if (!ServerRegistry::serverExists(serverId)) {
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate("AgentLauncherHostImpl",
+                                                   "这台服务端已不在当前游戏目录。");
+        }
+        if (errorCode != nullptr) *errorCode = QStringLiteral("not_found");
+        return false;
+    }
+    QString describeProblem;
+    const ServerRegistry::Entry entry = ServerRegistry::describe(serverId, &describeProblem);
+    QString metaProblem;
+    const ServerModel::Info info = ServerRegistry::readMeta(serverId, &metaProblem);
+
+    // 白名单：只搬事实，不搬任何路径（`dirPath` / `javaPath` 都不进模型输出）。
+    QJsonObject out{{QStringLiteral("name"), entry.name},
+                    {QStringLiteral("flavor"), ServerInstall::flavorToken(entry.flavor)},
+                    {QStringLiteral("flavorKnown"), entry.flavorKnown},
+                    {QStringLiteral("installed"), entry.installed},
+                    {QStringLiteral("gameVersion"), entry.gameVersion},
+                    {QStringLiteral("loaderVersion"), entry.loaderVersion},
+                    {QStringLiteral("buildId"), entry.buildId},
+                    {QStringLiteral("eulaAccepted"), entry.eulaAccepted},
+                    {QStringLiteral("java"),
+                     QJsonObject{{QStringLiteral("configured"), !info.javaPath.isEmpty()},
+                                 {QStringLiteral("auto"), info.autoJava}}},
+                    {QStringLiteral("memory"),
+                     QJsonObject{{QStringLiteral("memoryMb"), info.memoryMb},
+                                 {QStringLiteral("auto"), info.autoMemory},
+                                 {QStringLiteral("followGlobal"), info.followGlobalMemory}}},
+                    {QStringLiteral("restartOnCrash"), info.restartOnCrash},
+                    {QStringLiteral("restartMaxAttempts"), info.restartMaxAttempts}};
+    if (entry.port >= 0) out.insert(QStringLiteral("port"), entry.port);
+    if (!entry.note.isEmpty()) out.insert(QStringLiteral("note"), entry.note);
+    if (!info.jvmArguments.isEmpty()) {
+        out.insert(QStringLiteral("jvmArguments"), info.jvmArguments);
+    }
+    *data = out;
+    return true;
 }

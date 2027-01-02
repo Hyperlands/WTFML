@@ -262,6 +262,8 @@ set(HEADER_FILES
     src/agent/AgentLauncherHost.hpp
     src/agent/AgentLauncherTools.hpp
     src/agent/AgentLauncherToolsInternals.hpp
+    src/agent/AgentPerfSampler.hpp
+    src/agent/AgentPerfToolEngine.hpp
     src/agent/AgentWorkflow.hpp
     src/agent/AgentWorkflowEngine.hpp
     src/agent/AgentCompositeToolEngine.hpp
@@ -725,12 +727,15 @@ set(SOURCE_FILES
     src/agent/AgentOperationReportTools.cpp
     src/agent/AgentDiagnosticProjection.cpp
     src/agent/AgentLauncherTools.cpp
-    # AgentLauncherTools 的六份实现：规格与审批、诊断与日志、只读查询、加载器、写工具、资源。
+    # AgentLauncherTools 的七份实现：规格与审批、诊断与日志、只读查询、加载器、写工具、资源、服务端概况。
     src/agent/AgentLauncherToolsDiagnostics.cpp
     src/agent/AgentLauncherToolsQueries.cpp
     src/agent/AgentLauncherToolsLoader.cpp
     src/agent/AgentLauncherToolsResources.cpp
+    src/agent/AgentLauncherToolsServer.cpp
     src/agent/AgentLauncherToolsWrites.cpp
+    src/agent/AgentPerfSampler.cpp
+    src/agent/AgentPerfToolEngine.cpp
     src/agent/AgentWorkflow.cpp
     src/agent/AgentWorkflowEngine.cpp
     src/agent/AgentCompositeToolEngine.cpp
@@ -1294,7 +1299,8 @@ endif()
 # IFileOperation / SHCreateItemFromParsingName / IID_IFileOperation 这些符号）。
 # 两个都是系统库，**不发任何东西**。
 if(WIN32)
-    target_link_libraries(WTFMinecraftLauncher PRIVATE crypt32 advapi32 ole32 shlwapi windowscodecs dwmapi shell32 uuid winhttp bcrypt cabinet)
+    # pdh：src/agent/AgentPerfSampler.cpp 读显卡引擎利用率（\GPU Engine(*)\Utilization Percentage）。
+    target_link_libraries(WTFMinecraftLauncher PRIVATE crypt32 advapi32 ole32 shlwapi windowscodecs dwmapi shell32 uuid winhttp bcrypt cabinet pdh)
 endif()
 
 if(WTFML_BUILD_TESTS)

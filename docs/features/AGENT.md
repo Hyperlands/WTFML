@@ -360,6 +360,8 @@ MCP、联网、诊断命令是异步的：引擎先返回 `Status::Pending`，�
 
 `backup.create`、`backup.restore`、`loader.listVersions`、`loader.inspect`、`loader.install` 同样走异步入口（宿主立即返回，结果经回调回主线程）。宿主当场就有答案（缓存命中、已经装过同一版本）时工具照旧同步交回最终结果。
 
+`perf.sample` 也是异步的：调用当场回 `Pending`，引擎自己拿一个 500 毫秒的定时器在主线程上取样（每拍只是几次系统调用，不阻塞界面），采满秒数后经 sink 交回；取消时停表并交回一条 `Cancelled`。同一时间只采一次，上一发没结束时再来一发回 `transaction_conflict`，采样期间 `allowsConcurrentRead()` 为假。
+
 自动审批与完全访问档自动放行的异步修复步骤同样等待完成结果，再绑定事务工作区或推进计划。
 
 ### 8.6 任务中心（#130）
@@ -393,11 +395,12 @@ MCP、联网、诊断命令是异步的：引擎先返回 `Status::Pending`，�
 | --- | --- | --- |
 | `Session` | `artifact.*`、`workflow.*`、`skill.load`、`instance.list`、`settings.*`、`java.*`、`memory.suggest`、`backup.list`、`resources.search`、`web.*`、`command.diagnose`、`play.*` | 下发 |
 | `InstanceOrServer` | `logs.tail` / `logs.search` / `logs.readRange`、`crash.list`、`crash.readFull`、`diagnostics.crash`、`diagnostics.crashSnapshot` | 下发 |
-| `Instance` | `fs.*`、`instance.*`、`mods.*`、`loader.*`、`repair.*`、`upgrade.*`、`backup.create` / `backup.restore`、`resources.install`、`launcher.openPage`、`diagnostics.startup` | 不下发 |
+| `Instance` | `fs.*`、`instance.*`、`mods.*`、`loader.*`、`repair.*`、`upgrade.*`、`backup.create` / `backup.restore`、`resources.install`、`launcher.openPage`、`diagnostics.startup`、`perf.sample` | 不下发 |
+| `Server` | `server.overview` | 下发（客户端会话反过来不下发） |
 
-规则只有一条：服务端会话（工具上下文只有 `serverPath`、没有客户端实例）不下发 `Instance` 工具 —— 那些工具在那里只会回「会话尚未锁定实例」。没锁实例的普通会话不隐藏任何工具，第一次实例工具调用会锁定主页当前实例；不在登记表里的工具（MCP）按 `Session`，不隐藏。
+规则两条：服务端会话（工具上下文只有 `serverPath`、没有客户端实例）不下发 `Instance` 工具 —— 那些工具在那里只会回「会话尚未锁定实例」；`Server` 工具反过来只在服务端会话里下发，客户端会话不下发。没锁实例的普通会话不隐藏任何 `Instance` 工具，第一次实例工具调用会锁定主页当前实例；不在登记表里的工具（MCP）按 `Session`，不隐藏。
 
-可用性由 `AgentController::toolAvailability()` 无副作用地现算（只读会话锁，不触发自动锁定）。`AgentCompositeToolEngine` 在 `schemas()` 里过滤、在 `invoke()` 里对硬调回 `missing_required_context` 并带 `unavailable: true`；每条用户消息的 `modelContext` 追加一行 `Tools not available in this session (server session, no client instance): …`，按前缀合并，整组不可用才写成 `fs.*`。
+可用性由 `AgentController::toolAvailability()` 无副作用地现算（只读会话锁，不触发自动锁定）。`AgentCompositeToolEngine` 在 `schemas()` 里过滤、在 `invoke()` 里对硬调回 `missing_required_context` 并带 `unavailable: true`（`scope` 写 `instance` 或 `server`，`serverSession` 写当前是哪一种）；每条用户消息的 `modelContext` 按会话类型追加一行 —— 服务端会话写 `Tools not available in this session (server session, no client instance): …` 并点名服务端取证工具，客户端会话写 `Tools not available in this session (client instance, no server attached): …`；都按前缀合并，整组不可用才写成 `fs.*` / `server.*`。
 
 ### 9.2 权限档与审批矩阵
 
@@ -493,6 +496,8 @@ MCP、联网、诊断命令是异步的：引擎先返回 `Status::Pending`，�
 | `crash.readFull` | 读整份报告（≤8 MB）；只回分段目录与每段摘要，原文脱敏后进 artifact；输出 ≤24 KB |
 | `mods.analyzeCompatibility` | 读每个 JAR 的本地声明对照实例：加载器不匹配、版本不兼容、缺前置、重复、损坏（可选/软依赖与错误加载器的内部 id 不计入缺前置，平台没问成时不逐文件报未知）；`offline=false` 时经确认后把 SHA-1 发给 Modrinth 补平台结论。`issues` 按严重度排序去重后只回前 20 条，同时给 `issueTotal`（去重后总数）与 `nextOffset`（还有下一页时为 20，否则 `null`），其余用 `mods.listIssues` 翻页取。完整文件清单写入逐项成行的标准 JSON 数组 artifact（`filesArtifactId`，兼容 JSON 解析并便于 `artifact.search` 按行检索），每条带 `enabled` 与 `declaredVersion`（JAR 里声明的版本号，文件名里的版本号经常是旧的），顶层另给 `enabledCount` / `disabledCount`，禁用文件不参与依赖判定（重复 mod 只算 `warning`）。真有依赖解不开时才读声明里的嵌套 JAR（`jars[].file`）：整批只起一个进程、嵌套条目全在内存里开，单个外层包最多 128 个、深度 2，结果按外层 SHA-1 缓存（缓存 schema 2，旧的那份只解前 8 个、一律作废）。版本区间按声明条目的语法判，三套语法共用 `ModVersionDeclaration` 一份比较器：`mods.toml` / `neoforge.mods.toml` 走 Maven（裸版本号是「推荐版本」，不限制版本，只有 `[a,b]` 这种集合才限制），Fabric / Quilt 走 Fabric 扩展 semver（含尾部 `-` 的空预发布下界，`^` 不看零主版本例外），其余走 semver 习惯；构建元数据（`+…`）按 SemVer §10 不参与优先级，`6.3.3+72073ef09e` 满足 `>=6.3.3`；预发布低于同数字段的正式版，边界比不出大小时仍保守判未知，不当成不兼容。平台要求的必需前置按项目号对已装清单，项目号对不上时再按那个项目可能对应的 mod id（slug 与标题归一化）对一遍**已启用文件提供的 id**（自己的 + `provides` + 嵌套 JAR），对得上就算已满足；停用文件提供的 id 不算 |
 | `mods.verifyFiles` | 逐个检查 `mods/` 下 JAR 的 zip 结构、大小、SHA-1；`platform=true` 时经同一份确认按哈希找回候选 |
+| `perf.sample` | 对会话锁定实例**正在运行**的游戏进程连续取样：`seconds` 1–60（默认 10），每 500 毫秒一拍。回 `cpu {samples, avgPercent, maxPercent, minPercent}`（进程占用的处理器时间按全部逻辑核归一）、`gpu {supported, samples, avgPercent, maxPercent, minPercent, engines[]}`（PDH `\GPU Engine(*)\Utilization Percentage` 按进程号筛出这个进程自己的那些条目，取各引擎的最大值 —— 各引擎相加会超过 100%）、`memory {workingSetAvgBytes, workingSetMaxBytes, privateMaxBytes}`、`series[]`（按秒取平均，最多 60 格）与一条证据。读不到显卡计数时 `gpu.supported=false`、处理器与内存照旧给；游戏没在运行回 `not_found`；打不开进程按 `permission_denied` / `not_found` 回。进程号与本机路径不进结果。量不出帧数：帧数要玩家在游戏里读 |
+| `server.overview` | 只在服务端会话里可用（客户端会话不下发）。三块事实：启动器记的那一份（端类型与是否已确认、装好没有、游戏/加载器版本、构建号、端口、EULA、Java 是否指定/自动、内存 MB 与自动/跟随全局、是否崩溃后自动重启；JVM 参数与备注里的本机路径换成 `<path>`）、盘上 `server.properties` 里与性能相关的 11 个键（`view-distance`、`simulation-distance`、`max-players`、`network-compression-threshold`、`max-tick-time`、`sync-chunk-writes`、`spawn-protection`、`online-mode`、`allow-flight`、`gamemode`、`difficulty`）与其余键的个数、`mods/` 与 `plugins/` 的 `.jar` 与 `.jar.disabled` 个数，以及 `logs/latest.log` 末尾 4 MB 里 `Can't keep up` 的次数与最后一次落后的毫秒/刻数与时刻。密码、种子、目录名与本机路径都不进结果；三块事实各带一条证据 |
 | `instance.integrity` | 8 秒预算，超时回部分结果并带 `truncated: true`（`checked` 只数真正核对过的那些，摘要写明「超过时间预算，只核对了前 N 个文件」）；只给分组计数；额外返回 `profile {ok, unknown, issues[]}`，摘要写出缺声明/缺文件数量；`profile.unknown=true` 且 `ok=true`（这一趟推不出可核对的坐标）时额外给 `profileNote`，说明 `ok` 只表示没发现问题、不表示核对过 |
 | `instance.classpath` | 只读：检查这个实例启动时真正会放进 classpath 的条目（客户端 jar / 库 / 兄弟 jar），给 `missing`（不在盘上的相对路径）、`missingCount`、`checked` 与按类别汇总的 `kindCounts`；默认 `detail=summary` 在 `missingCount == 0` 时省略 `entries` 并置 `entriesOmitted: true`，有缺失或显式传 `detail=full` 时返回逐条 `entries`（`kind` / `label` / `exists`）。判据与启动同源（`LauncherManager::classpathEntries()`，库走 `LibraryRules::libraryAllowed` + `artifactFor().hasPath()`，含只有 `name`、没有下载地址的那一类）；路径一律相对游戏根，不给盘符。宿主不支持时回 `unsupported_operation` |
 | `mods.list` | 默认给启用/停用数；`detail=full` 列文件名并逐次确认，≤2000 |
@@ -977,6 +982,8 @@ Collect → AwaitPlanApproval → Execute*（计划内的步骤一次批准覆�
 | 依赖感知二分 | 默认 8 次、最多 20 次启动；默认 45 min；每次启动 10–600 s；连续 3 次启动失败就停 |
 | 事务工作区自动授权 | 不设时效与启动次数；权限档 ≥ `auto` 时常开；事务结束不清授权只清事务绑定 |
 | 修复事务 | 范围 5 类；基线文件 ≤20000 个；范围总大小按实测批预算（省略 `diskBudgetMb` 时自动批 1.25 倍、不低于 512 MB，自动上限 8 GB、硬上限 32 GB）；实例整体 ≤16 GB、工作区卷剩余 ≥ 实例大小 + 1 GB；单实例同时 1 个活动事务；提交备份在 `versions/.wtfml/cache/backups/files/<id>`（`trigger=repair.commit`），上限取「不低于 512 MB 的本次事务预算」 |
+| `perf.sample` | `seconds` 1–60（默认 10），每 500 毫秒一拍；单槽，同时只采一次；结果按秒的序列最多 60 格 |
+| `server.overview` | `server.properties` 读 ≤256 KB；日志只扫末尾 4 MB；白名单 11 个键 |
 | 目录列表 / `fs.read` / `fs.write` | 2000 项 / 256 KB（最大 1 MB）/ 1 MB |
 | 归档只读检查 | 条目数 ≤20000；单条目解压后 ≤32 MB；压缩比 ≤200；`fs.listArchive` 一页 ≤500 条；`fs.readArchiveEntry` 一页 ≤256 KB；读盘原因报告 ≤256 KB、内联 ≤16 KB |
 | artifact 单会话配额 | 64 MB（按会话目录密文总字节；0 表示不限，只在测试里用） |
@@ -1000,6 +1007,7 @@ pwsh tools/check-agent-release.ps1                             # 发布检查（
 
 - 协议与客户端：SSE/分块边界、适配枚举、错误体保留、重试/取消、本地假服务器。
 - 会话与凭据：元数据/正文往返、损坏隔离、快照、整会话加密、Credential Manager + DPAPI 后备、脱敏。
+- 运行中进程取样与服务端概况：`perf.sample` 的 schema、作用域、参数越界、宿主未接入、没锁实例、游戏没在跑、打不开进程、单槽冲突、采样期间不并发、正常一趟经 sink 回来、中断与取消；摘要纯函数（平均/峰值/最低、按秒序列、显卡读不到、一拍都没有）；`server.overview` 的 schema、服务端/客户端会话的作用域、白名单键与其余键计数、`Can't keep up` 计数与最后一次的毫秒/刻数、`mods/` 与 `plugins/` 计数、JVM 参数与备注的路径遮挡、密码与种子不进输出、宿主不支持与服务端不在时的错误码。
 - 工具与安全：路径攻击矩阵、句柄级校验、三档权限与底线清单审批矩阵、D11 边界表、artifact 分离、实例锁、备份生命周期、诊断投影、工作流闸门、MCP 协议/确认闸/假服务器、联网地址策略（假传输）、诊断命令、测试启动参数/审批/里程碑、工作区登记与清理、事务基线/差异/设置增量/审批、崩溃规则加载与坏规则跳过、崩溃报告解析、嫌疑角色与置信度、mixin 配置归属、日志行索引与按行读取、模组声明解析、兼容性判定（加载器/版本/缺前置/重复/损坏/平台结论）、修复工具的审批与失败不改工作区、二分的缩减/依赖保留/组合冲突/不可复现/不一致/预算与工作区恢复、常驻提示词与 8 个内置 skill（预算、无崩溃签名、工具引用有效性、`skill.load` 与自动附上）、事务工作区自动授权与完全访问「已自动执行」卡及 4 类还原路径。
 - UI/集成：页面几何与状态、输入框权限档下拉与中英单行菜单、工具卡/审批卡/「已自动执行」卡及重开顺序锚点、MCP 管理器接线、实例目录日志/崩溃报告读取。
 - 性能基线：2000 条会话读写/加密、上下文投影、智能体页 2000 条消息（只摆末尾 200 条，数字见 perf-notes）。
@@ -1046,7 +1054,7 @@ pwsh tools/check-agent-release.ps1                             # 发布检查（
 
 ## 14. 现状、未覆盖与剩余计划
 
-已实现：聊天底座、文件工具、启动器工具、工作流、stdio MCP、联网与固定诊断命令、单一会话与 8 个按需 skill、三档权限与「已自动执行」撤销卡、隔离测试启动、修复事务、崩溃快照与日志检索、模组兼容与文件修复、依赖感知二分、事务工作区自动授权、资源搜索与安装、`play.*` 启动/安装游戏工具、游戏内提问（`game.*` 与启动时自动带上模组）与 HUD 跟随当前会话、发布检查脚本。核心计数与最近一次自动化结果见 [TEST_RUN_HISTORY](../archive/TEST_RUN_HISTORY.md)，Stage 5 的交付与代码位置见 [AGENT_AUTONOMY](../dev/AGENT_AUTONOMY.md)。
+已实现：聊天底座、文件工具、启动器工具、工作流、stdio MCP、联网与固定诊断命令、运行中进程取样（`perf.sample`）与服务端概况（`server.overview`）两个只读工具、单一会话与 8 个按需 skill、三档权限与「已自动执行」撤销卡、隔离测试启动、修复事务、崩溃快照与日志检索、模组兼容与文件修复、依赖感知二分、事务工作区自动授权、资源搜索与安装、`play.*` 启动/安装游戏工具、游戏内提问（`game.*` 与启动时自动带上模组）与 HUD 跟随当前会话、发布检查脚本。核心计数与最近一次自动化结果见 [TEST_RUN_HISTORY](../archive/TEST_RUN_HISTORY.md)，Stage 5 的交付与代码位置见 [AGENT_AUTONOMY](../dev/AGENT_AUTONOMY.md)。
 
 ### 14.1 自主修复能力与缺口
 

@@ -18,6 +18,7 @@
 #include "agent/AgentModToolEngine.hpp"
 #include "agent/AgentOperationReportTools.hpp"
 #include "agent/AgentPlayToolEngine.hpp"
+#include "agent/AgentPerfToolEngine.hpp"
 #include "agent/AgentRepairToolEngine.hpp"
 #include "agent/AgentRepairTransaction.hpp"
 #include "agent/AgentSkill.hpp"
@@ -391,10 +392,12 @@ void runAgentToolTests() {
         AgentWebTools webTools(nullptr);
         AgentCommandTools commandTools;
         AgentOperationReportTools operationReportTools(nullptr, {});
+        // 运行中进程的只读取样（`perf.sample`）。
+        AgentPerfToolEngine perfTools(nullptr, context);
         const QList<AgentToolEngine *> engines{&fileEngine, &launcherTools, &modTools, &repairTools,
                                               &testLaunch, &workflowEngine, &skillEngine, &playTools,
                                               &gameTools, &webTools, &commandTools,
-                                              &operationReportTools};
+                                              &operationReportTools, &perfTools};
         QStringList unhandled;
         for (const AgentToolSpec &spec : AgentToolRegistry::builtins()) {
             bool handled = false;
@@ -1344,12 +1347,15 @@ void runAgentToolTests() {
         check(groups.contains(QStringLiteral("fs.*")) && groups.contains(QStringLiteral("mods.*")) &&
                   groups.contains(QStringLiteral("loader.*")) && groups.contains(QStringLiteral("repair.*")) &&
                   !groups.contains(QStringLiteral("logs.*")) && !groups.contains(QStringLiteral("crash.*")) &&
-                  !groups.contains(QStringLiteral("resources.*")) && !groups.contains(QStringLiteral("play.*")),
-              "工具：不可用清单按前缀合并，日志、崩溃、平台搜索与 play.* 不在其中",
+                  !groups.contains(QStringLiteral("resources.*")) && !groups.contains(QStringLiteral("play.*")) &&
+                  !groups.contains(QStringLiteral("server.*")),
+              "工具：不可用清单按前缀合并，日志、崩溃、平台搜索、play.* 与 server.* 不在其中",
               groups.join(QStringLiteral(", ")));
-        check(AgentToolRegistry::unavailableGroups(unlocked).isEmpty() &&
-                  AgentToolRegistry::unavailableGroups(locked).isEmpty(),
-              "工具：客户端会话的不可用清单为空");
+        // 服务端工具反过来只在服务端会话里下发：客户端会话（锁没锁实例都一样）只藏 server.*。
+        check(AgentToolRegistry::unavailableGroups(unlocked) == QStringList{QStringLiteral("server.*")} &&
+                  AgentToolRegistry::unavailableGroups(locked) == QStringList{QStringLiteral("server.*")},
+              "工具：客户端会话的不可用清单只有服务端工具",
+              AgentToolRegistry::unavailableGroups(locked).join(QStringLiteral(", ")));
 
         const auto context = [](QString *) { return AgentToolContext{}; };
         AgentFileTools files;

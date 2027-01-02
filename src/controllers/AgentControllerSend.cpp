@@ -302,13 +302,20 @@ void AgentController::proceedSend(const QString &trimmed, const QList<EncodedAtt
     }
     // 服务端会话没有客户端实例：需要实例的工具这次不下发，把这件事告诉模型，
     // 免得它先去撞 `instance.context` 拿一句「会话尚未锁定实例」再换路。
-    const QStringList unavailable = AgentToolRegistry::unavailableGroups(toolAvailability());
+    const AgentToolAvailability availability = toolAvailability();
+    const QStringList unavailable = AgentToolRegistry::unavailableGroups(availability);
     if (!unavailable.isEmpty()) {
-        user.modelContext += QStringLiteral(
-            "\nTools not available in this session (server session, no client instance): %1. "
-            "Server evidence: logs.tail, logs.search, logs.readRange, crash.list, crash.readFull, "
-            "diagnostics.crashSnapshot.")
-            .arg(unavailable.join(QStringLiteral(", ")));
+        if (availability.serverSession) {
+            user.modelContext += QStringLiteral(
+                "\nTools not available in this session (server session, no client instance): %1. "
+                "Server evidence: logs.tail, logs.search, logs.readRange, crash.list, "
+                "crash.readFull, diagnostics.crashSnapshot, server.overview.")
+                .arg(unavailable.join(QStringLiteral(", ")));
+        } else {
+            user.modelContext += QStringLiteral(
+                "\nTools not available in this session (client instance, no server attached): %1.")
+                .arg(unavailable.join(QStringLiteral(", ")));
+        }
     }
     // 首轮带上锁定实例的概况（#499 第 4 项）：非崩溃提问的第一轮必跑一次 `instance.context`
     // 才能拿到 MC 版本与加载器。只在本会话的第一条用户消息上给一次，读不到实例事实就不给。

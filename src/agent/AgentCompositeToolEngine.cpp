@@ -378,20 +378,29 @@ AgentToolResult AgentCompositeToolEngine::invoke(const Agent::ToolCall &call) {
         return result;
     }
     // 可用性先于阶段闸：这一发在本会话里根本用不了，不必先判计划、也不必弹审批。
-    if (!AgentToolRegistry::availableInSession(routed.name, currentAvailability())) {
+    const AgentToolAvailability availability = currentAvailability();
+    if (!AgentToolRegistry::availableInSession(routed.name, availability)) {
         AgentToolResult result;
         result.status = AgentToolResult::Status::Error;
-        result.summary = QCoreApplication::translate(
-                             "AgentCompositeToolEngine",
-                             "服务端会话没有客户端实例，该工具不可用：%1。服务端证据请使用 logs.* / crash.* / diagnostics.crashSnapshot。")
-                             .arg(routed.name);
+        if (availability.serverSession) {
+            result.summary = QCoreApplication::translate(
+                                 "AgentCompositeToolEngine",
+                                 "服务端会话没有客户端实例，该工具不可用：%1。服务端证据请使用 logs.* / crash.* / diagnostics.crashSnapshot。")
+                                 .arg(routed.name);
+        } else {
+            result.summary = QCoreApplication::translate(
+                                 "AgentCompositeToolEngine",
+                                 "这个会话关联的是客户端实例，服务端工具不可用：%1。服务端概况要在服务端会话里查。")
+                                 .arg(routed.name);
+        }
         result.error.kind = Agent::ErrorKind::ToolError;
         result.error.message = result.summary;
-        result.data = QJsonObject{{QStringLiteral("unavailable"), true},
-                                  {QStringLiteral("scope"), QStringLiteral("instance")},
-                                  {QStringLiteral("serverSession"), true},
-                                  {QStringLiteral("errorCode"),
-                                   QStringLiteral("missing_required_context")}};
+        result.data = QJsonObject{
+            {QStringLiteral("unavailable"), true},
+            {QStringLiteral("scope"),
+             availability.serverSession ? QStringLiteral("instance") : QStringLiteral("server")},
+            {QStringLiteral("serverSession"), availability.serverSession},
+            {QStringLiteral("errorCode"), QStringLiteral("missing_required_context")}};
         if (m_workflow != nullptr) m_workflow->recordResult(routed, result);
         return result;
     }

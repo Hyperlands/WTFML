@@ -10,6 +10,7 @@
 #include "AgentLauncherTools.hpp"
 #include "AgentModToolEngine.hpp"
 #include "AgentOperationReportTools.hpp"
+#include "AgentPerfToolEngine.hpp"
 #include "AgentPlayToolEngine.hpp"
 #include "AgentSkillLibrary.hpp"
 #include "AgentSkillToolEngine.hpp"
@@ -382,6 +383,8 @@ const QHash<QString, AgentToolScope> &scopeTable() {
         {QStringLiteral("crash.readFull"), AgentToolScope::InstanceOrServer},
         {QStringLiteral("diagnostics.crash"), AgentToolScope::InstanceOrServer},
         {QStringLiteral("diagnostics.crashSnapshot"), AgentToolScope::InstanceOrServer},
+        // 只在服务端会话里能用
+        {QStringLiteral("server.overview"), AgentToolScope::Server},
         // 必须有锁定的客户端实例
         {QStringLiteral("fs.list"), AgentToolScope::Instance},
         {QStringLiteral("fs.listNames"), AgentToolScope::Instance},
@@ -395,6 +398,7 @@ const QHash<QString, AgentToolScope> &scopeTable() {
         {QStringLiteral("instance.repairCore"), AgentToolScope::Instance},
         {QStringLiteral("instance.testLaunch"), AgentToolScope::Instance},
         {QStringLiteral("diagnostics.startup"), AgentToolScope::Instance},
+        {QStringLiteral("perf.sample"), AgentToolScope::Instance},
         {QStringLiteral("mods.list"), AgentToolScope::Instance},
         {QStringLiteral("mods.setEnabled"), AgentToolScope::Instance},
         {QStringLiteral("mods.remove"), AgentToolScope::Instance},
@@ -448,7 +452,10 @@ QStringList AgentToolRegistry::toolsWithoutScope() {
 
 bool AgentToolRegistry::availableInSession(const QString &internalName,
                                            const AgentToolAvailability &availability) {
-    if (scopeOf(internalName) != AgentToolScope::Instance) return true;
+    const AgentToolScope scope = scopeOf(internalName);
+    // 只在服务端会话里能用的工具反过来：客户端会话不下发。
+    if (scope == AgentToolScope::Server) return availability.serverSession;
+    if (scope != AgentToolScope::Instance) return true;
     return !(availability.serverSession && !availability.instanceLocked);
 }
 
@@ -700,6 +707,8 @@ QList<AgentToolSpec> buildSpecs() {
     list.append(AgentPlayToolEngine::specs());
     // 游戏内提问（#204）：三个只读查询，线上名 `game_*`。只在开关打开时下发（AgentSkill）。
     list.append(AgentGameToolEngine::specs());
+    // 运行中进程的只读取样（`perf.sample`）。
+    list.append(AgentPerfToolEngine::specs());
     return list;
 }
 

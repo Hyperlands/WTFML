@@ -51,6 +51,7 @@ enum class AgentToolScope {
     Session,          ///< 不依赖实例：artifact.*、workflow.*、启动器级查询、play.*
     Instance,         ///< 必须有锁定的客户端实例：fs.*、mods.*、repair.*、loader.* 等
     InstanceOrServer, ///< 客户端实例或服务端会话都能用：logs.*、crash.*、崩溃快照
+    Server,           ///< 只在服务端会话里能用：server.overview
 };
 
 /// 本会话的工具可用性事实。只读会话锁，**不触发自动锁定**（工具上下文那一条会锁实例）。
