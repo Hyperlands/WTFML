@@ -11,7 +11,8 @@
     做的事（按顺序，任何一步不对就整个失败，不留半份产物）：
 
     1. 核对工具链：构建目录用的 g++ 必须是正式包那套 MinGW 13.1.0，exe 里的 Qt 构建串必须
-       含 `static release build; by GCC 13.1.0`；不符就停下，输出目录都不创建；
+       含 `static release build; by GCC 13.1.0`，所用静态 Qt 的 `qtcore-config.h` 必须是关掉
+       时区名称表的那份（`QT_FEATURE_timezone -1`）；不符就停下，输出目录都不创建；
     2. 读原 exe 的 SHA-256 与导入 DLL 清单；
     3. 复制一份到输出目录，只对**副本**跑 `strip.exe --strip-unneeded`；
     4. 再读一次副本的导入清单，必须和原件逐条相同（去掉的是符号，不是依赖）；
@@ -101,6 +102,18 @@ $qtBuild = Get-QtBuildString $exe
 if ($qtBuild -notlike "*$expectedQt*") {
     $found = if ($qtBuild) { $qtBuild } else { 'exe 里没有找到 Qt 构建串' }
     throw "exe 里的 Qt 构建串不符：实际「$found」，期望含「$expectedQt」；工具链约定见 docs/dev/BUILDING.md「构建」。"
+}
+
+# 静态 Qt 得是关掉时区名称表的那份：旧那份多带 4 MB 的时区表，exe 与更新补丁都会变大。
+$qtCoreLine = Select-String -LiteralPath (Join-Path $build 'CMakeCache.txt') `
+    -Pattern '^Qt6Core_DIR:[^=]+=(.+)$' | Select-Object -First 1
+if (-not $qtCoreLine) { throw "这个构建目录里没有 Qt6Core_DIR：$build" }
+$qtCoreDir = $qtCoreLine.Matches[0].Groups[1].Value.Trim() -replace '/', '\'
+$qtConfig = Join-Path (Split-Path (Split-Path (Split-Path $qtCoreDir -Parent) -Parent) -Parent) 'include\QtCore\qtcore-config.h'
+if (-not (Test-Path -LiteralPath $qtConfig)) { throw "构建目录用的静态 Qt 里没有特性头：$qtConfig；用 D:/Qt/static-6.10.1-mingw13-slim/install 重编，见 docs/dev/BUILDING.md「构建」。" }
+$timezone = Select-String -LiteralPath $qtConfig -Pattern '^#define QT_FEATURE_timezone (-?\d+)$' | Select-Object -First 1
+if (-not $timezone -or $timezone.Matches[0].Groups[1].Value -ne '-1') {
+    throw "构建目录用的静态 Qt 还带着时区名称表（$qtConfig 里 QT_FEATURE_timezone 不是 -1）：用 D:/Qt/static-6.10.1-mingw13-slim/install 那份重编，见 docs/dev/BUILDING.md「构建」。"
 }
 
 foreach ($tool in @('strip.exe', 'objdump.exe', 'objcopy.exe')) {

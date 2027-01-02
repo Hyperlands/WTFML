@@ -39,7 +39,7 @@ if(WTFML_I18N)
             set(_wtfml_lrelease "$<TARGET_FILE:Qt6::lrelease>")
         else()
             # 本机默认查找位置：**当前这套 Qt 自己的 bin**（qmake 在哪、lrelease 就在哪）、
-            # QTDIR，以及这台开发机上那份动态 Qt —— 静态 Qt（static-6.10.1-mingw13）只编了
+            # QTDIR，以及这台开发机上那份动态 Qt —— 静态 Qt（static-6.10.1-mingw13-slim）只编了
             # qtbase，没有 lrelease。
             get_target_property(_wtfml_qmake Qt6::qmake IMPORTED_LOCATION)
             if(_wtfml_qmake)
@@ -1295,6 +1295,27 @@ endif()
 # 两个都是系统库，**不发任何东西**。
 if(WIN32)
     target_link_libraries(WTFMinecraftLauncher PRIVATE crypt32 advapi32 ole32 shlwapi windowscodecs dwmapi shell32 uuid winhttp bcrypt cabinet)
+endif()
+
+# 只对静态 Qt 的 Release 压体积：静态 Qt 就是发出去的单文件那一份，动态 Qt 的开发与 CI 构建保持默认。
+get_target_property(_wtfml_qtcore_type Qt6::Core TYPE)
+if(MINGW AND _wtfml_qtcore_type STREQUAL "STATIC_LIBRARY")
+    # -Os 让自家代码与 moc 的 .text 少约 11 MB，再加 -fno-ipa-sra 少 0.4 MB，数据见 docs/dev/perf-notes/RELEASE_SIZE.md。
+    target_compile_options(WTFMinecraftLauncher PRIVATE
+        $<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:CXX>>:-Os;-fno-ipa-sra>)
+    # GCC 13.1 加 -Os 的 C++23 代码会多带一份等价的 std::type_info::operator==，
+    # 这里让链接取第一份；动态 Qt 的普通链接不经过这条，真正的重复定义仍会报错。
+    target_link_options(WTFMinecraftLauncher PRIVATE
+        $<$<CONFIG:Release>:-Wl,--allow-multiple-definition>)
+    # 这四份是逐像素循环，-Os 会拖慢内层循环：单独留 -O3，也跳过按 -Os 建的预编译头。
+    set_source_files_properties(
+        ui/Glass.cpp
+        ui/SkinModel.cpp
+        ui/BrandMark.cpp
+        src/manage/ItemIcons.cpp
+        PROPERTIES
+            COMPILE_OPTIONS "$<$<CONFIG:Release>:-O3>"
+            SKIP_PRECOMPILE_HEADERS ON)
 endif()
 
 if(WTFML_BUILD_TESTS)

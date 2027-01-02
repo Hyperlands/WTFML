@@ -8,8 +8,7 @@
  * - 请求里只放搜索词、网址和目标（goal），不带位置、语言、用户标识；
  * - 解析只信 http/https 网址，日期统一成 yyyy-MM-dd，失败一律落到 Unavailable / BadKey / Limited。
  *
- * 请求与返回字段的依据是 `任务书/智能体联网搜索-来源实测.md` 第十节与
- * `.tongxi/_websearch/docs/providers/` 里的官方文档原文。实际调用过的只有免密钥的 Exa 与 Parallel，
+ * 请求与返回字段按各家官方接口文档写。实际调用过的只有免密钥的 Exa 与 Parallel，
  * 带密钥的各家只按文档示例验过解析。
  */
 
@@ -457,7 +456,7 @@ QString normalizeDateValue(const QJsonValue &value) {
         if (!std::isfinite(number) || number <= 0) return QString();
         qint64 seconds = static_cast<qint64>(number);
         if (seconds > 100000000000LL) seconds /= 1000;
-        const QDateTime dateTime = QDateTime::fromSecsSinceEpoch(seconds, QTimeZone::utc());
+        const QDateTime dateTime = QDateTime::fromSecsSinceEpoch(seconds, QTimeZone(QTimeZone::UTC));
         return dateTime.isValid() ? dateTime.date().toString(QStringLiteral("yyyy-MM-dd"))
                                   : QString();
     }
