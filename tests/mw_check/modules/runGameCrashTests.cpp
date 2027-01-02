@@ -543,8 +543,9 @@ void runGameCrashTests() {
 
         // ---------- ⑮ 崩溃卡片上点「使用智能体询问」⇒ 二级弹窗；「取消」回到卡片 ----------
         //
-        // 卡片那一层现在多接一张二级弹窗（使用已有对话或新建对话）。这里量两件事：那张弹窗
-        // 上面写的是哪一句，以及按「取消」之后是不是真的回到崩溃卡片（卡片重摆一次）。
+        // 卡片那一层现在多接一张二级弹窗（使用已有对话或新建对话）。这里量三件事：那张弹窗
+        // 上面写的是哪一句，按「取消」之后是不是真的回到崩溃卡片（卡片重摆一次），以及重摆
+        // 回来的那一张能不能只靠**点卡片外面**收掉。
         if (crashController != nullptr) {
             qunsetenv("WTFML_SUPPRESS_CRASH_DIALOG");
             QCoreApplication::instance()->setProperty("wtfml.suppressCrashDialog", false);
@@ -556,6 +557,7 @@ void runGameCrashTests() {
                 int pickerShown = 0;
                 QString pickerText;
                 bool cardBackAfterCancel = false;
+                bool pressedOutsideCard = false;
                 auto *driver = new QTimer(qApp);
                 QObject::connect(driver, &QTimer::timeout, driver, [&, driver] {
                     InlineMessageBox *box = currentPrompt();
@@ -574,10 +576,34 @@ void runGameCrashTests() {
                     ++cardShown;
                     if (cardShown == 1) {
                         clickPromptButton(1);  // 「使用智能体询问」
-                    } else {
-                        cardBackAfterCancel = true;
-                        clickPromptButton(2);  // 「取消」：把卡片收掉
+                        return;
                     }
+                    cardBackAfterCancel = true;
+                    // 重摆回来的这一张用**点卡片外面**收掉：这一档只该收起卡片（clickedIndex
+                    // 停在 -1 ⇒ 不导出、不转交）。收掉发生在 `execPrompt()` 那层事件循环退出去
+                    // 之后，所以断言摆在下面。
+                    OverlayHost *host = currentOverlay();
+                    if (host == nullptr) {
+                        clickPromptButton(2);  // 兜底：找不到覆盖层就点「取消」
+                        return;
+                    }
+                    const QRect cardRect = host->promptCardWidget() != nullptr
+                                               ? host->promptCardWidget()->geometry()
+                                               : QRect();
+                    QPoint pressPoint;
+                    for (const QPoint &candidate :
+                         {QPoint(4, 4), QPoint(host->width() - 4, 4), QPoint(4, host->height() - 4),
+                          QPoint(host->width() - 4, host->height() - 4)}) {
+                        if (!cardRect.contains(candidate)) {
+                            pressPoint = candidate;
+                            break;
+                        }
+                    }
+                    QMouseEvent press(QEvent::MouseButtonPress, QPointF(pressPoint),
+                                      QPointF(pressPoint), Qt::LeftButton, Qt::LeftButton,
+                                      Qt::NoModifier);
+                    QApplication::sendEvent(host, &press);
+                    pressedOutsideCard = true;
                 });
                 driver->start(10);
                 // 兜底：万一哪一步没按预期走，别把这一节（和整个可执行文件）卡在嵌套事件循环里。
@@ -603,6 +629,11 @@ void runGameCrashTests() {
                 check(pickerText == QStringLiteral("使用已有对话或新建对话"),
                       "★★ T34.15 二级弹窗上面那句是「使用已有对话或新建对话」", pickerText);
                 check(cardBackAfterCancel, "★ T34.15 「取消」之后回到上一级（崩溃卡片）");
+                check(pressedOutsideCard && currentPrompt() == nullptr,
+                      "★★ T34.15 点卡片外面只把卡片收掉（不导出、不转交、不再重摆）",
+                      QStringLiteral("点外面 %1 / 卡片 %2 次")
+                          .arg(pressedOutsideCard ? 1 : 0)
+                          .arg(cardShown));
             }
             qputenv("WTFML_SUPPRESS_CRASH_DIALOG", QByteArrayLiteral("1"));
             QCoreApplication::instance()->setProperty("wtfml.suppressCrashDialog", true);

@@ -275,11 +275,12 @@ void CrashReportController::presentCrashDialog(Tasks::TaskId id) {
         text += tr("\n\n如为偶发，可先重启游戏；反复出现时，建议先按上述提示处理，再导出报告。");
 
     // 一排三颗：导出错误报告 / 使用智能体询问 / 取消。默认那颗是「取消」（回车 = 收掉卡片，
-    // 不替用户导出或转交）。
+    // 不替用户导出或转交）。Esc 照旧收卡片；点卡片外面也只收卡片 —— `execPrompt()` 的
+    // `dismissOnOutsideClick` 默认是 false，不显式打开的话点外面什么都不会发生。
     const QStringList actions{tr("导出错误报告"), tr("使用智能体询问"), tr("取消")};
     for (;;) {
         InlineMessageBox box(MessageKind::Warning, tr("游戏已崩溃"), text, actions, 2, -1);
-        m_overlay->execPrompt(&box);
+        m_overlay->execPrompt(&box, true);
         const int clicked = box.clickedIndex();
         if (clicked == 0) {
             exportReport(QString::number(id));
