@@ -34,12 +34,15 @@ GitHub 发版页面上中英两段都显示，读者自己选着看。版本号�
 
 ## 自动更新文件：工作流补传
 
-启动器靠每个正式版多传的三个文件自动更新：`update.json`、`update.json.sig` 和若干 `*.wtfmpatch`。发版的人照旧在 GitHub 上手动写发版说明、发布正式版；这三个文件由 `.github/workflows/update-manifest.yml` 在发布后补传到该版本的发布页，不改动已有文件。标记为预发布的版本不生成，也不上传。
+启动器靠每个正式版多传的三个文件自动更新：`update.json`、`update.json.sig` 和一份 `.wtfmpatch`（上一个正式版到本版）。发版的人照旧在 GitHub 上手动写发版说明、发布正式版；这三个文件由 `.github/workflows/update-manifest.yml` 在发布后补传到该版本的发布页，不改动已有文件。标记为预发布的版本不生成，也不上传。
 
-工作流取本版的 `WTFMinecraftLauncher-v<版本>.exe` 和 `.zip`，再取版本号比本次标签小的最近 5 个带 exe 的正式版，用 `tools/make_update.py` 做补丁、写清单，用仓库 secret `UPDATE_SIGNING_KEY` 签名，然后按「先 `*.wtfmpatch` 和 `update.json.sig`，最后 `update.json`」的顺序上传。私钥只传进跑脚本的那一步，脚本签完还会用程序内置的公钥验一遍，两者不是一对就失败。
+工作流取本版的 `WTFMinecraftLauncher-v<版本>.exe` 和 `.zip`，再取比本次标签小、带 exe 的正式版里版本号最大的那一个，用 `tools/make_update.py` 做补丁、写清单，用仓库 secret `UPDATE_SIGNING_KEY` 签名，然后按「先 `.wtfmpatch` 和 `update.json.sig`，最后 `update.json`」的顺序上传。私钥只传进跑脚本的那一步，脚本签完还会用程序内置的公钥验一遍，两者不是一对就失败。
 
+隔了几版的启动器依次套用以前各版的补丁，所以每版只做一份。脚本读上一版的 `update.json`，验签并核对 exe 之后，把它列过、各版发布页上还在的补丁记进新清单的 `chain`，不重新上传；已经从发布页删掉的跳过，日志里列出来。上一版没有清单、验签不过或 exe 换过时，`chain` 留空，日志里写明原因，隔了几版的启动器改下 zip。
+
+- 以前各版发布页上的 `.wtfmpatch` 不能删，也不能换成别的内容：清单里记着它们的校验值，接力要用。从 0.8.1 及更早版本出发的补丁除外：那些版本没有自动更新，不会来下载。
 - exe 和 zip 的文件名保持 `WTFMinecraftLauncher-v<版本>.exe`、`WTFMinecraftLauncher-v<版本>.zip`，zip 根目录里放同一个 exe；对不上时脚本报错退出，不生成清单。
-- 发布后如果更换了 exe 或 zip，要在 Actions 里选 Update manifest 点「Run workflow」填这个标签补做一次，否则清单和文件对不上。
+- 发布后如果更换了 exe 或 zip，要在 Actions 里选 Update manifest 点「Run workflow」填这个标签补做一次，否则清单和文件对不上。之后已经发过更新的正式版时，再按版本从旧到新逐个补做，接力才能重新接上。
 - 工作流红了同样点「Run workflow」补做。同名文件会被覆盖（`--clobber`），已经传上去的文件不用手工删。那次运行的 artifact 里也有全套文件，可以手工上传。
 - 补传还是失败时，先看日志里是缺 Secret、私钥和公钥不是一对，还是补丁还原校验没过；这几种都会在写 `update.json` 之前停下。
 

@@ -20,6 +20,9 @@ struct Package {
     QString name;
     qint64 size = 0;
     QString sha256;
+    QString tag;        ///< 文件在哪个版本的发布页上
+    QString to;         ///< 还原或解出的 exe 的 SHA-256
+    qint64 toSize = 0;  ///< 还原或解出的 exe 的大小
 };
 
 struct Manifest {
@@ -28,10 +31,15 @@ struct Manifest {
     qint64 exeSize = 0;
     QString exeSha256;
     QList<Package> packages;  ///< 恰好一个 zip，其余是补丁
+    QList<Package> chain;     ///< 以前各版发布页上的补丁，用来接到 packages 里的补丁
 };
 
 /// 任何一处不合格式都回 nullopt。
 std::optional<Manifest> parseManifest(const QByteArray &json);
+
+/// 从 @p localSha256 这个程序更新到清单那一版要依次套用的补丁。
+/// 接不上、绕成一圈、或接力合计不小于 zip 时为空，调用方下 zip。
+QList<Package> patchRoute(const Manifest &manifest, const QString &localSha256);
 
 /// @p signature 是 64 字节 r||s 的 base64；@p publicKey 是 64 字节 X||Y。非 Windows 一律回假。
 bool verifySignature(const QByteArray &data, const QByteArray &signature, const QByteArray &publicKey);
