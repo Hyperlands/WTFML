@@ -79,6 +79,13 @@ public:
     void setLimits(const Limits &limits) { m_limits = limits; }
     Limits limits() const { return m_limits; }
 
+    /// 本会话的工具可用性（服务端会话、游戏内提问那一回合）。与复合引擎同一个提供者；
+    /// 控制器自己那两个工具也按它过滤，没接提供者时按「什么都能用」。
+    using AvailabilityProvider = std::function<AgentToolAvailability()>;
+    void setAvailabilityProvider(AvailabilityProvider provider) {
+        m_availability = std::move(provider);
+    }
+
     /// 当前权限档（#B3）：控制器从 `AgentSettings::permissionMode()` 同步。缺省 Ask（最保守档），
     /// 只有「自动审批」/「完全访问」才自动放行只读工具的追加预算申请。
     void setPermissionMode(AgentPermissionMode mode) { m_permissionMode = mode; }
@@ -230,6 +237,7 @@ private:
 
     AgentToolEngine *m_inner = nullptr;
     AgentWorkflow *m_workflow = nullptr;
+    AvailabilityProvider m_availability;
     Limits m_limits;
     /// 权限档（#B3）：只影响 `workflow.requestBudget` 的自动放行。
     AgentPermissionMode m_permissionMode = AgentPermissionMode::Ask;

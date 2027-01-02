@@ -348,6 +348,7 @@ void AgentController::approveToolForTest(bool approved) { onApproval(approved); 
 
 AgentToolAvailability AgentController::toolAvailability() const {
     AgentToolAvailability availability;
+    availability.inGameTurn = m_turnInGame;
     const AgentInstanceLock &lock = m_session.meta.instanceLock;
     if (lock.server) {
         // 服务端会话：工具上下文只给 serverPath，客户端实例工具永远拿不到 instanceId。

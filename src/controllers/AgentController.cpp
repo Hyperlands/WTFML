@@ -246,6 +246,8 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
     m_execution = new AgentExecutionController();
     m_execution->setEngine(m_compositeEngine);
     m_execution->setWorkflow(&m_workflow);
+    // 控制器自己那两个工具也按同一份可用性过滤（游戏内提问那一回合只留上报阻塞）。
+    m_execution->setAvailabilityProvider([this] { return toolAvailability(); });
     // 权限档（#B3）：只读工具的追加预算申请在「自动审批」/「完全访问」下自动放行。
     m_execution->setPermissionMode(m_permissionMode);
     m_execution->onCrashDetected = [this](const QString &crashKey, bool isNew) {
@@ -352,6 +354,7 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
             });
     connect(m_loop, &AgentLoop::turnFailed, this, [this](const Agent::Error &error) {
         // 失败收尾前先把手里的正文刷进会话，再走原来的失败处理。
+        m_turnInGame = false;
         flushAssistantUpdate();
         noteUnfinishedIncident();
         m_session.pendingApproval = {};
@@ -378,6 +381,7 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
     connect(m_loop, &AgentLoop::turnFinished, this, [this](const Agent::Message &message) {
         // 收尾这一份就是终态：攒着的流式旧稿（状态还是 Streaming）一定得丢掉，
         // 否则它晚一步落地，会话又回到「正在生成…」。
+        m_turnInGame = false;
         m_streamTimer->stop();
         m_streamPendingValid = false;
         m_streamPending = {};

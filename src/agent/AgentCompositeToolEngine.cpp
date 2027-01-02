@@ -382,7 +382,12 @@ AgentToolResult AgentCompositeToolEngine::invoke(const Agent::ToolCall &call) {
     if (!AgentToolRegistry::availableInSession(routed.name, availability)) {
         AgentToolResult result;
         result.status = AgentToolResult::Status::Error;
-        if (availability.serverSession) {
+        if (availability.inGameTurn) {
+            result.summary = QCoreApplication::translate(
+                                 "AgentCompositeToolEngine",
+                                 "游戏内提问只答不改，这一回合不提供这个工具：%1。改动要等玩家退出游戏后在启动器里做。")
+                                 .arg(routed.name);
+        } else if (availability.serverSession) {
             result.summary = QCoreApplication::translate(
                                  "AgentCompositeToolEngine",
                                  "服务端会话没有客户端实例，该工具不可用：%1。服务端证据请使用 logs.* / crash.* / diagnostics.crashSnapshot。")
@@ -398,9 +403,15 @@ AgentToolResult AgentCompositeToolEngine::invoke(const Agent::ToolCall &call) {
         result.data = QJsonObject{
             {QStringLiteral("unavailable"), true},
             {QStringLiteral("scope"),
-             availability.serverSession ? QStringLiteral("instance") : QStringLiteral("server")},
+             availability.inGameTurn
+                 ? QStringLiteral("in-game")
+                 : (availability.serverSession ? QStringLiteral("instance")
+                                               : QStringLiteral("server"))},
             {QStringLiteral("serverSession"), availability.serverSession},
-            {QStringLiteral("errorCode"), QStringLiteral("missing_required_context")}};
+            {QStringLiteral("inGameTurn"), availability.inGameTurn},
+            {QStringLiteral("errorCode"), availability.inGameTurn
+                                              ? QStringLiteral("unsupported_operation")
+                                              : QStringLiteral("missing_required_context")}};
         if (m_workflow != nullptr) m_workflow->recordResult(routed, result);
         return result;
     }

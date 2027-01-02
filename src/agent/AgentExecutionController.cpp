@@ -294,9 +294,14 @@ QJsonArray AgentExecutionController::schemas() const {
     QJsonArray result;
     if (m_inner != nullptr) result = m_inner->schemas();
     const AgentSkill skill = m_workflow != nullptr ? m_workflow->skill() : AgentSkill{};
-    const auto append = [&result, &skill](const QString &name, const QString &description,
-                                          const QJsonObject &schema) {
+    const AgentToolAvailability availability =
+        m_availability ? m_availability() : AgentToolAvailability{};
+    const auto append = [&result, &skill, &availability](const QString &name,
+                                                         const QString &description,
+                                                         const QJsonObject &schema) {
         if (!skill.allowedTools.isEmpty() && !skill.allows(name)) return;
+        // 游戏内提问那一回合只留 `workflow.reportBlocked`：追加预算那一条用不上。
+        if (!AgentToolRegistry::availableInSession(name, availability)) return;
         AgentToolSpec spec;
         spec.name = name;
         spec.description = description;
@@ -419,6 +424,19 @@ AgentToolResult AgentExecutionController::invokeOwnTool(const Agent::ToolCall &c
 
     AgentToolResult result;
     if (handled != nullptr) *handled = true;
+    // 没下发的工具硬调：当场说清，不给额度也不上报成功。
+    if (m_availability && !AgentToolRegistry::availableInSession(
+                              internal, m_availability())) {
+        result.status = AgentToolResult::Status::Error;
+        result.summary = QCoreApplication::translate(
+            "AgentExecutionController", "这一回合不提供这个工具：%1。").arg(internal);
+        result.error.kind = Agent::ErrorKind::ToolError;
+        result.error.message = result.summary;
+        result.data = QJsonObject{{QStringLiteral("unavailable"), true},
+                                  {QStringLiteral("errorCode"),
+                                   QStringLiteral("unsupported_operation")}};
+        return result;
+    }
     QString problem;
     const AgentToolSpec spec = internal == budgetToolName()
                                    ? AgentToolSpec{budgetToolName(), QString(),

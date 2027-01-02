@@ -1403,6 +1403,55 @@ void runAgentToolTests() {
                   refused.data.value(QStringLiteral("errorCode")).toString() ==
                       QStringLiteral("missing_required_context"),
               "工具：服务端会话硬调实例工具当场拒绝", refused.summary);
+
+        // 游戏内提问那一回合：只答不改，工具表收窄到查游戏、联网、加载手册与上报阻塞。
+        AgentToolAvailability inGame;
+        inGame.instanceLocked = true;
+        inGame.inGameTurn = true;
+        check(AgentToolRegistry::availableInSession(QStringLiteral("game.context"), inGame) &&
+                  AgentToolRegistry::availableInSession(QStringLiteral("web.search"), inGame) &&
+                  AgentToolRegistry::availableInSession(QStringLiteral("skill.load"), inGame) &&
+                  AgentToolRegistry::availableInSession(QStringLiteral("workflow.reportBlocked"),
+                                                        inGame) &&
+                  !AgentToolRegistry::availableInSession(QStringLiteral("fs.read"), inGame) &&
+                  !AgentToolRegistry::availableInSession(QStringLiteral("mods.list"), inGame) &&
+                  !AgentToolRegistry::availableInSession(QStringLiteral("play.launch"), inGame) &&
+                  !AgentToolRegistry::availableInSession(QStringLiteral("workflow.submitPlan"),
+                                                         inGame) &&
+                  !AgentToolRegistry::availableInSession(QStringLiteral("mcp__x__y"), inGame),
+              "工具：游戏内提问那一回合只留查游戏、联网、加载手册与上报阻塞");
+        const QStringList inGameGroups = AgentToolRegistry::unavailableGroups(inGame);
+        check(inGameGroups.contains(QStringLiteral("fs.*")) &&
+                  inGameGroups.contains(QStringLiteral("mods.*")) &&
+                  inGameGroups.contains(QStringLiteral("play.*")) &&
+                  inGameGroups.contains(QStringLiteral("repair.*")) &&
+                  !inGameGroups.contains(QStringLiteral("game.*")) &&
+                  !inGameGroups.contains(QStringLiteral("web.*")) &&
+                  !inGameGroups.contains(QStringLiteral("skill.*")),
+              "工具：游戏内提问那一回合的不可用清单按组合并",
+              inGameGroups.join(QStringLiteral(", ")));
+
+        AgentCompositeToolEngine inGameComposite;
+        inGameComposite.addEngine(&fileEngine);
+        inGameComposite.addEngine(&workflowEngine);
+        inGameComposite.addEngine(&skillEngine);
+        inGameComposite.setAvailabilityProvider([inGame] { return inGame; });
+        const QStringList inGameTools = namesOf(inGameComposite);
+        check(!inGameTools.contains(QStringLiteral("fs_read")) &&
+                  !inGameTools.contains(QStringLiteral("workflow_submitPlan")) &&
+                  inGameTools.contains(QStringLiteral("skill_load")),
+              "工具：游戏内提问那一回合的工具表去掉文件与工作流工具、保留 skill.load",
+              inGameTools.join(QStringLiteral(", ")));
+        const AgentToolResult refusedInGame = inGameComposite.invoke(callFor(
+            QStringLiteral("fs.read"), QJsonObject{{QStringLiteral("path"), QStringLiteral("config/a.toml")}}));
+        check(refusedInGame.status == AgentToolResult::Status::Error &&
+                  refusedInGame.data.value(QStringLiteral("unavailable")).toBool() &&
+                  refusedInGame.data.value(QStringLiteral("scope")).toString() ==
+                      QStringLiteral("in-game") &&
+                  refusedInGame.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("unsupported_operation") &&
+                  refusedInGame.summary.contains(QStringLiteral("只答不改")),
+              "工具：游戏内提问那一回合硬调写工具当场拒绝", refusedInGame.summary);
     }
 
     // ---------- P1：高频参数别名与 modelSchema 下限说明 ----------

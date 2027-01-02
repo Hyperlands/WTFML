@@ -450,8 +450,19 @@ QStringList AgentToolRegistry::toolsWithoutScope() {
     return missing;
 }
 
+bool AgentToolRegistry::allowedInGameTurn(const QString &internalName) {
+    if (internalName.startsWith(QLatin1String("game.")) ||
+        internalName.startsWith(QLatin1String("web."))) {
+        return true;
+    }
+    return internalName == QStringLiteral("skill.load") ||
+           internalName == QStringLiteral("workflow.reportBlocked");
+}
+
 bool AgentToolRegistry::availableInSession(const QString &internalName,
                                            const AgentToolAvailability &availability) {
+    // 游戏内提问那一回合先判：只答不改，其余作用域规则都不必再看。
+    if (availability.inGameTurn) return allowedInGameTurn(internalName);
     const AgentToolScope scope = scopeOf(internalName);
     // 只在服务端会话里能用的工具反过来：客户端会话不下发。
     if (scope == AgentToolScope::Server) return availability.serverSession;

@@ -260,7 +260,7 @@ agent/
 
 压缩生效后，用户消息前面带固定英文摘要前缀（`Summary of the earlier conversation (original messages were compacted):` + 摘要正文 + 按从旧到新排列的 `Recent user messages (oldest first):`）。窗口从 assistant 开始时，另起一条用户消息放这段摘要并固定附带覆盖点前的最后一条用户原话，不随后续轮次变化。
 
-工具定义按内置工具、MCP 工具以及各组的名称排列。同一会话、配置、端点及模型内，已有工具维持相对位置，新增工具追加；工具移除或定义变更时，按当前注册表更新。统一会话下发全部内置工具（含 `play.*` 与 `skill.load`）加 MCP 工具；`command.diagnose` 仅在「允许诊断命令」开启时下发，`game.*` 仅在开启「游戏内提问」时下发。
+工具定义按内置工具、MCP 工具以及各组的名称排列。同一会话、配置、端点及模型内，已有工具维持相对位置，新增工具追加；工具移除或定义变更时，按当前注册表更新。统一会话下发全部内置工具（含 `play.*` 与 `skill.load`）加 MCP 工具；`command.diagnose` 仅在「允许诊断命令」开启时下发，`game.*` 仅在开启「游戏内提问」时下发。游戏内提问那一回合只下发 `game.*`、`web.*`、`skill.load` 与 `workflow.reportBlocked`（§9.1.1）；服务端会话与客户端会话各自按作用域收窄（§9.1.1）。
 
 ## 8. 运行时
 
@@ -398,9 +398,9 @@ MCP、联网、诊断命令是异步的：引擎先返回 `Status::Pending`，�
 | `Instance` | `fs.*`、`instance.*`、`mods.*`、`loader.*`、`repair.*`、`upgrade.*`、`backup.create` / `backup.restore`、`resources.install`、`launcher.openPage`、`diagnostics.startup`、`perf.sample` | 不下发 |
 | `Server` | `server.overview` | 下发（客户端会话反过来不下发） |
 
-规则两条：服务端会话（工具上下文只有 `serverPath`、没有客户端实例）不下发 `Instance` 工具 —— 那些工具在那里只会回「会话尚未锁定实例」；`Server` 工具反过来只在服务端会话里下发，客户端会话不下发。没锁实例的普通会话不隐藏任何 `Instance` 工具，第一次实例工具调用会锁定主页当前实例；不在登记表里的工具（MCP）按 `Session`，不隐藏。
+规则三条：服务端会话（工具上下文只有 `serverPath`、没有客户端实例）不下发 `Instance` 工具 —— 那些工具在那里只会回「会话尚未锁定实例」；`Server` 工具反过来只在服务端会话里下发，客户端会话不下发；游戏内提问那一回合（`AgentToolAvailability::inGameTurn`）只下发 `AgentToolRegistry::allowedInGameTurn()` 列的那几样 —— `game.*`、`web.*`、`skill.load` 与 `workflow.reportBlocked`，写类、修复、启动、文件与 MCP 一律不下发，`in-game` 手册那句「只答不改」由此从提示词约定变成工具表事实。没锁实例的普通会话不隐藏任何 `Instance` 工具，第一次实例工具调用会锁定主页当前实例；不在登记表里的工具（MCP）按 `Session`，不隐藏（游戏内那一回合除外）。
 
-可用性由 `AgentController::toolAvailability()` 无副作用地现算（只读会话锁，不触发自动锁定）。`AgentCompositeToolEngine` 在 `schemas()` 里过滤、在 `invoke()` 里对硬调回 `missing_required_context` 并带 `unavailable: true`（`scope` 写 `instance` 或 `server`，`serverSession` 写当前是哪一种）；每条用户消息的 `modelContext` 按会话类型追加一行 —— 服务端会话写 `Tools not available in this session (server session, no client instance): …` 并点名服务端取证工具，客户端会话写 `Tools not available in this session (client instance, no server attached): …`；都按前缀合并，整组不可用才写成 `fs.*` / `server.*`。
+可用性由 `AgentController::toolAvailability()` 无副作用地现算（只读会话锁，不触发自动锁定）；`inGameTurn` 由 `AgentController` 按回合记：`sendFromGame()` 置位、`proceedSend()` 落到这一轮、回合收尾 / 失败 / 停止 / 从启动器重发时清掉，所以同一会话里游戏内问一句、回到启动器再问一句，两轮的工具表各按各的来。`AgentCompositeToolEngine` 在 `schemas()` 里过滤、在 `invoke()` 里对硬调回 `missing_required_context` 并带 `unavailable: true`（`scope` 写 `instance` 或 `server`，`serverSession` 写当前是哪一种）；每条用户消息的 `modelContext` 按会话类型追加一行 —— 服务端会话写 `Tools not available in this session (server session, no client instance): …` 并点名服务端取证工具，客户端会话写 `Tools not available in this session (client instance, no server attached): …`；都按前缀合并，整组不可用才写成 `fs.*` / `server.*`。
 
 ### 9.2 权限档与审批矩阵
 
@@ -800,7 +800,7 @@ MCP、联网、诊断命令是异步的：引擎先返回 `Status::Pending`，�
 
 ### 9.7 游戏内提问（#204）
 
-玩家在游戏里按 `` ` `` 打开聊天栏并按回车输入 `/wtf 问题`，问题经客户端模组与启动器的本机通信（`GameBridge`，只监听 `127.0.0.1` 的随机端口）交给智能体，答案按步显示在 HUD 上。默认按键：`` ` `` 提问、`;` 上一步、`'` 下一步，可在游戏的按键设置里修改；界面显示的键名用模组 `hello` / `keys` 报来的那一份。
+玩家在游戏里按 `` ` `` 打开聊天栏并按回车输入 `/wtf 问题`，问题经客户端模组与启动器的本机通信（`GameBridge`，只监听 `127.0.0.1` 的随机端口）交给智能体，答案按步显示在 HUD 上。这一回合只答不改：工具表收窄到 `game.*`、`web.*`、`skill.load` 与 `workflow.reportBlocked`（§9.1.1），玩家要求改动时照 `in-game` 手册答「退出游戏后再做」。默认按键：`` ` `` 提问、`;` 上一步、`'` 下一步，可在游戏的按键设置里修改；界面显示的键名用模组 `hello` / `keys` 报来的那一份。
 
 **怎么触发**：点启动（或从 HUD / 完整界面启动）后，启动器按这一趟实例的加载器与 Minecraft 版本挑配套的模组 jar 并带上（`src/launcher/BridgeMod.cpp`：清单与 jar 来自公开仓库 [WTFML-Bridge](https://github.com/Hyperlands/WTFML-Bridge) 的 GitHub Release，文件名 `wtfml-bridge-<加载器>-<Minecraft 版本>-<模组版本>.jar`，加载器取 `fabric` / `forge` / `neoforge`，Quilt 用 Fabric 的那一份）。启动器不往玩家的 `mods` 目录放文件。带上的参数只在 `LaunchController::onStartButtonClicked()` 里 `launchArguments()` 返回之后加：「导出启动脚本」导出的命令与隔离测试启动都不带模组。
 
@@ -1008,6 +1008,7 @@ pwsh tools/check-agent-release.ps1                             # 发布检查（
 
 - 协议与客户端：SSE/分块边界、适配枚举、错误体保留、重试/取消、本地假服务器。
 - 会话与凭据：元数据/正文往返、损坏隔离、快照、整会话加密、Credential Manager + DPAPI 后备、脱敏。
+- 游戏内提问那一回合的工具表：可用性按 `allowedInGameTurn()` 逐条判、不可用清单按组合并、复合引擎的工具表与硬调拒绝（`scope=in-game`、`unsupported_operation`）、执行控制器自己那两个工具只留下报阻塞且硬调追加预算当场拒绝。
 - 运行中进程取样与服务端概况：`perf.sample` 的 schema、作用域、参数越界、宿主未接入、没锁实例、游戏没在跑、打不开进程、单槽冲突、采样期间不并发、正常一趟经 sink 回来、中断与取消；摘要纯函数（平均/峰值/最低、按秒序列、显卡读不到、一拍都没有）；`server.overview` 的 schema、服务端/客户端会话的作用域、白名单键与其余键计数、`Can't keep up` 计数与最后一次的毫秒/刻数、`mods/` 与 `plugins/` 计数、JVM 参数与备注的路径遮挡、密码与种子不进输出、宿主不支持与服务端不在时的错误码。
 - 工具与安全：路径攻击矩阵、句柄级校验、三档权限与底线清单审批矩阵、D11 边界表、artifact 分离、实例锁、备份生命周期、诊断投影、工作流闸门、MCP 协议/确认闸/假服务器、联网地址策略（假传输）、诊断命令、测试启动参数/审批/里程碑、工作区登记与清理、事务基线/差异/设置增量/审批、崩溃规则加载与坏规则跳过、崩溃报告解析、嫌疑角色与置信度、mixin 配置归属、日志行索引与按行读取、模组声明解析、兼容性判定（加载器/版本/缺前置/重复/损坏/平台结论）、修复工具的审批与失败不改工作区、二分的缩减/依赖保留/组合冲突/不可复现/不一致/预算与工作区恢复、常驻提示词与 9 个内置 skill（预算、无崩溃签名、工具引用有效性、`skill.load` 与自动附上）、事务工作区自动授权与完全访问「已自动执行」卡及 4 类还原路径。
 - UI/集成：页面几何与状态、输入框权限档下拉与中英单行菜单、工具卡/审批卡/「已自动执行」卡及重开顺序锚点、MCP 管理器接线、实例目录日志/崩溃报告读取。
