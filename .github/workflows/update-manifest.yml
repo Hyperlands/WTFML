@@ -2,6 +2,7 @@ name: Update manifest
 
 # 正式版发布后生成自动更新文件：update.json、update.json.sig 和一份 .wtfmpatch（上一个正式版到本版），
 # 先传补丁和签名，最后传 update.json。格式与补传办法见 docs/dev/RELEASE_NOTES.md。
+# 这一步传完之后，再把同一批文件同步到 Gitee 的更新仓库（大陆线路），脚本是 tools/sync_gitee_release.py。
 on:
   release:
     types: [published]
@@ -24,6 +25,8 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || github.event.release.prerelease == false
     runs-on: windows-latest
     timeout-minutes: 45
+    outputs:
+      tag: ${{ steps.rel.outputs.tag }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -148,3 +151,21 @@ jobs:
           $out = Join-Path $env:RUNNER_TEMP 'update\out'
           gh release upload $env:TAG (Join-Path $out 'update.json') --clobber
           if ($LASTEXITCODE -ne 0) { Write-Error '上传 update.json 失败'; exit 1 }
+
+  # 大陆线路：把这一版的清单、签名、补丁和整包同步到 Gitee 的更新仓库。脚本幂等，失败后重跑即可。
+  gitee:
+    needs: update
+    if: github.event_name == 'workflow_dispatch' || github.event.release.prerelease == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Sync update files to Gitee
+        env:
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+          GITEE_OWNER: ${{ vars.GITEE_UPDATE_OWNER }}
+          GITEE_REPO: ${{ vars.GITEE_UPDATE_REPO }}
+        run: python3 tools/sync_gitee_release.py --tag "${{ needs.update.outputs.tag }}"
