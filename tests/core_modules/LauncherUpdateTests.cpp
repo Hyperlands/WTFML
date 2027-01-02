@@ -10,6 +10,7 @@
 
 #include "update/LauncherUpdater.hpp"
 #include "update/UpdatePatch.hpp"
+#include "update/UpdateRegionProbe.hpp"
 
 #include <QDirIterator>
 #include <QRandomGenerator>
@@ -286,6 +287,9 @@ void signatureTests() {
               return source.manifestUrl().scheme() == "https" && source.fileUrl("v1", "a").scheme() == "https";
           }),
           "UP1.8 正式线路全是 HTTPS");
+    int chinaLines = 0;
+    for (const Source &source : sources) chinaLines += source.chinaMirror ? 1 : 0;
+    check(chinaLines == 1, "UP1.9 正式线路里恰好一条大陆线路");
 }
 
 void manifestTests() {
@@ -921,6 +925,92 @@ void selfCheckTests() {
     check(runSelfCheck(dir.filePath("broken.exe"), "0.8.2", never) == SelfCheckResult::Failed, "UP6.6 起不来不算过");
 }
 
+void regionTests() {
+    section("UP7 地区与线路顺序");
+    check(parseCountryCode("fl=1\nip=1.2.3.4\nloc=CN\ncolo=HKG\n") == "CN", "UP7.1 Cloudflare 的 loc 认得出");
+    check(parseCountryCode("{\"country_code\":\"us\",\"ip\":\"1.1.1.1\"}") == "US", "UP7.2 JSON 的 country_code 认得出");
+    check(parseCountryCode(" cn\n") == "CN", "UP7.3 纯两位码认得出");
+    check(parseCountryCode("<html>404</html>").isEmpty() && parseCountryCode("{\"ip\":\"1.1.1.1\"}").isEmpty() &&
+              parseCountryCode("loc=CHN").isEmpty() && parseCountryCode("CHN").isEmpty() && parseCountryCode("").isEmpty(),
+          "UP7.4 认不出的正文回空");
+
+    const Source github{"https://github.com/o/r/releases/latest/download", "https://github.com/o/r/releases/download"};
+    const Source gitee{"https://gitee.com/o/r/releases/download/update-channel", "https://gitee.com/o/r/releases/download",
+                       true};
+    const Source other{"https://example.com/a", "https://example.com/a"};
+    const QList<Source> three = {github, gitee, other};
+    check(orderSources(three, true).at(0).chinaMirror && orderSources(three, false).at(2).chinaMirror,
+          "UP7.5 大陆线路按地区排到最前或最后");
+    check(orderSources(three, true).at(1).manifestBase == github.manifestBase &&
+              orderSources(three, false).at(0).manifestBase == github.manifestBase &&
+              orderSources(three, false).at(1).manifestBase == other.manifestBase,
+          "UP7.6 其余线路保持原来的相对顺序");
+
+    // 两条线路各放一份同样的清单，探测地址也指向回环服务器：看它先问哪一条。
+    const auto twoLines = [](Rig &rig) {
+        rig.config.sources = {Source{rig.server.base("/gh"), rig.server.base("/gh")},
+                              Source{rig.server.base("/cn"), rig.server.base("/cn"), true}};
+        for (const QByteArray prefix : {QByteArray("/gh"), QByteArray("/cn")}) {
+            rig.server.files[prefix + "/update.json"] = rig.server.files["/up/update.json"];
+            rig.server.files[prefix + "/update.json.sig"] = rig.server.files["/up/update.json.sig"];
+        }
+        rig.config.regionProbeEndpoints = {QUrl(rig.server.base("/probe"))};
+    };
+    const auto firstManifest = [](const QByteArrayList &requests) {
+        for (const QByteArray &path : requests)
+            if (path.endsWith("/update.json")) return path;
+        return QByteArray();
+    };
+    const auto probeCount = [](const QByteArrayList &requests) {
+        return int(std::count_if(requests.begin(), requests.end(),
+                                 [](const QByteArray &path) { return path == "/probe"; }));
+    };
+    {
+        Rig rig;
+        twoLines(rig);
+        rig.server.files["/probe"] = "fl=1\nip=1.2.3.4\nloc=CN\n";
+        LauncherUpdater updater(nullptr, rig.config);
+        updater.check();
+        rig.settle(updater);
+        check(is(updater, UpdateState::Available) && firstManifest(rig.server.requests) == "/cn/update.json",
+              "UP7.7 出口在大陆时先问大陆线路", show(updater.status()));
+        const int probes = probeCount(rig.server.requests);
+        updater.check();
+        rig.settle(updater);
+        check(probes == 1 && probeCount(rig.server.requests) == 1, "UP7.8 探测结果一个进程只问一次");
+    }
+    {
+        Rig rig;
+        twoLines(rig);
+        rig.server.files["/probe"] = "{\"country_code\":\"US\"}";
+        LauncherUpdater updater(nullptr, rig.config);
+        updater.check();
+        rig.settle(updater);
+        check(is(updater, UpdateState::Available) && firstManifest(rig.server.requests) == "/gh/update.json",
+              "UP7.9 出口不在大陆时先问 GitHub", show(updater.status()));
+    }
+    {
+        Rig rig;
+        twoLines(rig);
+        rig.config.regionProbeFallbackChina = true;
+        LauncherUpdater updater(nullptr, rig.config);
+        updater.check();
+        rig.settle(updater);
+        check(is(updater, UpdateState::Available) && firstManifest(rig.server.requests) == "/cn/update.json",
+              "UP7.10 探测全都不通时按兜底地区排线路", show(updater.status()));
+    }
+    {
+        Rig rig;
+        twoLines(rig);
+        rig.config.regionProbeFallbackChina = false;
+        LauncherUpdater updater(nullptr, rig.config);
+        updater.check();
+        rig.settle(updater);
+        check(is(updater, UpdateState::Available) && firstManifest(rig.server.requests) == "/gh/update.json",
+              "UP7.11 兜底地区不是大陆时保持原顺序", show(updater.status()));
+    }
+}
+
 }  // namespace
 
 void runLauncherUpdateTests() {
@@ -931,4 +1021,5 @@ void runLauncherUpdateTests() {
     relayTests();
     installTests();
     selfCheckTests();
+    regionTests();
 }

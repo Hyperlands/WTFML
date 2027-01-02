@@ -3,7 +3,9 @@
 #include "download/ResumableDownload.hpp"
 #include "net/ControlGet.hpp"
 #include "update/UpdatePatch.hpp"
+#include "update/UpdateRegionProbe.hpp"
 #include "util/AppPaths.hpp"
+#include "util/RegionPolicy.hpp"
 #include "util/ZipUtil.hpp"
 
 #include <QCoreApplication>
@@ -60,6 +62,9 @@ LauncherUpdaterConfig LauncherUpdaterConfig::production() {
             return !source.manifestBase.startsWith(QLatin1String("https://")) ||
                    !source.filesBase.startsWith(QLatin1String("https://"));
         });
+        // 本机端到端构建只有那一条本机线路，不去问外面的地区探测地址。
+        config.regionProbeEndpoints = Update::regionProbeEndpoints();
+        config.regionProbeFallbackChina = !RegionPolicy::restricted();
     } else {
         config.sources = {Update::Source::mirror(base)};
     }
@@ -177,7 +182,28 @@ void LauncherUpdater::startCheck(bool manual) {
     if (m_checking) return;  // 后台那一次正查着，把它转成手动的就行
     m_checking = true;
     m_problem = UpdateProblem::Network;
-    fetchManifest(0);
+    orderSourcesThenCheck();
+}
+
+void LauncherUpdater::orderSourcesThenCheck() {
+    if (m_config.regionProbeEndpoints.isEmpty()) {
+        fetchManifest(0);
+        return;
+    }
+    if (!m_network) m_network = new QNetworkAccessManager(this);
+    if (!m_probe) {
+        Update::RegionProbeConfig probe;
+        probe.endpoints = m_config.regionProbeEndpoints;
+        probe.timeoutMs = m_config.regionProbeTimeoutMs;
+        probe.userAgent = QStringLiteral("WTFML/") + m_config.currentVersion;
+        probe.fallbackChina = m_config.regionProbeFallbackChina;
+        m_probe = new Update::RegionProbe(this, m_network, probe);
+    }
+    // 探测结果只决定顺序：清单验签、包核对校验值，哪条线路都不会装上不对的东西。
+    m_probe->start([this](bool china) {
+        m_config.sources = Update::orderSources(m_config.sources, china);
+        fetchManifest(0);
+    });
 }
 
 void LauncherUpdater::get(const QUrl &url, std::function<void(QNetworkReply *)> done) {

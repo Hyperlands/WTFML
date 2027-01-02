@@ -496,6 +496,7 @@ set(HEADER_FILES
     src/update/UpdateInstall.hpp
     src/update/UpdateManifest.hpp
     src/update/UpdatePatch.hpp
+    src/update/UpdateRegionProbe.hpp
     src/update/UpdateSources.hpp
     src/update/UpdateStatus.hpp
     src/util/ZipUtil.hpp
@@ -956,6 +957,7 @@ set(SOURCE_FILES
     src/update/UpdateInstall.cpp
     src/update/UpdateManifest.cpp
     src/update/UpdatePatch.cpp
+    src/update/UpdateRegionProbe.cpp
     src/util/ZipUtil.cpp
     src/util/NbtUtil.cpp
     src/util/NbtTree.cpp
