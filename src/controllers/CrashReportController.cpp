@@ -272,39 +272,25 @@ void CrashReportController::presentCrashDialog(Tasks::TaskId id) {
         }
     }
     if (!record.facts.sawManualDebugCrash)
-        text += tr("\n\n如为偶发，可先重启游戏；反复出现时，建议先按上述提示处理，再导出报告或完整日志。");
+        text += tr("\n\n如为偶发，可先重启游戏；反复出现时，建议先按上述提示处理，再导出报告。");
 
-    QStringList actions{tr("确定"), tr("导出错误报告"), tr("导出完整日志"), tr("使用智能体询问")};
-    QString page;
-    const auto scope = m_activity->tasks()->snapshot(id).gameScope;
-    if (m_host.openSettings && !record.facts.instanceId.isEmpty() && scope == Tasks::currentGameScope()) {
-        using GameExitDiagnosis::Recovery;
-        switch (GameExitDiagnosis::recoveryFor(record.facts)) {
-        case Recovery::Mods: page = QStringLiteral("mod"); actions << tr("核对模组前置"); break;
-        case Recovery::LaunchSettings: page = QStringLiteral("launch"); actions << tr("调整 Java 和内存"); break;
-        case Recovery::History: page = QStringLiteral("timeline"); actions << tr("查看最近改动"); break;
-        case Recovery::Diagnosis: page = QStringLiteral("diagnosis"); actions << tr("检查与诊断"); break;
-        case Recovery::None: break;
-        }
-    }
+    // 一排三颗：导出错误报告 / 使用智能体询问 / 取消。默认那颗是「取消」（回车 = 收掉卡片，
+    // 不替用户导出或转交）。
+    const QStringList actions{tr("导出错误报告"), tr("使用智能体询问"), tr("取消")};
     for (;;) {
-        InlineMessageBox box(MessageKind::Warning, tr("游戏已崩溃"), text, actions, 0, -1);
+        InlineMessageBox box(MessageKind::Warning, tr("游戏已崩溃"), text, actions, 2, -1);
         m_overlay->execPrompt(&box);
         const int clicked = box.clickedIndex();
-        if (clicked <= 0) return;
-        if (clicked == 4 && !page.isEmpty()) {
-            if (scope == Tasks::currentGameScope()) m_host.openSettings(record.facts.instanceId, page);
-            return;
-        }
-        if (clicked == 1) {
+        if (clicked == 0) {
             exportReport(QString::number(id));
             continue;
         }
-        if (clicked == 2) {
-            exportFullLog(QString::number(id));
+        // 二级弹窗按「取消」时 `requestAgentHandoff()` 回 false：回到这张卡片重摆一次。
+        if (clicked == 1) {
+            if (requestAgentHandoff(QString::number(id))) return;
             continue;
         }
-        if (clicked == 3 && requestAgentHandoff(QString::number(id))) return;
+        return;  // 「取消」/ Esc / 点外面
     }
 }
 

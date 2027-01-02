@@ -573,10 +573,10 @@ void runGameCrashTests() {
                     }
                     ++cardShown;
                     if (cardShown == 1) {
-                        clickPromptButton(3);  // 「使用智能体询问」
+                        clickPromptButton(1);  // 「使用智能体询问」
                     } else {
                         cardBackAfterCancel = true;
-                        clickPromptButton(0);  // 「确定」：把卡片收掉
+                        clickPromptButton(2);  // 「取消」：把卡片收掉
                     }
                 });
                 driver->start(10);

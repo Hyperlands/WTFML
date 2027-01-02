@@ -39,7 +39,6 @@ public:
     };
 
     struct Host {
-        std::function<void(const QString &instanceId, const QString &page)> openSettings;
         std::function<void(const QString &)> log;
         /// 「使用智能体询问」：把这次崩溃的摘要、实例 id、crashKey 与**用户挑的对话**交给智能体页。
         /// 接收失败返回 false。@p sessionId 为空 = 「新建对话」（原来的默认路径）。
