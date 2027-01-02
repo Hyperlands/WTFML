@@ -18,6 +18,8 @@
 #include "agent/AgentModToolEngine.hpp"
 #include "agent/AgentOperationReportTools.hpp"
 #include "agent/AgentPlayToolEngine.hpp"
+#include "agent/AgentJfrToolEngine.hpp"
+#include "agent/AgentPerfToolEngine.hpp"
 #include "agent/AgentRepairToolEngine.hpp"
 #include "agent/AgentRepairTransaction.hpp"
 #include "agent/AgentSkill.hpp"
@@ -391,10 +393,13 @@ void runAgentToolTests() {
         AgentWebTools webTools(nullptr);
         AgentCommandTools commandTools;
         AgentOperationReportTools operationReportTools(nullptr, {});
+        // 运行中进程的只读取样（`perf.sample`）与 JFR 录制（`perf.jfr`）。
+        AgentPerfToolEngine perfTools(nullptr, context);
+        AgentJfrToolEngine jfrTools(nullptr, context);
         const QList<AgentToolEngine *> engines{&fileEngine, &launcherTools, &modTools, &repairTools,
                                               &testLaunch, &workflowEngine, &skillEngine, &playTools,
                                               &gameTools, &webTools, &commandTools,
-                                              &operationReportTools};
+                                              &operationReportTools, &perfTools, &jfrTools};
         QStringList unhandled;
         for (const AgentToolSpec &spec : AgentToolRegistry::builtins()) {
             bool handled = false;
@@ -1344,12 +1349,15 @@ void runAgentToolTests() {
         check(groups.contains(QStringLiteral("fs.*")) && groups.contains(QStringLiteral("mods.*")) &&
                   groups.contains(QStringLiteral("loader.*")) && groups.contains(QStringLiteral("repair.*")) &&
                   !groups.contains(QStringLiteral("logs.*")) && !groups.contains(QStringLiteral("crash.*")) &&
-                  !groups.contains(QStringLiteral("resources.*")) && !groups.contains(QStringLiteral("play.*")),
-              "工具：不可用清单按前缀合并，日志、崩溃、平台搜索与 play.* 不在其中",
+                  !groups.contains(QStringLiteral("resources.*")) && !groups.contains(QStringLiteral("play.*")) &&
+                  !groups.contains(QStringLiteral("server.*")),
+              "工具：不可用清单按前缀合并，日志、崩溃、平台搜索、play.* 与 server.* 不在其中",
               groups.join(QStringLiteral(", ")));
-        check(AgentToolRegistry::unavailableGroups(unlocked).isEmpty() &&
-                  AgentToolRegistry::unavailableGroups(locked).isEmpty(),
-              "工具：客户端会话的不可用清单为空");
+        // 服务端工具反过来只在服务端会话里下发：客户端会话（锁没锁实例都一样）只藏 server.*。
+        check(AgentToolRegistry::unavailableGroups(unlocked) == QStringList{QStringLiteral("server.*")} &&
+                  AgentToolRegistry::unavailableGroups(locked) == QStringList{QStringLiteral("server.*")},
+              "工具：客户端会话的不可用清单只有服务端工具",
+              AgentToolRegistry::unavailableGroups(locked).join(QStringLiteral(", ")));
 
         const auto context = [](QString *) { return AgentToolContext{}; };
         AgentFileTools files;
@@ -1397,6 +1405,57 @@ void runAgentToolTests() {
                   refused.data.value(QStringLiteral("errorCode")).toString() ==
                       QStringLiteral("missing_required_context"),
               "工具：服务端会话硬调实例工具当场拒绝", refused.summary);
+
+        // 游戏内提问那一回合：只答不改，工具表收窄到查游戏、联网、加载手册与上报阻塞。
+        AgentToolAvailability inGame;
+        inGame.instanceLocked = true;
+        inGame.inGameTurn = true;
+        check(AgentToolRegistry::availableInSession(QStringLiteral("game.context"), inGame) &&
+                  AgentToolRegistry::availableInSession(QStringLiteral("game.perf"), inGame) &&
+                  AgentToolRegistry::availableInSession(QStringLiteral("web.search"), inGame) &&
+                  AgentToolRegistry::availableInSession(QStringLiteral("skill.load"), inGame) &&
+                  AgentToolRegistry::availableInSession(QStringLiteral("workflow.reportBlocked"),
+                                                        inGame) &&
+                  AgentToolRegistry::availableInSession(QStringLiteral("perf.sample"), inGame) &&
+                  !AgentToolRegistry::availableInSession(QStringLiteral("fs.read"), inGame) &&
+                  !AgentToolRegistry::availableInSession(QStringLiteral("mods.list"), inGame) &&
+                  !AgentToolRegistry::availableInSession(QStringLiteral("play.launch"), inGame) &&
+                  !AgentToolRegistry::availableInSession(QStringLiteral("workflow.submitPlan"),
+                                                         inGame) &&
+                  !AgentToolRegistry::availableInSession(QStringLiteral("mcp__x__y"), inGame),
+              "工具：游戏内提问那一回合只留查游戏、联网、加载手册、上报阻塞与进程取样");
+        const QStringList inGameGroups = AgentToolRegistry::unavailableGroups(inGame);
+        check(inGameGroups.contains(QStringLiteral("fs.*")) &&
+                  inGameGroups.contains(QStringLiteral("mods.*")) &&
+                  inGameGroups.contains(QStringLiteral("play.*")) &&
+                  inGameGroups.contains(QStringLiteral("repair.*")) &&
+                  !inGameGroups.contains(QStringLiteral("game.*")) &&
+                  !inGameGroups.contains(QStringLiteral("web.*")) &&
+                  !inGameGroups.contains(QStringLiteral("skill.*")),
+              "工具：游戏内提问那一回合的不可用清单按组合并",
+              inGameGroups.join(QStringLiteral(", ")));
+
+        AgentCompositeToolEngine inGameComposite;
+        inGameComposite.addEngine(&fileEngine);
+        inGameComposite.addEngine(&workflowEngine);
+        inGameComposite.addEngine(&skillEngine);
+        inGameComposite.setAvailabilityProvider([inGame] { return inGame; });
+        const QStringList inGameTools = namesOf(inGameComposite);
+        check(!inGameTools.contains(QStringLiteral("fs_read")) &&
+                  !inGameTools.contains(QStringLiteral("workflow_submitPlan")) &&
+                  inGameTools.contains(QStringLiteral("skill_load")),
+              "工具：游戏内提问那一回合的工具表去掉文件与工作流工具、保留 skill.load",
+              inGameTools.join(QStringLiteral(", ")));
+        const AgentToolResult refusedInGame = inGameComposite.invoke(callFor(
+            QStringLiteral("fs.read"), QJsonObject{{QStringLiteral("path"), QStringLiteral("config/a.toml")}}));
+        check(refusedInGame.status == AgentToolResult::Status::Error &&
+                  refusedInGame.data.value(QStringLiteral("unavailable")).toBool() &&
+                  refusedInGame.data.value(QStringLiteral("scope")).toString() ==
+                      QStringLiteral("in-game") &&
+                  refusedInGame.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("unsupported_operation") &&
+                  refusedInGame.summary.contains(QStringLiteral("只答不改")),
+              "工具：游戏内提问那一回合硬调写工具当场拒绝", refusedInGame.summary);
     }
 
     // ---------- P1：高频参数别名与 modelSchema 下限说明 ----------

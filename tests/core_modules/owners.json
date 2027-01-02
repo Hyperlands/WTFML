@@ -190,5 +190,7 @@
   "NetworkTests.cpp": "network",
   "LauncherUpdateTests.cpp": "update",
   "DailyQuoteTests.cpp": "resources",
-  "HomeGreetingTests.cpp": "resources"
+  "HomeGreetingTests.cpp": "resources",
+  "AgentPerfToolsTests.cpp": "agent",
+  "AgentJfrToolsTests.cpp": "agent"
 }

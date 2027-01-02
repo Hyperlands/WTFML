@@ -21,6 +21,8 @@
 #include "agent/AgentModHost.hpp"
 #include "agent/AgentModToolEngine.hpp"
 #include "agent/AgentPlayToolEngine.hpp"
+#include "agent/AgentJfrToolEngine.hpp"
+#include "agent/AgentPerfToolEngine.hpp"
 #include "agent/AgentRepairHost.hpp"
 #include "agent/AgentRepairToolEngine.hpp"
 #include "agent/AgentTestLaunchToolEngine.hpp"
@@ -347,6 +349,7 @@ void AgentController::approveToolForTest(bool approved) { onApproval(approved); 
 
 AgentToolAvailability AgentController::toolAvailability() const {
     AgentToolAvailability availability;
+    availability.inGameTurn = m_turnInGame;
     const AgentInstanceLock &lock = m_session.meta.instanceLock;
     if (lock.server) {
         // 服务端会话：工具上下文只给 serverPath，客户端实例工具永远拿不到 instanceId。
@@ -578,6 +581,8 @@ void AgentController::onInstanceChosen(const QString &key) {
 void AgentController::setLauncherHost(AgentLauncherHost *host) {
     m_launcherHost = host;
     if (m_launcherTools != nullptr) m_launcherTools->setHost(host);
+    if (m_perfTools != nullptr) m_perfTools->setHost(host);
+    if (m_jfrTools != nullptr) m_jfrTools->setHost(host);
     if (m_testLaunchTools != nullptr) {
         m_testLaunchTools->setHost(dynamic_cast<AgentLaunchHost *>(host));
     }

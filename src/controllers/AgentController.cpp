@@ -31,6 +31,8 @@
 #include "agent/AgentModToolEngine.hpp"
 #include "agent/AgentPlayHost.hpp"
 #include "agent/AgentPlayToolEngine.hpp"
+#include "agent/AgentPerfToolEngine.hpp"
+#include "agent/AgentJfrToolEngine.hpp"
 #include "agent/AgentGameHost.hpp"
 #include "agent/AgentGameToolEngine.hpp"
 #include "agent/AgentRepairToolEngine.hpp"
@@ -195,6 +197,12 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
     m_playTools = new AgentPlayToolEngine(nullptr);
     // 游戏内提问（#204）：3 个只读查询，宿主由主窗口事后接上（`setGameHost()`）。
     m_gameTools = new AgentGameToolEngine(nullptr);
+    // 运行中进程的只读取样（`perf.sample`）：宿主与启动器工具共用同一张表。
+    m_perfTools = new AgentPerfToolEngine(
+        nullptr, [this](QString *problem) { return toolContext(problem); });
+    // JFR 录制（`perf.jfr`）：跑 jcmd / jfr，Command 档，每次审批。
+    m_jfrTools = new AgentJfrToolEngine(
+        nullptr, [this](QString *problem) { return toolContext(problem); }, this);
     m_permissionMode = AgentSettings::permissionMode();
     m_compositeEngine = new AgentCompositeToolEngine;
     m_compositeEngine->addEngine(m_toolEngine);
@@ -210,6 +218,8 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
     m_compositeEngine->addEngine(m_commandTools);
     m_compositeEngine->addEngine(m_playTools);
     m_compositeEngine->addEngine(m_gameTools);
+    m_compositeEngine->addEngine(m_perfTools);
+    m_compositeEngine->addEngine(m_jfrTools);
     // #498：「正在写回实例文件」由引擎现答 —— 停在审批卡上、回滚时任务中心照样能取消。
     m_taskLedger->setCommittingProvider([this] {
         return m_compositeEngine != nullptr && m_compositeEngine->committing();
@@ -241,6 +251,8 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
     m_execution = new AgentExecutionController();
     m_execution->setEngine(m_compositeEngine);
     m_execution->setWorkflow(&m_workflow);
+    // 控制器自己那两个工具也按同一份可用性过滤（游戏内提问那一回合只留上报阻塞）。
+    m_execution->setAvailabilityProvider([this] { return toolAvailability(); });
     // 权限档（#B3）：只读工具的追加预算申请在「自动审批」/「完全访问」下自动放行。
     m_execution->setPermissionMode(m_permissionMode);
     m_execution->onCrashDetected = [this](const QString &crashKey, bool isNew) {
@@ -347,6 +359,7 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
             });
     connect(m_loop, &AgentLoop::turnFailed, this, [this](const Agent::Error &error) {
         // 失败收尾前先把手里的正文刷进会话，再走原来的失败处理。
+        m_turnInGame = false;
         flushAssistantUpdate();
         noteUnfinishedIncident();
         m_session.pendingApproval = {};
@@ -373,6 +386,7 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
     connect(m_loop, &AgentLoop::turnFinished, this, [this](const Agent::Message &message) {
         // 收尾这一份就是终态：攒着的流式旧稿（状态还是 Streaming）一定得丢掉，
         // 否则它晚一步落地，会话又回到「正在生成…」。
+        m_turnInGame = false;
         m_streamTimer->stop();
         m_streamPendingValid = false;
         m_streamPending = {};
@@ -739,6 +753,8 @@ void AgentController::shutdown() {
         if (m_repairTools != nullptr) m_repairTools->cancelPending();
         if (m_modTools != nullptr) m_modTools->cancelPending();
         if (m_gameTools != nullptr) m_gameTools->cancelPending();
+        if (m_perfTools != nullptr) m_perfTools->cancelPending();
+        if (m_jfrTools != nullptr) m_jfrTools->cancelPending();
         if (m_loop != nullptr) m_loop->setToolEngine(nullptr);
         delete m_execution;
         m_execution = nullptr;
@@ -773,6 +789,10 @@ void AgentController::shutdown() {
         m_playTools = nullptr;
         delete m_gameTools;
         m_gameTools = nullptr;
+        delete m_perfTools;
+        m_perfTools = nullptr;
+        delete m_jfrTools;
+        m_jfrTools = nullptr;
         delete m_toolEngine;
         m_toolEngine = nullptr;
     }

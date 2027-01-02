@@ -234,8 +234,15 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/src/agent/AgentLauncherToolsLoader.cpp
     ${REPO_ROOT}/src/agent/AgentLauncherToolsResources.cpp
     ${REPO_ROOT}/src/agent/AgentLauncherToolsWrites.cpp
+    ${REPO_ROOT}/src/agent/AgentLauncherToolsServer.cpp
     ${REPO_ROOT}/src/agent/AgentLauncherTools.hpp
     ${REPO_ROOT}/src/agent/AgentLauncherToolsInternals.hpp
+    ${REPO_ROOT}/src/agent/AgentPerfSampler.cpp
+    ${REPO_ROOT}/src/agent/AgentPerfSampler.hpp
+    ${REPO_ROOT}/src/agent/AgentPerfToolEngine.cpp
+    ${REPO_ROOT}/src/agent/AgentPerfToolEngine.hpp
+    ${REPO_ROOT}/src/agent/AgentJfrToolEngine.cpp
+    ${REPO_ROOT}/src/agent/AgentJfrToolEngine.hpp
     ${REPO_ROOT}/src/agent/AgentWorkflow.cpp
     ${REPO_ROOT}/src/controllers/AgentTaskLedger.cpp
     # 模组平台查询与下载地址解析：AgentModTests 直接钉双平台请求/响应（不联网）。

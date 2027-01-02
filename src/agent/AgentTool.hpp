@@ -51,12 +51,16 @@ enum class AgentToolScope {
     Session,          ///< 不依赖实例：artifact.*、workflow.*、启动器级查询、play.*
     Instance,         ///< 必须有锁定的客户端实例：fs.*、mods.*、repair.*、loader.* 等
     InstanceOrServer, ///< 客户端实例或服务端会话都能用：logs.*、crash.*、崩溃快照
+    Server,           ///< 只在服务端会话里能用：server.overview
 };
 
 /// 本会话的工具可用性事实。只读会话锁，**不触发自动锁定**（工具上下文那一条会锁实例）。
 struct AgentToolAvailability {
     bool instanceLocked = false;  ///< 会话锁定了可用的客户端实例
     bool serverSession = false;   ///< 服务端会话：只有 serverPath，没有客户端实例
+    /// 这一回合是游戏内提问（`/wtf`）：只答不改，工具表收窄到
+    /// `AgentToolRegistry::allowedInGameTurn()` 列的那几样。
+    bool inGameTurn = false;
 };
 
 struct AgentToolSpec {
@@ -157,6 +161,10 @@ public:
                                    const AgentToolAvailability &availability);
     /// 当前会话用不了的工具，按前缀合并成 `fs.*` 这样的短名（整组都不可用才合并），按名字排序。
     static QStringList unavailableGroups(const AgentToolAvailability &availability);
+    /// 游戏内提问那一回合只下发这些：查游戏（`game.*`）、联网（`web.*`）、`skill.load` 与
+    /// `workflow.reportBlocked`（缺能力时还能如实上报）。写类、修复、启动与 MCP 一律不下发 ——
+    /// `in-game` 手册本来就写着「只答不改」，这里把它从提示词约定变成工具表事实。
+    static bool allowedInGameTurn(const QString &internalName);
 
     /// JSON Schema 子集：type/required/properties/enum/maxLength/maximum/additionalProperties。
     static bool validateArguments(const QJsonObject &schema, const QJsonObject &arguments,

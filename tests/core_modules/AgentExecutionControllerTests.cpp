@@ -178,6 +178,35 @@ public:
 }  // namespace
 
 void runAgentExecutionControllerTests() {
+    // ---------------------------------------------------------------- 游戏内提问那一回合：控制器自己的两个工具也收窄
+    {
+        FakeInnerEngine inner;
+        AgentExecutionController controller;
+        controller.setEngine(&inner);
+        AgentToolAvailability inGame;
+        inGame.inGameTurn = true;
+        controller.setAvailabilityProvider([inGame] { return inGame; });
+        QStringList names;
+        for (const QJsonValue &value : controller.schemas()) {
+            names.append(value.toObject()
+                             .value(QStringLiteral("function"))
+                             .toObject()
+                             .value(QStringLiteral("name"))
+                             .toString());
+        }
+        check(names.contains(QStringLiteral("workflow_reportBlocked")) &&
+                  !names.contains(QStringLiteral("workflow_requestBudget")),
+              "执行控制器：游戏内提问那一回合只下发上报阻塞", names.join(QStringLiteral(", ")));
+        const AgentToolResult budget = controller.invoke(callFor(
+            QStringLiteral("workflow.requestBudget"),
+            {{QStringLiteral("tool"), QStringLiteral("logs.search")},
+             {QStringLiteral("reason"), QStringLiteral("再看一次")}}));
+        check(budget.status == AgentToolResult::Status::Error &&
+                  budget.data.value(QStringLiteral("unavailable")).toBool() &&
+                  budget.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("unsupported_operation"),
+              "执行控制器：游戏内提问那一回合硬调追加预算当场拒绝", budget.summary);
+    }
     {
         FakeInnerEngine inner;
         inner.tools.append(QStringLiteral("mods.resolveProject"));

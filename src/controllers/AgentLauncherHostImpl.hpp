@@ -121,6 +121,17 @@ public:
     void discardResourcePreview(const QString &token) override;
     bool openPage(const QString &page, const QString &instanceId, QString *problem) override;
 
+    // ---------- 运行中的进程 / 服务端（只读） ----------
+    /// `perf.sample`：会话锁定实例现在正在跑的游戏进程（多开时取最近启动的那一趟）。
+    bool runningGameProcess(const QString &instanceId, qint64 *processId,
+                            QString *problem) override;
+    /// `server.overview`：启动器记的那一份服务端事实；白名单字段，不含任何本机路径。
+    bool serverFacts(const QString &serverId, QJsonObject *data, QString *problem,
+                     QString *errorCode = nullptr) override;
+    /// `perf.jfr`：这一趟用的 Java 旁边的 `jcmd.exe` / `jfr.exe`，找不到就退回 PATH。
+    bool jfrTools(const QString &instanceId, QString *jcmdPath, QString *jfrPath,
+                  QString *problem) override;
+
     // ---------- 测试启动（异步） ----------
     bool startTestLaunch(const QString &instanceId, const QString &workspaceId,
                          const AgentTestLaunchOptions &options, const Completion &done,

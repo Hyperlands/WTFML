@@ -56,7 +56,7 @@ void runOfficialSkillChecks() {
                              .entryList(QStringList{QStringLiteral("*.md")}, QDir::Files, QDir::Name);
     for (QString &name : onDisk) name.chop(3);
     const QStringList registered = AgentSkillLibrary::registeredIds();
-    check(registered.size() == 8 && registered == onDisk, "正式 skill：注册表与 assets/agent/skills 一一对应",
+    check(registered.size() == 9 && registered == onDisk, "正式 skill：注册表与 assets/agent/skills 一一对应",
           registered.join(QLatin1Char(',')) + QStringLiteral(" vs ") + onDisk.join(QLatin1Char(',')));
 
     // 反引号里 `ns.name` 形态的词：命名空间是工具命名空间的，必须是注册表里的工具；
@@ -106,14 +106,16 @@ void runOfficialSkillChecks() {
               leaked.join(QStringLiteral("; ")));
     }
 
-    // 常驻段预算：core.md + 一个空行 + 索引 ≤ 7 KB。
+    // 常驻段预算：core.md + 一个空行 + 索引不超过 `AgentPromptLibrary` 的常驻上限。
     QString problem;
     const AgentPrompt core = AgentPromptLibrary::load(QStringLiteral("core"), &problem);
     const QString index = AgentSkillLibrary::indexText();
     check(core.ok(), "常驻段：core.md 能加载", problem);
     check(index.count(QStringLiteral("\n- ")) == registered.size(), "常驻段：索引每个 skill 一行", index);
     const qsizetype resident = core.text.trimmed().toUtf8().size() + 2 + index.toUtf8().size();
-    check(core.ok() && resident <= 7168, "常驻段：core.md + 索引 ≤ 7 KB", QString::number(resident));
+    // 预算只有常量一处（`AgentPromptLibrary::maxResidentPromptBytes()`）；这里不另写一份数字。
+    check(core.ok() && resident <= AgentPromptLibrary::maxResidentPromptBytes(),
+          "常驻段：core.md + 索引不超过常驻预算", QString::number(resident));
 }
 
 }  // namespace

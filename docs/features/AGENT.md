@@ -17,7 +17,7 @@
 | D1 | 导航顺序 主页/管理/下载/设置/智能体，启动默认主页 |
 | D2 | 会话是启动器级全局目录 `%LOCALAPPDATA%\WTFML\agent`，默认明文 JSON，与游戏文件夹解耦 |
 | D3 | 原生 loop + 受控工具；skill 编译进程序，不从远程下载 |
-| D4 | 只有一种会话（内部 id `general`），无模式切换。系统提示为 `core.md` + 8 个内置 skill 的索引；模型通过 `skill.load` 按需加载，确定场景由启动器自动附上。`command.diagnose` 仅在开启「允许诊断命令」时下发，`game.*` 仅在开启「游戏内提问」时下发 |
+| D4 | 只有一种会话（内部 id `general`），无模式切换。系统提示为 `core.md` + 9 个内置 skill 的索引；模型通过 `skill.load` 按需加载，确定场景由启动器自动附上。`command.diagnose` 仅在开启「允许诊断命令」时下发，`game.*` 仅在开启「游戏内提问」时下发 |
 | D5 | 权限分三档（`Agent/PermissionMode`：`ask` 逐项确认 / `auto` 自动审批，默认 / `full` 完全访问），全局一份。底线 6 项（`saves/` 下的 `fs.write`、`instance.repairCore`、`settings.set` 改 `java.path` 或 `args.extraJvm`、`mcp__*`、`command.diagnose`、`backup.restore`）三档均逐次确认，计划批准不覆盖；其余写操作按当前档位或已批准计划的当前一步放行（工具名与整份参数都对得上才算）。实例内已脱敏的只读（配置、完整文件名清单、其他文本、完整实例清单）在自动审批与完全访问档自动读取。严格外发与权限档正交：开着时三档都逐次确认，并在输入框旁亮「严格外发已开」胶囊；卡挂着时切档或关掉严格外发会按新档位重算这张卡 |
 | D6 | 只做 OpenAI-compatible 子集 + 枚举化适配，不接受任意 header/URL 模板/脚本 |
 | D7 | MCP 只做 stdio，单独验收；首次启动/改配置/重连都确认；文件身份变了重新确认；不自动重连；工具逐次审批 |
@@ -260,7 +260,7 @@ agent/
 
 压缩生效后，用户消息前面带固定英文摘要前缀（`Summary of the earlier conversation (original messages were compacted):` + 摘要正文 + 按从旧到新排列的 `Recent user messages (oldest first):`）。窗口从 assistant 开始时，另起一条用户消息放这段摘要并固定附带覆盖点前的最后一条用户原话，不随后续轮次变化。
 
-工具定义按内置工具、MCP 工具以及各组的名称排列。同一会话、配置、端点及模型内，已有工具维持相对位置，新增工具追加；工具移除或定义变更时，按当前注册表更新。统一会话下发全部内置工具（含 `play.*` 与 `skill.load`）加 MCP 工具；`command.diagnose` 仅在「允许诊断命令」开启时下发，`game.*` 仅在开启「游戏内提问」时下发。
+工具定义按内置工具、MCP 工具以及各组的名称排列。同一会话、配置、端点及模型内，已有工具维持相对位置，新增工具追加；工具移除或定义变更时，按当前注册表更新。统一会话下发全部内置工具（含 `play.*` 与 `skill.load`）加 MCP 工具；`command.diagnose` 仅在「允许诊断命令」开启时下发，`game.*` 仅在开启「游戏内提问」时下发。游戏内提问那一回合只下发 `game.*`、`web.*`、`skill.load` 与 `workflow.reportBlocked`（§9.1.1）；服务端会话与客户端会话各自按作用域收窄（§9.1.1）。
 
 ## 8. 运行时
 
@@ -360,6 +360,8 @@ MCP、联网、诊断命令是异步的：引擎先返回 `Status::Pending`，�
 
 `backup.create`、`backup.restore`、`loader.listVersions`、`loader.inspect`、`loader.install` 同样走异步入口（宿主立即返回，结果经回调回主线程）。宿主当场就有答案（缓存命中、已经装过同一版本）时工具照旧同步交回最终结果。
 
+`perf.sample` 也是异步的：调用当场回 `Pending`，引擎自己拿一个 500 毫秒的定时器在主线程上取样（每拍只是几次系统调用，不阻塞界面），采满秒数后经 sink 交回；取消时停表并交回一条 `Cancelled`。同一时间只采一次，上一发没结束时再来一发回 `transaction_conflict`，采样期间 `allowsConcurrentRead()` 为假。
+
 自动审批与完全访问档自动放行的异步修复步骤同样等待完成结果，再绑定事务工作区或推进计划。
 
 ### 8.6 任务中心（#130）
@@ -393,11 +395,12 @@ MCP、联网、诊断命令是异步的：引擎先返回 `Status::Pending`，�
 | --- | --- | --- |
 | `Session` | `artifact.*`、`workflow.*`、`skill.load`、`instance.list`、`settings.*`、`java.*`、`memory.suggest`、`backup.list`、`resources.search`、`web.*`、`command.diagnose`、`play.*` | 下发 |
 | `InstanceOrServer` | `logs.tail` / `logs.search` / `logs.readRange`、`crash.list`、`crash.readFull`、`diagnostics.crash`、`diagnostics.crashSnapshot` | 下发 |
-| `Instance` | `fs.*`、`instance.*`、`mods.*`、`loader.*`、`repair.*`、`upgrade.*`、`backup.create` / `backup.restore`、`resources.install`、`launcher.openPage`、`diagnostics.startup` | 不下发 |
+| `Instance` | `fs.*`、`instance.*`、`mods.*`、`loader.*`、`repair.*`、`upgrade.*`、`backup.create` / `backup.restore`、`resources.install`、`launcher.openPage`、`diagnostics.startup`、`perf.sample` | 不下发 |
+| `Server` | `server.overview` | 下发（客户端会话反过来不下发） |
 
-规则只有一条：服务端会话（工具上下文只有 `serverPath`、没有客户端实例）不下发 `Instance` 工具 —— 那些工具在那里只会回「会话尚未锁定实例」。没锁实例的普通会话不隐藏任何工具，第一次实例工具调用会锁定主页当前实例；不在登记表里的工具（MCP）按 `Session`，不隐藏。
+规则三条：服务端会话（工具上下文只有 `serverPath`、没有客户端实例）不下发 `Instance` 工具 —— 那些工具在那里只会回「会话尚未锁定实例」；`Server` 工具反过来只在服务端会话里下发，客户端会话不下发；游戏内提问那一回合（`AgentToolAvailability::inGameTurn`）只下发 `AgentToolRegistry::allowedInGameTurn()` 列的那几样 —— `game.*`、`web.*`、`skill.load`、`workflow.reportBlocked` 与 `perf.sample`（只读，量正在跑的进程），写类、修复、启动、文件与 MCP 一律不下发，`in-game` 手册那句「只答不改」由此从提示词约定变成工具表事实。没锁实例的普通会话不隐藏任何 `Instance` 工具，第一次实例工具调用会锁定主页当前实例；不在登记表里的工具（MCP）按 `Session`，不隐藏（游戏内那一回合除外）。
 
-可用性由 `AgentController::toolAvailability()` 无副作用地现算（只读会话锁，不触发自动锁定）。`AgentCompositeToolEngine` 在 `schemas()` 里过滤、在 `invoke()` 里对硬调回 `missing_required_context` 并带 `unavailable: true`；每条用户消息的 `modelContext` 追加一行 `Tools not available in this session (server session, no client instance): …`，按前缀合并，整组不可用才写成 `fs.*`。
+可用性由 `AgentController::toolAvailability()` 无副作用地现算（只读会话锁，不触发自动锁定）；`inGameTurn` 由 `AgentController` 按回合记：`sendFromGame()` 置位、`proceedSend()` 落到这一轮、回合收尾 / 失败 / 停止 / 从启动器重发时清掉，所以同一会话里游戏内问一句、回到启动器再问一句，两轮的工具表各按各的来。`AgentCompositeToolEngine` 在 `schemas()` 里过滤、在 `invoke()` 里对硬调回 `missing_required_context` 并带 `unavailable: true`（`scope` 写 `instance` 或 `server`，`serverSession` 写当前是哪一种）；每条用户消息的 `modelContext` 按会话类型追加一行 —— 服务端会话写 `Tools not available in this session (server session, no client instance): …` 并点名服务端取证工具，客户端会话写 `Tools not available in this session (client instance, no server attached): …`；都按前缀合并，整组不可用才写成 `fs.*` / `server.*`。
 
 ### 9.2 权限档与审批矩阵
 
@@ -493,6 +496,8 @@ MCP、联网、诊断命令是异步的：引擎先返回 `Status::Pending`，�
 | `crash.readFull` | 读整份报告（≤8 MB）；只回分段目录与每段摘要，原文脱敏后进 artifact；输出 ≤24 KB |
 | `mods.analyzeCompatibility` | 读每个 JAR 的本地声明对照实例：加载器不匹配、版本不兼容、缺前置、重复、损坏（可选/软依赖与错误加载器的内部 id 不计入缺前置，平台没问成时不逐文件报未知）；`offline=false` 时经确认后把 SHA-1 发给 Modrinth 补平台结论。`issues` 按严重度排序去重后只回前 20 条，同时给 `issueTotal`（去重后总数）与 `nextOffset`（还有下一页时为 20，否则 `null`），其余用 `mods.listIssues` 翻页取。完整文件清单写入逐项成行的标准 JSON 数组 artifact（`filesArtifactId`，兼容 JSON 解析并便于 `artifact.search` 按行检索），每条带 `enabled` 与 `declaredVersion`（JAR 里声明的版本号，文件名里的版本号经常是旧的），顶层另给 `enabledCount` / `disabledCount`，禁用文件不参与依赖判定（重复 mod 只算 `warning`）。真有依赖解不开时才读声明里的嵌套 JAR（`jars[].file`）：整批只起一个进程、嵌套条目全在内存里开，单个外层包最多 128 个、深度 2，结果按外层 SHA-1 缓存（缓存 schema 2，旧的那份只解前 8 个、一律作废）。版本区间按声明条目的语法判，三套语法共用 `ModVersionDeclaration` 一份比较器：`mods.toml` / `neoforge.mods.toml` 走 Maven（裸版本号是「推荐版本」，不限制版本，只有 `[a,b]` 这种集合才限制），Fabric / Quilt 走 Fabric 扩展 semver（含尾部 `-` 的空预发布下界，`^` 不看零主版本例外），其余走 semver 习惯；构建元数据（`+…`）按 SemVer §10 不参与优先级，`6.3.3+72073ef09e` 满足 `>=6.3.3`；预发布低于同数字段的正式版，边界比不出大小时仍保守判未知，不当成不兼容。平台要求的必需前置按项目号对已装清单，项目号对不上时再按那个项目可能对应的 mod id（slug 与标题归一化）对一遍**已启用文件提供的 id**（自己的 + `provides` + 嵌套 JAR），对得上就算已满足；停用文件提供的 id 不算 |
 | `mods.verifyFiles` | 逐个检查 `mods/` 下 JAR 的 zip 结构、大小、SHA-1；`platform=true` 时经同一份确认按哈希找回候选 |
+| `perf.sample` | 对会话锁定实例**正在运行**的游戏进程连续取样：`seconds` 1–60（默认 10），每 500 毫秒一拍。回 `cpu {samples, avgPercent, maxPercent, minPercent}`（进程占用的处理器时间按全部逻辑核归一）、`gpu {supported, samples, avgPercent, maxPercent, minPercent, engines[]}`（PDH `\GPU Engine(*)\Utilization Percentage` 按进程号筛出这个进程自己的那些条目，取各引擎的最大值 —— 各引擎相加会超过 100%）、`memory {workingSetAvgBytes, workingSetMaxBytes, privateMaxBytes}`、`series[]`（按秒取平均，最多 60 格）与一条证据。读不到显卡计数时 `gpu.supported=false`、处理器与内存照旧给；游戏没在运行回 `not_found`；打不开进程按 `permission_denied` / `not_found` 回。进程号与本机路径不进结果。量不出帧数：帧数要玩家在游戏里读 |
+| `server.overview` | 只在服务端会话里可用（客户端会话不下发）。三块事实：启动器记的那一份（端类型与是否已确认、装好没有、游戏/加载器版本、构建号、端口、EULA、Java 是否指定/自动、内存 MB 与自动/跟随全局、是否崩溃后自动重启；JVM 参数与备注里的本机路径换成 `<path>`）、盘上 `server.properties` 里与性能相关的 11 个键（`view-distance`、`simulation-distance`、`max-players`、`network-compression-threshold`、`max-tick-time`、`sync-chunk-writes`、`spawn-protection`、`online-mode`、`allow-flight`、`gamemode`、`difficulty`）与其余键的个数、`mods/` 与 `plugins/` 的 `.jar` 与 `.jar.disabled` 个数，以及 `logs/latest.log` 末尾 4 MB 里 `Can't keep up` 的次数与最后一次落后的毫秒/刻数与时刻。密码、种子、目录名与本机路径都不进结果；三块事实各带一条证据 |
 | `instance.integrity` | 8 秒预算，超时回部分结果并带 `truncated: true`（`checked` 只数真正核对过的那些，摘要写明「超过时间预算，只核对了前 N 个文件」）；只给分组计数；额外返回 `profile {ok, unknown, issues[]}`，摘要写出缺声明/缺文件数量；`profile.unknown=true` 且 `ok=true`（这一趟推不出可核对的坐标）时额外给 `profileNote`，说明 `ok` 只表示没发现问题、不表示核对过 |
 | `instance.classpath` | 只读：检查这个实例启动时真正会放进 classpath 的条目（客户端 jar / 库 / 兄弟 jar），给 `missing`（不在盘上的相对路径）、`missingCount`、`checked` 与按类别汇总的 `kindCounts`；默认 `detail=summary` 在 `missingCount == 0` 时省略 `entries` 并置 `entriesOmitted: true`，有缺失或显式传 `detail=full` 时返回逐条 `entries`（`kind` / `label` / `exists`）。判据与启动同源（`LauncherManager::classpathEntries()`，库走 `LibraryRules::libraryAllowed` + `artifactFor().hasPath()`，含只有 `name`、没有下载地址的那一类）；路径一律相对游戏根，不给盘符。宿主不支持时回 `unsupported_operation` |
 | `mods.list` | 默认给启用/停用数；`detail=full` 列文件名并逐次确认，≤2000 |
@@ -749,13 +754,14 @@ MCP、联网、诊断命令是异步的：引擎先返回 `Status::Pending`，�
 
 #### 9.4.11 游戏内提问工具（`game.*`，#204）
 
-玩家在游戏里用 `/wtf` 提问，模组把问题与现场发给启动器（`src/agent/GameBridge.cpp`：只监听 `127.0.0.1` 的随机端口，每次启动发一条 32 字节十六进制令牌，会话结束令牌作废并断开；一行一条 UTF-8 JSON，单行上限 1 MiB）。三个工具都是只读、三档权限下自动放行、不弹确认，只在设置「游戏内提问」开着时下发（默认关），会话中途不增减。引擎是 `src/agent/AgentGameToolEngine.cpp`，只认宿主接口 `src/agent/AgentGameHost.hpp`，实现 `src/controllers/AgentGameHostImpl.cpp`（包着 `GameBridge`，问当前连着的那个会话）。异步，先回 `Pending`，终态经 `AgentToolSink` 交回，最长等 5 秒。
+玩家在游戏里用 `/wtf` 提问，模组把问题与现场发给启动器（`src/agent/GameBridge.cpp`：只监听 `127.0.0.1` 的随机端口，每次启动发一条 32 字节十六进制令牌，会话结束令牌作废并断开；一行一条 UTF-8 JSON，单行上限 1 MiB）。四个工具都是只读、三档权限下自动放行、不弹确认，只在设置「游戏内提问」开着时下发（默认关），会话中途不增减。引擎是 `src/agent/AgentGameToolEngine.cpp`，只认宿主接口 `src/agent/AgentGameHost.hpp`，实现 `src/controllers/AgentGameHostImpl.cpp`（包着 `GameBridge`，问当前连着的那个会话）。异步，先回 `Pending`，终态经 `AgentToolSink` 交回，最长等 5 秒。
 
 | 工具 | 参数 | 审批 | 返回 |
 | --- | --- | --- | --- |
 | `game.context` | 无 | 只读，三档自动 | 正在跑的游戏里的现场：版本、加载器、维度、手持物品、是否多人 |
 | `game.items` | `{text, limit ≤50 = 20}` | 只读，三档自动 | `{items[{id, name}], total, truncated}`；按名字找物品 ID |
 | `game.recipes` | `{item, mode: make\|use = make, limit ≤20 = 10}` | 只读，三档自动 | `{recipes[{id, type, station, result, results, source, ingredients, raw}], complete, total, truncated}`；`ingredients` 是合并后的材料表，见下；`complete` 为假表示服务器未提供全部配方 |
+| `game.perf` | `{seconds 1–60 = 10}` | 只读，三档自动 | 模组一帧一帧记下来的帧时间：`{supported, sampling: frame, windowSeconds, frames, observedSeconds, frameMs{avg, p95, max}, fps{avg}, stutter{over50ms}, series[{second, frames, frameMsAvg, frameMsMax}], fpsCounter, renderer{vendor, renderer, version}, settings{renderDistance, simulationDistance, maxFps, vsync, graphics, particles}, world{dimension, entities, chunks, blockEntities}, memory{heapUsedMb, heapCommittedMb, heapMaxMb}}`。按秒的序列最多 60 格、显卡与驱动那几串截到 200 字符；没进世界时不给 `world`，读不到 GL 上下文时不给 `renderer`。模组版本太旧时不认识这个查询：回 `unsupported_operation` 并说清是模组旧 |
 
 - **`game.recipes` 交给模型的是合并后的材料表**：每份配方只留 `id`、`type`、`station`、`result`、`results`、`source` 与 `ingredients`。`ingredients[]` 每项是 `{id, name, count, choices}`（`zh` 有就保留）：可选物品完全相同的格子合并计数，`choices` 是可选种数，大于 1 时另给 `anyOf`（前 3 个名字）。没有 `slots` 只有 `raw` 的模组配方不带 `ingredients`，`raw` 序列化后截到 2000 字符。界面画合成表时自己用 `GameBridge::query()` 取完整格子，不吃这一份。
 - **没有游戏连着时回一句明确的错误**：告诉模型此刻游戏未连接、改用已有资料（模组页面、实例里的文件、日志与崩溃信息）。取消时对没回来的调用各送一条 `Cancelled`，取消之后迟到的回包不再交给循环。
@@ -763,7 +769,7 @@ MCP、联网、诊断命令是异步的：引擎先返回 `Status::Pending`，�
 - **发不出去要回原因**：`sendFromGame()` 开头先查智能体是否正忙、是否在做图片输入实测、模型接口是否可用（`configurationProblem()`）、提示词是否可用；不能发就返回原因（正忙是「智能体正忙，请稍候再试。」），不建会话、不发消息、不开设置页，`MainWindow::setupGameAsk()` 用 `GameBridge::message()` 把原因发回游戏聊天栏，小方旁也写一行；能发返回空串。
 - **追问接得上**：玩家正在看卡片时，那一步写进现场行：`viewing step 2: 标题`（`GameAskController::viewingStep()` → `AgentGameAsk::contextLine()`），模型据此知道「这步没懂」指哪一步；没有摊开的卡片就不写。
 
-限制：`game.*` 只在游戏运行、且模组连上来时答得上来；5 秒没回包按超时报错。
+限制：`game.*` 只在游戏运行、且模组连上来时答得上来；5 秒没回包按超时报错。`game.perf` 量的是帧时间，不是显卡占用 —— 显卡占用看 `perf.sample`；两者都只在游戏跑着的时候有数据。
 
 ### 9.5 联网与固定诊断命令
 | 工具 | 下发与审批 | 关键上限 |
@@ -789,13 +795,23 @@ MCP、联网、诊断命令是异步的：引擎先返回 `Status::Pending`，�
 
 命令定义编译进程序（`AgentCommandSpecs::all()`），声明可执行文件、固定参数、可选 host、超时；参数不拼 shell 字符串；每次执行审批并显示完整命令行；`command.run`（任意可执行文件）不存在。
 
+#### 9.5.2 JFR 录制（`perf.jfr`）
+
+`src/agent/AgentJfrToolEngine.cpp`。对会话锁定实例**正在运行**的游戏进程录一段 JFR，只取 `jdk.JavaExceptionThrow` 事件，用来找「处理器在白干活」的那类问题（每帧抛几千次异常、画面正常、日志里什么都没有）。
+
+- 四步固定命令：`jcmd <pid> JFR.start name=wtfml settings=default maxsize=64m` → 等 `seconds` → `jcmd <pid> JFR.dump name=wtfml filename=<临时文件>` → `jcmd <pid> JFR.stop name=wtfml` → `jfr print --json --events jdk.JavaExceptionThrow --stack-depth 12 <临时文件>`。进程号来自 `AgentLauncherHost::runningGameProcess()`，`jcmd` / `jfr` 取这一趟用的 Java 旁边的，找不到退回 PATH（`AgentLauncherHost::jfrTools()`）。
+- 风险档 `Command`，属底线清单：**三档都逐次确认**；只在设置「允许诊断命令」开着时下发，关着时硬调也当场拒绝。审批卡上写全四步命令行与等待秒数。
+- 结果：`{seconds, events{total, javaExceptionThrow}, perSecond, byClass[{class, count}], byThrowSite[{site, count, classes}], classCount, siteCount, truncated, untrusted}`。`site` 是抛异常那一帧 —— 栈里第一个不是 JDK 的帧（`类.方法(行号)`），全是 JDK 帧时退回最外面那一帧；两份计数各给前 20 条。输出超过 32 MB 就掐掉并标 `truncated`。
+- 录制文件写在系统临时目录，分析完（成功、失败、取消都算）立刻删；进程号、工具路径与文件路径都不进模型输出。
+- 单槽：上一段没结束时再来一发回 `transaction_conflict`；取消交回一条 `Cancelled` 并收掉进程与文件。
+
 ### 9.6 证据
 
 工具结果带 `evidence: [{id, kind, source, capturedAt, sha256?, excerpt?}]`，id 从 `E1` 起；最终报告按 id 引用；无证据必须写"无法确认"并说明还需要什么。
 
 ### 9.7 游戏内提问（#204）
 
-玩家在游戏里按 `` ` `` 打开聊天栏并按回车输入 `/wtf 问题`，问题经客户端模组与启动器的本机通信（`GameBridge`，只监听 `127.0.0.1` 的随机端口）交给智能体，答案按步显示在 HUD 上。默认按键：`` ` `` 提问、`;` 上一步、`'` 下一步，可在游戏的按键设置里修改；界面显示的键名用模组 `hello` / `keys` 报来的那一份。
+玩家在游戏里按 `` ` `` 打开聊天栏并按回车输入 `/wtf 问题`，问题经客户端模组与启动器的本机通信（`GameBridge`，只监听 `127.0.0.1` 的随机端口）交给智能体，答案按步显示在 HUD 上。这一回合只答不改：工具表收窄到 `game.*`、`web.*`、`skill.load` 与 `workflow.reportBlocked`（§9.1.1），玩家要求改动时照 `in-game` 手册答「退出游戏后再做」。默认按键：`` ` `` 提问、`;` 上一步、`'` 下一步，可在游戏的按键设置里修改；界面显示的键名用模组 `hello` / `keys` 报来的那一份。
 
 **怎么触发**：点启动（或从 HUD / 完整界面启动）后，启动器按这一趟实例的加载器与 Minecraft 版本挑配套的模组 jar 并带上（`src/launcher/BridgeMod.cpp`：清单与 jar 来自公开仓库 [WTFML-Bridge](https://github.com/Hyperlands/WTFML-Bridge) 的 GitHub Release，文件名 `wtfml-bridge-<加载器>-<Minecraft 版本>-<模组版本>.jar`，加载器取 `fabric` / `forge` / `neoforge`，Quilt 用 Fabric 的那一份）。启动器不往玩家的 `mods` 目录放文件。带上的参数只在 `LaunchController::onStartButtonClicked()` 里 `launchArguments()` 返回之后加：「导出启动脚本」导出的命令与隔离测试启动都不带模组。
 
@@ -871,11 +887,12 @@ JSON-RPC 2.0、stdio、换行分隔。`initialize`（提议 `2024-11-05`，以�
 
 调用因未配置而未下发的工具时，返回明确原因（未开启诊断命令或未配置联网搜索）。
 
-操作手册拆成 8 个内置 skill，放在 `assets/agent/skills/<id>.md`（资源路径 `:/agent/skills/<id>.md`，按文件名排序生成索引）：
+操作手册拆成 9 个内置 skill，放在 `assets/agent/skills/<id>.md`（资源路径 `:/agent/skills/<id>.md`，按文件名排序生成索引）：
 
 | skill id | 适用场景 |
 | --- | --- |
 | `crash-rescue` | 游戏崩溃或异常退出后的诊断、修复、验证与回滚 |
+| `frame-rate` | 游戏卡顿或掉帧：先量帧时间与处理器 / 显卡占用，再按来源找原因，改完再量一次 |
 | `in-game` | 玩家在游戏里提问：只答不改，先用 `game.*` 查游戏里的真实数据，按步给答案 |
 | `inspection` | 实例体检与状态排查 |
 | `install-resources` | 搜索并安装模组、资源包与光影 |
@@ -977,6 +994,10 @@ Collect → AwaitPlanApproval → Execute*（计划内的步骤一次批准覆�
 | 依赖感知二分 | 默认 8 次、最多 20 次启动；默认 45 min；每次启动 10–600 s；连续 3 次启动失败就停 |
 | 事务工作区自动授权 | 不设时效与启动次数；权限档 ≥ `auto` 时常开；事务结束不清授权只清事务绑定 |
 | 修复事务 | 范围 5 类；基线文件 ≤20000 个；范围总大小按实测批预算（省略 `diskBudgetMb` 时自动批 1.25 倍、不低于 512 MB，自动上限 8 GB、硬上限 32 GB）；实例整体 ≤16 GB、工作区卷剩余 ≥ 实例大小 + 1 GB；单实例同时 1 个活动事务；提交备份在 `versions/.wtfml/cache/backups/files/<id>`（`trigger=repair.commit`），上限取「不低于 512 MB 的本次事务预算」 |
+| `perf.sample` | `seconds` 1–60（默认 10），每 500 毫秒一拍；单槽，同时只采一次；结果按秒的序列最多 60 格 |
+| `game.perf` | `seconds` 1–60（默认 10）；序列最多 60 格；显卡与驱动那几串截到 200 字符；等回包 5 秒 |
+| `perf.jfr` | `seconds` 1–60（默认 10）；`jfr print` 输出 ≤32 MB；两份计数各前 20 条；四步各自超时 20 / 30 / 20 / 120 秒 |
+| `server.overview` | `server.properties` 读 ≤256 KB；日志只扫末尾 4 MB；白名单 11 个键 |
 | 目录列表 / `fs.read` / `fs.write` | 2000 项 / 256 KB（最大 1 MB）/ 1 MB |
 | 归档只读检查 | 条目数 ≤20000；单条目解压后 ≤32 MB；压缩比 ≤200；`fs.listArchive` 一页 ≤500 条；`fs.readArchiveEntry` 一页 ≤256 KB；读盘原因报告 ≤256 KB、内联 ≤16 KB |
 | artifact 单会话配额 | 64 MB（按会话目录密文总字节；0 表示不限，只在测试里用） |
@@ -1000,7 +1021,11 @@ pwsh tools/check-agent-release.ps1                             # 发布检查（
 
 - 协议与客户端：SSE/分块边界、适配枚举、错误体保留、重试/取消、本地假服务器。
 - 会话与凭据：元数据/正文往返、损坏隔离、快照、整会话加密、Credential Manager + DPAPI 后备、脱敏。
-- 工具与安全：路径攻击矩阵、句柄级校验、三档权限与底线清单审批矩阵、D11 边界表、artifact 分离、实例锁、备份生命周期、诊断投影、工作流闸门、MCP 协议/确认闸/假服务器、联网地址策略（假传输）、诊断命令、测试启动参数/审批/里程碑、工作区登记与清理、事务基线/差异/设置增量/审批、崩溃规则加载与坏规则跳过、崩溃报告解析、嫌疑角色与置信度、mixin 配置归属、日志行索引与按行读取、模组声明解析、兼容性判定（加载器/版本/缺前置/重复/损坏/平台结论）、修复工具的审批与失败不改工作区、二分的缩减/依赖保留/组合冲突/不可复现/不一致/预算与工作区恢复、常驻提示词与 8 个内置 skill（预算、无崩溃签名、工具引用有效性、`skill.load` 与自动附上）、事务工作区自动授权与完全访问「已自动执行」卡及 4 类还原路径。
+- 游戏内帧时间（`game.perf`）：schema 与作用域、秒数越界、默认 10 秒、按秒序列截到 60 格、显卡串截到 200 字符、证据与摘要、老模组不认识查询时回 `unsupported_operation`。
+- JFR 录制（`perf.jfr`）：计数纯函数（只数异常事件、按类与抛出点计数、全 JDK 帧时退回最外帧、解析失败回空）、schema 与作用域、底线清单、诊断命令开关、没锁实例 / 游戏没在跑 / 找不到 jcmd 的回绝、审批卡内容与拒绝、四步顺序与结果、录制文件用完即删、启录 / 导出 / 打印失败的收尾、单槽与取消。
+- 游戏内提问那一回合的工具表：可用性按 `allowedInGameTurn()` 逐条判、不可用清单按组合并、复合引擎的工具表与硬调拒绝（`scope=in-game`、`unsupported_operation`）、执行控制器自己那两个工具只留下报阻塞且硬调追加预算当场拒绝。
+- 运行中进程取样与服务端概况：`perf.sample` 的 schema、作用域、参数越界、宿主未接入、没锁实例、游戏没在跑、打不开进程、单槽冲突、采样期间不并发、正常一趟经 sink 回来、中断与取消；摘要纯函数（平均/峰值/最低、按秒序列、显卡读不到、一拍都没有）；`server.overview` 的 schema、服务端/客户端会话的作用域、白名单键与其余键计数、`Can't keep up` 计数与最后一次的毫秒/刻数、`mods/` 与 `plugins/` 计数、JVM 参数与备注的路径遮挡、密码与种子不进输出、宿主不支持与服务端不在时的错误码。
+- 工具与安全：路径攻击矩阵、句柄级校验、三档权限与底线清单审批矩阵、D11 边界表、artifact 分离、实例锁、备份生命周期、诊断投影、工作流闸门、MCP 协议/确认闸/假服务器、联网地址策略（假传输）、诊断命令、测试启动参数/审批/里程碑、工作区登记与清理、事务基线/差异/设置增量/审批、崩溃规则加载与坏规则跳过、崩溃报告解析、嫌疑角色与置信度、mixin 配置归属、日志行索引与按行读取、模组声明解析、兼容性判定（加载器/版本/缺前置/重复/损坏/平台结论）、修复工具的审批与失败不改工作区、二分的缩减/依赖保留/组合冲突/不可复现/不一致/预算与工作区恢复、常驻提示词与 9 个内置 skill（预算、无崩溃签名、工具引用有效性、`skill.load` 与自动附上）、事务工作区自动授权与完全访问「已自动执行」卡及 4 类还原路径。
 - UI/集成：页面几何与状态、输入框权限档下拉与中英单行菜单、工具卡/审批卡/「已自动执行」卡及重开顺序锚点、MCP 管理器接线、实例目录日志/崩溃报告读取。
 - 性能基线：2000 条会话读写/加密、上下文投影、智能体页 2000 条消息（只摆末尾 200 条，数字见 perf-notes）。
 - 会话与配额：单会话工具调用总数（跨回合累计、切会话带过来的计数、超限不执行）、artifact 单会话配额（写到上限就停、已写内容仍可读、0 表示不限）。
@@ -1046,7 +1071,7 @@ pwsh tools/check-agent-release.ps1                             # 发布检查（
 
 ## 14. 现状、未覆盖与剩余计划
 
-已实现：聊天底座、文件工具、启动器工具、工作流、stdio MCP、联网与固定诊断命令、单一会话与 8 个按需 skill、三档权限与「已自动执行」撤销卡、隔离测试启动、修复事务、崩溃快照与日志检索、模组兼容与文件修复、依赖感知二分、事务工作区自动授权、资源搜索与安装、`play.*` 启动/安装游戏工具、游戏内提问（`game.*` 与启动时自动带上模组）与 HUD 跟随当前会话、发布检查脚本。核心计数与最近一次自动化结果见 [TEST_RUN_HISTORY](../archive/TEST_RUN_HISTORY.md)，Stage 5 的交付与代码位置见 [AGENT_AUTONOMY](../dev/AGENT_AUTONOMY.md)。
+已实现：聊天底座、文件工具、启动器工具、工作流、stdio MCP、联网与固定诊断命令、运行中进程取样（`perf.sample`）、游戏内帧时间（`game.perf`）、JFR 异常计数（`perf.jfr`）与服务端概况（`server.overview`）、单一会话与 9 个按需 skill、三档权限与「已自动执行」撤销卡、隔离测试启动、修复事务、崩溃快照与日志检索、模组兼容与文件修复、依赖感知二分、事务工作区自动授权、资源搜索与安装、`play.*` 启动/安装游戏工具、游戏内提问（`game.*` 与启动时自动带上模组）与 HUD 跟随当前会话、发布检查脚本。核心计数与最近一次自动化结果见 [TEST_RUN_HISTORY](../archive/TEST_RUN_HISTORY.md)，Stage 5 的交付与代码位置见 [AGENT_AUTONOMY](../dev/AGENT_AUTONOMY.md)。
 
 ### 14.1 自主修复能力与缺口
 

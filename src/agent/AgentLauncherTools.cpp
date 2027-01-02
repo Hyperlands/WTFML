@@ -396,6 +396,14 @@ QList<AgentToolSpec> AgentLauncherTools::specs() {
                                                QStringLiteral("logs"),
                                                QStringLiteral("backups"),
                                                QStringLiteral("integrity")})}})));
+    list.append(spec(QStringLiteral("server.overview"),
+                     QCoreApplication::translate("AgentLauncherTools", "查看服务端概况"),
+                     QStringLiteral("读会话关联的那台服务端的概况：端类型与版本、端口、装好没有、"  // i18n-ignore
+                                    "Java 与内存设置、JVM 参数（路径已遮挡）、server.properties 里与"  // i18n-ignore
+                                    "性能相关的键、mods/ 与 plugins/ 的 jar 数，以及 logs/latest.log 里"  // i18n-ignore
+                                    " \"Can't keep up\" 的次数与最后一次落后的毫秒/刻数。只读、不含本机路径；"  // i18n-ignore
+                                    "只在服务端会话里可用。"),  // i18n-ignore
+                     AgentRisk::ReadOnly, objectSchema({}, {})));
     const QList<AgentToolSpec> resourceTools = resourceSpecs();
     for (const AgentToolSpec &item : resourceTools) list.append(item);
     return list;
@@ -759,6 +767,7 @@ AgentToolResult AgentLauncherTools::invoke(const Agent::ToolCall &call) {
     }
     if (internal == QStringLiteral("upgrade.openWizard")) return handleOpenPage(routed, context);
     if (internal == QStringLiteral("launcher.openPage")) return handleOpenPage(routed, context);
+    if (internal == QStringLiteral("server.overview")) return handleServerOverview(routed, context);
     return errorResult(Agent::ErrorKind::ToolError,
                        QCoreApplication::translate("AgentLauncherTools", "工具未实现。"),
                        QStringLiteral("unsupported_operation"));

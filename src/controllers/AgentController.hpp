@@ -61,6 +61,8 @@ class AgentPlayHost;
 class AgentPlayToolEngine;
 class AgentGameHost;
 class AgentGameToolEngine;
+class AgentPerfToolEngine;
+class AgentJfrToolEngine;
 class AgentSkillToolEngine;
 class AgentOperationReportTools;
 class AgentPage;
@@ -365,7 +367,7 @@ private:
     void onSend(const QString &text, const QList<AgentView::PendingAttachment> &attachments);
     /// 图片能力已有结论（或不需要图片）之后接着发：预检、建会话、落盘、起回合。
     void proceedSend(const QString &trimmed, const QList<EncodedAttachment> &encoded, bool fromHud,
-                     const QStringList &attachSkills, const QString &gameContext);
+                     bool fromGame, const QStringList &attachSkills, const QString &gameContext);
     /// 这批附件里有没有图片、且图片输入是「自动」且还没结论 —— 那样发送前要先向接口实测一次。
     bool needsImageProbe(const QList<EncodedAttachment> &encoded) const;
     /// 实测没测出结论时的那张弹窗：附件留在输入框，说明原因与出路。
@@ -560,6 +562,11 @@ private:
     /// 下一条消息来自游戏内提问（#204）：这一行（`AgentGameAsk` 拼的那份现场）并进它的
     /// `modelContext`，发一次就清。
     QString m_pendingGameContext;
+    /// 下一条消息来自游戏内提问：`sendFromGame()` 置位，`onSend()` 取走（只对这一条有效）。
+    bool m_pendingGameTurn = false;
+    /// 这一回合是不是游戏内提问：整轮工具表收窄到只答不改的那几样（`toolAvailability()` 读它），
+    /// 回合收尾、失败、停止或从启动器重发时清掉。
+    bool m_turnInGame = false;
     /// 游戏会话键 → 这次游戏用的对话 id（一次游戏一条对话；游戏结束后由 `forgetGameSession()` 清）。
     QHash<QString, QString> m_gameSessions;
     /// 本轮已经为「附件读不到」提示过一次（解析 lambda 会对每条带附件的消息都跑）。
@@ -577,6 +584,10 @@ private:
     AgentPlayToolEngine *m_playTools = nullptr;
     /// 游戏内提问的 3 个只读工具（宿主由主窗口事后接上，NULL 时一律报「宿主未接入」）。
     AgentGameToolEngine *m_gameTools = nullptr;
+    /// 运行中进程的只读取样（`perf.sample`）；宿主与启动器工具共用同一张表。
+    AgentPerfToolEngine *m_perfTools = nullptr;
+    /// JFR 录制与异常计数（`perf.jfr`）；只在「允许诊断命令」开着时下发。
+    AgentJfrToolEngine *m_jfrTools = nullptr;
     QPointer<AgentMcpPage> m_mcpPage;
     AgentSession m_session;
     InstanceProvider m_instanceProvider;

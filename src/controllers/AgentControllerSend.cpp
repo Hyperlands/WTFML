@@ -112,6 +112,7 @@ QString AgentController::sendFromGame(const QString &gameSessionKey, const QStri
     // 游戏内只答不改：`in-game` 手册只在没加载过时附一次（去重由 loadedSkills 管）。
     // 现场只进 `modelContext`：用户气泡里还是玩家问的那句话。
     m_pendingGameContext = AgentGameAsk::contextLine(context);
+    m_pendingGameTurn = true;
     m_pendingAttachSkills.append(QStringLiteral("in-game"));
     refreshComposerChips();
     emit gameTurnStarting(gameSessionKey);
@@ -133,9 +134,10 @@ void AgentController::onSend(const QString &text,
     if (m_loop->busy() || m_imageProbePending) return;
     const QString trimmed = text.trimmed();
     if (trimmed.isEmpty() && attachments.isEmpty()) return;
-    // 这三个标记只对**这一条**消息有效：HUD 的 Surface 行、待附带的 skill（#317 E3）
-    // 与游戏内提问的现场（#204）。
+    // 这四个标记只对**这一条**消息有效：HUD 的 Surface 行、待附带的 skill（#317 E3）、
+    // 游戏内提问的现场（#204）与「这一回合是游戏内提问」。
     const bool fromHud = std::exchange(m_pendingHudMessage, false);
+    const bool fromGame = std::exchange(m_pendingGameTurn, false);
     QStringList attachSkills = std::exchange(m_pendingAttachSkills, QStringList{});
     const QString gameContext = std::exchange(m_pendingGameContext, QString());
 
@@ -172,7 +174,7 @@ void AgentController::onSend(const QString &text,
         requestImageProbe(
             m_profile.baseUrl, m_profile.model, m_profile.authMode, currentApiKey(),
             qMin(m_profile.timeoutSec, 30),
-            [this, trimmed, encoded, fromHud, attachSkills, gameContext, probeSessionId](
+            [this, trimmed, encoded, fromHud, fromGame, attachSkills, gameContext, probeSessionId](
                 bool ok, bool supported, const QString &summary) {
                 Q_UNUSED(supported);  // 结论已经记进缓存，预检那边按缓存判
                 m_imageProbePending = false;
@@ -181,11 +183,11 @@ void AgentController::onSend(const QString &text,
                     showImageProbeBlocked(summary);
                     return;
                 }
-                proceedSend(trimmed, encoded, fromHud, attachSkills, gameContext);
+                proceedSend(trimmed, encoded, fromHud, fromGame, attachSkills, gameContext);
             });
         return;
     }
-    proceedSend(trimmed, encoded, fromHud, attachSkills, gameContext);
+    proceedSend(trimmed, encoded, fromHud, fromGame, attachSkills, gameContext);
 }
 
 bool AgentController::needsImageProbe(const QList<EncodedAttachment> &encoded) const {
@@ -217,7 +219,7 @@ void AgentController::showImageProbeBlocked(const QString &reason) const {
 }
 
 void AgentController::proceedSend(const QString &trimmed, const QList<EncodedAttachment> &encoded,
-                                  bool fromHud, const QStringList &attachSkills,
+                                  bool fromHud, bool fromGame, const QStringList &attachSkills,
                                   const QString &gameContext) {
     if (m_loop->busy()) return;
     if (!encoded.isEmpty()) {
@@ -302,13 +304,26 @@ void AgentController::proceedSend(const QString &trimmed, const QList<EncodedAtt
     }
     // 服务端会话没有客户端实例：需要实例的工具这次不下发，把这件事告诉模型，
     // 免得它先去撞 `instance.context` 拿一句「会话尚未锁定实例」再换路。
-    const QStringList unavailable = AgentToolRegistry::unavailableGroups(toolAvailability());
+    const AgentToolAvailability availability = toolAvailability();
+    const QStringList unavailable = AgentToolRegistry::unavailableGroups(availability);
     if (!unavailable.isEmpty()) {
-        user.modelContext += QStringLiteral(
-            "\nTools not available in this session (server session, no client instance): %1. "
-            "Server evidence: logs.tail, logs.search, logs.readRange, crash.list, crash.readFull, "
-            "diagnostics.crashSnapshot.")
-            .arg(unavailable.join(QStringLiteral(", ")));
+        if (availability.inGameTurn) {
+            user.modelContext += QStringLiteral(
+                "\nTools not available in this turn (in-game question, answer only): %1. "
+                "Do not install, remove or change anything; say the change has to wait until the "
+                "player quits the game.")
+                .arg(unavailable.join(QStringLiteral(", ")));
+        } else if (availability.serverSession) {
+            user.modelContext += QStringLiteral(
+                "\nTools not available in this session (server session, no client instance): %1. "
+                "Server evidence: logs.tail, logs.search, logs.readRange, crash.list, "
+                "crash.readFull, diagnostics.crashSnapshot, server.overview.")
+                .arg(unavailable.join(QStringLiteral(", ")));
+        } else {
+            user.modelContext += QStringLiteral(
+                "\nTools not available in this session (client instance, no server attached): %1.")
+                .arg(unavailable.join(QStringLiteral(", ")));
+        }
     }
     // 首轮带上锁定实例的概况（#499 第 4 项）：非崩溃提问的第一轮必跑一次 `instance.context`
     // 才能拿到 MC 版本与加载器。只在本会话的第一条用户消息上给一次，读不到实例事实就不给。
@@ -394,6 +409,8 @@ void AgentController::proceedSend(const QString &trimmed, const QList<EncodedAtt
     refreshSessions();
 
     applySkillToLoop();
+    // 这一回合是不是游戏内提问：整轮工具表按它收窄（`toolAvailability()` 现算）。
+    m_turnInGame = fromGame;
     m_loop->setSessionToolCalls(m_session.meta.toolCalls);
     m_loop->setHistory(m_session.messages);
     m_loop->start();
@@ -411,6 +428,8 @@ void AgentController::onStop() {
         return;
     }
     if (!m_loop->busy()) return;
+    // 停在这一轮中间：游戏内提问那一回合到此为止，别把收窄的工具表留给下一轮。
+    m_turnInGame = false;
     // #498：提交正在写回实例文件时拒绝停止（引擎那一侧也拒），强杀会留下半份事务。
     if (m_compositeEngine != nullptr && m_compositeEngine->committing()) {
         const QString notice = QCoreApplication::translate(
@@ -476,6 +495,7 @@ void AgentController::onRetry(const QString &messageId) {
     m_session.messages.resize(assistantIndex + 1);
     removeTrailingFailedAssistant();
     flushSave(false);
+    m_turnInGame = false;
     applySkillToLoop();
     m_loop->setSessionToolCalls(m_session.meta.toolCalls);
     m_loop->setHistory(m_session.messages);
@@ -508,6 +528,7 @@ void AgentController::onContinue(const QString &messageId) {
         "already received is kept above as the prefix: continue from where it stopped, do not "
         "repeat it, and do not re-run tool calls that already have results.");  // i18n-ignore
     m_session.messages.append(resume);
+    m_turnInGame = false;
     if (m_page != nullptr) upsertPageMessage(viewMessageOf(resume));
     AgentSessionLog::append(m_session.meta.id, QStringLiteral("send"),
                             QStringLiteral("continue after stream interruption"));
