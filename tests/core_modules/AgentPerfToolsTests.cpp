@@ -482,6 +482,7 @@ void runAgentPerfToolsTests() {
         const QJsonObject properties = data.value(QStringLiteral("properties")).toObject();
         const QJsonObject keys = properties.value(QStringLiteral("keys")).toObject();
         check(properties.value(QStringLiteral("readable")).toBool() &&
+                  !properties.value(QStringLiteral("truncated")).toBool() &&
                   keys.value(QStringLiteral("view-distance")).toString() == QStringLiteral("10") &&
                   keys.value(QStringLiteral("simulation-distance")).toString() ==
                       QStringLiteral("8") &&
@@ -490,6 +491,7 @@ void runAgentPerfToolsTests() {
               "server.overview：server.properties 只给性能相关的键，其余只给个数");
         const QJsonObject overload = data.value(QStringLiteral("overload")).toObject();
         check(overload.value(QStringLiteral("available")).toBool() &&
+                  !overload.value(QStringLiteral("truncated")).toBool() &&
                   overload.value(QStringLiteral("lines")).toInt() == 2 &&
                   overload.value(QStringLiteral("lastMs")).toInt() == 3500 &&
                   overload.value(QStringLiteral("lastTicks")).toInt() == 70 &&
@@ -501,6 +503,13 @@ void runAgentPerfToolsTests() {
                   content.value(QStringLiteral("disabledMods")).toInt() == 1 &&
                   !content.contains(QStringLiteral("plugins")),
               "server.overview：mods/ 的启用与停用分开数，没有 plugins/ 就不给这一格");
+        // 目录不在时连 `mods` 这一格都不给，别让 -1 被读成「零个」。
+        QDir(root + QStringLiteral("/mods")).removeRecursively();
+        const AgentToolResult withoutMods = tools.invoke(callFor(QStringLiteral("server.overview")));
+        check(withoutMods.status == AgentToolResult::Status::Ok &&
+                  !withoutMods.data.value(QStringLiteral("content")).toObject().contains(
+                      QStringLiteral("mods")),
+              "server.overview：mods/ 不在时不给这一格", withoutMods.summary);
         check(server.value(QStringLiteral("jvmArguments")).toString().contains(
                   QStringLiteral("<path>")) &&
                   server.value(QStringLiteral("note")).toString().contains(

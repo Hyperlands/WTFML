@@ -46,15 +46,18 @@ constexpr qint64 kMaxPropertiesBytes = 256 * 1024;
 /// 扫日志末尾这么多字节找 "Can't keep up"：够看最近一段，又不在主线程上读整份大日志。
 constexpr qint64 kOverloadScanBytes = 4 * 1024 * 1024;
 
-/// 读 `server.properties`，回白名单里的键值。`otherKeys` 是其余键的个数。
-QJsonObject readPerfProperties(const QString &path, int *otherKeys, bool *readable) {
+/// 读 `server.properties`，回白名单里的键值。`otherKeys` 是其余键的个数；`truncated` 为真表示
+/// 文件比上限大、后面的键没读（正常这个文件只有几 KB，撞上限只可能是有人往里塞了别的东西）。
+QJsonObject readPerfProperties(const QString &path, int *otherKeys, bool *readable, bool *truncated) {
     QJsonObject out;
     *otherKeys = 0;
     *readable = false;
+    *truncated = false;
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) return out;
     const QByteArray bytes = file.read(kMaxPropertiesBytes);
     *readable = true;
+    *truncated = file.size() > qint64(bytes.size());
     const QStringList keys = perfPropertyKeys();
     const QStringList lines = QString::fromUtf8(bytes).split(QLatin1Char('\n'));
     for (const QString &raw : lines) {
@@ -79,6 +82,8 @@ QJsonObject readPerfProperties(const QString &path, int *otherKeys, bool *readab
 
 struct OverloadScan {
     bool available = false;
+    /// 日志比扫描上限大：只看了末尾一段。
+    bool truncated = false;
     qint64 scannedBytes = 0;
     int lines = 0;
     int lastMs = -1;
@@ -96,6 +101,7 @@ OverloadScan scanOverload(const QString &path) {
     if (!file.seek(from)) return scan;
     const QByteArray bytes = file.read(size - from);
     scan.scannedBytes = bytes.size();
+    scan.truncated = from > 0;
     scan.available = true;
 
     static const QRegularExpression behind(QStringLiteral("Running\\s+(\\d+)ms\\s+or\\s+(\\d+)\\s+ticks\\s+behind"));
@@ -184,8 +190,10 @@ AgentToolResult AgentLauncherTools::handleServerOverview(const Agent::ToolCall &
     const QDir root(context.serverPath);
     int otherKeys = 0;
     bool propertiesReadable = false;
-    const QJsonObject properties = readPerfProperties(
-        root.filePath(QStringLiteral("server.properties")), &otherKeys, &propertiesReadable);
+    bool propertiesTruncated = false;
+    const QJsonObject properties =
+        readPerfProperties(root.filePath(QStringLiteral("server.properties")), &otherKeys,
+                           &propertiesReadable, &propertiesTruncated);
     if (propertiesReadable) {
         addEvidence(&evidence, QStringLiteral("file"), QStringLiteral("server.properties"),
                     QCoreApplication::translate("AgentLauncherTools", "%1 个与性能相关的键，另有 %2 个键")
@@ -207,17 +215,23 @@ AgentToolResult AgentLauncherTools::handleServerOverview(const Agent::ToolCall &
     const int pluginCount = countJars(root.filePath(QStringLiteral("plugins")), &disabledPlugins);
 
     QJsonObject propertiesJson{{QStringLiteral("readable"), propertiesReadable},
+                               {QStringLiteral("truncated"), propertiesTruncated},
                                {QStringLiteral("keys"), properties},
                                {QStringLiteral("otherKeyCount"), otherKeys}};
     QJsonObject overloadJson{{QStringLiteral("available"), overload.available},
+                             {QStringLiteral("truncated"), overload.truncated},
                              {QStringLiteral("scannedBytes"), overload.scannedBytes},
                              {QStringLiteral("lines"), overload.lines}};
     if (overload.lastMs >= 0) overloadJson.insert(QStringLiteral("lastMs"), overload.lastMs);
     if (overload.lastTicks >= 0) overloadJson.insert(QStringLiteral("lastTicks"), overload.lastTicks);
     if (!overload.lastAt.isEmpty()) overloadJson.insert(QStringLiteral("lastAt"), overload.lastAt);
 
-    QJsonObject content{{QStringLiteral("mods"), modCount},
-                        {QStringLiteral("disabledMods"), disabledMods}};
+    // 目录不在就不给这一格：`-1` 会被读成「有 0 个」之外的第三种意思。
+    QJsonObject content;
+    if (modCount >= 0) {
+        content.insert(QStringLiteral("mods"), modCount);
+        content.insert(QStringLiteral("disabledMods"), disabledMods);
+    }
     if (pluginCount >= 0) {
         content.insert(QStringLiteral("plugins"), pluginCount);
         content.insert(QStringLiteral("disabledPlugins"), disabledPlugins);
