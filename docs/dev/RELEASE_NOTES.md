@@ -47,6 +47,16 @@ GitHub 发版页面上中英两段都显示，读者自己选着看。版本号�
 - 工作流红了同样点「Run workflow」补做。同名文件会被覆盖（`--clobber`），已经传上去的文件不用手工删。那次运行的 artifact 里也有全套文件，可以手工上传。
 - 补传还是失败时，先看日志里是缺 Secret、私钥和公钥不是一对，还是补丁还原校验没过；这几种都会在写 `update.json` 之前停下。
 
+## Gitee 同步（大陆线路）
+
+自动更新在中国大陆走 Gitee。`.github/workflows/update-manifest.yml` 的 `gitee` 作业在 `update` 作业传完 GitHub 之后跑 `tools/sync_gitee_release.py --tag <标签>`，把这一版的清单、签名、补丁和整包同步到 Gitee 的更新仓库。脚本幂等：附件和本地逐字节一致就整轮不动 Gitee；上传、建发行版和下载遇到连接、超时、5xx、429 会退避重试，上传失败后先按名字和大小查一次，回复丢了但已经传上去的那一次不算失败。作业红了按「Run workflow」填标签重跑。
+
+- 先配仓库 secret `GITEE_TOKEN`（私人令牌，勾 `projects`，能访问更新仓库）和仓库变量 `GITEE_UPDATE_OWNER`、`GITEE_UPDATE_REPO`。变量填**公开的更新仓库**，不是放流水线的那个私有仓库；没配这一作业会红。
+- Gitee 上有两个发行版：通道发行版 `update-channel` 只放 `update.json` 和 `update.json.sig`，每次发版覆盖；每版发行版 `vX.Y.Z` 放本版的补丁，最新版另带整包。Gitee 没有 `releases/latest/download`，清单只能走这个固定标签。
+- 补丁永不删除，清单里的 `chain` 要用。旧版的整包可以删：加 `--prune-zips` 跑一次，或在 Gitee 上手动删。Gitee 单仓库附件上限 1 GB，单个附件上限 100 MB。
+- Gitee 的附件不支持 Range，启动器会退成单流下载。附件名大小写敏感，发行版里的名字要和清单逐字相同。
+- 本机手工跑：`python tools/sync_gitee_release.py --tag v0.8.5 --gitee-repo <空间>/<仓库> --dry-run`，去掉 `--dry-run` 才写 Gitee。下载落在 `build/gitee-sync/<标签>`。
+
 ## dev 更新汇总：每三天一份英文
 
 - 每三天由维护者写一份，放在 `.github/discord/YYYY-MM-DD.md`，推到 `dev` 后自动发到 Discord。其他贡献者不用写。
